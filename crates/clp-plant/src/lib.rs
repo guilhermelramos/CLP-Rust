@@ -2,7 +2,7 @@
 mod free;
 mod models;
 use clp_core::{DataType, Value};
-pub use free::{ContactForm, FREE, IoElement, IoKind, IoPanel, MAX_ELEMENTS, PortSpec};
+pub use free::{ContactForm, FREE, IoElement, IoKind, IoPanel, MAX_ELEMENTS, PortSpec, intern};
 use rand_chacha::{
     ChaCha8Rng,
     rand_core::{RngCore, SeedableRng},

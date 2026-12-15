@@ -244,7 +244,7 @@ impl IoPanel {
 
 /// Port names are `&'static str` across the engine, so panel names are interned once.
 /// Names are validated and bounded by [`MAX_ELEMENTS`], which keeps the table small.
-fn intern(name: &str) -> &'static str {
+pub fn intern(name: &str) -> &'static str {
     static NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
     let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(&known) = names.get(name) {

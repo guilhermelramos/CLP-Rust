@@ -94,10 +94,17 @@ impl Scene<'_> {
             if name == "power" {
                 continue;
             }
-            let (x, y) = anchor(self.plant, name).unwrap_or_else(|| {
-                spare += 1.0;
-                (394.0 - 24.0 * spare, 26.0)
-            });
+            let free = self
+                .sim
+                .panel
+                .as_ref()
+                .and_then(|panel| super::free::anchor(panel, name));
+            let (x, y) = free
+                .or_else(|| anchor(self.plant, name))
+                .unwrap_or_else(|| {
+                    spare += 1.0;
+                    (394.0 - 24.0 * spare, 26.0)
+                });
             match fault {
                 Fault::BrokenWire => self.broken_wire(x, y),
                 Fault::StuckLow => self.padlock(x, y, Some("0")),
