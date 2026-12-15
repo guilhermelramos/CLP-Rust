@@ -7,7 +7,7 @@ category = "Exibir"
 summary = "Mostra o programa na grade gráfica de contatos, bobinas e blocos."
 description = "Troca a área principal para a aba Ladder, onde você edita o programa clicando, arrastando e usando os botões de contato e bobina. Cada rede aparece com os valores ao vivo quando a simulação está rodando. Se você estiver na aba Texto, a bancada tenta aplicar o texto antes de trocar de aba. Com o texto inválido, a troca não acontece e o erro continua visível para correção."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Exibir > Editor Ladder ou clique na aba Ladder acima do editor." },
+  { name = "Acionar", kind = "Ação", description = "Use Exibir > Editor Ladder ou clique na aba Ladder acima do editor." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O editor gráfico do programa fica visível e pronto para edição e acompanhamento ao vivo." },
@@ -28,7 +28,7 @@ category = "Exibir"
 summary = "Mostra o programa em texto Ladder, no dialeto do perfil atual."
 description = "Troca a área principal para a aba Texto, onde o programa aparece como uma lista de instruções, uma rede por linha. Você pode editar o texto diretamente e aplicar ao sair para o Ladder ou ao validar e compilar. O texto usa as instruções e os endereços do perfil ativo. Se o texto tiver erro de sintaxe, a bancada avisa e mantém o programa anterior."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Exibir > Editor Texto (.ld) ou clique na aba Texto acima do editor." },
+  { name = "Acionar", kind = "Ação", description = "Use Exibir > Editor Texto (.ld) ou clique na aba Texto acima do editor." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O programa vira texto editável na área principal." },
@@ -49,7 +49,7 @@ category = "Exibir"
 summary = "Mostra um mapa das redes ao lado da grade do Ladder."
 description = "Liga ou desliga o minimapa no lado direito do editor Ladder. Cada rede vira uma miniatura com os contatos e as bobinas, e a rede atual fica destacada. Um clique numa miniatura seleciona e rola a grade até aquela rede. O minimapa só aparece quando a aba Ladder tem largura suficiente para acomodá-lo."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Marque Exibir > Minimapa ou use o comando Mostrar ou ocultar o minimapa na paleta Ctrl+K." },
+  { name = "Acionar", kind = "Ação", description = "Marque Exibir > Minimapa ou use o comando Mostrar ou ocultar o minimapa na paleta Ctrl+K." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O mapa de redes aparece ou some ao lado da grade, conforme a largura disponível." },
@@ -70,7 +70,7 @@ category = "Exibir"
 summary = "Aumenta o tamanho da grade do programa Ladder."
 description = "Aumenta o zoom do editor Ladder em dez por cento a cada uso, até o limite de 180%. A grade, os contatos e os valores ficam maiores, e a área visível passa a mostrar menos redes de uma vez. O zoom é uma preferência da visualização do editor e não muda o programa. Use os botões de zoom acima da grade ou o menu Exibir > Zoom do Ladder."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Exibir > Zoom do Ladder > Ampliar ou o botão + acima da grade." },
+  { name = "Acionar", kind = "Ação", description = "Use Exibir > Zoom do Ladder > Ampliar ou o botão + acima da grade." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O zoom do editor Ladder sobe um passo, até 180%." },
@@ -91,7 +91,7 @@ category = "Exibir"
 summary = "Diminui o tamanho da grade do programa Ladder."
 description = "Diminui o zoom do editor Ladder em dez por cento a cada uso, até o limite de 60%. Com a grade menor, mais redes cabem na tela ao mesmo tempo. O zoom é só visual e não altera o programa nem a simulação."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Exibir > Zoom do Ladder > Reduzir ou o botão − acima da grade." },
+  { name = "Acionar", kind = "Ação", description = "Use Exibir > Zoom do Ladder > Reduzir ou o botão − acima da grade." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O zoom do editor Ladder desce um passo, até 60%." },
@@ -112,7 +112,7 @@ category = "Exibir"
 summary = "Volta a grade do programa Ladder ao tamanho normal."
 description = "Coloca o zoom do editor Ladder em 100%, o tamanho padrão de leitura. Use quando tiver ampliado ou reduzido e quiser voltar ao padrão. O comando só muda a visualização da grade."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Exibir > Zoom do Ladder > 100% ou o indicador de zoom acima da grade." },
+  { name = "Acionar", kind = "Ação", description = "Use Exibir > Zoom do Ladder > 100% ou o indicador de zoom acima da grade." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O editor Ladder volta ao zoom de 100%." },
@@ -133,7 +133,7 @@ category = "Exibir"
 summary = "Troca o visual da bancada entre claro e escuro."
 description = "Alterna entre o tema claro e o escuro no botão Tema da barra. No menu Exibir > Tema você também pode escolher Claro, Escuro ou Seguir o sistema. A preferência fica guardada no armazenamento local e volta na próxima sessão. O tema muda só o visual da bancada, sem alterar o programa nem o projeto."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Clique no botão Tema da barra ou escolha uma opção em Exibir > Tema." },
+  { name = "Acionar", kind = "Ação", description = "Clique no botão Tema da barra ou escolha uma opção em Exibir > Tema." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "As cores da interface e os desenhos das cartas e da planta passam a usar o tema escolhido." },
@@ -155,7 +155,7 @@ category = "Exibir"
 summary = "Abre a planta numa janela maior, com zoom, tela cheia e rótulos."
 description = "Abre a planta do projeto numa janela flutuante maior ou em tela cheia. Dentro dela você controla o zoom com Ctrl e a roda do mouse, arrasta o fundo para mover, dá duplo clique para ajustar e escolhe entre Sem rótulos, TAG · endereço e Com nomes. Na tela cheia, Esc volta para a janela. O botão Ampliar no painel Planta abre a mesma janela."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Clique no botão Planta da barra, use Exibir > Planta ampliada ou o botão Ampliar do painel Planta." },
+  { name = "Acionar", kind = "Ação", description = "Clique no botão Planta da barra, use Exibir > Planta ampliada ou o botão Ampliar do painel Planta." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "A planta aparece ampliada com controles de zoom, tela cheia e rótulos." },

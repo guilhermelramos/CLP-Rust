@@ -8,7 +8,7 @@ use clp_plant::{Direction, Fault};
 use clp_profiles::{BUILTINS, Profile};
 use clp_scenario::{Event, LESSONS, Project, Report, Simulation};
 use eframe::egui::{
-    self, Align, Color32, ComboBox, Frame, Key, Layout, Margin, Panel, RichText, ScrollArea,
+    self, Align, Color32, ComboBox, Frame, Key, Layout, Margin, Panel, Rect, RichText, ScrollArea,
     Stroke, TextEdit, Ui, vec2,
 };
 use std::{
@@ -195,6 +195,8 @@ pub struct Workbench {
     inspector: InspectorState,
     diagnostics: diagnostics::DiagnosticsState,
     cards: cards_view::CardsState,
+    /// Rectangles of the real toolbar buttons and menu labels, used by the feature-card spotlight.
+    feature_rects: BTreeMap<String, Rect>,
 }
 
 impl Workbench {
@@ -306,6 +308,7 @@ impl Workbench {
             inspector: InspectorState::default(),
             diagnostics: diagnostics::DiagnosticsState::default(),
             cards: cards_view::CardsState::default(),
+            feature_rects: BTreeMap::new(),
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -1068,6 +1071,7 @@ impl Workbench {
         self.diagnostics_tick(ui.ctx());
         self.next_hovered_address = None;
         self.tutorial_anchors.clear();
+        self.feature_rects.clear();
         let p = palette(ui);
         Panel::top("header")
             .frame(

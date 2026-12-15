@@ -7,7 +7,7 @@ category = "Edição"
 summary = "Volta a última alteração feita no programa Ladder."
 description = "Desfaz a alteração mais recente no programa Ladder, como inserir, mover ou remover um elemento. O histórico cobre edições do programa, não comandos da planta nem forçamentos. Se você estiver na aba Texto, a bancada aplica o texto antes de desfazer. O botão fica desabilitado quando não há nada para desfazer."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Clique em Desfazer na barra ou use Editar > Desfazer (Ctrl+Z)." },
+  { name = "Acionar", kind = "Ação", description = "Clique em Desfazer na barra ou use Editar > Desfazer (Ctrl+Z)." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O programa volta ao estado anterior à última edição e a rede alterada aparece no Ladder." },
@@ -29,7 +29,7 @@ category = "Edição"
 summary = "Refaz a alteração que você acabou de desfazer."
 description = "Volta uma alteração que tinha sido desfeita com Desfazer, na ordem inversa. Uma nova edição no programa limpa a pilha de refazer. O botão fica desabilitado quando não há alteração desfeita para recuperar."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Clique em Refazer na barra ou use Editar > Refazer (Ctrl+Y)." },
+  { name = "Acionar", kind = "Ação", description = "Clique em Refazer na barra ou use Editar > Refazer (Ctrl+Y)." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "A alteração desfeita volta ao programa Ladder." },
@@ -51,7 +51,7 @@ category = "Edição"
 summary = "Procura uma tag, endereço ou texto no programa Ladder."
 description = "Abre a barra de busca no topo do editor Ladder. Digite uma tag ou um endereço para destacar as redes que usam aquele sinal. Use Enter e Shift+Enter para percorrer os resultados e Esc para fechar a busca. Se você estiver na aba Texto, a bancada tenta aplicar o texto antes de abrir a busca."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Editar > Buscar… (Ctrl+F), digite o termo e percorra os resultados com Enter." },
+  { name = "Acionar", kind = "Ação", description = "Use Editar > Buscar… (Ctrl+F), digite o termo e percorra os resultados com Enter." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "As redes correspondentes ficam destacadas e o editor rola até o resultado atual." },
@@ -73,7 +73,7 @@ category = "Edição"
 summary = "Abre o diálogo para inserir uma instrução ou um contato no ponto selecionado."
 description = "Abre o diálogo de bloco já com o contato NA selecionado. No diálogo você troca a instrução no seletor, digita os operandos e confirma para inserir na posição atual do cursor. O botão de ajuda do diálogo abre a carta da instrução escolhida. A inserção entra no histórico e pode ser desfeita."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione uma posição na grade e use Editar > Elemento > Inserir elemento…" },
+  { name = "Acionar", kind = "Ação", description = "Selecione uma posição na grade e use Editar > Elemento > Inserir elemento…" },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O novo elemento entra na rede selecionada e o programa é atualizado." },
@@ -95,7 +95,7 @@ category = "Edição"
 summary = "Abre o diálogo para mudar a instrução ou os operandos do elemento selecionado."
 description = "Abre o diálogo de bloco com a instrução e os operandos atuais do elemento selecionado. Você pode corrigir o endereço, trocar um contato por outro tipo de instrução ou ajustar os argumentos. Ao confirmar, o elemento é substituído mantendo a posição na rede. Se o elemento selecionado for uma junção de ramos, o comando transforma a seleção em ramo paralelo."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione o elemento na grade e use Editar > Elemento > Editar elemento (Enter)." },
+  { name = "Acionar", kind = "Ação", description = "Selecione o elemento na grade e use Editar > Elemento > Editar elemento (Enter)." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O elemento selecionado passa a ter a nova instrução e os novos operandos." },
@@ -117,7 +117,7 @@ category = "Edição"
 summary = "Abre o painel de propriedades do elemento selecionado."
 description = "Traz o painel Propriedades para a frente e mostra a instrução e os operandos do elemento selecionado. É possível editar a instrução, os argumentos e os presets por ali, com ajuda do botão de interrogação. O comando só revela o painel: ele não sai da aba Texto nem força a interpretação do texto. Use quando quiser editar um bloco vendo todos os campos de uma vez."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione um elemento e use Editar > Elemento > Propriedades do elemento (Ctrl+4)." },
+  { name = "Acionar", kind = "Ação", description = "Selecione um elemento e use Editar > Elemento > Propriedades do elemento (Ctrl+4)." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O painel Propriedades fica visível com os dados do elemento selecionado." },
@@ -139,7 +139,7 @@ category = "Edição"
 summary = "Apaga o elemento selecionado da rede."
 description = "Remove o contato, a bobina ou o bloco que está selecionado na grade. A remoção mantém o restante da rede e entra no histórico para poder ser desfeita. Para apagar um ramo paralelo inteiro use Remover ramo; para apagar a rede toda use Remover rede."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione o elemento e use Editar > Elemento > Remover elemento ou pressione Del." },
+  { name = "Acionar", kind = "Ação", description = "Selecione o elemento e use Editar > Elemento > Remover elemento ou pressione Del." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O elemento selecionado sai do programa e o restante da rede é recalculado." },
@@ -161,7 +161,7 @@ category = "Edição"
 summary = "Troca o elemento selecionado de posição com o vizinho à esquerda."
 description = "Desloca o elemento selecionado uma posição para a esquerda dentro da rede. A ordem dos contatos em série muda, o que pode mudar o resultado quando há efeitos colaterais como SET e RESET. A mudança entra no histórico e pode ser desfeita."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione o elemento e use Editar > Elemento > Mover à esquerda (Alt + seta para a esquerda)." },
+  { name = "Acionar", kind = "Ação", description = "Selecione o elemento e use Editar > Elemento > Mover à esquerda (Alt + seta para a esquerda)." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O elemento aparece uma posição antes na sequência da rede." },
@@ -183,7 +183,7 @@ category = "Edição"
 summary = "Troca o elemento selecionado de posição com o vizinho à direita."
 description = "Desloca o elemento selecionado uma posição para a direita dentro da rede. A ordem dos contatos e blocos em série passa a ser outra. Como na outra direção, a mudança entra no histórico e pode ser desfeita."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione o elemento e use Editar > Elemento > Mover à direita (Alt + seta para a direita)." },
+  { name = "Acionar", kind = "Ação", description = "Selecione o elemento e use Editar > Elemento > Mover à direita (Alt + seta para a direita)." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O elemento aparece uma posição depois na sequência da rede." },
@@ -205,7 +205,7 @@ category = "Edição"
 summary = "Adiciona uma rede vazia ao programa Ladder."
 description = "Cria uma nova rede depois da rede selecionada, pronta para receber contatos e bobinas. A bancada aplica antes o texto da aba Texto, se você estiver nela. A rede nova entra no histórico e aparece no mapa do Ladder."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Editar > Rede > Nova rede (Ctrl+Enter) ou o botão Nova rede abaixo da grade." },
+  { name = "Acionar", kind = "Ação", description = "Use Editar > Rede > Nova rede (Ctrl+Enter) ou o botão Nova rede abaixo da grade." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "Uma rede vazia é acrescentada ao programa e a seleção vai para ela." },
@@ -227,7 +227,7 @@ category = "Edição"
 summary = "Cria um ramo paralelo no ponto selecionado, como num circuito de selo."
 description = "Envolve o elemento selecionado num ramo paralelo ou amplia a junção já existente. É o comando usado para montar o selo de um motor com um contato NA em paralelo com o contato de partida. O novo ramo aparece logo abaixo do trecho selecionado e fica selecionado para você preencher. A operação entra no histórico."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione o elemento e use Editar > Ramo > Novo ramo paralelo ou pressione B." },
+  { name = "Acionar", kind = "Ação", description = "Selecione o elemento e use Editar > Ramo > Novo ramo paralelo ou pressione B." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "Um ramo paralelo é criado ou ampliado com uma posição pronta para edição." },
@@ -249,7 +249,7 @@ category = "Edição"
 summary = "Leva a seleção para a junção que abre o ramo paralelo atual."
 description = "Quando o cursor está dentro de um ramo paralelo, este comando seleciona a junção acima dele. A partir da junção você pode ampliar o ramo com Novo ramo paralelo ou reorganizar os ramos. Se a seleção não estiver dentro de um ramo, nada muda."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Com o cursor num ramo paralelo, use Editar > Ramo > Selecionar junção." },
+  { name = "Acionar", kind = "Ação", description = "Com o cursor num ramo paralelo, use Editar > Ramo > Selecionar junção." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "A seleção sobe para a junção que comanda aquele grupo de ramos." },
@@ -270,7 +270,7 @@ category = "Edição"
 summary = "Move o ramo paralelo selecionado uma posição para cima."
 description = "Troca a ordem do ramo paralelo selecionado com o ramo que está acima dele. A ordem visual dos ramos muda, mas o grupo continua em paralelo. A alteração entra no histórico e pode ser desfeita."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione um elemento do ramo e use Editar > Ramo > Subir ramo (Alt+Shift + seta para cima)." },
+  { name = "Acionar", kind = "Ação", description = "Selecione um elemento do ramo e use Editar > Ramo > Subir ramo (Alt+Shift + seta para cima)." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O ramo selecionado sobe uma posição dentro do grupo paralelo." },
@@ -292,7 +292,7 @@ category = "Edição"
 summary = "Move o ramo paralelo selecionado uma posição para baixo."
 description = "Troca a ordem do ramo paralelo selecionado com o ramo logo abaixo. O grupo continua em paralelo e a lógica não muda. A mudança fica no histórico para ser desfeita."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione um elemento do ramo e use Editar > Ramo > Descer ramo (Alt+Shift + seta para baixo)." },
+  { name = "Acionar", kind = "Ação", description = "Selecione um elemento do ramo e use Editar > Ramo > Descer ramo (Alt+Shift + seta para baixo)." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O ramo selecionado desce uma posição dentro do grupo paralelo." },
@@ -314,7 +314,7 @@ category = "Edição"
 summary = "Apaga o ramo paralelo selecionado, mantendo os demais."
 description = "Remove apenas o ramo paralelo onde o cursor está, com os elementos que pertencem a ele. Os outros ramos do grupo continuam na rede. Se o ramo fizer parte de um selo, confira se ainda existe o caminho principal. A remoção pode ser desfeita."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione um elemento do ramo e use Editar > Ramo > Remover ramo (Shift+Del)." },
+  { name = "Acionar", kind = "Ação", description = "Selecione um elemento do ramo e use Editar > Ramo > Remover ramo (Shift+Del)." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O ramo selecionado é apagado e os ramos restantes continuam em paralelo." },
@@ -336,7 +336,7 @@ category = "Edição"
 summary = "Abre o diálogo para escrever ou mudar o comentário da rede selecionada."
 description = "Abre uma janela para editar o comentário que aparece acima da rede no Ladder. O texto serve de documentação e não participa da execução do programa. Ao confirmar, o comentário é salvo junto com o projeto e atualiza a aba Texto. Use comentários curtos para explicar o papel de cada rede."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione a rede e use Editar > Rede > Editar comentário da rede (F2)." },
+  { name = "Acionar", kind = "Ação", description = "Selecione a rede e use Editar > Rede > Editar comentário da rede (F2)." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "A rede passa a exibir o novo comentário no Ladder e no texto do programa." },
@@ -358,7 +358,7 @@ category = "Edição"
 summary = "Move a rede selecionada uma posição para cima no programa."
 description = "Troca a ordem da rede selecionada com a rede imediatamente acima. Como o CLP executa as redes de cima para baixo, mudar a ordem pode alterar o resultado quando uma rede lê algo que a outra escreve. A mudança entra no histórico e pode ser desfeita."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione a rede e use Editar > Rede > Subir rede (Alt + seta para cima)." },
+  { name = "Acionar", kind = "Ação", description = "Selecione a rede e use Editar > Rede > Subir rede (Alt + seta para cima)." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "A rede selecionada sobe uma posição na ordem de execução do Ladder." },
@@ -380,7 +380,7 @@ category = "Edição"
 summary = "Move a rede selecionada uma posição para baixo no programa."
 description = "Troca a ordem da rede selecionada com a rede logo abaixo. A ordem das redes importa porque o CLP executa uma depois da outra no mesmo scan. A mudança entra no histórico e pode ser desfeita."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione a rede e use Editar > Rede > Descer rede (Alt + seta para baixo)." },
+  { name = "Acionar", kind = "Ação", description = "Selecione a rede e use Editar > Rede > Descer rede (Alt + seta para baixo)." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "A rede selecionada desce uma posição na ordem de execução." },
@@ -402,7 +402,7 @@ category = "Edição"
 summary = "Apaga a rede selecionada inteira do programa."
 description = "Remove do programa a rede onde está o cursor, com todos os elementos e ramos que ela contém. O restante do programa fica intacto e a remoção pode ser desfeita. Se você quiser apagar só um elemento, use Remover elemento."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione a rede e use Editar > Rede > Remover rede (Ctrl+Del)." },
+  { name = "Acionar", kind = "Ação", description = "Selecione a rede e use Editar > Rede > Remover rede (Ctrl+Del)." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "A rede selecionada desaparece do programa e do mapa do Ladder." },

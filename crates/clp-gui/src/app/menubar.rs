@@ -250,14 +250,26 @@ impl Workbench {
     }
 
     pub(super) fn menu_bar(&mut self, ui: &mut Ui) {
-        ui.menu_button("Arquivo", |ui| self.file_menu(ui));
-        ui.menu_button("Editar", |ui| self.edit_menu(ui));
-        ui.menu_button("Exibir", |ui| self.view_menu(ui));
-        ui.menu_button("Projeto", |ui| self.project_menu(ui));
-        ui.menu_button("Simulação", |ui| self.simulation_menu(ui));
-        ui.menu_button("Depurar", |ui| self.debug_menu(ui));
-        ui.menu_button("Aprender", |ui| self.learn_menu(ui));
-        ui.menu_button("Ajuda", |ui| self.help_menu(ui));
+        let arquivo = ui.menu_button("Arquivo", |ui| self.file_menu(ui));
+        let editar = ui.menu_button("Editar", |ui| self.edit_menu(ui));
+        let exibir = ui.menu_button("Exibir", |ui| self.view_menu(ui));
+        let projeto = ui.menu_button("Projeto", |ui| self.project_menu(ui));
+        let simulacao = ui.menu_button("Simulação", |ui| self.simulation_menu(ui));
+        let depurar = ui.menu_button("Depurar", |ui| self.debug_menu(ui));
+        let aprender = ui.menu_button("Aprender", |ui| self.learn_menu(ui));
+        let ajuda = ui.menu_button("Ajuda", |ui| self.help_menu(ui));
+        for (label, response) in [
+            ("Arquivo", arquivo.response),
+            ("Editar", editar.response),
+            ("Exibir", exibir.response),
+            ("Projeto", projeto.response),
+            ("Simulação", simulacao.response),
+            ("Depurar", depurar.response),
+            ("Aprender", aprender.response),
+            ("Ajuda", ajuda.response),
+        ] {
+            self.feature_rects.insert(label.to_owned(), response.rect);
+        }
     }
 
     fn file_menu(&mut self, ui: &mut Ui) {

@@ -7,7 +7,7 @@ category = "Simulação"
 summary = "Coloca o CLP para rodar: ele lê as entradas, executa o programa e escreve as saídas, sem parar."
 description = "Coloca o CLP no modo RUN, em que a simulação repete o ciclo de varredura continuamente. Se o programa ainda não foi compilado ou mudou, a bancada compila antes de rodar e, havendo erro, não entra em RUN. A partir daí o tempo virtual avança, as saídas são atualizadas e a planta reage. O botão RUN fica aceso na chave de modo da barra."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Clique no botão RUN da barra, use Simulação > Modo RUN, pressione F5 ou busque Executar na paleta Ctrl+K." },
+  { name = "Acionar", kind = "Ação", description = "Clique no botão RUN da barra, use Simulação > Modo RUN, pressione F5 ou busque Executar na paleta Ctrl+K." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O modo passa a RUN, a simulação roda sem parar e o evento de troca de modo é registrado." },
@@ -29,7 +29,7 @@ category = "Simulação"
 summary = "Para o programa e desliga as saídas, como tirar o CLP de serviço."
 description = "Coloca o CLP no modo STOP. O programa deixa de ser executado e as saídas são desligadas, como acontece num CLP real parado. O programa e o projeto continuam intactos e você pode editá-los ou voltar ao RUN quando quiser. A troca de modo também entra no painel Eventos."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Clique no botão STOP da barra, use Simulação > Modo STOP, pressione F6 ou busque Parar na paleta Ctrl+K." },
+  { name = "Acionar", kind = "Ação", description = "Clique no botão STOP da barra, use Simulação > Modo STOP, pressione F6 ou busque Parar na paleta Ctrl+K." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O modo passa a STOP, a execução para e as saídas do CLP são desligadas." },
@@ -49,9 +49,9 @@ id = "modo_program"
 name = "Modo PROGRAM (editar)"
 category = "Simulação"
 summary = "Coloca o CLP no modo de edição, sem executar o programa."
-description = "Coloca o CLP em PROGRAM, o modo em que o programa não roda e a edição fica liberada. Use para montar ou corrigir o Ladder com calma, sem a corrente verde mudando a cada scan. Ao apertar Passo ou Executar, a bancada sai do modo de edição e compila o programa. O modo atual aparece na barra de status e na chave de modo."
+description = "Coloca o CLP em PROGRAM, o modo em que o programa não roda e a edição fica liberada. Use para montar ou corrigir o Ladder com calma, sem a corrente verde mudando a cada scan. Ao apertar Passo ou RUN, a bancada sai do modo de edição e compila o programa. O modo atual aparece na barra de status e na chave de modo."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Clique no botão PROG da chave de modo, use Simulação > Modo PROGRAM ou busque na paleta Ctrl+K." },
+  { name = "Acionar", kind = "Ação", description = "Clique no botão PROG da chave de modo, use Simulação > Modo PROGRAM ou busque na paleta Ctrl+K." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O CLP para de executar o programa e permanece disponível para edição." },
@@ -72,7 +72,7 @@ category = "Simulação"
 summary = "Congela a simulação sem sair do modo RUN, para você olhar com calma."
 description = "Congela o tempo virtual mantendo o CLP no modo RUN. O estado atual da memória, das saídas e da planta fica parado para você inspecionar com calma. A barra de status mostra Pausa em âmbar e o botão da barra vira Retomar. Diferente de STOP, a Pausa não desliga as saídas."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Clique em Pausar na barra, use Simulação > Pausar, pressione Espaço ou busque na paleta Ctrl+K." },
+  { name = "Acionar", kind = "Ação", description = "Clique em Pausar na barra, use Simulação > Pausar, pressione Espaço ou busque na paleta Ctrl+K." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "A simulação para de avançar e permanece no estado em que estava." },
@@ -94,7 +94,7 @@ category = "Simulação"
 summary = "Continua a simulação do ponto em que ela parou."
 description = "Volta a avançar o tempo virtual depois de uma Pausa, sem reiniciar o cenário. O CLP continua no estado em que estava e o botão da barra volta a mostrar Pausar. Se o CLP não estiver em RUN, o comando equivale a entrar em RUN. O botão aparece no lugar de Pausar enquanto a simulação está pausada."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Com a simulação pausada, clique em Retomar na barra, use Simulação > Retomar ou pressione Espaço." },
+  { name = "Acionar", kind = "Ação", description = "Com a simulação pausada, clique em Retomar na barra, use Simulação > Retomar ou pressione Espaço." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "A simulação volta a rodar do ponto exato em que foi pausada." },
@@ -116,7 +116,7 @@ category = "Simulação"
 summary = "Escolhe quão rápido o tempo virtual corre em relação ao relógio de verdade."
 description = "Define o multiplicador do tempo virtual: 0,1× deixa tudo em câmera lenta, 1× acompanha o tempo real, 10× acelera bastante e Máximo roda o mais rápido que a máquina permite. O período de scan configurado no projeto continua o mesmo; o que muda é quanto tempo real cada segundo simulado leva. A escolha fica na lista da barra e no menu Simulação > Velocidade. Timers e contadores continuam contando em tempo virtual."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Escolha um valor na lista de velocidade da barra ou use Simulação > Velocidade." },
+  { name = "Acionar", kind = "Ação", description = "Escolha um valor na lista de velocidade da barra ou use Simulação > Velocidade." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O ritmo do relógio virtual muda e, se o CLP estiver em RUN, a execução recomeça no novo ritmo." },
@@ -160,7 +160,7 @@ category = "Simulação"
 summary = "Reinicia o CLP preservando os valores retidos em memória."
 description = "Reinicia a simulação como um ciclo de energia do CLP em que as memórias retentivas continuam guardadas. O cenário e o relógio voltam ao início, mas os valores marcados como retidos no cenário são preservados. A simulação fica parada em seguida e registra o evento Partida a quente. Use para testar como o programa retoma o processo depois de uma queda de energia."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Simulação > Partida a quente ou busque o comando na paleta Ctrl+K." },
+  { name = "Acionar", kind = "Ação", description = "Use Simulação > Partida a quente ou busque o comando na paleta Ctrl+K." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "A simulação reinicia mantendo os valores retidos e para até você mandar rodar." },
@@ -182,7 +182,7 @@ category = "Simulação"
 summary = "Reinicia o CLP do zero, com todos os valores iniciais."
 description = "Reinicia a simulação como a primeira energização de um CLP: o relógio volta ao início e todas as memórias recebem os valores iniciais. Nem as memórias retentivas conservam o valor anterior. A simulação fica parada em seguida e o evento Partida a frio entra no log. Use quando quiser repetir um teste do começo, sem resíduo da execução anterior."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Simulação > Partida a frio ou busque o comando na paleta Ctrl+K." },
+  { name = "Acionar", kind = "Ação", description = "Use Simulação > Partida a frio ou busque o comando na paleta Ctrl+K." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O estado do CLP e da planta é zerado e a simulação para antes de rodar." },
@@ -204,7 +204,7 @@ category = "Simulação"
 summary = "Roda os eventos programados do cenário da aula desde o início."
 description = "Coloca o CLP em RUN e dispara os eventos do cenário da aula nos instantes definidos no projeto. Assim você assiste à sequência de partidas, paradas e falhas sem precisar clicar na planta. Durante a reprodução, o painel de monitores mostra o botão Encerrar reprodução. O comando fica disponível nas aulas e desafios, não em projetos livres."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Numa aula, use Simulação > Reproduzir cenário ou o botão Reproduzir cenário no monitor." },
+  { name = "Acionar", kind = "Ação", description = "Numa aula, use Simulação > Reproduzir cenário ou o botão Reproduzir cenário no monitor." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "A simulação começa do zero e aplica os eventos do cenário automaticamente, registrando cada comando no log." },
@@ -225,7 +225,7 @@ category = "Simulação"
 summary = "Limpa todas as falhas injetadas na planta de uma vez."
 description = "Remove todas as falhas ativas nos componentes da planta, inclusive a queda de energia. A planta volta ao comportamento normal e cada remoção aparece no painel Eventos. O comando não mexe no programa nem nos forçamentos de E/S. Use quando terminar um teste de proteção e quiser voltar ao estado saudável."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Simulação > Retirar todas as falhas ou busque o comando na paleta Ctrl+K." },
+  { name = "Acionar", kind = "Ação", description = "Use Simulação > Retirar todas as falhas ou busque o comando na paleta Ctrl+K." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "Todas as falhas somem da planta e o aviso de falha na barra de status é atualizado." },

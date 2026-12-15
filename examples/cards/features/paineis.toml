@@ -7,7 +7,7 @@ category = "Exibir"
 summary = "Mostra a máquina ao vivo e os comandos para operá-la."
 description = "O painel Planta desenha a máquina do projeto com sensores, atuadores e botões de comando. Os valores mudam a cada scan e os cliques nos botões viram sinais de campo quando o desenho é interativo. Passar o mouse num equipamento destaca as redes que usam o endereço no Ladder, e clicar nele abre a ficha do equipamento e seleciona a rede correspondente. O botão Ampliar abre a planta em janela maior com zoom e rótulos."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Exibir > Painéis > Planta, o atalho Ctrl+1 ou a aba Planta; clique nos controles desenhados." },
+  { name = "Acionar", kind = "Ação", description = "Use Exibir > Painéis > Planta, o atalho Ctrl+1 ou a aba Planta; clique nos controles desenhados." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "A planta aparece no painel lateral com os sinais ao vivo e aceita comandos e cliques nos equipamentos." },
@@ -27,9 +27,9 @@ id = "painel_es"
 name = "Painel E/S"
 category = "Exibir"
 summary = "Lista as entradas e saídas de campo com endereço, valor e estado de forçamento."
-description = "O painel E/S mostra cada porta ligada à planta com o nome, o endereço no perfil atual e o valor de campo. Quando a imagem interna do CLP difere do valor físico, o painel mostra o aviso Img ao lado. Também traz controles mantidos, como chaves e sliders, e uma seção Outras entradas para endereços de entrada não ligados à planta. Clicar no nome de um sinal salta para a rede que o usa no Ladder."
+description = "O painel E/S mostra cada porta ligada à planta com o nome, o endereço no perfil atual e o valor de campo. Quando a imagem interna do CLP difere do valor físico, o painel mostra o aviso Img ao lado. Também traz controles mantidos, como chaves e sliders, e uma seção Outras entradas para endereços de entrada não ligados à planta. Clicar no nome de um sinal salta para a rede que o usa no Ladder. O forçamento de E/S fica somente no painel Observação e força."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Abra Exibir > Painéis > E/S ou use o painel pela paleta Ctrl+K; clique nos nomes ou nos controles." },
+  { name = "Acionar", kind = "Ação", description = "Abra Exibir > Painéis > E/S ou use o painel pela paleta Ctrl+K; clique nos nomes ou nos controles." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O painel exibe os sinais de campo e permite mudar entradas mantidas e acompanhar divergências." },
@@ -51,7 +51,7 @@ category = "Exibir"
 summary = "Injeta falhas nos componentes da planta para testar proteções."
 description = "O painel Falhas permite simular queda de energia e falhas específicas em cada porta da planta, como fio rompido, curto ou equipamento sem resposta. Ao escolher uma falha, o cenário reage na hora e você observa como o programa se protege. O botão Retirar todas as falhas limpa tudo de uma vez. Durante o Caça-falhas, o painel fica bloqueado para não revelar a falha sorteada."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Abra Exibir > Painéis > Falhas, escolha o componente e o tipo de falha na lista." },
+  { name = "Acionar", kind = "Ação", description = "Abra Exibir > Painéis > Falhas, escolha o componente e o tipo de falha na lista." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "A falha escolhida passa a valer na planta e o nome do componente fica marcado em vermelho." },
@@ -73,7 +73,7 @@ category = "Exibir"
 summary = "Mostra e edita a tabela de tags, UDTs e arrays do projeto."
 description = "O painel Tags lista nome, tipo, endereço ou declaração, valor inicial, valor ao vivo e comentário de cada tag. Nele você adiciona tags novas, altera endereços e tipos, filtra pelo nome ou endereço e cria tipos personalizados de UDT e arrays. Também é possível clicar numa tag para inspecionar ou editar os seus dados. O atalho Ctrl+3 e o comando Gerenciar tags e UDTs levam direto a este painel."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Exibir > Painéis > Tags, Projeto > Gerenciar tags e UDTs (Ctrl+3) ou a aba Tags." },
+  { name = "Acionar", kind = "Ação", description = "Use Exibir > Painéis > Tags, Projeto > Gerenciar tags e UDTs (Ctrl+3) ou a aba Tags." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "As tags do projeto ficam visíveis e editáveis, com o valor atualizado durante a simulação." },
@@ -95,7 +95,7 @@ category = "Exibir"
 summary = "Edita a instrução e os operandos do elemento selecionado."
 description = "O painel Propriedades mostra o formulário do elemento selecionado no Ladder. Nele você troca a instrução, ajusta os operandos, vê os presets e abre a carta da instrução pelo botão de interrogação. O comando Propriedades do elemento (Ctrl+4) só revela este painel, sem sair da aba Texto. As alterações feitas no painel são aplicadas ao programa quando você confirma."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Selecione um elemento na grade e abra o painel Propriedades pelo atalho Ctrl+4 ou pela aba." },
+  { name = "Acionar", kind = "Ação", description = "Selecione um elemento na grade e abra o painel Propriedades pelo atalho Ctrl+4 ou pela aba." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "Os campos da instrução selecionada aparecem para edição e o botão ? abre a carta dela." },
@@ -117,7 +117,7 @@ category = "Exibir"
 summary = "Desenha gráficos de linha dos sinais ao longo do tempo."
 description = "O painel Tendências plota os sinais escolhidos em função do tempo virtual da simulação. Você marca os sinais no painel ou usa Selecionar sinais para incluir tags, timers e contadores. Clicar no gráfico leva a inspeção para aquele instante do passado, sem alterar o CLP ao vivo. O botão Voltar ao presente encerra a inspeção e devolve o tempo real da simulação."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Abra a aba Tendências (Ctrl+6), marque os sinais e clique no gráfico para inspecionar um instante." },
+  { name = "Acionar", kind = "Ação", description = "Abra a aba Tendências (Ctrl+6), marque os sinais e clique no gráfico para inspecionar um instante." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O gráfico mostra as curvas dos sinais e o clique no tempo abre a inspeção histórica." },
@@ -139,7 +139,7 @@ category = "Exibir"
 summary = "Mostra as ondas digitais dos sinais binários ao longo do tempo."
 description = "O Diagrama de bits desenha cada sinal BOOL como uma onda de níveis 0 e 1 sincronizada com o tempo virtual. É útil para enxergar bordas de subida, pulsos curtos e o instante em que uma saída muda. Clicar no gráfico inspeciona aquele instante no Ladder e clicar no nome do sinal leva à rede que o usa. O painel compartilha o histórico de amostras com Tendências e Observação e força."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Abra a aba Diagrama de bits (Ctrl+7) e clique numa onda ou no nome de um sinal." },
+  { name = "Acionar", kind = "Ação", description = "Abra a aba Diagrama de bits (Ctrl+7) e clique numa onda ou no nome de um sinal." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "As ondas dos sinais digitais aparecem e o clique leva à rede ou ao instante escolhido." },
@@ -161,7 +161,7 @@ category = "Exibir"
 summary = "Acompanha sinais e força entradas ou saídas para testar o programa."
 description = "O painel Observação e força lista os sinais usados pelo projeto e os que você adicionar manualmente pelo campo Endereço ou símbolo. Cada linha mostra imagem, valor de campo, o botão de forçamento e a opção de colocar o sinal no gráfico. Para forçar um bit, clique em 0 ou 1; para sinal analógico, digite o valor e clique em Forçar. O forçamento fica marcado com F e aparece na barra de status até você clicar em Liberar ou em Liberar todas as forças."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Abra a aba Observação e força (Ctrl+5), escolha 0 ou 1 na coluna Forçamento ou digite e clique em Forçar." },
+  { name = "Acionar", kind = "Ação", description = "Abra a aba Observação e força (Ctrl+5), escolha 0 ou 1 na coluna Forçamento ou digite e clique em Forçar." },
   { name = "Para acompanhar outra tag", kind = "Campo", description = "Digite o nome ou endereço em Endereço ou símbolo e clique em Observar." },
 ]
 outputs = [
@@ -184,7 +184,7 @@ category = "Exibir"
 summary = "Registra trocas de modo, comandos, falhas e avisos com o instante em segundos."
 description = "O painel Eventos mostra o diário da simulação com cada linha precedida do tempo exato em segundos. Ele registra troca de modo, comandos da planta, forçamentos, falhas injetadas, reprodução do cenário, compilação e avisos. O texto fica em ordem de chegada e rola junto com a simulação. O registro ajuda a reconstruir o que aconteceu antes de um erro."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Abra a aba Eventos (Ctrl+9) e leia as linhas com o tempo em segundos." },
+  { name = "Acionar", kind = "Ação", description = "Abra a aba Eventos (Ctrl+9) e leia as linhas com o tempo em segundos." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O histórico de mensagens da sessão fica visível no monitor inferior." },
@@ -206,7 +206,7 @@ category = "Exibir"
 summary = "Verifica a solução da aula e abre o Caça-falhas com dicas e pontuação."
 description = "O painel Exercício reúne as abas Verificar e dicas e Caça-falhas. Em Verificar, a bancada roda as asserções da aula e mostra o que passou ou falhou, com dicas em níveis e estrelas. Em Caça-falhas, você escolhe uma seed, investiga a falha escondida e envia o diagnóstico para pontuar. Nas aulas também há o botão Mini-aula, que apresenta a planta e um desafio de um passo."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Abra a aba Exercício, escolha Verificar e dicas ou Caça-falhas e clique no botão da ação desejada." },
+  { name = "Acionar", kind = "Ação", description = "Abra a aba Exercício, escolha Verificar e dicas ou Caça-falhas e clique no botão da ação desejada." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O resultado da verificação ou o andamento do Caça-falhas aparece no painel e o progresso é guardado." },
@@ -227,7 +227,7 @@ category = "Exibir"
 summary = "Mostra quais redes leem e escrevem cada endereço do programa."
 description = "O painel Referência cruzada lista os endereços usados no programa e agrupa as redes que os leem e escrevem. Ele ajuda a descobrir onde uma tag aparece e a rastrear quem alimenta uma bobina. Um clique numa referência leva direto à rede correspondente no Ladder. Por padrão, o painel começa oculto para não ocupar espaço."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Abra Depurar > Referência cruzada, Exibir > Painéis > Referência cruzada ou busque na paleta Ctrl+K." },
+  { name = "Acionar", kind = "Ação", description = "Abra Depurar > Referência cruzada, Exibir > Painéis > Referência cruzada ou busque na paleta Ctrl+K." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O painel mostra a lista de endereços com leitores e escritores e aceita cliques para saltar às redes." },
@@ -246,9 +246,9 @@ id = "restaurar_layout"
 name = "Restaurar layout padrão"
 category = "Exibir"
 summary = "Volta todos os painéis ao arranjo original da bancada."
-description = "Desfaz a arrumação personalizada dos painéis e recria o layout padrão, com o editor à esquerda, a planta e as abas à direita e os monitores embaixo. Todos os painéis voltam ao lugar original, o minimizados é limpo e a Referência cruzada volta a ficar oculta. O programa e o projeto não são alterados. O comando fica em Exibir > Painéis e na paleta Ctrl+K."
+description = "Desfaz a arrumação personalizada dos painéis e recria o layout padrão, com o editor à esquerda, a planta e as abas à direita e os monitores embaixo. Todos os painéis voltam ao lugar original, a faixa Minimizados é limpa e a Referência cruzada volta a ficar oculta. O programa e o projeto não são alterados. O comando fica em Exibir > Painéis e na paleta Ctrl+K."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Exibir > Painéis > Restaurar layout padrão ou procure o comando em Ctrl+K." },
+  { name = "Acionar", kind = "Ação", description = "Use Exibir > Painéis > Restaurar layout padrão ou procure o comando em Ctrl+K." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "A árvore de painéis volta ao arranjo padrão e os painéis ocultos ou minimizados do arranjo anterior são restaurados." },

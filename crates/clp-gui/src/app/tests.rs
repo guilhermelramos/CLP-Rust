@@ -3108,6 +3108,73 @@ fn every_toolbar_and_menu_command_has_a_feature_card() -> TestResult {
 }
 
 #[test]
+fn feature_card_shows_real_command_art_titles_and_mostrar_na_tela() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.open_feature_card("passo_scan", 0.0);
+    frame(&mut app, &ctx, vec![]);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let texts = all_rendered_texts(&shapes);
+    for expected in [
+        "Como usar",
+        "O que acontece",
+        "Atalho e onde fica",
+        "Mostrar na tela",
+    ] {
+        assert!(
+            texts.iter().any(|text| text == expected),
+            "feature card missing section/button {expected:?}"
+        );
+    }
+    assert!(!texts.iter().any(|text| text == "Experimentar"));
+    assert!(matches!(
+        cards_view::feature_visual("passo_scan"),
+        Some(cards_view::FeatureVisual::Tool { label: "Passo", .. })
+    ));
+    assert!(matches!(
+        cards_view::feature_visual("salvar_como"),
+        Some(cards_view::FeatureVisual::Menu {
+            menu: "Arquivo",
+            ..
+        })
+    ));
+    click(&mut app, &ctx, "Mostrar na tela")?;
+    assert!(app.cards.detail.is_none());
+    assert!(!app.cards.collection_open);
+    assert_eq!(
+        app.cards.spotlight.as_ref().map(|spot| spot.id.as_str()),
+        Some("passo_scan")
+    );
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.feature_rects.contains_key("passo_scan"));
+    if let Some(spot) = app.cards.spotlight.as_mut() {
+        spot.started_at = -10.0;
+    }
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.cards.spotlight.is_none());
+
+    // A menu-only card highlights the top-level menu button and uses the menu command art.
+    app.open_feature_card("salvar_como", 0.0);
+    frame(&mut app, &ctx, vec![]);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let texts = all_rendered_texts(&shapes);
+    assert!(texts.iter().any(|text| text == "O que acontece"));
+    click(&mut app, &ctx, "Mostrar na tela")?;
+    assert_eq!(
+        app.cards.spotlight.as_ref().map(|spot| spot.id.as_str()),
+        Some("salvar_como")
+    );
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(app.feature_rects.contains_key("Arquivo"));
+    assert!(has_text(&shapes, "Salvar projeto como"));
+    Ok(())
+}
+
+#[test]
 fn properties_command_keeps_the_text_tab() -> TestResult {
     let mut app = Workbench::from_lesson("tank")?;
     let ctx = Context::default();
@@ -3786,12 +3853,14 @@ fn render_card_screenshots() -> TestResult {
         encoder.set_depth(png::BitDepth::Eight);
         encoder.write_header()?.write_image_data(pixels)?;
     }
-    for (name, dark) in [
-        ("cartas-recurso-claro", false),
-        ("cartas-recurso-escuro", true),
+    for (name, dark, card) in [
+        ("cartas-recurso-claro", false, "passo_scan"),
+        ("cartas-recurso-escuro", true, "passo_scan"),
+        ("cartas-recurso-menu-claro", false, "salvar_como"),
+        ("cartas-recurso-menu-escuro", true, "salvar_como"),
     ] {
         let mut app = Workbench::from_lesson("tank")?;
-        app.open_feature_card("passo_scan", 0.0);
+        app.open_feature_card(card, 0.0);
         if dark {
             app.theme = egui::ThemePreference::Dark;
         }

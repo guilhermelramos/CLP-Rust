@@ -7,7 +7,7 @@ category = "Arquivo"
 summary = "Cria um projeto novo, vazio ou com uma planta de exemplo."
 description = "Abre o diálogo de criação de projeto, onde você escolhe o nome, o perfil do CLP e a planta. Você pode começar com um painel de E/S livre ou com uma planta pronta, que já vem com a fiação e as tags básicas. Se houver alterações não salvas, a bancada pergunta antes de trocar de projeto. O projeto novo fica aberto em modo de edição, pronto para receber o programa."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Clique em Novo na barra ou use Arquivo > Novo projeto… (Ctrl+N), preencha os campos e confirme." },
+  { name = "Acionar", kind = "Ação", description = "Clique em Novo na barra ou use Arquivo > Novo projeto… (Ctrl+N), preencha os campos e confirme." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "Um projeto novo é aberto com o perfil e a planta escolhidos; o arquivo antigo permanece salvo no disco." },
@@ -29,7 +29,7 @@ category = "Arquivo"
 summary = "Abre um projeto ou cenário que você guardou antes."
 description = "Mostra a janela de escolha de arquivo para abrir um projeto salvo em disco, no formato RON. Ao abrir, a bancada carrega o programa, o perfil, as tags, a fiação e o cenário do arquivo. Se o projeto atual tiver alterações não salvas, ela pergunta antes de trocar. Na versão web, o arquivo é escolhido pelo navegador."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Clique em Abrir na barra ou use Arquivo > Abrir projeto ou cenário… (Ctrl+O) e escolha o arquivo." },
+  { name = "Acionar", kind = "Ação", description = "Clique em Abrir na barra ou use Arquivo > Abrir projeto ou cenário… (Ctrl+O) e escolha o arquivo." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O projeto escolhido vira o projeto ativo e entra em modo de execução ou edição conforme o arquivo." },
@@ -51,7 +51,7 @@ category = "Arquivo"
 summary = "Guarda o projeto no arquivo; o asterisco no título avisa que há mudanças."
 description = "Grava o projeto completo no arquivo aberto, incluindo programa, perfil, tags, fiação e cenário. Se o projeto ainda não tiver um arquivo, a janela pede onde salvar; na web, o navegador baixa o arquivo RON. Depois de salvar, o asterisco do título some e o rascunho automático é limpo. O registro do caminho também entra na lista de recentes."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Clique em Salvar na barra ou use Arquivo > Salvar projeto (Ctrl+S)." },
+  { name = "Acionar", kind = "Ação", description = "Clique em Salvar na barra ou use Arquivo > Salvar projeto (Ctrl+S)." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O arquivo do projeto é atualizado, o asterisco de alterações some e o caminho entra nos recentes." },
@@ -73,7 +73,7 @@ category = "Arquivo"
 summary = "Salva o projeto com um novo nome ou em outra pasta."
 description = "Pede um caminho novo e grava o projeto completo nesse arquivo. O arquivo original continua intacto com o conteúdo anterior. A partir daí, o novo caminho vira o arquivo ativo do projeto e entra nos recentes."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Arquivo > Salvar como… (Ctrl+Shift+S) e escolha o destino." },
+  { name = "Acionar", kind = "Ação", description = "Use Arquivo > Salvar como… (Ctrl+Shift+S) e escolha o destino." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "Uma cópia completa do projeto é gravada no novo caminho e passa a ser o arquivo aberto." },
@@ -95,7 +95,7 @@ category = "Arquivo"
 summary = "Carrega um programa Ladder em texto para a aba Texto."
 description = "Abre a janela de escolha de arquivo e lê um programa Ladder em texto no dialeto do perfil atual. O texto importado substitui o conteúdo da aba Texto do projeto aberto e é interpretado em seguida. Se o texto tiver erro de sintaxe, a aba continua aberta para você corrigir. O restante do projeto, como tags, fiação e cenário, não é alterado."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Arquivo > Importar programa .ld… e escolha o arquivo de texto." },
+  { name = "Acionar", kind = "Ação", description = "Use Arquivo > Importar programa .ld… e escolha o arquivo de texto." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O programa em texto vira o conteúdo da aba Texto e, se for válido, atualiza o Ladder." },
@@ -117,7 +117,7 @@ category = "Arquivo"
 summary = "Salva o programa Ladder em texto no formato do perfil atual."
 description = "Converte o programa aberto para o texto Ladder do perfil ativo e pede onde salvar o arquivo .ld. O arquivo guarda só o programa, sem tags, fiação ou cenário do projeto. Antes de exportar, a bancada confere a aba Texto para não gravar algo inválido."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Arquivo > Exportar > Programa .ld… e escolha o destino." },
+  { name = "Acionar", kind = "Ação", description = "Use Arquivo > Exportar > Programa .ld… e escolha o destino." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "Um arquivo de texto .ld é gravado com as redes do programa no perfil atual." },
@@ -139,7 +139,7 @@ category = "Arquivo"
 summary = "Exporta programa, perfil e tags num arquivo PLCopen XML."
 description = "Gera um arquivo XML no formato PLCopen com o programa Ladder, o perfil e a tabela de tags do projeto. O arquivo serve para trocar o programa com outras ferramentas que entendem esse padrão. A exportação também confere a aba Texto antes de gravar. O projeto original no clpsim não é alterado."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Arquivo > Exportar > PLCopen XML… e escolha o destino." },
+  { name = "Acionar", kind = "Ação", description = "Use Arquivo > Exportar > PLCopen XML… e escolha o destino." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "Um arquivo .xml com o programa, o perfil e as tags é gravado no caminho escolhido." },
@@ -161,7 +161,7 @@ category = "Arquivo"
 summary = "Gera uma planilha CSV com amostras da simulação do cenário."
 description = "Simula o cenário do projeto e grava um arquivo CSV com as amostras dos sinais ao longo do tempo. Cada coluna traz uma tag ou um elemento de array, facilitando analisar o comportamento em planilhas. O arquivo é salvo no caminho que você escolher e o log informa quantas amostras foram exportadas. A simulação viva na tela não muda."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Use Arquivo > Exportar > Trace CSV… e escolha o destino." },
+  { name = "Acionar", kind = "Ação", description = "Use Arquivo > Exportar > Trace CSV… e escolha o destino." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "Um arquivo .csv com as amostras do cenário é gravado e o log mostra a quantidade de amostras." },
@@ -183,7 +183,7 @@ category = "Arquivo"
 summary = "Grava um GIF curto com a simulação do projeto desde o início."
 description = "Renderiza o projeto desde o tempo zero e grava um GIF animado de até seis segundos com o tema atual. A gravação usa o mesmo motor de imagem das capturas e mostra o Ladder e a planta juntos. O progresso aparece na barra de status e o arquivo é salvo no caminho escolhido. Este comando aparece na versão para computador."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "No computador, use Arquivo > Exportar > GIF do experimento (até 6 s)… e escolha onde salvar." },
+  { name = "Acionar", kind = "Ação", description = "No computador, use Arquivo > Exportar > GIF do experimento (até 6 s)… e escolha onde salvar." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "Um arquivo .gif é criado em segundo plano e o log avisa quando a gravação termina." },
@@ -205,7 +205,7 @@ category = "Arquivo"
 summary = "Reabre um projeto guardado na lista de recentes."
 description = "O submenu Recentes, dentro de Arquivo, lista os últimos projetos salvos ou abertos. Um clique carrega o projeto escolhido como se você tivesse usado Abrir. O nome completo do arquivo aparece na dica ao passar o mouse. A lista guarda até oito caminhos e é lembrada entre sessões no computador."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Abra Arquivo > Recentes e clique no nome do projeto desejado." },
+  { name = "Acionar", kind = "Ação", description = "Abra Arquivo > Recentes e clique no nome do projeto desejado." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O projeto recente escolhido é carregado e passa a ser o arquivo ativo." },
@@ -227,7 +227,7 @@ category = "Arquivo"
 summary = "Esvazia a lista de projetos recentes do menu Arquivo."
 description = "Remove todos os caminhos lembrados no submenu Recentes. A lista fica vazia na hora e a preferência é apagada do armazenamento local no computador. Nenhum arquivo de projeto é apagado do disco. Os projetos continuam podendo ser abertos pelo botão Abrir."
 inputs = [
-  { name = "Como usar", kind = "Ação", description = "Abra Arquivo > Recentes e clique em Limpar recentes." },
+  { name = "Acionar", kind = "Ação", description = "Abra Arquivo > Recentes e clique em Limpar recentes." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O submenu Recentes passa a mostrar a mensagem de que não há arquivos recentes." },
