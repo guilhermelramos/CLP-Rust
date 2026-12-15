@@ -492,8 +492,8 @@ impl Workbench {
             let shown = self.panels.is_visible(pane);
             let mut checked = shown;
             let title = match pane.digit() {
-                Some(digit) => format!("{}    Ctrl+{digit}", pane.title()),
-                None => pane.title().to_owned(),
+                Some(digit) => format!("{}    Ctrl+{digit}", self.look.pane_title(pane)),
+                None => self.look.pane_title(pane).to_owned(),
             };
             if ui.checkbox(&mut checked, title).changed() {
                 if checked {
@@ -522,7 +522,7 @@ impl Workbench {
             let minimized: Vec<Pane> = self.panels.minimized.iter().copied().collect();
             for pane in minimized {
                 if ui
-                    .button(pane.title())
+                    .button(self.look.pane_title(pane))
                     .on_hover_text("Clique para restaurar o painel")
                     .clicked()
                 {
@@ -690,10 +690,11 @@ impl Behavior<Pane> for Host<'_> {
 
     fn tab_title_for_pane(&mut self, pane: &Pane) -> WidgetText {
         let faults = self.app.sim.plant.faults().len();
+        let title = self.app.look.pane_title(*pane);
         if *pane == Pane::Faults && faults > 0 && self.app.hunt.active.is_none() {
-            format!("{} ({faults})", pane.title()).into()
+            format!("{title} ({faults})").into()
         } else {
-            pane.title().into()
+            title.into()
         }
     }
 
@@ -776,7 +777,8 @@ impl Behavior<Pane> for Host<'_> {
     ) -> Stroke {
         let p = if visuals.dark_mode { DARK } else { LIGHT };
         if state.active {
-            Stroke::new(1.0, p.line)
+            let color = self.app.look.accent(visuals.dark_mode).unwrap_or(p.line);
+            Stroke::new(if self.app.look.industrial() { 1.6 } else { 1.0 }, color)
         } else {
             Stroke::NONE
         }
@@ -795,7 +797,8 @@ impl Behavior<Pane> for Host<'_> {
         state: &egui_tiles::TabState,
     ) -> egui::Color32 {
         let p = if visuals.dark_mode { DARK } else { LIGHT };
-        if state.active { p.blue } else { p.sub }
+        let active = self.app.look.accent(visuals.dark_mode).unwrap_or(p.blue);
+        if state.active { active } else { p.sub }
     }
 
     fn on_tab_button(

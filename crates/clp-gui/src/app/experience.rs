@@ -6,6 +6,7 @@
 //! industrial mode removes those aids and looks closer to real engineering software. Everything
 //! that is hidden stays one step away through the menus, `Ctrl+K` and `F1`.
 
+use super::brand::Brand;
 use super::*;
 
 /// Key of the preference in the eframe storage (the same place as the panel layout).
@@ -56,11 +57,39 @@ impl Experience {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Look {
     pub(super) experience: Experience,
+    pub(super) brand: Brand,
 }
 
 impl Look {
     fn educational(self) -> bool {
         self.experience == Experience::Educational
+    }
+
+    pub(super) fn industrial(self) -> bool {
+        self.experience == Experience::Industrial
+    }
+
+    pub(super) fn brand(self) -> Brand {
+        self.brand
+    }
+
+    /// Discreet brand accent in the Industrial experience; `None` keeps the generic palette.
+    pub(super) fn accent(self, dark: bool) -> Option<Color32> {
+        self.industrial().then(|| self.brand.accent(dark))
+    }
+
+    /// Name of a panel in the active experience (brand vocabulary only in Industrial).
+    pub(super) fn pane_title(self, pane: Pane) -> &'static str {
+        self.term(pane.title())
+    }
+
+    /// Heading of a ladder network: generic 01, 02... in Educational, brand name in Industrial.
+    pub(super) fn network_label(self, index: usize) -> String {
+        if self.industrial() {
+            self.brand.network_label(index)
+        } else {
+            format!("{:02}", index + 1)
+        }
     }
 
     /// Toolbar buttons carry their name next to the icon (when the bar is wide enough).
@@ -88,14 +117,23 @@ impl Look {
         self.educational()
     }
 
-    /// Name of a control or concept in the active look. Today every look uses the generic term;
-    /// U5b answers with the vendor's word here.
+    /// Name of a control or concept in the active look. Educational keeps the generic
+    /// Portuguese term; Industrial answers with the active profile family's vocabulary.
     pub(super) fn term(self, generic: &'static str) -> &'static str {
-        generic
+        if self.industrial() {
+            self.brand.term(generic)
+        } else {
+            generic
+        }
     }
 }
 
 impl Workbench {
+    /// Keeps the brand skin aligned with the syntax of the open project profile.
+    pub(super) fn sync_brand(&mut self) {
+        self.look.brand = Brand::from_syntax(self.editor.project.profile.syntax);
+    }
+
     pub(super) fn set_experience(&mut self, experience: Experience) {
         self.look.experience = experience;
         self.experience_prompt = false;

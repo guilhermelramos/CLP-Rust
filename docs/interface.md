@@ -48,6 +48,28 @@ Dica aberta sobre um botão (nome, uma frase, atalho e o caminho para a ficha) e
 ![Barra compacta, só ícones (claro)](images/barra-compacta-claro.png)
 ![Barra compacta, só ícones (escuro)](images/barra-compacta-escuro.png)
 
+### Modo Industrial: vocabulário e organização por família
+
+No modo Industrial, a tela acompanha o perfil do CLP escolhido: os painéis, o cabeçalho de rede, as pastas de instruções e os mnemônicos usam os termos daquela família, com um destaque de cor discreto e sem logotipos ou artes de fabricante. Os endereços seguem o formato do perfil ativo, e os botões de instrução e a paleta **Ctrl+K** mostram os mnemônicos e as pastas da família; no SLC, as pastas aparecem como abas (Bit, Timer/Counter, Compare, Compute/Math…). O modo Educativo continua com os termos genéricos em português. A **Visão elétrica** fica neutra em todas as famílias: mantém o nome e os termos elétricos genéricos em português (Painel de comando, Diagrama de comando, Força, Rede 1), sem misturar termos de marca.
+
+| Perfil | Rede | Painel de tags | Endereço de exemplo | Pastas da caixa de instruções |
+| --- | --- | --- | --- | --- |
+| Siemens (TIA) | Network 1 | Tag table | I0.0 | Bit logic, Timer operations, Counter operations… |
+| Allen-Bradley SLC (Studio 5000) | Rung 0000 | Controller Tags | I:0/0 | Bit, Timer/Counter, Compare, Compute/Math… |
+| Mitsubishi (GX Works) | Ladder block 1 | Device table | X0 / M0 | Contatos e bobinas, Temporizadores, Contadores… |
+| WEG Clic02 | Rede 01 | Tabela de variáveis | I1 / Q1 | Contatos e saídas, Temporizadores, Contadores… |
+| IEC 61131-3 | Network 1 | Variable table | %IX0.0 | Bit logic, Timers, Counters, Comparators… |
+
+| Siemens | Allen-Bradley SLC |
+| --- | --- |
+| ![Modo Industrial Siemens (claro)](images/marcas-siemens-claro.png) | ![Modo Industrial SLC (claro)](images/marcas-slc-claro.png) |
+| ![Modo Industrial Siemens (escuro)](images/marcas-siemens-escuro.png) | ![Modo Industrial SLC (escuro)](images/marcas-slc-escuro.png) |
+
+| Mitsubishi | WEG Clic02 | IEC |
+| --- | --- | --- |
+| ![Modo Industrial Mitsubishi (claro)](images/marcas-mitsubishi-claro.png) | ![Modo Industrial Clic (claro)](images/marcas-clic-claro.png) | ![Modo Industrial IEC (claro)](images/marcas-iec-claro.png) |
+| ![Modo Industrial Mitsubishi (escuro)](images/marcas-mitsubishi-escuro.png) | ![Modo Industrial Clic (escuro)](images/marcas-clic-escuro.png) | ![Modo Industrial IEC (escuro)](images/marcas-iec-escuro.png) |
+
 ## Investigue uma mudança de sinal
 
 1. Use **Ctrl+F** para localizar uma tag ou endereço. **Enter** e **Shift+Enter** percorrem os resultados. Clique em uma rede no **Mapa** para navegar até ela. **Ctrl+K** abre a paleta de comandos.

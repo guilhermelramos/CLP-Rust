@@ -175,10 +175,21 @@ pub fn button(text: &str, color: Color) -> egui::Button<'static> {
 }
 
 pub fn tab(ui: &mut egui::Ui, active: bool, name: &str) -> bool {
+    tab_with(ui, active, name, None)
+}
+
+/// Tab with an optional accent colour from the Industrial brand skin.
+pub fn tab_with(
+    ui: &mut egui::Ui,
+    active: bool,
+    name: &str,
+    accent: Option<egui::Color32>,
+) -> bool {
     let p = palette(ui);
+    let active_color = accent.unwrap_or(p.blue);
     let response = ui.add(
         egui::Button::new(if active {
-            label(name, 13.0, p.blue)
+            label(name, 13.0, active_color)
         } else {
             RichText::new(name).color(p.sub).size(14.0)
         })
@@ -191,7 +202,7 @@ pub fn tab(ui: &mut egui::Ui, active: bool, name: &str) -> bool {
             [rect.left_bottom(), rect.right_bottom()],
             Stroke::new(
                 if active { 2.5 } else { 1.0 },
-                if active { p.blue } else { p.line },
+                if active { active_color } else { p.line },
             ),
         );
     }

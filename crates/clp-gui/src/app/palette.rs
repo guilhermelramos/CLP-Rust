@@ -873,6 +873,18 @@ impl Workbench {
         }
         let mut items = all_commands();
         apply_profile_mnemonics(&mut items, &self.editor.project.profile);
+        if self.look.industrial() {
+            let brand = self.look.brand();
+            let profile = &self.editor.project.profile;
+            for item in &mut items {
+                if let CommandAction::InsertOp(op) = item.action {
+                    let canonical = clp_ladder::canonical_op(profile, op);
+                    if let Some(folder) = brand.folder_for(&canonical) {
+                        item.category = folder;
+                    }
+                }
+            }
+        }
         if self.is_free_project() {
             items.retain(|item| {
                 !matches!(

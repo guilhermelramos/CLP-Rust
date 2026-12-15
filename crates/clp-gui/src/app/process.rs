@@ -54,7 +54,7 @@ impl Workbench {
                     self.io_rows(ui, false);
                 }
                 Pane::Io => {
-                    ui.label(label("Entradas e saídas", 16.0, p.ink));
+                    ui.label(label(self.look.pane_title(Pane::Io), 16.0, p.ink));
                     // The pulse buttons live in the Planta panel; here the held controls (switches and sliders) stay.
                     self.io_rows(ui, true);
                     ui.collapsing("Outras entradas", |ui| {
