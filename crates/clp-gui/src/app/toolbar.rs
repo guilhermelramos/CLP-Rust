@@ -207,13 +207,17 @@ impl Workbench {
         }
     }
     pub(super) fn load(&mut self, project: Project, path: Option<PathBuf>) {
+        let share = self.share.take();
         if let Some(mut app) = self.record_result(Self::new(project)) {
             app.theme = self.theme;
             app.show_minimap = self.show_minimap;
+            app.share = share;
             if let Some(file) = path {
                 app.set_path(file);
             }
             *self = app;
+        } else {
+            self.share = share;
         }
     }
     fn file_menu(&mut self, ui: &mut Ui) {
@@ -288,6 +292,18 @@ impl Workbench {
             }
             ui.close();
         }
+        if ui
+            .button("Compartilhar experimento (GIF, até 6 s)…")
+            .clicked()
+        {
+            if self.commit_text() {
+                let dark = ui.visuals().dark_mode;
+                if let Some(path) = platform::save("gif") {
+                    self.start_share(path, dark);
+                }
+            }
+            ui.close();
+        }
         ui.separator();
         if ui.button("Paleta de comandos    Ctrl+K").clicked() {
             self.open_command_palette();
@@ -328,6 +344,7 @@ impl Workbench {
     }
     pub(super) fn status(&mut self, ui: &mut Ui) {
         let p = palette(ui);
+        let share = self.share_progress();
         ui.horizontal(|ui| {
             let mode = self.sim.plc.mode();
             let (name, color) = if !self.sim.plant.powered() {
@@ -361,6 +378,9 @@ impl Workbench {
             );
             if self.demonstration.is_some() {
                 ui.label(label("Cenário", 12.0, p.blue));
+            }
+            if let Some((done, total)) = share {
+                ui.label(label(format!("GIF {done}/{total}"), 12.0, p.amber));
             }
             if let Some(notice) = self.last_notice.clone() {
                 if ui.small_button("×").clicked() {
