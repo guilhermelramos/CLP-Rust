@@ -1,4 +1,4 @@
-use crate::{Address, Area, Error, Layout, ProcessImage, Value};
+use crate::{Address, Area, Clock, Error, Layout, ProcessImage, Value};
 
 #[derive(Debug, Clone)]
 struct Cell {
@@ -6,18 +6,37 @@ struct Cell {
     field: Value,
     forced: Option<Value>,
     retain: bool,
+    /// Effective value seen by the last observation.
+    seen: Value,
+    /// Virtual instant at which `seen` last changed.
+    changed: Option<Clock>,
 }
 
 impl Cell {
     fn effective(&self) -> Value {
         self.forced.unwrap_or(self.image)
     }
+
+    fn observe(&mut self, clock: Clock) {
+        let value = self.effective();
+        if value != self.seen {
+            self.seen = value;
+            self.changed = Some(clock);
+        }
+    }
 }
 
 /// Inputs are latched at the start of a scan. Outputs reach the field at commit.
+///
+/// Every cell remembers the virtual instant at which its effective value (the
+/// value contacts read, forcing included) last changed. Changes made by the
+/// program are observed once per completed scan, so a value that toggles and
+/// returns within the same scan is not reported. Forcing is observed at once,
+/// with the instant of the last completed scan.
 #[derive(Debug, Clone)]
 pub struct Memory {
     banks: [Vec<Cell>; Area::ALL.len()],
+    now: Clock,
 }
 
 impl Memory {
@@ -31,11 +50,44 @@ impl Memory {
                         image: zero,
                         field: zero,
                         forced: None,
-                        retain: false
+                        retain: false,
+                        seen: zero,
+                        changed: None,
                     };
                     layout.count(area)
                 ]
             }),
+            now: Clock::default(),
+        }
+    }
+
+    /// Virtual instant at which the effective value of `a` last changed, or
+    /// `None` when it has not changed since the last restart.
+    pub fn last_change(&self, a: Address) -> Option<Clock> {
+        self.cell(a).ok()?.changed
+    }
+
+    /// Addresses whose effective value changed at or after scan count `scans`,
+    /// in address order, with the instant of the change.
+    pub fn changes_since(&self, scans: u64) -> impl Iterator<Item = (Address, Clock)> + '_ {
+        Area::ALL.into_iter().flat_map(move |area| {
+            self.banks[area as usize]
+                .iter()
+                .enumerate()
+                .filter_map(move |(index, cell)| {
+                    cell.changed
+                        .filter(|c| c.scans >= scans)
+                        .map(|c| (Address::new(area, index), c))
+                })
+        })
+    }
+
+    /// Stamps every cell whose effective value differs from the last
+    /// observation with `clock`.
+    pub(crate) fn observe(&mut self, clock: Clock) {
+        self.now = clock;
+        for cell in self.banks.iter_mut().flatten() {
+            cell.observe(clock);
         }
     }
 
@@ -72,7 +124,10 @@ impl Memory {
         if !(a.area.is_input() || a.area.is_output()) {
             return Err(Error::Invalid("Somente E/S permitem forçamento".into()));
         }
-        self.cell_mut(a)?.forced = value.map(|v| v.require(a.area.kind())).transpose()?;
+        let now = self.now;
+        let cell = self.cell_mut(a)?;
+        cell.forced = value.map(|v| v.require(a.area.kind())).transpose()?;
+        cell.observe(now);
         Ok(())
     }
 
@@ -130,8 +185,11 @@ impl Memory {
                 if cold {
                     cell.forced = None;
                 }
+                cell.seen = cell.effective();
+                cell.changed = None;
             }
         }
+        self.now = Clock::default();
         self.publish(false);
     }
 }
