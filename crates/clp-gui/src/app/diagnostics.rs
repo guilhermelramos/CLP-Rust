@@ -27,7 +27,6 @@ struct Key {
 /// Debounced state of the diagnostics panel and status-bar counters.
 #[derive(Default)]
 pub(super) struct DiagnosticsState {
-    open: bool,
     issues: Vec<Issue>,
     errors: usize,
     warnings: usize,
@@ -130,7 +129,7 @@ impl Workbench {
     }
 
     pub(super) fn diagnostics_open(&self) -> bool {
-        self.diagnostics.open
+        self.is_pane_active(Pane::Diagnostics)
     }
 
     pub(super) fn diagnostic_counts(&self) -> (usize, usize) {
@@ -138,7 +137,7 @@ impl Workbench {
     }
 
     pub(super) fn toggle_diagnostics(&mut self) {
-        self.diagnostics.open = !self.diagnostics.open;
+        self.toggle_panel(Pane::Diagnostics);
     }
 
     fn jump_to_issue(&mut self, index: usize) {
@@ -154,6 +153,7 @@ impl Workbench {
             }) else {
                 return;
             };
+            self.reveal(Pane::Editor);
             self.diagnostics.text_jump = Some(line);
             return;
         }
@@ -168,6 +168,7 @@ impl Workbench {
             self.source = formatted_program(&self.editor.project);
             self.wiring_edit = self.editor.project.wiring.clone();
         }
+        self.reveal(Pane::Editor);
         self.editor.selected = Cursor::root(rung, 0);
         self.scroll_to_rung = Some(rung);
     }
@@ -179,11 +180,7 @@ impl Workbench {
         Some(line_start_char(&self.source, line))
     }
 
-    pub(super) fn diagnostics_window(&mut self, ctx: &egui::Context) {
-        if !self.diagnostics.open {
-            return;
-        }
-        let mut open = true;
+    pub(super) fn diagnostics_panel(&mut self, ui: &mut Ui) {
         let mut clicked = None;
         let issues = self.diagnostics.issues.clone();
         let errors = self.diagnostics.errors;
@@ -192,114 +189,101 @@ impl Workbench {
         let pending = self.diagnostics.applied != self.diagnostics.scheduled;
         let text_mode = self.page == Page::Text;
 
-        egui::Window::new("Diagnósticos")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_width(500.0)
-            .default_height(330.0)
-            .show(ctx, |ui| {
-                let p = palette(ui);
-                ui.horizontal_wrapped(|ui| {
-                    let items = if issues.is_empty() {
-                        format!(
-                            "{} · {}",
-                            count_label(errors, "erro", "erros"),
-                            count_label(warnings, "aviso", "avisos")
-                        )
-                    } else {
-                        format!(
-                            "✖ {} · ⚠ {}",
-                            count_label(errors, "erro", "erros"),
-                            count_label(warnings, "aviso", "avisos")
-                        )
-                    };
-                    let color = if errors > 0 {
-                        p.red
-                    } else if warnings > 0 {
-                        p.amber
-                    } else {
-                        p.live
-                    };
-                    ui.label(label(items, 13.0, color));
-                    if pending {
-                        ui.label(RichText::new("Atualizando…").size(12.0).color(p.sub));
-                    }
-                });
-                ui.separator();
-                if issues.is_empty() {
-                    let message = if pending {
-                        "Analisando o programa…"
-                    } else {
-                        "Nenhum erro ou aviso encontrado."
-                    };
-                    ui.label(RichText::new(message).size(13.5).color(p.live));
-                    if !pending {
-                        ui.label(
-                            RichText::new("O programa está consistente com o perfil e as tags.")
-                                .size(12.0)
-                                .color(p.sub),
-                        );
-                    }
-                    return;
-                }
-                ScrollArea::vertical()
-                    .id_salt("diagnostics_list")
-                    .auto_shrink([false; 2])
-                    .show(ui, |ui| {
-                        for (index, issue) in issues.iter().enumerate() {
-                            let (icon, severity, color) = match issue.severity {
-                                Severity::Error => ("✖", "Erro", p.red),
-                                Severity::Warning => ("⚠", "Aviso", p.amber),
-                            };
-                            let location = location_label(issue, text_mode);
-                            let background = if selected == Some(index) {
-                                p.rung_selected
-                            } else {
-                                Color32::TRANSPARENT
-                            };
-                            let row = Frame::NONE
-                                .fill(background)
-                                .corner_radius(4)
-                                .inner_margin(Margin::symmetric(8, 6))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                        ui.label(label(icon, 14.0, color));
-                                        ui.label(label(severity, 12.0, color));
-                                        if let Some(location) = &location {
-                                            ui.label(
-                                                RichText::new(location)
-                                                    .monospace()
-                                                    .size(11.5)
-                                                    .color(p.sub),
-                                            );
-                                        }
-                                        ui.label(
-                                            RichText::new(&issue.message).size(13.0).color(p.ink),
-                                        );
-                                    });
-                                });
-                            let response = row
-                                .response
-                                .interact(egui::Sense::click())
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if response.clicked() {
-                                clicked = Some(index);
-                            }
-                        }
-                    });
-                ui.separator();
+        let p = palette(ui);
+        ui.horizontal_wrapped(|ui| {
+            let items = if issues.is_empty() {
+                format!(
+                    "{} · {}",
+                    count_label(errors, "erro", "erros"),
+                    count_label(warnings, "aviso", "avisos")
+                )
+            } else {
+                format!(
+                    "✖ {} · ⚠ {}",
+                    count_label(errors, "erro", "erros"),
+                    count_label(warnings, "aviso", "avisos")
+                )
+            };
+            let color = if errors > 0 {
+                p.red
+            } else if warnings > 0 {
+                p.amber
+            } else {
+                p.live
+            };
+            ui.label(label(items, 13.0, color));
+            if pending {
+                ui.label(RichText::new("Atualizando…").size(12.0).color(p.sub));
+            }
+        });
+        ui.separator();
+        if issues.is_empty() {
+            let message = if pending {
+                "Analisando o programa…"
+            } else {
+                "Nenhum erro ou aviso encontrado."
+            };
+            ui.label(RichText::new(message).size(13.5).color(p.live));
+            if !pending {
                 ui.label(
-                    RichText::new("Clique em um item para ir à rede ou linha correspondente.")
-                        .size(11.5)
+                    RichText::new("O programa está consistente com o perfil e as tags.")
+                        .size(12.0)
                         .color(p.sub),
                 );
+            }
+            return;
+        }
+        let footer = if self.look.explanations() { 30.0 } else { 0.0 };
+        ScrollArea::vertical()
+            .id_salt("diagnostics_list")
+            .max_height((ui.available_height() - footer).max(45.0))
+            .auto_shrink([false; 2])
+            .show(ui, |ui| {
+                for (index, issue) in issues.iter().enumerate() {
+                    let (icon, severity, color) = match issue.severity {
+                        Severity::Error => ("✖", "Erro", p.red),
+                        Severity::Warning => ("⚠", "Aviso", p.amber),
+                    };
+                    let location = location_label(issue, text_mode);
+                    let background = if selected == Some(index) {
+                        p.rung_selected
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    let row = Frame::NONE
+                        .fill(background)
+                        .corner_radius(4)
+                        .inner_margin(Margin::symmetric(8, 6))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.label(label(icon, 14.0, color));
+                                ui.label(label(severity, 12.0, color));
+                                if let Some(location) = &location {
+                                    ui.label(
+                                        RichText::new(location).monospace().size(11.5).color(p.sub),
+                                    );
+                                }
+                                ui.label(RichText::new(&issue.message).size(13.0).color(p.ink));
+                            });
+                        });
+                    let response = row
+                        .response
+                        .interact(egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if response.clicked() {
+                        clicked = Some(index);
+                    }
+                }
             });
-
-        if !open {
-            self.diagnostics.open = false;
+        if self.look.explanations() {
+            ui.separator();
+            ui.label(
+                RichText::new("Clique em um item para ir à rede ou linha correspondente.")
+                    .size(11.5)
+                    .color(p.sub),
+            );
         }
         if let Some(index) = clicked {
             self.jump_to_issue(index);
@@ -664,7 +648,7 @@ END()"
     #[test]
     fn panel_and_status_bar_render_counts_and_severities() -> TestResult {
         let mut app = sample_app()?;
-        app.diagnostics.open = true;
+        app.reveal(Pane::Diagnostics);
         let ctx = egui::Context::default();
         Workbench::configure(&ctx);
         let _ = frame_texts(&mut app, &ctx);

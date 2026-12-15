@@ -1156,7 +1156,6 @@ impl Workbench {
         self.challenge_window(ui.ctx());
         self.plant_zoom_ui(ui.ctx());
         self.tutorial_overlay(ui.ctx());
-        self.diagnostics_window(ui.ctx());
         self.experience_prompt_ui(ui.ctx());
         self.wiring_window(ui.ctx());
         self.edited();

@@ -283,3 +283,24 @@ common_errors = [
   "Esperar que o botão de parada apareça com a barra de contato fechado: só o contato que repousa em 1, como a emergência, leva a barra.",
   "Procurar a aba Força numa planta sem motor: ela só existe quando o circuito tem um motor.",
 ]
+
+[[cards]]
+id = "painel_instrucoes"
+name = "Paleta de instruções"
+category = "Exibir"
+summary = "Insira contatos, bobinas e blocos no Ladder."
+description = "A paleta reúne as peças mais usadas do Ladder. Clique em uma peça para inserir na seleção ou arraste até a posição indicada na rede. Use + Bloco para escolher outras instruções. Arraste a aba para colocar a paleta ao lado da grade."
+inputs = [
+  { name = "Abrir", kind = "Ação", description = "Escolha Exibir > Painéis > Paleta de instruções ou pressione Ctrl+2." },
+]
+outputs = [
+  { name = "Inserir", kind = "Efeito", description = "O diálogo permite conferir a instrução e preencher seus operandos antes de inserir a peça." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Ctrl+2 mostra ou oculta a paleta." },
+]
+common_errors = [
+  "Para arrastar uma peça, segure seu ícone. Arrastar o título move o painel inteiro.",
+  "Se a página Texto estiver aberta, volte ao Ladder antes de inserir uma peça.",
+  "O ponto de interrogação abre a carta de ajuda. Clique no centro do ícone para inserir.",
+]

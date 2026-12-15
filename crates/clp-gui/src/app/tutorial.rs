@@ -315,6 +315,11 @@ impl Workbench {
     pub(super) fn prepare_tour_target(&mut self, target: TourTarget) {
         match target {
             TourTarget::Ladder | TourTarget::PaletteContacts | TourTarget::PaletteCoil => {
+                self.reveal(if matches!(target, TourTarget::Ladder) {
+                    Pane::Editor
+                } else {
+                    Pane::Instructions
+                });
                 if self.page != Page::Ladder && self.commit_text() {
                     self.page = Page::Ladder;
                     self.source = formatted_program(&self.editor.project);

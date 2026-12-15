@@ -19,6 +19,8 @@ const LAYOUT_VERSION: u32 = 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) enum Pane {
     Editor,
+    Instructions,
+    Diagnostics,
     Plant,
     Io,
     Faults,
@@ -35,8 +37,10 @@ pub(super) enum Pane {
 
 impl Pane {
     /// Every panel that can be hidden, in the order of the menu.
-    pub(super) const OPTIONAL: [Self; 12] = [
+    pub(super) const OPTIONAL: [Self; 14] = [
         Self::Plant,
+        Self::Instructions,
+        Self::Diagnostics,
         Self::Io,
         Self::Faults,
         Self::Tags,
@@ -53,6 +57,8 @@ impl Pane {
     pub(super) const fn title(self) -> &'static str {
         match self {
             Self::Editor => "Programa",
+            Self::Instructions => "Paleta de instruções",
+            Self::Diagnostics => "Diagnósticos",
             Self::Plant => "Planta",
             Self::Io => "E/S",
             Self::Faults => "Falhas",
@@ -68,11 +74,12 @@ impl Pane {
         }
     }
 
-    /// Digit of the `Ctrl+1..9` shortcut that toggles the panel. `Ctrl+2` is kept for the
-    /// instruction palette and `Ctrl+8` toggles the diagnostics window, which is not docked.
+    /// Digit of the `Ctrl+1..9` shortcut that toggles the panel.
     pub(super) const fn digit(self) -> Option<u8> {
         match self {
             Self::Plant => Some(1),
+            Self::Instructions => Some(2),
+            Self::Diagnostics => Some(8),
             Self::Tags => Some(3),
             Self::Properties => Some(4),
             Self::Watch => Some(5),
@@ -145,6 +152,9 @@ impl Default for PanelLayout {
 fn default_tree() -> Tree<Pane> {
     let mut tiles = Tiles::default();
     let editor = tiles.insert_pane(Pane::Editor);
+    let palette = tiles.insert_pane(Pane::Instructions);
+    let workspace = tiles.insert_vertical_tile(vec![palette, editor]);
+    set_shares(&mut tiles, workspace, &[(palette, 0.16), (editor, 0.84)]);
     let side: Vec<TileId> = [
         Pane::Plant,
         Pane::Io,
@@ -165,18 +175,23 @@ fn default_tree() -> Tree<Pane> {
     let side = tiles.insert_tab_tile(side);
     let bottom: Vec<TileId> = [
         Pane::Trend,
+        Pane::Diagnostics,
         Pane::Bits,
         Pane::Watch,
         Pane::Events,
         Pane::Exercise,
     ]
     .into_iter()
-    .map(|pane| tiles.insert_pane(pane))
+    .map(|pane| {
+        let id = tiles.insert_pane(pane);
+        tiles.set_visible(id, pane != Pane::Diagnostics);
+        id
+    })
     .collect();
     let bottom = tiles.insert_tab_tile(bottom);
-    let top = tiles.insert_horizontal_tile(vec![editor, side]);
+    let top = tiles.insert_horizontal_tile(vec![workspace, side]);
     let root = tiles.insert_vertical_tile(vec![top, bottom]);
-    set_shares(&mut tiles, top, &[(editor, 0.68), (side, 0.32)]);
+    set_shares(&mut tiles, top, &[(workspace, 0.68), (side, 0.32)]);
     set_shares(&mut tiles, root, &[(top, 0.74), (bottom, 0.26)]);
     Tree::new(egui::Id::NULL.with("clpsim_panels"), root, tiles)
 }
@@ -237,12 +252,6 @@ fn repair(tree: &mut Tree<Pane>) -> bool {
     let Some(root) = tree.root() else {
         return false;
     };
-    if !matches!(
-        tree.tiles.get(root),
-        Some(Tile::Container(Container::Linear(_)))
-    ) {
-        return false;
-    }
     let ids: Vec<TileId> = missing
         .into_iter()
         .map(|pane| {
@@ -254,6 +263,9 @@ fn repair(tree: &mut Tree<Pane>) -> bool {
     let tabs = tree.tiles.insert_tab_tile(ids);
     if let Some(Tile::Container(Container::Linear(linear))) = tree.tiles.get_mut(root) {
         linear.add_child(tabs);
+    } else {
+        // An older layout can have all its panes in a single tab group.
+        tree.root = Some(tree.tiles.insert_vertical_tile(vec![root, tabs]));
     }
     true
 }
@@ -473,9 +485,7 @@ impl Workbench {
             if !ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key)) {
                 continue;
             }
-            if digit == 8 {
-                self.toggle_diagnostics();
-            } else if let Some(pane) = Pane::OPTIONAL
+            if let Some(pane) = Pane::OPTIONAL
                 .into_iter()
                 .find(|p| p.digit() == Some(digit))
             {
@@ -568,6 +578,10 @@ impl Workbench {
         let rect = ui.max_rect();
         let (fill, margin) = match pane {
             Pane::Editor => (p.paper, vec2(0.0, 0.0)),
+            Pane::Instructions => (
+                p.surface,
+                vec2(13.0, ((rect.height() - 28.0) * 0.5).clamp(0.0, 8.0)),
+            ),
             Pane::Plant
             | Pane::Io
             | Pane::Faults
@@ -591,6 +605,8 @@ impl Workbench {
             UiBuilder::new().max_rect(rect.shrink2(margin)),
             |ui| match pane {
                 Pane::Editor => self.editor_ui(ui),
+                Pane::Instructions => self.instruction_panel(ui),
+                Pane::Diagnostics => self.diagnostics_panel(ui),
                 Pane::Trend => self.trend(ui),
                 Pane::Bits => self.bits(ui),
                 Pane::Watch => self.watch(ui),

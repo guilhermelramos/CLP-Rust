@@ -156,20 +156,20 @@ common_errors = [
 id = "diagnosticos"
 name = "Diagnósticos"
 category = "Depurar"
-summary = "Abre a janela com os erros e avisos do programa."
-description = "Abre ou fecha a janela de diagnósticos, que lista erros e avisos encontrados no programa e no projeto. Clicar num item com rede ou linha leva direto ao trecho correspondente no Ladder ou no texto. A barra de status mostra a contagem de erros e avisos e funciona como atalho para abrir a janela. O atalho Ctrl+8 alterna a janela sem ocupar espaço como painel acoplável."
+summary = "Abre os diagnósticos com os erros e avisos do programa."
+description = "Abre ou fecha o painel de diagnósticos, que lista erros e avisos encontrados no programa e no projeto. Clicar num item com rede ou linha leva direto ao trecho correspondente no Ladder ou no texto. A barra de status mostra a contagem de erros e avisos e funciona como atalho para abrir o painel. O atalho Ctrl+8 mostra ou oculta o painel. Arraste a aba para mudar sua posição."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Use Depurar > Diagnósticos, pressione Ctrl+8 ou clique em Erros/Avisos na barra de status." },
 ]
 outputs = [
-  { name = "Resultado", kind = "Efeito", description = "A janela de diagnósticos aparece com a lista de problemas e permite saltar até o trecho afetado." },
+  { name = "Resultado", kind = "Efeito", description = "O painel de diagnósticos aparece com a lista de problemas e permite saltar até o trecho afetado." },
 ]
 parameters = [
   { name = "Atalho", kind = "Teclado", description = "Ctrl+8." },
   { name = "Onde fica", kind = "Menu e barra de status", description = "Menu Depurar, contagem de erros da barra de status e paleta Ctrl+K." },
 ]
 common_errors = [
-  "Achar que abrir diagnósticos corrige o programa: a janela só mostra os problemas.",
+  "Achar que abrir diagnósticos corrige o programa. O painel apenas indica os problemas.",
   "Clicar num aviso global e esperar que o Ladder salte para uma rede, pois nem todo aviso tem rede ou linha.",
   "Confundir diagnóstico de compilação com falha injetada na planta.",
 ]
