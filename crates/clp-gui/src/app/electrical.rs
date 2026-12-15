@@ -275,7 +275,7 @@ impl Workbench {
                 "\nContato NF: fechado em repouso (sinal 1), abre quando o botão é acionado (sinal 0)."
             }
             DeviceSymbol::Push if device.port == "stop" => {
-                "\nA planta manda 1 enquanto o botão está apertado: o contato fecha ao apertar, e o Ladder usa NC para parar."
+                "\nA planta manda 1 enquanto o botão está apertado: o contato fecha ao apertar, e o Ladder usa NC para parar. Na indústria a parada costuma ser ligada NF por segurança."
             }
             DeviceSymbol::Thermal => {
                 "\nContato auxiliar 97-98 do relé térmico: fecha (sinal 1) quando o bimetal dispara, e o Ladder usa NC."
