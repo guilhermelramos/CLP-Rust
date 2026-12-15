@@ -128,6 +128,9 @@ struct Write {
 }
 
 impl Instruction for Write {
+    fn writes(&self) -> Vec<Address> {
+        vec![self.address]
+    }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         let bit = match self.mode {
             Coil::Normal => power,

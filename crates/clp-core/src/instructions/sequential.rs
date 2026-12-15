@@ -45,6 +45,9 @@ fn latch(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
 }
 
 impl Instruction for Latch {
+    fn writes(&self) -> Vec<Address> {
+        vec![self.output]
+    }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         let reset = self.reset.read(ctx)?.as_bool()?;
         if power || reset {
@@ -161,6 +164,9 @@ impl Timer {
 }
 
 impl Instruction for Timer {
+    fn writes(&self) -> Vec<Address> {
+        vec![Address::new(Area::TimerQ, self.index)]
+    }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         let Value::Time(pt) = self.preset.read(ctx)? else {
             return Err(Error::Invalid("PT precisa ser TIME".into()));
@@ -260,6 +266,9 @@ fn counter(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> 
 }
 
 impl Instruction for Counter {
+    fn writes(&self) -> Vec<Address> {
+        vec![Address::new(Area::CounterQ, self.index)]
+    }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         let up = self.mode != Direction::Down && power;
         let down = if self.mode == Direction::Down {

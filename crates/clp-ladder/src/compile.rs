@@ -1,4 +1,4 @@
-use crate::{Diagram, Element, Error, Tags};
+use crate::{Access, CrossReference, Diagram, Element, Error, Tags};
 use clp_core::{Address, Network, Node, Operand, Operation, Program, Registry, Value};
 use clp_profiles::Profile;
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,6 +7,8 @@ pub struct Compiled {
     pub program: Program,
     pub warnings: Vec<String>,
     pub addresses: BTreeSet<Address>,
+    /// Rungs that read or write each address.
+    pub references: CrossReference,
 }
 
 pub fn resolve(
@@ -74,6 +76,7 @@ pub fn compile_with(
         registry,
         warnings: vec![],
         addresses: BTreeSet::new(),
+        references: CrossReference::default(),
         coils: BTreeMap::new(),
         rung: 0,
         target: None,
@@ -110,6 +113,7 @@ pub fn compile_with(
         },
         warnings: compiler.warnings,
         addresses: compiler.addresses,
+        references: compiler.references,
     })
 }
 
@@ -124,6 +128,7 @@ struct Compiler<'a> {
     registry: &'a Registry,
     warnings: Vec<String>,
     addresses: BTreeSet<Address>,
+    references: CrossReference,
     coils: BTreeMap<Address, usize>,
     rung: usize,
     target: Option<usize>,
@@ -186,6 +191,20 @@ impl Compiler<'_> {
             .registry
             .create(op, &operands)
             .map_err(|e| self.error(format!("{op}: {e}")))?;
+        let written = block.writes();
+        for &addr in &written {
+            self.references.insert(addr, self.rung - 1, Access::Write);
+        }
+        for operand in &operands {
+            if let Operand::Ref(addr) = *operand {
+                // A written address that appears again among the operands,
+                // as in ADD(MW0, 1, MW0), is also read.
+                let uses = operands.iter().filter(|o| **o == *operand).count();
+                if !written.contains(&addr) || uses > 1 {
+                    self.references.insert(addr, self.rung - 1, Access::Read);
+                }
+            }
+        }
         if matches!(
             op,
             "TON" | "TOF" | "TP" | "RTO" | "TONR" | "CTU" | "CTD" | "CTUD"

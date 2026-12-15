@@ -153,6 +153,9 @@ fn calculate(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error
 }
 
 impl Instruction for Calculate {
+    fn writes(&self) -> Vec<Address> {
+        vec![self.dest]
+    }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         if !power {
             return Ok(false);

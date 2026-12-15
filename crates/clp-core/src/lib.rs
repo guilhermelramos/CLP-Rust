@@ -45,6 +45,12 @@ pub struct Context<'a> {
 pub trait Instruction: Send {
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error>;
     fn restart(&mut self, _cold: bool) {}
+    /// Addresses written by this instruction. Timers and counters report
+    /// their instance (`TimerQ`/`CounterQ`). Every other address operand is a
+    /// read. Used by tooling such as the cross reference; never by the scan.
+    fn writes(&self) -> Vec<Address> {
+        Vec::new()
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

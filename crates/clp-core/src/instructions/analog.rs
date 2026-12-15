@@ -42,6 +42,9 @@ fn scale(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
 }
 
 impl Instruction for Scale {
+    fn writes(&self) -> Vec<Address> {
+        vec![self.output]
+    }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         if !power {
             return Ok(false);
@@ -128,6 +131,9 @@ fn pid(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
 }
 
 impl Instruction for Pid {
+    fn writes(&self) -> Vec<Address> {
+        vec![self.output]
+    }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         if !power {
             self.last = None;
