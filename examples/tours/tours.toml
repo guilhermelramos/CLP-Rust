@@ -57,7 +57,7 @@ hint = "Use Ctrl+Z e Ctrl+Y à vontade para desfazer ou refazer qualquer ediçã
 
 [[tour.steps]]
 title = "4. Coloque o CLP em RUN"
-body = "Clique em Executar (ou aperte F5) para rodar o programa. Agora a corrente verde acende ao vivo nos fios e a planta responde aos seus comandos."
+body = "Clique em RUN (ou aperte F5) para rodar o programa. Agora a corrente verde acende ao vivo nos fios e a planta responde aos seus comandos."
 target = "run_button"
 hint = "Com o CLP em RUN, clique no botão Liga da planta para ver a saída acionar."
 
@@ -159,7 +159,7 @@ hint = "Pressionar o atalho de uma aba já visível oculta o painel para dar mai
 
 [[tour.steps]]
 title = "Fechar (×) e minimizar (–)"
-body = "Nada desaparece de verdade: o × oculta a aba (ela volta em Simulação → Painéis) e o – minimiza para a faixa Minimizados no rodapé, onde um clique traz o painel de volta."
+body = "Nada desaparece de verdade: o × oculta a aba (ela volta em Exibir → Painéis) e o – minimiza para a faixa Minimizados no rodapé, onde um clique traz o painel de volta."
 target = "panel_tabs"
 hint = "Feche o que não estiver usando para trabalhar com foco total no programa."
 
