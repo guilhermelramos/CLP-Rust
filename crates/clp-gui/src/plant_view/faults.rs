@@ -54,7 +54,7 @@ impl Scene<'_> {
             }
             let (x, y) = anchor(self.plant, name).unwrap_or_else(|| {
                 spare += 1.0;
-                (394.0 - 24.0 * spare, 14.0)
+                (394.0 - 24.0 * spare, 26.0)
             });
             match fault {
                 Fault::BrokenWire => self.broken_wire(x, y),

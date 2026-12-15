@@ -715,7 +715,7 @@ mod tests {
                 }
             }
             sim.inject("power", Some(Fault::PowerLoss))?;
-            assert!(render(&sim, &id) >= clean);
+            assert!(render(&sim, &id) > clean, "{id} blackout");
         }
         Ok(())
     }
