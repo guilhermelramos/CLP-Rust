@@ -58,7 +58,13 @@ impl Workbench {
                 (Dock::Events, "Eventos"),
                 (Dock::Exercise, "Exercício"),
             ] {
-                if tab(ui, self.dock == tab_id, title) {
+                let inner = ui.scope(|ui| tab(ui, self.dock == tab_id, title));
+                if tab_id == Dock::Watch {
+                    self.tutorial_anchors.force_tab = Some(inner.response.rect);
+                } else if tab_id == Dock::Exercise {
+                    self.tutorial_anchors.verify_tab = Some(inner.response.rect);
+                }
+                if inner.inner {
                     self.dock = tab_id;
                 }
             }
@@ -481,7 +487,11 @@ impl Workbench {
             match value {
                 Value::Bool(_) => {
                     for bit in [false, true] {
-                        if ui.small_button(if bit { "1" } else { "0" }).clicked() {
+                        let resp = ui.small_button(if bit { "1" } else { "0" });
+                        if self.tutorial_anchors.force_btn.is_none() {
+                            self.tutorial_anchors.force_btn = Some(resp.rect);
+                        }
+                        if resp.clicked() {
                             self.force(a, Some(Value::Bool(bit)));
                         }
                     }
@@ -494,7 +504,11 @@ impl Workbench {
                     if ui.add(egui::DragValue::new(&mut v).speed(0.25)).changed() {
                         ui.data_mut(|d| d.insert_temp(id, v));
                     }
-                    if ui.small_button("Forçar").clicked() {
+                    let resp = ui.small_button("Forçar");
+                    if self.tutorial_anchors.force_btn.is_none() {
+                        self.tutorial_anchors.force_btn = Some(resp.rect);
+                    }
+                    if resp.clicked() {
                         self.force(a, Some(Value::Real(v)));
                     }
                 }
@@ -518,6 +532,9 @@ impl Workbench {
                 .map_err(|e| e.to_string())
         };
         if self.record_result(result).is_some() {
+            if value.is_some() {
+                self.advance_tutorial(TutorialStep::Force);
+            }
             self.log(
                 format!(
                     "{} · {}",

@@ -134,6 +134,7 @@ impl Workbench {
         let result = clp_scenario::verify(&self.editor.project);
         self.report = self.record_result(result);
         self.verified_revision = Some(self.editor.revision);
+        self.advance_tutorial(TutorialStep::Verify);
         if let Some(report) = &self.report
             && !report.checks.is_empty()
             && report.passed()
@@ -290,7 +291,9 @@ impl Workbench {
                         self.hint_level = 0;
                         self.star_award = None;
                     }
-                    if ui.add(button("Verificar", LIVE)).clicked() {
+                    let verify_resp = ui.add(button("Verificar", LIVE));
+                    self.tutorial_anchors.verify_btn = Some(verify_resp.rect);
+                    if verify_resp.clicked() {
                         self.verify_exercise();
                     }
                     if let Some(report) = &self.report {

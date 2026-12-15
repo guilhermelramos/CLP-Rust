@@ -218,10 +218,9 @@ impl Workbench {
                 {
                     self.pause();
                 }
-                if transport(ui, 0, "Executar", true)
-                    .on_hover_text("RUN · F5")
-                    .clicked()
-                {
+                let run_resp = transport(ui, 0, "Executar", true).on_hover_text("RUN · F5");
+                self.tutorial_anchors.run = Some(run_resp.rect);
+                if run_resp.clicked() {
                     self.mode(Mode::Run);
                 }
             });
@@ -273,6 +272,8 @@ impl Workbench {
             app.storage = self.storage.clone();
             app.recent_files = self.recent_files.clone();
             app.recovery = self.recovery.take();
+            app.tutorial = self.tutorial;
+            app.tutorial_persist = self.tutorial_persist;
             if let Some(file) = path {
                 app.set_path(file);
             }
@@ -445,6 +446,10 @@ impl Workbench {
         ui.separator();
         if ui.button("Paleta de comandos    Ctrl+K").clicked() {
             self.open_command_palette();
+            ui.close();
+        }
+        if ui.button("Tutorial interativo").clicked() {
+            self.start_tutorial_persisted();
             ui.close();
         }
         if ui.button("Atalhos e instruções").clicked() {

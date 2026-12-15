@@ -21,6 +21,7 @@ fn main() -> eframe::Result {
             };
             app.enable_progress_persistence();
             app.enable_session_persistence(&cc.egui_ctx, check_recovery);
+            app.start_tutorial_if_first_run();
             Ok(Box::new(app))
         }),
     )

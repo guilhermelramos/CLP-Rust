@@ -756,21 +756,42 @@ impl Workbench {
                 });
             });
         }
-        egui::Window::new("Atalhos da bancada").open(&mut self.show_shortcuts).show(ctx,|ui|{
-            egui::Grid::new("keys").striped(true).show(ui,|ui|{
-                for (keys,action) in [
-                    ("F5 / F6 / Espaço","Executar, parar ou pausar"),("F9 / F10","Ponto de parada ou um scan"),
-                    ("I / N / O / T","Contato NA, NF, bobina ou TON"),("B / Shift+Del","Criar ou remover ramo"),
-                    ("Enter / Del / F2","Editar, remover ou comentar"),("Ctrl+Enter / Ctrl+Del","Nova rede ou remover rede"),
-                    ("Alt + setas","Mover elemento ou rede"),("Alt+Shift + cima/baixo","Reordenar ramo"),
-                    ("Ctrl+Z / Ctrl+Y","Desfazer ou refazer"),("Ctrl+F","Buscar tag ou endereço"),("Ctrl+K","Paleta de comandos"),("Ctrl+O / Ctrl+S","Abrir ou salvar"),
-                    ("Esc","Fechar diálogo"),
-                ]{ui.monospace(keys);ui.label(action);ui.end_row();}
+        let mut show_shortcuts = self.show_shortcuts;
+        let mut launch_tutorial = false;
+        egui::Window::new("Atalhos da bancada").open(&mut show_shortcuts).show(ctx, |ui| {
+            egui::Grid::new("keys").striped(true).show(ui, |ui| {
+                for (keys, action) in [
+                    ("F5 / F6 / Espaço", "Executar, parar ou pausar"),
+                    ("F9 / F10", "Ponto de parada ou um scan"),
+                    ("I / N / O / T", "Contato NA, NF, bobina ou TON"),
+                    ("B / Shift+Del", "Criar ou remover ramo"),
+                    ("Enter / Del / F2", "Editar, remover ou comentar"),
+                    ("Ctrl+Enter / Ctrl+Del", "Nova rede ou remover rede"),
+                    ("Alt + setas", "Mover elemento ou rede"),
+                    ("Alt+Shift + cima/baixo", "Reordenar ramo"),
+                    ("Ctrl+Z / Ctrl+Y", "Desfazer ou refazer"),
+                    ("Ctrl+F", "Buscar tag ou endereço"),
+                    ("Ctrl+K", "Paleta de comandos"),
+                    ("Ctrl+O / Ctrl+S", "Abrir ou salvar"),
+                    ("Esc", "Fechar diálogo"),
+                ] {
+                    ui.monospace(keys);
+                    ui.label(action);
+                    ui.end_row();
+                }
             });
             ui.separator();
             ui.label("Clique em um elemento para selecionar e arraste para mover. O menu de contexto permite editar. Clique na junção vertical para manipular o conjunto dos ramos.");
             ui.monospace("{ NO(START) | NO(KM) } NC(STOP) COIL(KM)");
+            ui.add_space(6.0);
+            if ui.button("Iniciar tutorial interativo").clicked() {
+                launch_tutorial = true;
+            }
         });
+        self.show_shortcuts = show_shortcuts && !launch_tutorial;
+        if launch_tutorial {
+            self.start_tutorial_persisted();
+        }
     }
 }
 
