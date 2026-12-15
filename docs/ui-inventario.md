@@ -26,7 +26,7 @@ Este documento serve como tabela de referência para a **Fase 3 · Onda 1** (`U1
 | **Executar (`RUN`)** | Botão `Executar` no cabeçalho (`app/toolbar.rs:249`), menu `Simulação → RUN · Executar` (`app/toolbar.rs:146`), `Ctrl+K` (`app/palette.rs:46`), `F5` (`app/toolbar.rs:978`), `Espaço` (`app/toolbar.rs:1002`) | Chave de modo `RUN/STOP/PROG` na barra (grupo Simulação) + menu `Simulação` (`F5`) |
 | **Pausar** | Botão `Pausa` no cabeçalho (`app/toolbar.rs:256`), opção `Pausa` dentro do ComboBox de velocidade (`app/toolbar.rs:286`), `Ctrl+K` (`app/palette.rs:53`), `Espaço` (`app/toolbar.rs:1002`) | Botão único `Pausar/Retomar` na barra + menu `Simulação` (`Espaço`); remover `Pausa` do ComboBox de velocidade |
 | **Parar (`STOP`)** | Botão `Parar` no cabeçalho (`app/toolbar.rs:272`), menu `Simulação → STOP · Parar` (`app/toolbar.rs:147`), `Ctrl+K` (`app/palette.rs:67`), `F6` (`app/toolbar.rs:981`) | Chave de modo `RUN/STOP/PROG` na barra + menu `Simulação` (`F6`) |
-| **Tema (Claro/Escuro)** | Botão `Claro`/`Escuro` no cabeçalho (`app/toolbar.rs:321`), menu `Simulação → Tema` (`app/toolbar.rs:205-213`), `Ctrl+K` (`app/palette.rs:284`) | Menu `Exibir → Tema` (sair do cabeçalho e de `Simulação`) |
+| **Tema (Claro/Escuro)** | Botão `Claro`/`Escuro` no cabeçalho (`app/toolbar.rs:321`), menu `Simulação → Tema` (`app/toolbar.rs:205-213`), `Ctrl+K` (`app/palette.rs:284`) | Menu `Exibir → Tema` **e** botão `Tema` no grupo Exibição da barra (decisão do PR de acabamento; saiu de `Simulação`) |
 | **Scan em câmera lenta (Fases)** | Botão `Fases` no cabeçalho (`app/toolbar.rs:305`), menu `Simulação → Scan em câmera lenta` (`app/toolbar.rs:185`), `Simulação → Avançar fase` (`app/toolbar.rs:189`), faixa `Ciclo de scan` (`app/toolbar.rs:403`) | Botão `Fases` na barra (grupo Depuração) + menu `Depurar`; faixa contextual só aparece quando ativo |
 | **Trilha de aulas** | Botão `Trilha` no cabeçalho (`app/toolbar.rs:339`), menu `Simulação → Trilha de aulas` (`app/toolbar.rs:170`), botão na aba `Exercício` (`app/trail.rs:276`), `Ctrl+K` (`app/palette.rs:109`) | Menu `Aprender → Trilha de aulas` (**Só Educativo**) |
 | **Atalhos / Ajuda (`?`)** | Botão `?` no cabeçalho (`app/toolbar.rs:347`), menu `Arquivo → Atalhos e instruções` (`app/toolbar.rs:762`), `Ctrl+K` (`app/palette.rs:291`), `F1` (`app/toolbar.rs:993`) | Menu `Ajuda → Atalhos e instruções` (`F1`); remover `?` da barra principal (no U3 o `?` contextual abre cartas de instrução) |
@@ -73,7 +73,7 @@ Este documento serve como tabela de referência para a **Fase 3 · Onda 1** (`U1
 | Botão `Parar` | `app/toolbar.rs:271-278` | Coloca o CLP em modo `STOP` | Sim (`Simulação`, `Ctrl+K`, `F6`) | Chave de modo `RUN/STOP/PROG` na barra (grupo Simulação) + menu `Simulação` | Não |
 | ComboBox de velocidade (`rate`: `Pausa`, `0,1×`, `1×`, `10×`, `Máx.`) | `app/toolbar.rs:279-303` | Ajusta a velocidade do tempo virtual (inclui item redundante `Pausa`) | Sim (`Pausa` duplica `app/toolbar.rs:256`) | Seletor de velocidade na barra (grupo Simulação) + menu `Simulação`, **sem** o item `Pausa` | Não |
 | Botão `Fases` / `Fases ✓` | `app/toolbar.rs:304-313` | Liga ou desliga o scan em câmera lenta por fases | Sim (`Simulação` em `app/toolbar.rs:185`) | Botão `Fases` na barra (grupo Depuração) + menu `Depurar` | Não |
-| Botão `Claro` / `Escuro` | `app/toolbar.rs:314-331` | Alterna entre tema claro e escuro e salva preferência | Sim (`Simulação → Tema` em `app/toolbar.rs:205`, `Ctrl+K` em `app/palette.rs:284`) | Menu **Exibir → Tema** (removido da barra) | Não |
+| Botão `Claro` / `Escuro` | `app/toolbar.rs:314-331` | Alterna entre tema claro e escuro e salva preferência | Sim (`Simulação → Tema` em `app/toolbar.rs:205`, `Ctrl+K` em `app/palette.rs:284`) | Botão `Tema` no grupo Exibição da barra e menu **Exibir → Tema** | Não |
 | Botão `Trilha` / `Trilha ★N` | `app/toolbar.rs:332-345` | Abre ou fecha a janela da trilha de 17 aulas | Sim (`Simulação` em `app/toolbar.rs:170`, aba `Exercício` em `app/trail.rs:276`, `Ctrl+K` em `app/palette.rs:109`) | Menu **Aprender → Trilha de aulas** (removido da barra) | Sim |
 | Botão `?` | `app/toolbar.rs:346-350` | Abre a janela `Atalhos da bancada` | Sim (`Arquivo` em `app/toolbar.rs:762`, `Ctrl+K` em `app/palette.rs:291`, `F1`) | Menu **Ajuda → Atalhos e instruções** (`F1`); no `U3`, `?` contextual abre cartas de instrução | Não |
 
@@ -319,15 +319,16 @@ Todos os itens definidos em `app/palette.rs:42-351` (62 entradas no total em aul
 ### 3.2 Barra de ferramentas agrupada (U2 — sem duplicados)
 
 ```text
-[ Novo | Abrir | Salvar ] · [ Desfazer | Refazer ] · [ (RUN|STOP|PROG) | Pausar | 1× ▾ | 00:00.00 ] · [ Passo | Breakpoint | Fases ]
+[ Novo | Abrir | Salvar ] · [ Desfazer | Refazer ] · [ (RUN|STOP|PROG) | Pausar | 1× ▾ | 00:00.00 ] · [ Passo | Breakpoint | Fases ] · [ Tema | Planta ]
 ```
 
 - **Grupo Arquivo:** `Novo`, `Abrir`, `Salvar` (com indicador `*` quando há alterações pendentes).
 - **Grupo Desfazer:** `Desfazer`, `Refazer`.
 - **Grupo Simulação:** chave seletora de modo de CLP real (`RUN` · `STOP` · `PROG`), botão único `Pausar`/`Retomar`, ComboBox de velocidade (`0,1×`, `1×`, `10×`, `Máx.` — sem `Pausa`) e relógio virtual `MM:SS.cc`.
 - **Grupo Depuração:** `Passo` (`F10`), `Ponto de parada` (`F9`) e toggle `Fases` (câmera lenta).
+- **Grupo Exibição:** `Tema` (claro, escuro ou seguir o sistema) e `Planta` (mostra ou oculta o painel da planta). Os dois ficam na barra porque são o que o aluno mais alterna durante a aula (a planta é a imagem do processo e o tema muda com a luz da sala); ambos continuam em `Exibir` e na paleta `Ctrl+K`. Decisão do PR de acabamento, que corrige a primeira versão deste inventário.
 - **No modo Educativo (`U3`):** botões exibem ícone + rótulo curto e tooltip didático com atalho; no modo Industrial (`U5a`), ficam compactos (ícone + tooltip com atalho).
-- **Fora da barra superior (removidos para eliminar poluição e repetição):** `Claro`/`Escuro` (→ `Exibir`), `Trilha` (→ `Aprender`), `?` (→ `Ajuda`), `Ocultar planta` (→ painéis acopláveis / `Exibir`) e dropdown gigante de 17 aulas (→ `Aprender → Aulas`).
+- **Fora da barra superior (removidos para eliminar poluição e repetição):** `Trilha` (→ `Aprender`), `?` (→ `Ajuda`), o botão `Trilha de aulas` repetido na aba `Exercício` (→ `Aprender → Trilha de aulas`) e dropdown gigante de 17 aulas (→ `Aprender → Aulas`).
 
 ### 3.3 Barra de status inferior (U2)
 

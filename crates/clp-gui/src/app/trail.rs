@@ -272,11 +272,6 @@ impl Workbench {
             if tab(ui, self.exercise_subtab == ExerciseTab::Hunt, hunt_title) {
                 self.exercise_subtab = ExerciseTab::Hunt;
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("Trilha de aulas").clicked() {
-                    self.show_trail = true;
-                }
-            });
         });
         ui.separator();
         match self.exercise_subtab {
@@ -287,7 +282,7 @@ impl Workbench {
 
     fn verify_tab_ui(&mut self, ui: &mut Ui, p: Palette) {
         if self.is_free_project() {
-            ui.label("Este projeto é livre. Abra a Trilha de aulas para praticar com exercícios e dicas.");
+            ui.label("Este projeto é livre. Abra Aprender → Trilha de aulas para praticar com exercícios e dicas.");
             return;
         }
         ScrollArea::vertical()
