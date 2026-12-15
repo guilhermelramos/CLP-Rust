@@ -3,8 +3,8 @@
 use clp_core::{Mode, ProcessImage, Value};
 use clp_ladder::{Diagram, Element, Tags, compile, compile_with_udts, op_mnemonic, resolve_typed};
 use clp_profiles::{BUILTINS, Profile};
-use clp_scenario::Simulation;
 use clp_scenario::cards::{self, CardCategory, PROFILE_IDS};
+use clp_scenario::{Project, Simulation};
 use std::collections::BTreeSet;
 use std::error::Error;
 
@@ -288,42 +288,92 @@ fn every_timing_diagram_matches_the_real_simulation() -> Result {
     Ok(())
 }
 
+fn form_diagram(
+    card: &cards::Card,
+    profile_id: &str,
+    profile: &Profile,
+    with_context: bool,
+) -> Result<Diagram> {
+    let form = card.profiles.get(profile_id).ok_or("perfil ausente")?;
+    let mut diagram = Diagram::parse_for_profile(&form.form, profile).map_err(|e| {
+        format!(
+            "{} ({profile_id}): forma '{}': {e}",
+            card.instruction, form.form
+        )
+    })?;
+    if !with_context {
+        return Ok(diagram);
+    }
+    let context =
+        |source: &str| -> Result<Diagram> { Ok(Diagram::parse_for_profile(source, profile)?) };
+    match card.instruction.as_str() {
+        "JMP" => diagram.rungs.append(&mut context("LABEL(After)")?.rungs),
+        "SUBROUTINE" | "FB" => diagram.rungs.append(&mut context("END()")?.rungs),
+        "CALL" => diagram
+            .rungs
+            .append(&mut context("SUBROUTINE(Work)\nEND()")?.rungs),
+        "END" => {
+            let mut prefix = context("SUBROUTINE(Work)")?;
+            prefix.rungs.append(&mut diagram.rungs);
+            diagram = prefix;
+        }
+        "USE" => diagram
+            .rungs
+            .append(&mut context("FB(Edge, In, Out)\nEND()")?.rungs),
+        _ => {}
+    }
+    Ok(diagram)
+}
+
 #[test]
-fn every_profile_form_parses_and_compiles_in_its_profile() -> Result {
+fn every_profile_form_round_trips_compiles_and_matches_converted_iec() -> Result {
     for card in cards::all()? {
+        let iec = Profile::builtin("iec")?;
+        let iec_form = card.profiles.get("iec").ok_or("perfil ausente")?;
+        let iec_diagram = form_diagram(card, "iec", &iec, false)?;
+        assert_eq!(
+            iec_diagram.format_for_profile(&iec).trim_end(),
+            iec_form.form,
+            "{} (iec): forma fora da convenção",
+            card.instruction
+        );
+        let iec_full = form_diagram(card, "iec", &iec, true)?;
         for &(id, _) in BUILTINS {
             let form = card.profiles.get(id).ok_or("perfil ausente")?;
             if !form.available {
                 continue;
             }
             let profile = Profile::builtin(id)?;
-            let mut diagram = Diagram::parse_for_profile(&form.form, &profile)
-                .map_err(|e| format!("{} ({id}): forma '{}': {e}", card.instruction, form.form))?;
-            let context = |source: &str| -> Result<Diagram> {
-                Ok(Diagram::parse_for_profile(source, &profile)?)
-            };
-            match card.instruction.as_str() {
-                "JMP" => diagram.rungs.append(&mut context("LABEL(After)")?.rungs),
-                "SUBROUTINE" | "FB" => diagram.rungs.append(&mut context("END()")?.rungs),
-                "CALL" => diagram
-                    .rungs
-                    .append(&mut context("SUBROUTINE(Work)\nEND()")?.rungs),
-                "END" => {
-                    let mut prefix = context("SUBROUTINE(Work)")?;
-                    prefix.rungs.append(&mut diagram.rungs);
-                    diagram = prefix;
-                }
-                "USE" => diagram
-                    .rungs
-                    .append(&mut context("FB(Edge, In, Out)\nEND()")?.rungs),
-                _ => {}
-            }
-            compile(&diagram, &profile, &Tags::new()).map_err(|e| {
+            let diagram = form_diagram(card, id, &profile, false)?;
+            assert_eq!(
+                diagram.format_for_profile(&profile).trim_end(),
+                form.form,
+                "{} ({id}): forma fora da convenção",
+                card.instruction
+            );
+            assert_eq!(
+                Diagram::parse_for_profile(&diagram.format_for_profile(&profile), &profile)?,
+                diagram,
+                "{} ({id}): round-trip da forma",
+                card.instruction
+            );
+            let full = form_diagram(card, id, &profile, true)?;
+            compile(&full, &profile, &Tags::new()).map_err(|e| {
                 format!(
                     "{} ({id}): forma '{}' não compila: {e}",
                     card.instruction, form.form
                 )
             })?;
+            if id != "iec" {
+                let mut project = Project::free("Formas", "iec")?;
+                project.program = iec_full.clone();
+                let converted = project.converted(profile)?;
+                assert_eq!(
+                    converted.program, full,
+                    "{} ({id}): forma difere da conversão do IEC",
+                    card.instruction
+                );
+            }
         }
     }
     Ok(())

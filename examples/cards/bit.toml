@@ -591,19 +591,19 @@ form = "NO(%IX0.0) SR(%QX0.0, %IX0.1)"
 
 [cards.profiles.siemens]
 name = "SR"
-form = "NO(M0.0) SR(Q0.0, I0.1)"
+form = "NO(I0.0) SR(Q0.0, I0.1)"
 
 [cards.profiles.slc]
 name = "SR"
-form = "XIC(B3:0/0) SR(O:0/0, I:0/1)"
+form = "XIC(I:0/0) SR(O:0/0, I:0/1)"
 
 [cards.profiles.mitsubishi]
 name = "SR"
-form = "LD(M0) SR(Y0, X1)"
+form = "LD(X0) SR(Y0, X1)"
 
 [cards.profiles.clic]
 name = "SR"
-form = "NO(M1) SR(Q1, I2)"
+form = "NO(I1) SR(Q1, I2)"
 
 [[cards]]
 instruction = "RS"
