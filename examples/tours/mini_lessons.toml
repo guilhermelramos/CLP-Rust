@@ -10,8 +10,8 @@ machine = "Um motor elétrico trifásico acionado por um único contator (KM) co
 goal = "Ligar o contator KM ao apertar START e mantê-lo ligado depois de soltar o botão (circuito de selo). Apertar STOP, perder o permissivo ou disparar o relé térmico deve desligar o motor na hora, sempre com prioridade para a parada."
 sensors = [
   { tag = "START", address = "I0.0", role = "Botão NA de partida (1 enquanto apertado)" },
-  { tag = "STOP", address = "I0.1", role = "Botão NF de parada (1 em repouso, 0 ao apertar)" },
-  { tag = "THERMAL", address = "I0.2", role = "Relé térmico NF (1 normal, 0 em sobrecarga)" },
+  { tag = "STOP", address = "I0.1", role = "Botão de parada, NA na planta (0 em repouso, 1 ao apertar; o programa usa NC)" },
+  { tag = "THERMAL", address = "I0.2", role = "Relé térmico, contato auxiliar NA 97-98 (0 normal, 1 em sobrecarga; o programa usa NC)" },
   { tag = "RUNNING", address = "I0.3", role = "Retorno de rotação do motor" },
   { tag = "PERMIT", address = "I0.4", role = "Permissivo externo de segurança (1 liberado)" },
 ]
@@ -21,7 +21,7 @@ actuators = [
 
 [mini_lesson.challenge]
 title = "Teste o selo e a proteção"
-prompt = "Com o CLP em RUN, clique em Liga na planta e solte: confira se KM permanece ligado pelo selo. Depois force THERMAL (I0.2) para 0 em Observação e força e veja o motor desligar."
+prompt = "Com o CLP em RUN, clique em Liga na planta e solte: confira se KM permanece ligado pelo selo. Depois force THERMAL (I0.2) para 1 (sobrecarga) em Observação e força e veja o motor desligar."
 hint = "Se o motor desligar assim que você solta START, falta o ramo paralelo com NO(KM)."
 target = "plant"
 
@@ -34,8 +34,8 @@ machine = "Um motor grande que precisa partir com corrente reduzida. Primeiro el
 goal = "Acionar MAIN e STAR por 2 s. Antes de fechar DELTA, abrir STAR e aguardar 300 ms com ambos desligados para evitar curto-circuito entre os contatores. STOP ou falha térmica derrubam tudo."
 sensors = [
   { tag = "START", address = "%IX0.0", role = "Botão NA de partida" },
-  { tag = "STOP", address = "%IX0.1", role = "Botão NF de parada" },
-  { tag = "THERMAL", address = "%IX0.2", role = "Relé térmico NF (0 em sobrecarga)" },
+  { tag = "STOP", address = "%IX0.1", role = "Botão de parada, NA na planta (1 ao apertar)" },
+  { tag = "THERMAL", address = "%IX0.2", role = "Relé térmico, contato auxiliar NA (1 em sobrecarga)" },
   { tag = "RUNNING", address = "%IX0.3", role = "Retorno de movimento do eixo" },
 ]
 actuators = [
@@ -59,11 +59,11 @@ machine = "Uma botoeira real de painel com seletora Manual-0-Automático, botão
 goal = "Em Automático o motor funciona com selo; em Manual gira só enquanto START está pressionado (jog). A emergência desliga tudo, soa a buzina e impede o motor de voltar sozinho quando o cogumelo é destravado."
 sensors = [
   { tag = "START", address = "I0.0", role = "Botão NA de partida / pulso em manual" },
-  { tag = "STOP", address = "I0.1", role = "Botão NF de parada" },
+  { tag = "STOP", address = "I0.1", role = "Botão de parada, NA na planta (1 ao apertar)" },
   { tag = "SEL_MANUAL", address = "I0.2", role = "Chave seletora na posição Manual" },
   { tag = "SEL_AUTO", address = "I0.3", role = "Chave seletora na posição Automático" },
   { tag = "ESTOP", address = "I0.4", role = "Emergência NF com trava (0 quando acionada)" },
-  { tag = "THERMAL", address = "I0.5", role = "Relé térmico NF do motor" },
+  { tag = "THERMAL", address = "I0.5", role = "Relé térmico do motor, contato auxiliar NA (1 em sobrecarga)" },
   { tag = "RUNNING", address = "I0.6", role = "Retorno de rotação" },
 ]
 actuators = [
@@ -89,7 +89,7 @@ machine = "Uma esteira transportadora com sensores de entrada, defeito e saída,
 goal = "Ligar a esteira com selo, contar peças na entrada e na saída com contadores (C0 e C1) e acionar o pistão de rejeito na cadência correta quando o sensor detecta defeito."
 sensors = [
   { tag = "START", address = "X0", role = "Botão NA de partida da esteira" },
-  { tag = "STOP", address = "X1", role = "Botão NF de parada" },
+  { tag = "STOP", address = "X1", role = "Botão de parada, NA na planta (1 ao apertar)" },
   { tag = "ENTRY", address = "X2", role = "Sensor fotoelétrico de entrada de peça" },
   { tag = "DEFECT", address = "X3", role = "Sensor de peça com defeito" },
   { tag = "EXIT", address = "X4", role = "Sensor fotoelétrico de saída" },
@@ -141,7 +141,7 @@ machine = "Um reservatório com bomba de enchimento, válvula de escoamento, dua
 goal = "Encher o tanque com a bomba até atingir o sensor de nível alto (80%) e só então abrir a válvula para esvaziar até o nível baixo (20%), repetindo o ciclo com histerese enquanto estiver habilitado."
 sensors = [
   { tag = "START", address = "I0.0", role = "Botão NA para habilitar o ciclo" },
-  { tag = "STOP", address = "I0.1", role = "Botão NF para parar o ciclo" },
+  { tag = "STOP", address = "I0.1", role = "Botão para parar o ciclo, NA na planta (1 ao apertar)" },
   { tag = "LOW", address = "I0.2", role = "Boia de nível baixo (20%)" },
   { tag = "HIGH", address = "I0.3", role = "Boia de nível alto (80%)" },
   { tag = "LEVEL", address = "AI0", role = "Transmissor analógico de nível (0 a 100%)" },
@@ -346,7 +346,7 @@ machine = "Uma esteira de engarrafamento com bico de envase, sensor de garrafa p
 goal = "Rodar a esteira até a garrafa parar sob o bico (PRESENT), fechar a esteira e abrir a válvula até FILLED acender, liberar a esteira novamente e contar lotes de 4 garrafas."
 sensors = [
   { tag = "START", address = "I0.0", role = "Botão NA de início da linha" },
-  { tag = "STOP", address = "I0.1", role = "Botão NF de parada" },
+  { tag = "STOP", address = "I0.1", role = "Botão de parada, NA na planta (1 ao apertar)" },
   { tag = "PRESENT", address = "I0.2", role = "Sensor de garrafa parada sob o bico" },
   { tag = "FILLED", address = "I0.3", role = "Sensor de nível de garrafa cheia" },
 ]
