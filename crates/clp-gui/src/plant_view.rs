@@ -1,4 +1,5 @@
 //! Vector equipment drawings, scaled uniformly in a 400 × 246 workspace.
+mod faults;
 use crate::style::*;
 use clp_scenario::Simulation;
 use eframe::egui::{
@@ -22,6 +23,7 @@ pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) {
         ctx: ui.ctx().clone(),
         plant: id,
         p: ui.painter_at(rect),
+        area: rect,
         origin: rect.min,
         z: scale,
         sim,
@@ -43,6 +45,7 @@ pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) {
         "elevator" => s.elevator(),
         _ => s.text(200.0, 120.0, "Processo externo", 15.0, SUB),
     }
+    s.faults();
 }
 
 /// Seconds for a bistable part (valve, reject piston) to travel between its ends.
@@ -52,6 +55,7 @@ struct Scene<'a> {
     ctx: Context,
     plant: &'a str,
     p: Painter,
+    area: Rect,
     origin: Pos2,
     z: f32,
     sim: &'a Simulation,
@@ -670,6 +674,9 @@ impl Scene<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clp_plant::Fault;
+    use clp_scenario::LESSONS;
+    use eframe::egui::{Context, RawInput};
 
     #[test]
     fn mix_blends_between_the_ends() {
@@ -677,5 +684,39 @@ mod tests {
         assert_eq!(mix(DEEP, LIVE, 1.0), LIVE);
         let half = mix(Color::from_rgb(0, 0, 0), Color::from_rgb(200, 100, 50), 0.5);
         assert_eq!(half, Color::from_rgb(100, 50, 25));
+    }
+
+    fn render(sim: &Simulation, id: &str) -> usize {
+        let ctx = Context::default();
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(420.0, 300.0))),
+            ..Default::default()
+        };
+        let mut frame = ctx.run_ui(input, |ui| draw(ui, id, sim));
+        frame.textures_delta.clear();
+        frame.shapes.len()
+    }
+
+    #[test]
+    fn every_fault_kind_renders_on_every_plant() -> Result<(), Box<dyn std::error::Error>> {
+        for lesson in LESSONS {
+            let project = lesson.project()?;
+            let mut sim = Simulation::new(&project)?;
+            let id = project.scenario()?.plant.clone();
+            let clean = render(&sim, &id);
+            let ports = sim.plant.ports().to_vec();
+            for port in &ports {
+                for fault in Fault::PORT_FAULTS {
+                    if fault.allowed(port) {
+                        sim.inject(port.name, Some(fault))?;
+                        assert!(render(&sim, &id) > clean, "{id}/{} {fault:?}", port.name);
+                        sim.inject(port.name, None)?;
+                    }
+                }
+            }
+            sim.inject("power", Some(Fault::PowerLoss))?;
+            assert!(render(&sim, &id) >= clean);
+        }
+        Ok(())
     }
 }
