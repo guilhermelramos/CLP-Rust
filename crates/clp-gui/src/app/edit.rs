@@ -83,6 +83,11 @@ impl Workbench {
                 let online =
                     self.compiled == Some(self.editor.revision) && self.sim.plc.mode() == Mode::Run;
                 let scroll_to = self.scroll_to_rung.take();
+                let active_phase = if self.slow_scan || self.sim.plc.phase_active() {
+                    self.sim.plc.phase()
+                } else {
+                    None
+                };
                 let show_map = self.show_minimap
                     && ui.available_width() >= 480.0
                     && !self.editor.project.program.rungs.is_empty();
@@ -92,6 +97,7 @@ impl Workbench {
                     highlighted: &matches,
                     linked_hover: self.hovered_address,
                     scroll_to_rung: scroll_to,
+                    active_phase,
                 };
                 let out = if show_map {
                     let map_w = 104.0;

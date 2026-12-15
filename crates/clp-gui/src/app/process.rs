@@ -242,6 +242,17 @@ impl Workbench {
                             if forced.is_some() {
                                 ui.label(label("F", 12.0, p.amber));
                             }
+                            if let Ok(img) = self.sim.plc.memory.read(addr)
+                                && img != field
+                            {
+                                let tip = if addr.area.is_input() {
+                                    "Valor na imagem do CLP difere do campo físico (aguardando 'Ler entradas' ou forçamento)"
+                                } else {
+                                    "Valor na imagem do CLP difere do campo físico (aguardando 'Escrever saídas' ou forçamento)"
+                                };
+                                ui.label(label(format!("Img {}", display(img)), 11.5, p.amber))
+                                    .on_hover_text(tip);
+                            }
                             if let Some(f) = fault {
                                 ui.label(label(f.label(), 11.0, p.red));
                             }

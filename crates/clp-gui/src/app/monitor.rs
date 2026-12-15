@@ -429,6 +429,9 @@ impl Workbench {
                         let Ok(value) = self.sim.plc.memory.read(a) else {
                             continue;
                         };
+                        let field = self.sim.plc.memory.field(a).ok();
+                        let diverges = (a.area.is_input() || a.area.is_output())
+                            && field.is_some_and(|f| f != value);
                         let linked = self
                             .hovered_address
                             .is_some_and(|h| grid::same_instance(a, h));
@@ -447,14 +450,24 @@ impl Workbench {
                             jump = Some(a);
                         }
                         ui.label(format!("{:?}", a.area.kind()).to_uppercase());
-                        ui.monospace(display(value));
-                        ui.monospace(
-                            self.sim
-                                .plc
-                                .memory
-                                .field(a)
-                                .map_or_else(|_| "—".into(), display),
-                        );
+                        let mut img_text = RichText::new(display(value)).monospace();
+                        let mut fld_text =
+                            RichText::new(field.map_or_else(|| "—".into(), display)).monospace();
+                        if diverges {
+                            img_text = img_text.color(p.amber).strong();
+                            fld_text = fld_text.color(p.amber).strong();
+                        }
+                        let tip = if a.area.is_input() {
+                            "Imagem e campo divergem (aguardando 'Ler entradas' ou forçamento)"
+                        } else {
+                            "Imagem e campo divergem (aguardando 'Escrever saídas' ou forçamento)"
+                        };
+                        let img_resp = ui.label(img_text);
+                        let fld_resp = ui.label(fld_text);
+                        if diverges {
+                            img_resp.on_hover_text(tip);
+                            fld_resp.on_hover_text(tip);
+                        }
                         ui.horizontal(|ui| self.force_buttons(ui, a, value));
                         let mut selected = self.plotted.contains(&a);
                         if ui.checkbox(&mut selected, "").changed() {

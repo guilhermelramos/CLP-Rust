@@ -111,6 +111,18 @@ impl Workbench {
                     self.exercise_subtab = ExerciseTab::Hunt;
                     ui.close();
                 }
+                ui.separator();
+                let mut slow = self.slow_scan;
+                if ui.checkbox(&mut slow, "Scan em câmera lenta").changed() {
+                    self.toggle_slow_scan();
+                    ui.close();
+                }
+                if ui.button("Avançar fase    Shift+F10").clicked() {
+                    self.slow_scan = true;
+                    self.slow_auto = false;
+                    self.step_phase();
+                    ui.close();
+                }
                 ui.checkbox(&mut self.show_plant, "Mostrar planta");
                 ui.separator();
                 ui.label(label("Tema", 12.0, p.sub));
@@ -177,6 +189,14 @@ impl Workbench {
                         platform::save_theme(next_theme);
                     }
                 }
+                let slow_label = if self.slow_scan { "Fases ✓" } else { "Fases" };
+                if ui
+                    .button(slow_label)
+                    .on_hover_text("Scan em câmera lenta (Ler entradas → Redes → Escrever saídas)")
+                    .clicked()
+                {
+                    self.toggle_slow_scan();
+                }
                 let mut selected = self.speed;
                 ComboBox::from_id_salt("rate")
                     .width(83.0)
@@ -222,6 +242,114 @@ impl Workbench {
                 self.tutorial_anchors.run = Some(run_resp.rect);
                 if run_resp.clicked() {
                     self.mode(Mode::Run);
+                }
+            });
+        });
+    }
+
+    pub(super) fn slow_scan_bar(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
+        let phase = self.sim.plc.phase();
+        let divergences = self.image_field_divergences();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(label("Ciclo de scan:", 12.5, p.sub));
+            let rung_text = match phase {
+                Some(ScanPhase::ExecuteRung(k)) => format!("2. Executar rede {:02}", k + 1),
+                _ => "2. Executar redes".into(),
+            };
+            let stages = [
+                (
+                    "1. Ler entradas".to_owned(),
+                    phase == Some(ScanPhase::ReadInputs),
+                    p.amber,
+                ),
+                (
+                    rung_text,
+                    matches!(phase, Some(ScanPhase::ExecuteRung(_))),
+                    p.blue,
+                ),
+                (
+                    "3. Escrever saídas".to_owned(),
+                    phase == Some(ScanPhase::WriteOutputs),
+                    p.live,
+                ),
+            ];
+            for (idx, (text, active, accent)) in stages.into_iter().enumerate() {
+                if idx > 0 {
+                    ui.label(RichText::new("→").color(p.sub));
+                }
+                let fill = if active {
+                    accent
+                } else {
+                    p.surface
+                };
+                let fg = if active { WHITE } else { p.sub };
+                Frame::NONE
+                    .fill(fill)
+                    .stroke(Stroke::new(1.0, if active { accent } else { p.line }))
+                    .corner_radius(4)
+                    .inner_margin(Margin::symmetric(8, 2))
+                    .show(ui, |ui| {
+                        ui.label(label(text, 12.0, fg));
+                    });
+            }
+            ui.separator();
+            if ui
+                .add(button("Próx. fase", p.blue))
+                .on_hover_text("Avançar uma fase do scan (Shift+F10)")
+                .clicked()
+            {
+                self.slow_scan = true;
+                self.slow_auto = false;
+                self.step_phase();
+            }
+            let auto_label = if self.slow_auto {
+                "Pausar fases"
+            } else {
+                "Auto fases"
+            };
+            if ui
+                .button(auto_label)
+                .on_hover_text("Avançar fases automaticamente em câmera lenta")
+                .clicked()
+            {
+                self.slow_scan = true;
+                self.slow_auto = !self.slow_auto;
+                self.slow_elapsed = 0.0;
+                if self.slow_auto {
+                    self.step_phase();
+                }
+            }
+            if !divergences.is_empty() {
+                let mut tip = String::from(
+                    "A imagem de E/S do CLP difere do valor físico no campo até a fase 'Escrever saídas' (ou por forçamento):\n",
+                );
+                for (a, img, fld) in &divergences {
+                    tip.push_str(&format!(
+                        "• {}: imagem {} ≠ campo {}\n",
+                        self.address_label(*a),
+                        display(*img),
+                        display(*fld)
+                    ));
+                }
+                Frame::NONE
+                    .fill(p.amber.gamma_multiply(0.18))
+                    .stroke(Stroke::new(1.0, p.amber))
+                    .corner_radius(4)
+                    .inner_margin(Margin::symmetric(8, 2))
+                    .show(ui, |ui| {
+                        ui.label(label(
+                            format!("Imagem ≠ Campo ({})", divergences.len()),
+                            12.0,
+                            p.amber,
+                        ))
+                        .on_hover_text(tip.trim_end());
+                    });
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("Sair").clicked() {
+                    self.exit_slow_scan();
                 }
             });
         });
@@ -620,7 +748,13 @@ impl Workbench {
             self.mode(Mode::Stop);
         }
         if pressed(Key::F10) {
-            self.step();
+            if mods.shift {
+                self.slow_scan = true;
+                self.slow_auto = false;
+                self.step_phase();
+            } else {
+                self.step();
+            }
         }
         if pressed(Key::F1) {
             self.show_shortcuts = true;

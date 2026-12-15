@@ -1,5 +1,5 @@
 use crate::{Cursor, Editor, style::*};
-use clp_core::{Address, Area, Clock, Node, Operation, ProcessImage, Value};
+use clp_core::{Address, Area, Clock, Node, Operation, ProcessImage, ScanPhase, Value};
 use clp_ladder::{CrossReference, Element, literal, resolve};
 use clp_scenario::Simulation;
 use eframe::egui::{
@@ -127,6 +127,7 @@ struct Grid<'a> {
     linked_hover: Option<Address>,
     zoom: f32,
     online: bool,
+    active_phase: Option<ScanPhase>,
     any_live_wire: Cell<bool>,
     any_pulse: Cell<bool>,
     pulses: RefCell<&'a mut PulseTracker>,
@@ -478,9 +479,31 @@ impl Grid<'_> {
             );
             if let Some(a) = addr {
                 let token = self.sim.profile.format(a);
-                let value = self.sim.plc.memory.read(a).map(display).unwrap_or_default();
+                let img = self.sim.plc.memory.read(a).ok();
+                let fld = self.sim.plc.memory.field(a).ok();
+                let diverges = self.online
+                    && !force
+                    && (a.area.is_input() || a.area.is_output())
+                    && img.is_some()
+                    && fld.is_some()
+                    && img != fld;
+                if diverges {
+                    painter.rect_stroke(
+                        symbol_box.expand(3.0 * z),
+                        4,
+                        Stroke::new(1.8 * z, p.amber),
+                        StrokeKind::Inside,
+                    );
+                }
+                let value = img.map(display).unwrap_or_default();
                 let note = if force {
                     format!("F {token} = {value}")
+                } else if diverges {
+                    format!(
+                        "Img {} ≠ Cmp {}",
+                        value,
+                        fld.map(display).unwrap_or_default()
+                    )
                 } else if self.online {
                     format!("{token} = {value}")
                 } else {
@@ -490,8 +513,8 @@ impl Grid<'_> {
                     point(0.0, 23.5),
                     Align2::CENTER_CENTER,
                     note,
-                    FontId::monospace(11.5 * z),
-                    if force { p.amber } else { p.sub },
+                    FontId::monospace(if diverges { 10.5 * z } else { 11.5 * z }),
+                    if force || diverges { p.amber } else { p.sub },
                 );
             } else if invalid_operand {
                 body.text(
@@ -712,17 +735,28 @@ impl Grid<'_> {
         let selected = self.editor.selected.rung == number;
         let bp = self.sim.plc.breakpoints.contains(&number);
         let stopped = self.sim.plc.breakpoint() == Some(number);
+        let executing = self.active_phase == Some(ScanPhase::ExecuteRung(number));
         let x = rect.left() + 55.0;
         let right = rect.right() - 20.0;
         let body = Rect::from_min_max(pos2(x, rect.top() + 29.0), pos2(right, rect.bottom() - 5.0));
         let painter = self.ui.painter().clone();
         let p = self.palette;
+        if executing {
+            painter.rect_filled(rect, 0, p.blue.gamma_multiply(0.11));
+            painter.rect_filled(
+                Rect::from_min_size(rect.min, vec2(4.5, rect.height())),
+                0,
+                p.blue,
+            );
+        }
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), 27.0));
         painter.rect_filled(
             head,
             0,
             if stopped {
                 p.rung_stopped
+            } else if executing {
+                p.blue.gamma_multiply(0.22)
             } else if selected {
                 p.rung_selected
             } else {
@@ -796,12 +830,36 @@ impl Grid<'_> {
                 ui.close();
             }
         });
-        for px in [x, right] {
-            painter.line_segment(
-                [pos2(px, body.top() + 3.0), pos2(px, body.bottom() - 4.0)],
-                Stroke::new(3.0 * z, p.ink),
+        if executing {
+            painter.text(
+                pos2(right - 4.0, head.center().y),
+                Align2::RIGHT_CENTER,
+                "FASE · EXECUTANDO",
+                bold(11.0),
+                p.blue,
             );
         }
+        let left_rail = if self.active_phase == Some(ScanPhase::ReadInputs) {
+            Stroke::new(4.5 * z, p.amber)
+        } else {
+            Stroke::new(3.0 * z, p.ink)
+        };
+        let right_rail = if self.active_phase == Some(ScanPhase::WriteOutputs) {
+            Stroke::new(4.5 * z, p.live)
+        } else {
+            Stroke::new(3.0 * z, p.ink)
+        };
+        painter.line_segment(
+            [pos2(x, body.top() + 3.0), pos2(x, body.bottom() - 4.0)],
+            left_rail,
+        );
+        painter.line_segment(
+            [
+                pos2(right, body.top() + 3.0),
+                pos2(right, body.bottom() - 4.0),
+            ],
+            right_rail,
+        );
         let network = self
             .sim
             .plc
@@ -830,6 +888,7 @@ pub struct View<'a> {
     pub highlighted: &'a [Cursor],
     pub linked_hover: Option<Address>,
     pub scroll_to_rung: Option<usize>,
+    pub active_phase: Option<ScanPhase>,
 }
 
 pub fn show(
@@ -846,6 +905,7 @@ pub fn show(
         highlighted,
         linked_hover,
         scroll_to_rung,
+        active_phase,
     } = view;
     let mut output = GridOutput {
         gesture: None,
@@ -875,6 +935,7 @@ pub fn show(
                 linked_hover,
                 zoom,
                 online,
+                active_phase,
                 any_live_wire: Cell::new(false),
                 any_pulse: Cell::new(false),
                 pulses: RefCell::new(pulses),
@@ -1538,6 +1599,7 @@ mod tests {
                             highlighted: &[],
                             linked_hover: None,
                             scroll_to_rung: None,
+                            active_phase: sim.plc.phase(),
                         },
                         pulses,
                     );
