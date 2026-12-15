@@ -1,0 +1,44 @@
+name: Publicar clpsim no Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Pages is enabled separately by the repository owner.
+    if: github.ref == 'refs/heads/main' && github.event.repository.has_pages == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup target add wasm32-unknown-unknown
+      - name: Install matching wasm-bindgen CLI
+        run: |
+          version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock", "rb"))["package"] if p["name"] == "wasm-bindgen"))')
+          cargo install wasm-bindgen-cli --locked --version "=$version"
+      - run: cargo xtask web
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: target/web
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event.repository.has_pages == true
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
