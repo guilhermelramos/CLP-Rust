@@ -73,6 +73,16 @@ CLPSIM_MQTT_USER e CLPSIM_MQTT_PASSWORD. Esta versão não usa TLS: a senha só 
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+    #[command(about = "Gera o esquema elétrico (comando e força) da fiação de um cenário em SVG.")]
+    Schematic {
+        scenario: PathBuf,
+        #[arg(
+            short,
+            long,
+            help = "Arquivo .svg de saída. Padrão: ao lado do cenário."
+        )]
+        output: Option<PathBuf>,
+    },
     #[command(about = "Converte programa, fiação e cenários para um projeto RON em outro perfil.")]
     Convert {
         input: PathBuf,

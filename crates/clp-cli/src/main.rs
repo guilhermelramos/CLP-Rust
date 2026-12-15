@@ -45,6 +45,14 @@ fn main() -> Result<()> {
             println!("PLCopen XML · {}", output.display());
             Ok(())
         }
+        Command::Schematic { scenario, output } => {
+            let output = output.unwrap_or_else(|| scenario.with_extension("svg"));
+            ensure_output(&scenario, &output, "svg")?;
+            let svg = clp_scenario::schematic(&clp_scenario::Project::load(&scenario)?)?;
+            clp_scenario::save_text(&output, &svg)?;
+            println!("SVG · {}", output.display());
+            Ok(())
+        }
         Command::Serve {
             scenario,
             bind,

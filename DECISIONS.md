@@ -92,6 +92,10 @@ A planta `pumps` é nova porque as portas precisam de ligação e nenhuma planta
 
 Nas plantas existentes, os comandos momentâneos (Partida, Parada, Pedir travessia, chamadas do elevador) aparecem como botões pulsadores redondos: verde com contato NA e vermelho com contato NF (só `stop`). É mudança apenas de desenho: as portas, os cenários, os projetos salvos e o mapa Modbus continuam iguais, e o comando segue como pulso de 180 ms. O botão afunda e escurece enquanto está acionado, seja pelo clique ou pelo valor mantido na aba E/S. A etiqueta NA/NF indica o contato físico do botão; o programa Ladder continua decidindo se lê o contato como NA ou NF. O desenho vive em `plant_view/command.rs` e a barra lateral só chama `command_button`. Os botões desenhados dentro das plantas e do painel usam o mesmo `paint_cap`, então clique no desenho e na barra lateral têm a mesma aparência e o mesmo pulso.
 
+## Esquema elétrico gerado
+
+`clp-cli schematic` e `clp_scenario::schematic` desenham em SVG o esquema que a fiação do cenário implica, sem entrada além do projeto: a mesma fiação dá sempre o mesmo desenho. O circuito de comando aparece em toda planta, com os dispositivos de entrada entre o +24 V e os bornes do CLP e as cargas entre os bornes de saída e o 0 V. O símbolo vem da direção e do nome da porta: botão (S), contato NF para `stop`, `estop` e `thermal`, sensor (B), transmissor analógico, bobina de contator (K), sinaleiro (H), solenoide (Y) e saída analógica (U). Os endereços saem do jeito que o perfil os escreve, e o nome do dispositivo usa a etiqueta do programa quando existe. Só as plantas com um contator `main` ganham o circuito de força trifásico (disjuntor Q1, K1, relé térmico F1 e motor); com `star` e `delta`, o desenho inclui K2 (ponto da estrela) e K3 (fechamento do triângulo, U1 com W2, V1 com U2 e W1 com V2). K1, K2 e K3 têm numeração fixa para o desenho de força bater com o de comando. É um esquema didático, não um projeto de instalação: não dimensiona condutores nem proteções.
+
 ## Caça-falhas
 
 `clp_scenario::hunt::Hunt` esconde uma falha na planta. A lista de suspeitas é cada par porta × falha aceito pelo modelo, em ordem estável, e o sorteio usa só um hash inteiro da seed, sem `rand`. O mesmo vale para a pontuação: parte de 1000, perde 5 por segundo virtual, 50 por forçamento novo (soltar é grátis) e 100 por resposta errada anterior, com piso de 100 para quem acerta. Acertar a porta e errar o tipo vale metade. Errar a porta vale zero. Os forçamentos só são contados se passarem por `Hunt::force`. A CLI `clp-cli hunt` pontua respostas gravadas e a interface gráfica é o item I15.
@@ -105,7 +109,7 @@ O workspace usa Rust 2024. `thiserror` define os erros das bibliotecas e `anyhow
 | `tokio` | Executa o servidor `tokio-modbus`, temporização, sockets e encerramento por Ctrl+C |
 | `time` | Formata o instante UTC obrigatório do cabeçalho PLCopen XML, isolado da simulação |
 | `tempfile` | Permite substituir o arquivo de destino após completar a gravação na mesma pasta, inclusive no Windows |
-| `roxmltree` | Nos testes, inspeciona conexões e variáveis do XML produzido |
+| `roxmltree` | Nos testes, inspeciona conexões e variáveis do XML produzido e confere que o SVG do esquema elétrico é XML válido |
 | `rumqttc` | Cliente MQTT da telemetria opcional, só com `--features mqtt` (desligado por padrão); sem TLS e sem recursos padrão, para não trazer `rustls` nem relógio de parede |
 | `png` | Nos testes, codifica as capturas de tela das malhas egui renderizadas em CPU |
 
