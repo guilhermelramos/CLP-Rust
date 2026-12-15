@@ -269,7 +269,7 @@ fn industrial_brand_switches_terms_panels_headers_and_accent() -> TestResult {
         (
             "slc",
             "Rung",
-            "Controller Tags",
+            "Data table",
             "Rung 0000",
             (170, 70, 58),
             (224, 141, 127),
@@ -327,6 +327,62 @@ fn industrial_brand_switches_terms_panels_headers_and_accent() -> TestResult {
     assert!(app.load(lesson, None));
     assert_eq!(app.look.experience, experience::Experience::Industrial);
     assert_eq!(app.look.brand(), brand::Brand::Siemens);
+    Ok(())
+}
+
+#[test]
+fn slc_brand_uses_rslogix_500_label_and_terms() -> TestResult {
+    assert_eq!(
+        brand::Brand::Slc.name(),
+        "Allen-Bradley SLC 500 (RSLogix 500)"
+    );
+    let look = experience::Look {
+        experience: experience::Experience::Industrial,
+        brand: brand::Brand::Slc,
+    };
+    for (generic, expected) in [
+        ("Programa", "Program file"),
+        ("Texto", "Ladder text"),
+        ("Tags", "Data table"),
+        ("Tabela de tags", "Data table"),
+        ("Nova tag", "New symbol"),
+        ("Adicionar tag", "Add symbol"),
+        ("Editar tag", "Edit symbol"),
+        ("Atualizar tag", "Update symbol"),
+        ("Tag", "Symbol"),
+        ("Rede", "Rung"),
+    ] {
+        assert_eq!(look.term(generic), expected, "{generic}");
+    }
+    for generic in [
+        "Programa",
+        "Texto",
+        "Tags",
+        "Tabela de tags",
+        "Nova tag",
+        "Adicionar tag",
+        "Editar tag",
+        "Atualizar tag",
+        "Tag",
+        "Rede",
+        "Planta",
+        "E/S",
+        "Falhas",
+        "Propriedades",
+        "Referência cruzada",
+        "Tendências",
+        "Diagrama de bits",
+        "Observação e força",
+        "Eventos",
+    ] {
+        let text = look.term(generic);
+        for forbidden in ["Studio 5000", "Logix", "Controller Tags", "Routine"] {
+            assert!(
+                !text.contains(forbidden),
+                "{generic}: SLC term {text:?} uses Logix wording {forbidden:?}"
+            );
+        }
+    }
     Ok(())
 }
 
@@ -404,7 +460,7 @@ fn industrial_skin_renders_brand_panels_network_and_instruction_folders() -> Tes
         ),
         (
             "slc",
-            "Controller Tags",
+            "Data table",
             "Rung 0000",
             "XIC",
             &["Bit", "Timer/Counter", "Compare", "Compute/Math"][..],
