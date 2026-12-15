@@ -1,7 +1,11 @@
+use crate::arrays::{ArrayDecl, arrays, indexed_parts, parse_const_index};
 use crate::diagnostics::{Diagnostic, semantic_diagnostics, sort};
 use crate::metrics::{ProgramMetrics, compute};
 use crate::{Access, CrossReference, Diagram, Element, Error, Tags};
-use clp_core::{Address, Network, Node, Operand, Operation, Program, Registry, Value};
+use clp_core::{
+    Address, ArrayAccess, ArrayIndex, DataType, Network, Node, Operand, Operation, Program,
+    Registry, Value,
+};
 use clp_profiles::Profile;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,9 +20,11 @@ pub struct Compiled {
     /// Errors and warnings from program verification, in stable order.
     /// The legacy `warnings` list keeps only duplicate-coil messages.
     pub diagnostics: Vec<Diagnostic>,
+    /// Arrays declared in the tag map, with resolved base addresses.
+    pub arrays: BTreeMap<String, ArrayDecl>,
 }
 
-pub fn resolve(
+fn resolve_scalar(
     profile: &Profile,
     tags: &Tags,
     token: &str,
@@ -32,6 +38,53 @@ pub fn resolve(
         return profile.address(&format!("{base}.{field}"));
     }
     profile.address(token)
+}
+
+/// Resolve a scalar operand or an array element with a constant index.
+pub fn resolve(profile: &Profile, tags: &Tags, token: &str) -> Result<Address, Error> {
+    resolve_with_index(profile, tags, token, &|_| {
+        Err(clp_core::Error::Invalid(
+            "Índice variável precisa do estado do CLP".into(),
+        ))
+    })
+}
+
+/// Resolve an observed operand, reading a variable array index from the PLC
+/// image through `read`. Used by monitoring without changing the scan.
+pub fn resolve_with_index(
+    profile: &Profile,
+    tags: &Tags,
+    token: &str,
+    read: &impl Fn(Address) -> Result<Value, clp_core::Error>,
+) -> Result<Address, Error> {
+    if let Some((base, inner)) = indexed_parts(token)? {
+        let declarations = arrays(profile, tags)?;
+        let Some(decl) = declarations.get(base) else {
+            return Err(Error::Invalid(format!("'{base}' não é um array declarado")));
+        };
+        if let Some(index) = parse_const_index(inner) {
+            return Ok(decl.address(index)?);
+        }
+        let register = resolve_scalar(profile, tags, inner)?;
+        let kind = register.area.kind();
+        if !matches!(kind, DataType::Int | DataType::DInt) {
+            return Err(Error::Invalid(format!(
+                "Índice de array precisa ser INT ou DINT, não {kind:?}"
+            )));
+        }
+        let index = match read(register)? {
+            Value::Int(v) => i64::from(v),
+            Value::DInt(v) => i64::from(v),
+            other => {
+                return Err(Error::Invalid(format!(
+                    "Índice de array precisa ser INT ou DINT, não {:?}",
+                    other.kind()
+                )));
+            }
+        };
+        return Ok(decl.address(index)?);
+    }
+    Ok(resolve_scalar(profile, tags, token)?)
 }
 
 pub fn literal(token: &str) -> Option<Value> {
@@ -77,10 +130,12 @@ pub fn compile_with(
     tags: &Tags,
     registry: &Registry,
 ) -> Result<Compiled, Error> {
+    let declarations = arrays(profile, tags)?;
     let mut compiler = Compiler {
         profile,
         tags,
         registry,
+        arrays: declarations,
         warnings: vec![],
         addresses: BTreeSet::new(),
         references: CrossReference::default(),
@@ -94,11 +149,15 @@ pub fn compile_with(
         if !identifier(name) || literal(name).is_some() || profile.address(name).is_ok() {
             return Err(Error::Tag(format!("nome reservado ou inválido '{name}'")));
         }
-        compiler.addresses.insert(
-            profile
-                .address(text)
-                .map_err(|e| Error::Tag(format!("{name}: {e}")))?,
-        );
+        if let Some(decl) = compiler.arrays.get(name) {
+            compiler.addresses.extend(decl.addresses());
+        } else {
+            compiler.addresses.insert(
+                profile
+                    .address(text)
+                    .map_err(|e| Error::Tag(format!("{name}: {e}")))?,
+            );
+        }
     }
     let plan = crate::control::Plan::build(diagram, profile)?;
     let mut networks = Vec::new();
@@ -132,6 +191,7 @@ pub fn compile_with(
         references: compiler.references,
         metrics: compute(diagram, profile, tags),
         diagnostics,
+        arrays: compiler.arrays,
     })
 }
 
@@ -144,6 +204,7 @@ struct Compiler<'a> {
     profile: &'a Profile,
     tags: &'a Tags,
     registry: &'a Registry,
+    arrays: BTreeMap<String, ArrayDecl>,
     warnings: Vec<String>,
     addresses: BTreeSet<Address>,
     references: CrossReference,
@@ -201,9 +262,7 @@ impl Compiler<'_> {
             if let Some(value) = literal(token) {
                 operands.push(Operand::Literal(value));
             } else {
-                let addr = resolve(self.profile, self.tags, token).map_err(|e| self.error(e))?;
-                self.addresses.insert(addr);
-                operands.push(Operand::Ref(addr));
+                operands.push(self.operand(token)?);
             }
         }
         let block = self
@@ -215,13 +274,29 @@ impl Compiler<'_> {
             self.references.insert(addr, self.rung - 1, Access::Write);
         }
         for operand in &operands {
-            if let Operand::Ref(addr) = *operand {
-                // A written address that appears again among the operands,
-                // as in ADD(MW0, 1, MW0), is also read.
-                let uses = operands.iter().filter(|o| **o == *operand).count();
-                if !written.contains(&addr) || uses > 1 {
-                    self.references.insert(addr, self.rung - 1, Access::Read);
+            match *operand {
+                Operand::Ref(addr) => {
+                    // A written address that appears again among the operands,
+                    // as in ADD(MW0, 1, MW0), is also read.
+                    let uses = operands.iter().filter(|o| **o == *operand).count();
+                    if !written.contains(&addr) || uses > 1 {
+                        self.references.insert(addr, self.rung - 1, Access::Read);
+                    }
                 }
+                Operand::Array(access) => {
+                    if let clp_core::ArrayIndex::Ref(register) = access.index {
+                        self.references
+                            .insert(register, self.rung - 1, Access::Read);
+                        self.addresses.insert(register);
+                    }
+                    let uses = operands.iter().filter(|o| **o == *operand).count();
+                    for addr in operand.addresses() {
+                        if !(written.contains(&addr) && uses == 1) {
+                            self.references.insert(addr, self.rung - 1, Access::Read);
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         if matches!(
@@ -236,18 +311,64 @@ impl Compiler<'_> {
             )));
         }
         if matches!(op, "COIL" | "NOT_COIL")
-            && let Some(Operand::Ref(addr)) = operands.first()
-            && let Some(other) = self.coils.insert(*addr, self.rung)
+            && let Some(operand) = operands.first()
         {
-            let message = format!(
-                "Bobina dupla em {} (redes {other} e {}). Vale a última escrita.",
-                self.profile.format(*addr),
-                self.rung
-            );
-            self.warnings.push(message.clone());
-            self.diagnostics
-                .push(Diagnostic::warning(Some(self.rung - 1), message));
+            let addresses = operand.addresses();
+            if addresses.len() == 1 {
+                let addr = addresses[0];
+                if let Some(other) = self.coils.insert(addr, self.rung) {
+                    let message = format!(
+                        "Bobina dupla em {} (redes {other} e {}). Vale a última escrita.",
+                        self.profile.format(addr),
+                        self.rung
+                    );
+                    self.warnings.push(message.clone());
+                    self.diagnostics
+                        .push(Diagnostic::warning(Some(self.rung - 1), message));
+                }
+            }
         }
         Ok(Operation::Block(block))
+    }
+
+    fn operand(&mut self, token: &str) -> Result<Operand, Error> {
+        if let Some((base, inner)) = indexed_parts(token).map_err(|e| self.error(e))? {
+            let Some(decl) = self.arrays.get(base).cloned() else {
+                return Err(self.error(format!("'{base}' não é um array declarado")));
+            };
+            let index = if let Some(value) = parse_const_index(inner) {
+                ArrayIndex::Const(value)
+            } else {
+                let register =
+                    resolve_scalar(self.profile, self.tags, inner).map_err(|e| self.error(e))?;
+                let kind = register.area.kind();
+                if !matches!(kind, DataType::Int | DataType::DInt) {
+                    return Err(self.error(format!(
+                        "Índice de array precisa ser INT ou DINT, não {kind:?}"
+                    )));
+                }
+                self.addresses.insert(register);
+                ArrayIndex::Ref(register)
+            };
+            let operand = Operand::Array(ArrayAccess {
+                base: decl.base,
+                low: decl.low,
+                high: decl.high,
+                index,
+            });
+            for addr in operand.addresses() {
+                self.addresses.insert(addr);
+            }
+            if let Some(register) = operand.index_register() {
+                self.addresses.insert(register);
+            }
+            return Ok(operand);
+        }
+        if self.arrays.contains_key(token) {
+            return Err(self.error(format!("Array {token} precisa de um índice")));
+        }
+        let addr = resolve_scalar(self.profile, self.tags, token).map_err(|e| self.error(e))?;
+        self.addresses.insert(addr);
+        Ok(Operand::Ref(addr))
     }
 }

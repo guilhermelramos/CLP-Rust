@@ -17,7 +17,7 @@ struct Scale {
     low: Operand,
     high: Operand,
     input: Operand,
-    output: Address,
+    output: Operand,
     normalize: bool,
 }
 
@@ -32,7 +32,7 @@ fn scale(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
     }
     high.require(kind)?;
     input.require(if normalize { kind } else { DataType::Real })?;
-    let output = dest.destination(if normalize { DataType::Real } else { kind })?;
+    let output = dest.destination_operand(if normalize { DataType::Real } else { kind })?;
     Ok(Box::new(Scale {
         low,
         high,
@@ -44,7 +44,7 @@ fn scale(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
 
 impl Instruction for Scale {
     fn writes(&self) -> Vec<Address> {
-        vec![self.output]
+        self.output.addresses()
     }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         if !power {
@@ -63,7 +63,8 @@ impl Instruction for Scale {
             ctx.memory.write(DIV_ZERO, Value::Bool(true))?;
             0.0
         };
-        let kind = self.output.area.kind();
+        let output = self.output.resolve_address(ctx)?;
+        let kind = output.area.kind();
         let (min, max) = match kind {
             DataType::Int => (i16::MIN as f64, i16::MAX as f64),
             DataType::DInt => (i32::MIN as f64, i32::MAX as f64),
@@ -77,7 +78,7 @@ impl Instruction for Scale {
             DataType::DInt => Value::DInt(y.round() as i32),
             _ => Value::Real(y.clamp(min, max) as f32),
         };
-        ctx.memory.write(self.output, val)?;
+        ctx.memory.write(output, val)?;
         Ok(true)
     }
 }
@@ -86,7 +87,7 @@ struct Pid {
     terms: [Operand; 5],
     auto: Operand,
     manual: Operand,
-    output: Address,
+    output: Operand,
     low: Operand,
     high: Operand,
     integral: f64,
@@ -122,7 +123,7 @@ fn pid(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
         terms: [*sp, *pv, *kp, *ki, *kd],
         auto: *auto,
         manual: *manual,
-        output: out.destination(DataType::Real)?,
+        output: out.destination_operand(DataType::Real)?,
         low,
         high,
         integral: 0.0,
@@ -133,12 +134,13 @@ fn pid(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
 
 impl Instruction for Pid {
     fn writes(&self) -> Vec<Address> {
-        vec![self.output]
+        self.output.addresses()
     }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
+        let output = self.output.resolve_address(ctx)?;
         if !power {
             self.last = None;
-            ctx.memory.write(self.output, Value::Real(0.0))?;
+            ctx.memory.write(output, Value::Real(0.0))?;
             return Ok(false);
         }
         let mut values = [0.0; 5];
@@ -171,7 +173,7 @@ impl Instruction for Pid {
             self.integral = u - p;
             u
         } else if self.was_manual {
-            let u = ctx.memory.read(self.output)?.as_number().clamp(low, high);
+            let u = ctx.memory.read(output)?.as_number().clamp(low, high);
             self.integral = u - p - d;
             u
         } else {
@@ -184,7 +186,7 @@ impl Instruction for Pid {
         };
         self.last = Some((now, pv));
         self.was_manual = !auto;
-        ctx.memory.write(self.output, Value::Real(y as f32))?;
+        ctx.memory.write(output, Value::Real(y as f32))?;
         Ok(true)
     }
     fn restart(&mut self, _cold: bool) {

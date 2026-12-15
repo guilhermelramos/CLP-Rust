@@ -166,7 +166,12 @@ impl Simulation {
         if name == "powered" {
             return Ok(Variable::Powered);
         }
-        Ok(Variable::Address(resolve(&self.profile, &self.tags, name)?))
+        Ok(Variable::Address(clp_ladder::resolve_with_index(
+            &self.profile,
+            &self.tags,
+            name,
+            &|address| self.plc.memory.read(address),
+        )?))
     }
 
     pub fn observe(&self, var: &Variable) -> Result<Value> {

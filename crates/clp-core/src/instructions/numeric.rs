@@ -107,7 +107,7 @@ struct Calculate {
     op: Op,
     lhs: Operand,
     rhs: Operand,
-    dest: Address,
+    dest: Operand,
 }
 
 fn calculate(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
@@ -148,13 +148,13 @@ fn calculate(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error
         op,
         lhs,
         rhs,
-        dest: out.destination(kind)?,
+        dest: out.destination_operand(kind)?,
     }))
 }
 
 impl Instruction for Calculate {
     fn writes(&self) -> Vec<Address> {
-        vec![self.dest]
+        self.dest.addresses()
     }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         if !power {
@@ -195,7 +195,8 @@ impl Instruction for Calculate {
                 }
             }
         };
-        ctx.memory.write(self.dest, value)?;
+        let dest = self.dest.resolve_address(ctx)?;
+        ctx.memory.write(dest, value)?;
         Ok(true)
     }
 }
@@ -221,7 +222,7 @@ impl Calculate {
             Shl | Shr | Rol | Ror => {
                 if b < 0 {
                     ctx.memory.write(OVERFLOW, Value::Bool(true))?;
-                    return Ok(self.dest.area.kind().zero());
+                    return Ok(self.dest.kind()?.zero());
                 }
                 let mask = (1_u64 << width) - 1;
                 let bits = a as u64 & mask;

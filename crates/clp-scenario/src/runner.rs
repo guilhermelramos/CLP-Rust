@@ -123,8 +123,16 @@ impl<'a> Trace<'a> {
         for a in sim.profile.memory.addresses() {
             column(&sim.profile.format(a), Variable::Address(a));
         }
+        let declarations = clp_ladder::arrays(&sim.profile, &sim.tags)?;
         for name in sim.tags.keys() {
-            column(&format!("tag.{name}"), sim.variable(name)?);
+            if let Some(decl) = declarations.get(name) {
+                for index in decl.indices() {
+                    let token = format!("{name}[{index}]");
+                    column(&format!("tag.{token}"), sim.variable(&token)?);
+                }
+            } else {
+                column(&format!("tag.{name}"), sim.variable(name)?);
+            }
         }
         for name in sim.links.keys() {
             column(&format!("port.{name}"), Variable::Port(name.clone()));
