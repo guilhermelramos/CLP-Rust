@@ -163,7 +163,7 @@ inputs = [
   { name = "Acionar", kind = "Ação", description = "Use Simulação > Partida a quente ou busque o comando na paleta Ctrl+K." },
 ]
 outputs = [
-  { name = "Resultado", kind = "Efeito", description = "A simulação reinicia mantendo os valores retidos e para até você mandar rodar." },
+  { name = "Resultado", kind = "Efeito", description = "A simulação reinicia mantendo os valores retidos e para até você mandar rodar. Falhas já injetadas continuam, porque reiniciar o CLP não conserta um sensor quebrado." },
 ]
 parameters = [
   { name = "Onde fica", kind = "Menu", description = "Menu Simulação e paleta Ctrl+K." },
@@ -185,7 +185,7 @@ inputs = [
   { name = "Acionar", kind = "Ação", description = "Use Simulação > Partida a frio ou busque o comando na paleta Ctrl+K." },
 ]
 outputs = [
-  { name = "Resultado", kind = "Efeito", description = "O estado do CLP e da planta é zerado e a simulação para antes de rodar." },
+  { name = "Resultado", kind = "Efeito", description = "O estado do CLP e da planta é zerado e a simulação para antes de rodar. Falhas já injetadas continuam, porque reiniciar o CLP não conserta um sensor quebrado." },
 ]
 parameters = [
   { name = "Onde fica", kind = "Menu", description = "Menu Simulação e paleta Ctrl+K." },
