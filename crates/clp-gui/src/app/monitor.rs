@@ -2,8 +2,6 @@ use super::*;
 use eframe::egui::{Align2, FontId, Sense, pos2};
 use egui_plot::{Line, Plot};
 
-const COLORS: [Color32; 5] = [BLUE, LIVE, AMBER, Color32::from_rgb(119, 72, 169), RED];
-
 impl Workbench {
     pub(super) fn prepare_monitor(&mut self) {
         let mut watch = self.sim.monitored();
@@ -51,6 +49,7 @@ impl Workbench {
     }
 
     pub(super) fn monitor(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
         ui.horizontal_wrapped(|ui| {
             for (tab_id, title) in [
                 (Dock::Trend, "Tendências"),
@@ -73,7 +72,7 @@ impl Workbench {
                     self.play_lesson();
                 }
                 if self.dock == Dock::Trend || self.dock == Dock::Bits {
-                    ui.label(RichText::new("Tempo em segundos").size(13.0).color(SUB));
+                    ui.label(RichText::new("Tempo em segundos").size(13.0).color(p.sub));
                 }
             });
         });
@@ -89,12 +88,12 @@ impl Workbench {
                             ui.label(
                                 RichText::new(format!("{:>8.3} s", entry.at as f64 / 1000.0))
                                     .monospace()
-                                    .color(SUB),
+                                    .color(p.sub),
                             );
                             ui.label(RichText::new(&entry.text).color(if entry.warning {
-                                RED
+                                p.red
                             } else {
-                                INK
+                                p.ink
                             }));
                         });
                     }
@@ -105,6 +104,7 @@ impl Workbench {
     }
 
     fn trend(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
         let h = ui.available_height().max(45.0);
         let w = (ui.available_width() - 260.0).max(100.0);
         ui.horizontal_top(|ui| {
@@ -128,7 +128,7 @@ impl Workbench {
                     [unit * base, unit * base * 2.0, unit * base * 4.0]
                 }))
                 .grid_spacing(18.0..=110.0)
-                .grid_color(LINE)
+                .grid_color(p.line)
                 .show_background(false)
                 .show(ui, |plot| {
                     for (i, a) in self.plotted.iter().enumerate() {
@@ -137,7 +137,7 @@ impl Workbench {
                             plot.line(
                                 Line::new(self.sim.profile.format(*a), points)
                                     .width(2.3)
-                                    .color(COLORS[i % COLORS.len()]),
+                                    .color(p.chart[i % p.chart.len()]),
                             );
                         }
                     }
@@ -171,7 +171,7 @@ impl Workbench {
                     .show(ui, |ui| {
                         for (i, &addr) in self.plotted.iter().enumerate() {
                             ui.horizontal(|ui| {
-                                led(ui, true, COLORS[i % COLORS.len()]);
+                                led(ui, true, p.chart[i % p.chart.len()]);
                                 ui.label(self.address_label(addr));
                                 if let Ok(v) = self.sim.plc.memory.read(addr) {
                                     ui.monospace(display(v));
@@ -184,6 +184,7 @@ impl Workbench {
     }
 
     fn bits(&self, ui: &mut Ui) {
+        let pal = palette(ui);
         let end = (self.sim.now_ms as f32 / 1000.0).max(5.0);
         let start = (end - 15.0).max(0.0);
         ScrollArea::vertical().id_salt("bits").show(ui, |ui| {
@@ -203,14 +204,14 @@ impl Workbench {
                 let p = ui.painter();
                 for i in 0..=8 {
                     let t = start + (end - start) * i as f32 / 8.0;
-                    p.vline(x(t), r.y_range(), Stroke::new(0.6, LINE));
+                    p.vline(x(t), r.y_range(), Stroke::new(0.6, pal.line));
                     if first {
                         p.text(
                             pos2(x(t), r.top()),
                             Align2::CENTER_TOP,
                             format!("{t:.1}"),
                             FontId::monospace(11.5),
-                            SUB,
+                            pal.sub,
                         );
                     }
                 }
@@ -220,7 +221,7 @@ impl Workbench {
                     Align2::LEFT_CENTER,
                     self.address_label(a),
                     FontId::monospace(12.0),
-                    INK,
+                    pal.ink,
                 );
                 let mut prev = None;
                 let mut points = vec![];
@@ -235,7 +236,14 @@ impl Workbench {
                 if points.len() > 1 {
                     p.add(egui::Shape::line(
                         points,
-                        Stroke::new(2.0, if a.area.is_output() { LIVE } else { BLUE }),
+                        Stroke::new(
+                            2.0,
+                            if a.area.is_output() {
+                                pal.live
+                            } else {
+                                pal.blue
+                            },
+                        ),
                     ));
                 }
             }
@@ -287,6 +295,7 @@ impl Workbench {
                 .min_col_width(90.0)
                 .striped(true)
                 .show(ui, |ui| {
+                    let p = palette(ui);
                     for title in [
                         "Variável",
                         "Tipo",
@@ -295,7 +304,7 @@ impl Workbench {
                         "Forçamento",
                         "Gráfico",
                     ] {
-                        ui.label(label(title, 12.0, SUB));
+                        ui.label(label(title, 12.0, p.sub));
                     }
                     ui.end_row();
                     let list: Vec<_> = self.history.keys().copied().collect();
@@ -334,9 +343,10 @@ impl Workbench {
             ui.label("—");
             return;
         }
+        let p = palette(ui);
         ui.push_id(a, |ui| {
             if let Some(v) = forced {
-                ui.label(label(format!("F {}", display(v)), 12.0, AMBER));
+                ui.label(label(format!("F {}", display(v)), 12.0, p.amber));
             }
             match value {
                 Value::Bool(_) => {
@@ -407,6 +417,7 @@ impl Workbench {
     }
 
     fn exercise_ui(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
         ScrollArea::vertical().id_salt("exercise").show(ui, |ui| {
             if let Ok(s) = self.editor.project.scenario() {
                 ui.label(&s.description);
@@ -431,13 +442,13 @@ impl Workbench {
                     ui.label(label(
                         format!("{good} de {} verificações passaram", report.checks.len()),
                         13.0,
-                        if report.passed() { LIVE } else { RED },
+                        if report.passed() { p.live } else { p.red },
                     ));
                 }
             });
             if let Some(report) = &self.report {
                 for c in &report.checks {
-                    ui.colored_label(if c.passed { LIVE } else { RED }, c.to_string());
+                    ui.colored_label(if c.passed { p.live } else { p.red }, c.to_string());
                 }
             }
         });

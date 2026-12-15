@@ -91,6 +91,7 @@ pub struct Workbench {
     pending: Option<Pending>,
     closing: bool,
     math_faults: [bool; 2],
+    theme: egui::ThemePreference,
 }
 
 impl Workbench {
@@ -144,6 +145,7 @@ impl Workbench {
             pending: None,
             closing: false,
             math_faults: [false; 2],
+            theme: egui::ThemePreference::Light,
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -397,6 +399,9 @@ impl Workbench {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        if ui.ctx().options(|o| o.theme_preference) != self.theme {
+            ui.ctx().set_theme(self.theme);
+        }
         if !self.closing && self.dirty() && ui.ctx().input(|i| i.viewport().close_requested()) {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -404,15 +409,20 @@ impl Workbench {
         }
         self.shortcuts(ui.ctx());
         self.edited();
+        let p = palette(ui);
         let width = ui.available_width();
         let height = ui.available_height();
         Panel::top("header")
-            .frame(Frame::NONE.fill(INK).inner_margin(Margin::symmetric(14, 9)))
+            .frame(
+                Frame::NONE
+                    .fill(p.header_bg)
+                    .inner_margin(Margin::symmetric(14, 9)),
+            )
             .show(ui, |ui| self.header(ui));
         Panel::bottom("status")
             .frame(
                 Frame::NONE
-                    .fill(PALE)
+                    .fill(p.pale)
                     .inner_margin(Margin::symmetric(12, 3)),
             )
             .show(ui, |ui| self.status(ui));
@@ -422,7 +432,7 @@ impl Workbench {
             .size_range(120.0..=height.max(300.0) * 0.60)
             .frame(
                 Frame::NONE
-                    .fill(WHITE)
+                    .fill(p.surface)
                     .inner_margin(Margin::symmetric(13, 6)),
             )
             .show(ui, |ui| self.monitor(ui));
@@ -433,13 +443,13 @@ impl Workbench {
                 .size_range(290.0..=width * 0.60)
                 .frame(
                     Frame::NONE
-                        .fill(WHITE)
+                        .fill(p.surface)
                         .inner_margin(Margin::symmetric(14, 9)),
                 )
                 .show(ui, |ui| self.sidebar(ui));
         }
         egui::CentralPanel::default()
-            .frame(Frame::NONE.fill(PAPER))
+            .frame(Frame::NONE.fill(p.paper))
             .show(ui, |ui| self.editor_ui(ui));
         self.dialogs(ui.ctx());
         self.edited();

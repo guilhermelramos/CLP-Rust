@@ -3,23 +3,25 @@ use egui::{Align2, FontId, Rect, Sense, Shape, pos2};
 
 impl Workbench {
     pub(super) fn header(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
+        let dark = ui.visuals().dark_mode;
         let wide = ui.available_width() > 1130.0;
         let compact = ui.available_width() < 1030.0;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let (r, _) = ui.allocate_exact_size(vec2(120.0, 34.0), Sense::hover());
-            let p = ui.painter();
+            let painter = ui.painter();
             let x = r.left();
             let y = r.center().y;
             let mint = Color32::from_rgb(80, 224, 187);
             for offset in [4.0, 25.0] {
-                p.line_segment(
+                painter.line_segment(
                     [pos2(x + offset, y - 11.0), pos2(x + offset, y + 11.0)],
                     Stroke::new(2.8, mint),
                 );
             }
             for offset in [0.0, 8.0] {
-                p.line_segment(
+                painter.line_segment(
                     [
                         pos2(x + 4.0, y - 4.0 + offset),
                         pos2(x + 25.0, y - 4.0 + offset),
@@ -27,12 +29,12 @@ impl Workbench {
                     Stroke::new(2.1, mint),
                 );
             }
-            p.text(
+            painter.text(
                 pos2(x + 36.0, y),
                 Align2::LEFT_CENTER,
                 "clpsim",
                 bold(22.0),
-                WHITE,
+                p.header_fg,
             );
             ui.menu_button("Arquivo", |ui| self.file_menu(ui));
             let title = self
@@ -49,9 +51,9 @@ impl Workbench {
             ComboBox::from_id_salt("lesson")
                 .width(if wide { 218.0 } else { 160.0 })
                 .truncate()
-                .selected_text(label(title, 13.0, INK))
+                .selected_text(label(title, 13.0, p.ink))
                 .show_ui(ui, |ui| {
-                    ui.label(label("Aulas e processos", 13.0, SUB));
+                    ui.label(label("Aulas e processos", 13.0, p.sub));
                     for lesson in LESSONS {
                         let name = clp_scenario::Scenario::parse(lesson.scenario)
                             .map_or_else(|_| lesson.id.to_string(), |s| s.name);
@@ -95,6 +97,21 @@ impl Workbench {
                     ui.close();
                 }
                 ui.checkbox(&mut self.show_plant, "Mostrar planta");
+                ui.separator();
+                ui.label(label("Tema", 12.0, p.sub));
+                let mut pref = self.theme;
+                for (value, name) in [
+                    (egui::ThemePreference::Light, "Claro"),
+                    (egui::ThemePreference::Dark, "Escuro"),
+                    (egui::ThemePreference::System, "Seguir sistema"),
+                ] {
+                    ui.selectable_value(&mut pref, value, name);
+                }
+                if pref != self.theme {
+                    self.theme = pref;
+                    ui.ctx().set_theme(pref);
+                    ui.close();
+                }
             });
             if wide {
                 ui.add_space(5.0);
@@ -106,13 +123,26 @@ impl Workbench {
                 ui.label(
                     RichText::new(time)
                         .font(FontId::monospace(16.0))
-                        .color(WHITE),
+                        .color(p.header_fg),
                 )
                 .on_hover_text("Tempo virtual em minutos e segundos");
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("?").on_hover_text("Teclas de atalho").clicked() {
                     self.show_shortcuts = true;
+                }
+                let next_theme = if dark {
+                    egui::ThemePreference::Light
+                } else {
+                    egui::ThemePreference::Dark
+                };
+                if ui
+                    .button(if dark { "Claro" } else { "Escuro" })
+                    .on_hover_text("Alternar tema claro/escuro")
+                    .clicked()
+                {
+                    self.theme = next_theme;
+                    ui.ctx().set_theme(next_theme);
                 }
                 let mut selected = self.speed;
                 ComboBox::from_id_salt("rate")
@@ -178,6 +208,7 @@ impl Workbench {
     }
     pub(super) fn load(&mut self, project: Project, path: Option<PathBuf>) {
         if let Some(mut app) = self.record_result(Self::new(project)) {
+            app.theme = self.theme;
             if let Some(file) = path {
                 app.set_path(file);
             }
@@ -291,44 +322,52 @@ impl Workbench {
         }
     }
     pub(super) fn status(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
         ui.horizontal(|ui| {
             let mode = self.sim.plc.mode();
             let (name, color) = if !self.sim.plant.powered() {
-                ("Sem energia", RED)
+                ("Sem energia", p.red)
             } else if self.sim.plc.fault().is_some() {
-                ("Falha", RED)
+                ("Falha", p.red)
             } else if mode == Mode::Run && self.sim.plc.paused() {
-                ("Pausa", AMBER)
+                ("Pausa", p.amber)
             } else {
-                (mode_name(mode), if mode == Mode::Run { LIVE } else { SUB })
+                (
+                    mode_name(mode),
+                    if mode == Mode::Run { p.live } else { p.sub },
+                )
             };
             led(ui, true, color);
             ui.label(label(name, 12.0, color));
             ui.separator();
-            ui.label(RichText::new(&self.sim.profile.name).color(SUB).size(13.0));
+            ui.label(
+                RichText::new(&self.sim.profile.name)
+                    .color(p.sub)
+                    .size(13.0),
+            );
             ui.separator();
             ui.label(
                 RichText::new(format!(
                     "Scan {}   /   {} ms",
                     self.sim.plc.clock.scans, self.sim.plc.timing.period_ms
                 ))
-                .color(SUB)
+                .color(p.sub)
                 .size(13.0),
             );
             if self.demonstration.is_some() {
-                ui.label(label("Cenário", 12.0, BLUE));
+                ui.label(label("Cenário", 12.0, p.blue));
             }
             if let Some(notice) = self.last_notice.clone() {
                 if ui.small_button("×").clicked() {
                     self.last_notice = None;
                 }
-                ui.add(egui::Label::new(RichText::new(&notice).color(RED)).truncate())
+                ui.add(egui::Label::new(RichText::new(&notice).color(p.red)).truncate())
                     .on_hover_text(notice);
             } else if self.compiled != Some(self.editor.revision) {
                 ui.label(label(
                     "Alterações pendentes. Execute para compilar.",
                     12.0,
-                    AMBER,
+                    p.amber,
                 ));
             } else {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -337,7 +376,7 @@ impl Workbench {
                             "Custo {} µs   /   limite {} µs",
                             self.sim.plc.last_cost_us, self.sim.plc.timing.watchdog_us
                         ))
-                        .color(SUB)
+                        .color(p.sub)
                         .size(13.0),
                     );
                 });
