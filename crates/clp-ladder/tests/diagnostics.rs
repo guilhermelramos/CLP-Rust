@@ -237,6 +237,53 @@ fn call_to_missing_subroutine_is_reported() -> Result {
 }
 
 #[test]
+fn double_coil_warning_covers_only_normal_and_negated_coils() -> Result {
+    let p = Profile::builtin("siemens")?;
+    for source in [
+        "NO(I0.0) COIL(Q0.0)\nNO(I0.1) SET(Q0.0)",
+        "NO(I0.0) SET(Q0.0)\nNO(I0.1) RESET(Q0.0)",
+        "NO(I0.0) SR(Q0.0, I0.1)\nNO(I0.2) COIL(Q0.0)",
+    ] {
+        let diagram = source.parse()?;
+        let compiled = compile(&diagram, &p, &Tags::new())?;
+        assert!(
+            compiled
+                .warnings
+                .iter()
+                .all(|w| !w.contains("Bobina dupla")),
+            "{source}: {:?}",
+            compiled.warnings
+        );
+        let diagnostics = diagnose(&diagram, &p, &Tags::new());
+        assert!(
+            diagnostics
+                .iter()
+                .all(|d| !d.message.contains("Bobina dupla")),
+            "{source}: {diagnostics:#?}"
+        );
+    }
+    let diagram = "NO(I0.0) COIL(Q0.0)\nNO(I0.1) NOT_COIL(Q0.0)".parse()?;
+    let compiled = compile(&diagram, &p, &Tags::new())?;
+    assert_eq!(
+        compiled
+            .warnings
+            .iter()
+            .filter(|w| w.contains("Bobina dupla"))
+            .count(),
+        1
+    );
+    let diagnostics = diagnose(&diagram, &p, &Tags::new());
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|d| d.message.contains("Bobina dupla"))
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
 fn invalid_program_still_lists_static_problems_and_duplicate_coils() -> Result {
     let d = run(
         "siemens",
