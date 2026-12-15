@@ -35,7 +35,7 @@ macro_rules! lesson_tests {
 }
 lesson_tests!(
     motor, star_delta, panel, conveyor, traffic, tank, tank_pid, pneumatic, elevator, mixer, oven,
-    gate, parking, pumps, diagnostic
+    gate, parking, pumps, filling, diagnostic
 );
 
 #[test]
@@ -392,6 +392,45 @@ fn pumps_without_a_standby_let_the_sump_overflow() -> Result<(), Error> {
             .checks
             .iter()
             .any(|c| !c.passed && c.assertion.message.contains("transbordar"))
+    );
+    Ok(())
+}
+
+#[test]
+fn filling_with_a_dead_level_sensor_overflows_the_bottle() -> Result<(), Error> {
+    let mut sim = Simulation::new(&example("filling")?)?;
+    sim.inject("filled", Some(Fault::StuckLow))?;
+    sim.mode(Mode::Run)?;
+    sim.plant.set_control("start", Value::Bool(true))?;
+    for _ in 0..800 {
+        sim.tick(false)?;
+    }
+    assert!(
+        sim.state
+            .get("overflow")
+            .is_some_and(|v| v.as_number() != 0.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn filling_that_ignores_the_nozzle_position_leaves_bottles_empty() -> Result<(), Error> {
+    let mut p = example("filling")?;
+    p.program = p
+        .program
+        .to_string()
+        .replace(
+            "NO(PRESENT) NC(FILLED) COIL(VALVE)",
+            "NC(FILLED) COIL(VALVE)",
+        )
+        .parse()?;
+    let report = verify(&p)?;
+    assert!(!report.passed());
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|c| !c.passed && c.assertion.message.contains("válvula só pode abrir"))
     );
     Ok(())
 }

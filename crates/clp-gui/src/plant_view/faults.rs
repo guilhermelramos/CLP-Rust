@@ -72,6 +72,11 @@ fn anchor(plant: &str, port: &str) -> Option<(f32, f32)> {
         ("pumps", "pump1") => (290.0, 170.0),
         ("pumps", "pump2") => (290.0, 90.0),
         ("pumps", "alarm") => (366.0, 30.0),
+        ("filling", "present") => (244.0, 146.0),
+        ("filling", "filled") => (244.0, 126.0),
+        ("filling", "belt") => (200.0, 172.0),
+        ("filling", "valve") => (200.0, 62.0),
+        ("filling", "batch") => (360.0, 40.0),
         _ => return None,
     })
 }

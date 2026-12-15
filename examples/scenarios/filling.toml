@@ -1,0 +1,95 @@
+name = "Envase de garrafas"
+description = "Pare a esteira sob o bico, abra a válvula até a garrafa encher, solte a esteira e conte um lote de quatro garrafas."
+profile = "siemens"
+plant = "filling"
+program = "../programs/filling.ld"
+seed = 42
+duration_ms = 40000
+scan_ms = 10
+step_ms = 5
+
+[variation]
+spread = 0.03
+
+[wiring]
+start = "I0.0"
+stop = "I0.1"
+present = "I0.2"
+filled = "I0.3"
+belt = "Q0.0"
+valve = "Q0.1"
+batch = "Q0.2"
+
+[tags]
+START = "I0.0"
+STOP = "I0.1"
+PRESENT = "I0.2"
+FILLED = "I0.3"
+BELT = "Q0.0"
+VALVE = "Q0.1"
+BATCH = "Q0.2"
+RUN = "M0.0"
+
+[[events]]
+at_ms = 500
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 700
+action = "set"
+target = "start"
+value = false
+
+[[events]]
+at_ms = 30000
+action = "set"
+target = "stop"
+value = true
+
+[[events]]
+at_ms = 30200
+action = "set"
+target = "stop"
+value = false
+
+[[assertions]]
+kind = "at"
+at_ms = 4000
+expr = "PRESENT && VALVE && !BELT && !FILLED"
+message = "Com a garrafa sob o bico, pare a esteira e abra a válvula até ela encher."
+
+[[assertions]]
+kind = "at"
+at_ms = 7500
+expr = "BELT && !VALVE && !PRESENT && C0.CV == 1"
+message = "Garrafa cheia: feche a válvula, solte a esteira e conte uma garrafa."
+
+[[assertions]]
+kind = "at"
+at_ms = 15000
+expr = "VALVE && !BELT && C0.CV == 2"
+message = "A terceira garrafa deve parar sob o bico e encher com duas já contadas."
+
+[[assertions]]
+kind = "at"
+at_ms = 23000
+expr = "BATCH && !BELT && !VALVE && C0.CV == 4"
+message = "Com quatro garrafas cheias acenda LOTE e pare a linha."
+
+[[assertions]]
+kind = "at"
+at_ms = 31000
+expr = "!BATCH && C0.CV == 0 && !RUN"
+message = "STOP deve desligar a linha e zerar o lote."
+
+[[assertions]]
+kind = "always"
+expr = "!state.spill && !state.overflow"
+message = "A válvula só pode abrir com garrafa sob o bico e fechar antes de transbordar."
+
+[[assertions]]
+kind = "always"
+expr = "state.empty == 0"
+message = "Nenhuma garrafa pode sair da esteira sem estar cheia."
