@@ -188,7 +188,6 @@ fn fb_pin_cannot_be_named_like_a_boolean_literal() -> Result<()> {
 }
 
 #[test]
-#[ignore = "T-13: pino de FB com array não é substituído (Arr[0] fica sem dono)"]
 fn fb_pin_accepts_array_element_access() -> Result<()> {
     let profile = Profile::builtin("siemens")?;
     let tags: Tags = [

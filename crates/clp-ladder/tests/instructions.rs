@@ -367,6 +367,33 @@ fn fb_rejects_literal_pin_names_but_accepts_literal_actuals() -> Result {
 }
 
 #[test]
+fn fb_pin_substitutes_array_element_access() -> Result {
+    let profile = Profile::builtin("siemens")?;
+    let tags: Tags = [
+        ("Data".into(), "ARRAY[0..3] OF INT AT MW0".into()),
+        ("ArrExtra".into(), "MW3".into()),
+        ("Out".into(), "Q0.0".into()),
+    ]
+    .into();
+    let compiled = compile(
+        &"USE(U,F,Data,Out)\nFB(F,Arr,Out)\nMOVE(7,Arr[2])\nMOVE(3,ArrExtra)\nEQ(Arr[2],7) COIL(Out)\nEND()"
+            .parse()?,
+        &profile,
+        &tags,
+    )?;
+    let mut plc = Plc::new(&profile.memory, compiled.program, profile.timing(10))?;
+    plc.set_mode(Mode::Run)?;
+    assert_eq!(plc.scan()?, Outcome::Complete);
+    assert_eq!(plc.memory.read(profile.address("MW2")?)?, Value::Int(7));
+    assert_eq!(plc.memory.read(profile.address("MW3")?)?, Value::Int(3));
+    assert_eq!(
+        plc.memory.read(profile.address("Q0.0")?)?,
+        Value::Bool(true)
+    );
+    Ok(())
+}
+
+#[test]
 fn watchdog_is_latched_until_restart() -> Result {
     let mut rig = Rig::new("LABEL(back)\nNO(I0.0) JMP(back)\nCOIL(Q0.0)")?;
     rig.plc.timing.watchdog_us = 50;

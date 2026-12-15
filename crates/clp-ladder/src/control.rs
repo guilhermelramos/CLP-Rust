@@ -87,7 +87,9 @@ fn substitute(elements: &mut [Element], pins: &BTreeMap<&str, &str>) {
         match element {
             Element::Block { op, args } if !matches!(op.as_str(), "LABEL" | "JMP" | "CALL") => {
                 for arg in args {
-                    let (base, suffix) = arg.split_at(arg.find('.').unwrap_or(arg.len()));
+                    // Bind the pin prefix before a UDT field dot or an array subscript.
+                    let end = arg.find(['.', '[']).unwrap_or(arg.len());
+                    let (base, suffix) = arg.split_at(end);
                     if let Some(value) = pins.get(base) {
                         *arg = format!("{value}{suffix}");
                     }
