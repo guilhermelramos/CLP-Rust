@@ -1,6 +1,8 @@
 //! Fixed-step virtual processes with named, profile-independent ports.
+mod free;
 mod models;
 use clp_core::{DataType, Value};
+pub use free::{ContactForm, FREE, IoElement, IoKind, IoPanel, MAX_ELEMENTS, PortSpec};
 use rand_chacha::{
     ChaCha8Rng,
     rand_core::{RngCore, SeedableRng},
@@ -191,6 +193,19 @@ impl Engine {
         let factor = 1.0 + variation.spread * sample(&mut rng);
         let model = models::create(id, factor)?;
         Self::new(model, seed, step_ms, variation)
+    }
+
+    /// Engine for a project's own free I/O panel instead of a bundled plant.
+    pub fn free(
+        panel: &IoPanel,
+        seed: u64,
+        step_ms: u64,
+        variation: Variation,
+    ) -> Result<Self, Error> {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let factor = 1.0 + variation.spread * sample(&mut rng);
+        let model = free::FreePlant::new(panel, factor)?;
+        Self::new(Box::new(model), seed, step_ms, variation)
     }
 
     pub fn new(

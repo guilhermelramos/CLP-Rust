@@ -31,9 +31,7 @@ pub struct Simulation {
 
 impl Simulation {
     pub fn new(project: &Project) -> Result<Self> {
-        let s = project.scenario()?;
-        let plant = Engine::builtin(&s.plant, s.seed, s.step_ms, s.variation)?;
-        Self::with_plant(project, plant)
+        Self::with_plant(project, project.engine()?)
     }
 
     pub fn with_plant(project: &Project, plant: Engine) -> Result<Self> {

@@ -258,3 +258,34 @@ fn schematic_writes_an_svg_without_overwriting_the_scenario() -> Result {
     assert!(!same.status.success());
     Ok(())
 }
+
+#[test]
+fn free_io_project_runs_and_exports_headless() -> Result {
+    use clp_scenario::{ContactForm, IoElement, IoKind};
+    let tmp = tempfile::tempdir()?;
+    let project = tmp.path().join("painel livre.ron");
+    let mut free = Project::free("Painel livre", "siemens")?;
+    free.add_io(IoElement::new(
+        "start",
+        IoKind::Button {
+            form: ContactForm::NormallyOpen,
+            latching: false,
+        },
+    ))?;
+    free.add_io(IoElement::new("lamp", IoKind::Lamp))?;
+    free.program = "NO(START) COIL(LAMP)".parse()?;
+    free.save(&project)?;
+    let result = cli()
+        .current_dir(tmp.path())
+        .arg("run")
+        .arg(&project)
+        .output()?;
+    assert!(result.status.success(), "{result:?}");
+    let csv = fs::read_to_string(project.with_extension("csv"))?;
+    assert!(csv.starts_with("time_ms,scan,powered,"));
+    assert_eq!(Project::load(&project)?, free);
+    let result = cli().arg("export").arg(&project).output()?;
+    assert!(result.status.success(), "{result:?}");
+    assert!(fs::read_to_string(project.with_extension("xml"))?.contains("%QX0.0"));
+    Ok(())
+}

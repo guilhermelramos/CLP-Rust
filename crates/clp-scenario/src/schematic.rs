@@ -2,7 +2,7 @@
 //! plant and, when the plant has a main contactor, the three-phase power circuit.
 //! Pure text from the project, so the same project always gives the same drawing.
 use crate::{Project, Result};
-use clp_plant::{Direction, Engine, Variation};
+use clp_plant::Direction;
 use std::fmt::Write as _;
 
 const WIDTH: f32 = 960.0;
@@ -245,8 +245,7 @@ fn designations(devices: &mut [Device]) {
 }
 
 fn devices(project: &Project) -> Result<(Vec<Device>, Vec<Device>)> {
-    let scenario = project.scenario()?;
-    let engine = Engine::builtin(&scenario.plant, scenario.seed, 10, Variation::default())?;
+    let engine = project.engine()?;
     let (mut inputs, mut outputs) = (vec![], vec![]);
     for port in engine.ports() {
         let Some(address) = project.wiring.get(port.name) else {

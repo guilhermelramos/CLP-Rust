@@ -3,13 +3,15 @@ mod assertions;
 mod conversion;
 pub mod grade;
 pub mod hunt;
+mod panel;
 mod runner;
 mod schematic;
 mod simulation;
 mod storage;
 use clp_core::{DataType, Value};
 use clp_ladder::{Diagram, Tags};
-use clp_plant::{Fault, Variation};
+pub use clp_plant::{ContactForm, FREE, IoElement, IoKind, IoPanel};
+use clp_plant::{Engine, Fault, Variation};
 use clp_profiles::Profile;
 pub use runner::*;
 pub use schematic::schematic;
@@ -229,6 +231,9 @@ pub struct Project {
     pub scenarios: Vec<Scenario>,
     #[serde(default)]
     pub active: usize,
+    /// Field devices of a free project (`plant = "free"`); lessons have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<IoPanel>,
 }
 
 impl Project {
@@ -240,6 +245,45 @@ impl Project {
             wiring: scenario.wiring.clone(),
             scenarios: vec![scenario],
             active: 0,
+            panel: None,
+        }
+    }
+
+    /// Empty project for a free I/O panel, with no program and no devices yet.
+    pub fn free(name: &str, profile_id: &str) -> Result<Self> {
+        let profile = Profile::builtin(profile_id)?;
+        let scenario = Scenario {
+            name: name.into(),
+            description: String::new(),
+            profile: profile_id.into(),
+            plant: FREE.into(),
+            seed: 1,
+            program: PathBuf::from("main.ld"),
+            wiring: Wiring::new(),
+            duration_ms: 60_000,
+            scan_ms: default_scan(),
+            step_ms: default_step(),
+            tags: Tags::new(),
+            retain: vec![],
+            variation: Variation::default(),
+            events: vec![],
+            assertions: vec![],
+        };
+        let mut project = Self::from_scenario(scenario, profile, Diagram::default());
+        project.panel = Some(IoPanel::default());
+        Ok(project)
+    }
+
+    /// The virtual process this project runs against: a bundled plant or its own panel.
+    pub fn engine(&self) -> Result<Engine> {
+        let s = self.scenario()?;
+        if s.plant == FREE {
+            let panel = self.panel.as_ref().ok_or_else(|| {
+                Error::Invalid("O projeto livre precisa de um painel de E/S".into())
+            })?;
+            Ok(Engine::free(panel, s.seed, s.step_ms, s.variation)?)
+        } else {
+            Ok(Engine::builtin(&s.plant, s.seed, s.step_ms, s.variation)?)
         }
     }
     pub fn scenario(&self) -> Result<&Scenario> {
@@ -270,6 +314,9 @@ impl Project {
         let project: Self = ron::from_str(source).map_err(|e| Error::Project(e.to_string()))?;
         project.profile.validate()?;
         project.scenario()?;
+        if let Some(panel) = &project.panel {
+            panel.validate()?;
+        }
         for scenario in &project.scenarios {
             scenario.validate()?;
         }
