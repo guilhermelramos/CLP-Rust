@@ -1,9 +1,10 @@
 use crate::{Cursor, Editor, style::*};
 use clp_core::{Address, Area, Node, Operation, ProcessImage, Value};
-use clp_ladder::{Element, literal, resolve};
+use clp_ladder::{CrossReference, Element, literal, resolve};
 use clp_scenario::Simulation;
 use eframe::egui::{
-    self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    self, Align2, Color32, FontId, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
+    pos2, vec2,
 };
 use std::{cell::Cell, time::Duration};
 
@@ -65,6 +66,7 @@ struct Grid<'a> {
     ui: &'a mut Ui,
     editor: &'a Editor,
     sim: &'a Simulation,
+    references: &'a CrossReference,
     event: Option<Gesture>,
     zoom: f32,
     online: bool,
@@ -112,7 +114,7 @@ impl Grid<'_> {
         }
     }
 
-    fn target(&mut self, c: &Cursor, rect: Rect, empty: bool) -> bool {
+    fn target(&mut self, c: &Cursor, rect: Rect, empty: bool) -> Response {
         let response = self.ui.interact(
             rect,
             self.ui.make_persistent_id(("grid", c)),
@@ -180,7 +182,7 @@ impl Grid<'_> {
                 StrokeKind::Inside,
             );
         }
-        hover
+        response
     }
 
     fn series(
@@ -226,8 +228,13 @@ impl Grid<'_> {
             let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(width, 75.0 * z * h));
             match element {
                 Element::Block { op, args } => {
-                    self.target(&c, cell.shrink2(vec2(4.0, 3.0) * z), false);
+                    let response = self.target(&c, cell.shrink2(vec2(4.0, 3.0) * z), false);
                     self.block(cell, op, args, power, on);
+                    if response.hovered() {
+                        let tip = build_tooltip(op, args, self.sim, self.references, self.online);
+                        let pal = self.palette;
+                        response.on_hover_ui(|ui| render_tooltip(ui, &tip, pal));
+                    }
                 }
                 Element::Parallel(paths) => {
                     let live_paths = node.and_then(|n| match &n.operation {
@@ -700,6 +707,7 @@ pub fn show(
     ui: &mut Ui,
     editor: &Editor,
     sim: &Simulation,
+    references: &CrossReference,
     online: bool,
     zoom: f32,
 ) -> Option<Gesture> {
@@ -722,6 +730,7 @@ pub fn show(
                 ui,
                 editor,
                 sim,
+                references,
                 event: None,
                 zoom,
                 online,
@@ -765,6 +774,313 @@ pub fn show(
     event
 }
 
+struct BlockTooltip {
+    title: String,
+    summary: &'static str,
+    address: Option<String>,
+    live_lines: Vec<(String, String)>,
+    forced: Option<String>,
+    writers: Option<String>,
+    readers: Option<String>,
+}
+
+fn operand_value(sim: &Simulation, token: &str) -> Option<Value> {
+    if let Ok(addr) = resolve(&sim.profile, &sim.tags, token) {
+        sim.plc.memory.read(addr).ok()
+    } else {
+        literal(token)
+    }
+}
+
+fn format_rungs(rungs: &[usize]) -> String {
+    rungs
+        .iter()
+        .map(|r| format!("{:02}", r + 1))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn build_tooltip(
+    op: &str,
+    args: &[String],
+    sim: &Simulation,
+    references: &CrossReference,
+    online: bool,
+) -> BlockTooltip {
+    let (name, summary) = instruction_summary(op);
+    let title = format!("{op} — {name}");
+    let mut address = None;
+    let mut live_lines = Vec::new();
+    let mut forced = None;
+    let mut writers = None;
+    let mut readers = None;
+
+    let first_arg = args.first().map(String::as_str).unwrap_or("");
+    let primary = resolve(&sim.profile, &sim.tags, first_arg)
+        .ok()
+        .or_else(|| {
+            args.iter()
+                .rev()
+                .find_map(|tok| resolve(&sim.profile, &sim.tags, tok).ok())
+        });
+
+    if let Some(addr) = primary {
+        let canonical = sim.profile.format(addr);
+        let tag_label = if !first_arg.is_empty()
+            && !first_arg.eq_ignore_ascii_case(&canonical)
+            && resolve(&sim.profile, &sim.tags, first_arg).ok() == Some(addr)
+        {
+            format!("{first_arg} · {canonical}")
+        } else {
+            canonical
+        };
+        address = Some(format!(
+            "{tag_label} ({})",
+            format!("{:?}", addr.area.kind()).to_uppercase()
+        ));
+
+        if let Some(fval) = sim.plc.memory.forced(addr) {
+            forced = Some(format!("Forçado em {}", display(fval)));
+        }
+
+        match op {
+            "TON" | "TOF" | "TP" | "RTO" | "TONR" => {
+                let et = sim
+                    .plc
+                    .memory
+                    .read(Address::new(Area::TimerEt, addr.index))
+                    .ok()
+                    .and_then(|v| match v {
+                        Value::Time(ms) => Some(ms),
+                        _ => None,
+                    });
+                let pt = args
+                    .get(1)
+                    .and_then(|tok| operand_value(sim, tok))
+                    .or_else(|| {
+                        sim.plc
+                            .memory
+                            .read(Address::new(Area::TimerPt, addr.index))
+                            .ok()
+                    })
+                    .and_then(|v| match v {
+                        Value::Time(ms) => Some(ms),
+                        _ => None,
+                    });
+                if let (Some(et), Some(pt)) = (et, pt) {
+                    live_lines.push(("ET / PT".into(), format!("{et} ms / {pt} ms")));
+                } else if let Some(et) = et {
+                    live_lines.push(("ET".into(), format!("{et} ms")));
+                }
+                if online {
+                    if let Ok(q) = sim.plc.memory.read(Address::new(Area::TimerQ, addr.index)) {
+                        live_lines.push(("Saída Q".into(), display(q)));
+                    }
+                    if let Ok(in_val) = sim.plc.memory.read(Address::new(Area::TimerIn, addr.index))
+                    {
+                        live_lines.push(("Entrada IN".into(), display(in_val)));
+                    }
+                }
+            }
+            "CTU" | "CTD" | "CTUD" => {
+                let cv = sim
+                    .plc
+                    .memory
+                    .read(Address::new(Area::CounterCv, addr.index))
+                    .ok()
+                    .and_then(|v| match v {
+                        Value::Int(n) => Some(n),
+                        _ => None,
+                    });
+                let pv = args
+                    .get(1)
+                    .and_then(|tok| operand_value(sim, tok))
+                    .and_then(|v| match v {
+                        Value::Int(n) => Some(i32::from(n)),
+                        Value::DInt(n) => Some(n),
+                        _ => None,
+                    });
+                if let (Some(cv), Some(pv)) = (cv, pv) {
+                    live_lines.push(("CV / PV".into(), format!("{cv} / {pv}")));
+                } else if let Some(cv) = cv {
+                    live_lines.push(("CV".into(), cv.to_string()));
+                }
+                if online
+                    && let Ok(q) = sim
+                        .plc
+                        .memory
+                        .read(Address::new(Area::CounterQ, addr.index))
+                {
+                    live_lines.push(("Saída Q".into(), display(q)));
+                }
+            }
+            _ => {
+                if let Ok(val) = sim.plc.memory.read(addr) {
+                    live_lines.push(("Valor".into(), display(val)));
+                    if (addr.area.is_input() || addr.area.is_output())
+                        && let Ok(field) = sim.plc.memory.field(addr)
+                        && field != val
+                    {
+                        live_lines.push(("Campo".into(), display(field)));
+                    }
+                }
+            }
+        }
+
+        let w = references.writers(addr);
+        if !w.is_empty() {
+            let prefix = if w.len() == 1 {
+                "Escrito na rede"
+            } else {
+                "Escrito nas redes"
+            };
+            writers = Some(format!("{prefix} {}", format_rungs(&w)));
+        } else if addr.area.is_input() {
+            writers = Some("Entrada de campo (planta / E/S)".into());
+        } else if addr.area == Area::System {
+            writers = Some("Bit de sistema do CLP".into());
+        }
+
+        let r = references.readers(addr);
+        if !r.is_empty() {
+            let prefix = if r.len() == 1 {
+                "Lido na rede"
+            } else {
+                "Lido nas redes"
+            };
+            readers = Some(format!("{prefix} {}", format_rungs(&r)));
+        }
+    }
+
+    BlockTooltip {
+        title,
+        summary,
+        address,
+        live_lines,
+        forced,
+        writers,
+        readers,
+    }
+}
+
+fn render_tooltip(ui: &mut Ui, tip: &BlockTooltip, p: Palette) {
+    ui.set_max_width(300.0);
+    ui.label(label(&tip.title, 13.0, p.ink));
+    ui.label(RichText::new(tip.summary).size(12.5).color(p.sub));
+    if let Some(addr) = &tip.address {
+        ui.separator();
+        ui.label(RichText::new(addr).monospace().size(12.5).color(p.ink));
+    }
+    for (k, v) in &tip.live_lines {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{k}:")).size(12.5).color(p.sub));
+            ui.label(RichText::new(v).monospace().size(12.5).color(p.live));
+        });
+    }
+    if let Some(f) = &tip.forced {
+        ui.label(label(f, 12.0, p.amber));
+    }
+    if tip.writers.is_some() || tip.readers.is_some() {
+        ui.separator();
+        if let Some(w) = &tip.writers {
+            ui.label(RichText::new(w).size(12.5).color(p.blue));
+        }
+        if let Some(r) = &tip.readers {
+            ui.label(RichText::new(r).size(12.5).color(p.sub));
+        }
+    }
+}
+
+fn instruction_summary(op: &str) -> (&'static str, &'static str) {
+    match op {
+        "NO" => ("Contato NA", "Conduz quando o operando está em 1."),
+        "NC" => ("Contato NF", "Conduz quando o operando está em 0."),
+        "P" => (
+            "Borda de subida",
+            "Gera pulso de 1 scan na transição 0 → 1 do operando.",
+        ),
+        "N" => (
+            "Borda de descida",
+            "Gera pulso de 1 scan na transição 1 → 0 do operando.",
+        ),
+        "COIL" => ("Bobina", "Grava a continuidade da rede no operando."),
+        "NOT_COIL" => (
+            "Bobina negada",
+            "Grava o inverso da continuidade da rede no operando.",
+        ),
+        "SET" => ("Memorizar (SET)", "Fixa o operando em 1 quando energizada."),
+        "RESET" => (
+            "Desligar (RESET)",
+            "Zera o operando para 0 quando energizada.",
+        ),
+        "TON" => (
+            "Temporizador na energização",
+            "Liga a saída Q após IN permanecer em 1 pelo tempo PT.",
+        ),
+        "TOF" => (
+            "Temporizador na desenergização",
+            "Mantém Q em 1 por PT após a queda de IN.",
+        ),
+        "TP" => (
+            "Temporizador de pulso",
+            "Mantém Q em 1 por exatamente PT a partir da subida de IN.",
+        ),
+        "RTO" | "TONR" => (
+            "Temporizador retentivo",
+            "Acumula o tempo ET enquanto IN está em 1 até atingir PT.",
+        ),
+        "CTU" => (
+            "Contador crescente",
+            "Incrementa CV a cada borda de subida; liga Q quando CV ≥ PV.",
+        ),
+        "CTD" => (
+            "Contador decrescente",
+            "Decrementa CV a cada borda de subida; liga Q quando CV ≤ 0.",
+        ),
+        "CTUD" => (
+            "Contador bidirecional",
+            "Conta para cima em CU e para baixo em CD com limite PV.",
+        ),
+        "SR" => ("Biestável SR", "Memoriza o bit com prioridade de SET."),
+        "RS" => ("Biestável RS", "Memoriza o bit com prioridade de RESET."),
+        "ADD" => ("Soma", "Calcula A + B e grava no destino."),
+        "SUB" => ("Subtração", "Calcula A − B e grava no destino."),
+        "MUL" => ("Multiplicação", "Calcula A × B e grava no destino."),
+        "DIV" => ("Divisão", "Calcula A ÷ B e grava no destino."),
+        "MOD" => ("Resto", "Calcula o resto de A ÷ B no destino."),
+        "MOVE" => ("Transferência", "Copia o valor de entrada para o destino."),
+        "NORM_X" => ("Normalização", "Converte um valor da faixa para 0,0..1,0."),
+        "SCALE_X" => ("Escala", "Converte 0,0..1,0 para a faixa mínima..máxima."),
+        "PID" => (
+            "Controlador PID",
+            "Calcula a saída proporcional, integral e derivativa entre SP e PV.",
+        ),
+        "EQ" => ("Igual (=)", "Conduz quando os dois valores são iguais."),
+        "NE" => ("Diferente (≠)", "Conduz quando os valores diferem."),
+        "GT" => ("Maior (>)", "Conduz quando o primeiro valor é maior."),
+        "GE" => ("Maior ou igual (≥)", "Conduz quando A ≥ B."),
+        "LT" => ("Menor (<)", "Conduz quando o primeiro valor é menor."),
+        "LE" => ("Menor ou igual (≤)", "Conduz quando A ≤ B."),
+        "AND" | "OR" | "XOR" | "NOT" | "SHL" | "SHR" | "ROL" | "ROR" => (
+            "Operação lógica/bits",
+            "Opera bit a bit sobre os operandos e grava no destino.",
+        ),
+        "NEG" | "ABS" => (
+            "Operação numérica",
+            "Transforma o valor e grava no destino.",
+        ),
+        "LABEL" | "JMP" | "SUBROUTINE" | "CALL" | "RET" | "END" => (
+            "Controle de fluxo",
+            "Desvia ou encerra a execução do programa Ladder.",
+        ),
+        "FB" | "USE" => (
+            "Bloco de função",
+            "Declara ou instancia um bloco de função reutilizável.",
+        ),
+        _ => ("Instrução Ladder", "Executa a operação sobre os operandos."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -776,6 +1092,7 @@ mod tests {
         ctx: &Context,
         editor: &Editor,
         sim: &Simulation,
+        references: &CrossReference,
         online: bool,
         time: f64,
     ) -> (Vec<egui::epaint::ClippedShape>, Duration) {
@@ -789,7 +1106,7 @@ mod tests {
             };
             let mut out = ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    show(ui, editor, sim, online, 1.0);
+                    show(ui, editor, sim, references, online, 1.0);
                 });
             });
             out.textures_delta.clear();
@@ -843,6 +1160,8 @@ mod tests {
             .project()?;
         let editor = Editor::new(project.clone());
         let mut sim = Simulation::new(&project)?;
+        let refs =
+            clp_ladder::compile(&project.program, &project.profile, &project.tags)?.references;
         sim.mode(Mode::Run)?;
         // Press start to latch KM, then release so only the seal-in branch conducts.
         sim.plant.set_control("start", Value::Bool(true))?;
@@ -853,8 +1172,8 @@ mod tests {
         assert_eq!(sim.plant.signal("main")?, Value::Bool(true));
 
         let ctx = Context::default();
-        let (shapes_t0, delay_run) = run_grid(&ctx, &editor, &sim, true, 0.0);
-        let (shapes_t1, _) = run_grid(&ctx, &editor, &sim, true, 0.1);
+        let (shapes_t0, delay_run) = run_grid(&ctx, &editor, &sim, &refs, true, 0.0);
+        let (shapes_t1, _) = run_grid(&ctx, &editor, &sim, &refs, true, 0.1);
         let dashes_t0 = current_dashes(&shapes_t0);
         let dashes_t1 = current_dashes(&shapes_t1);
 
@@ -873,12 +1192,12 @@ mod tests {
 
         // Pausing freezes repaint requests while keeping energized state visible.
         sim.plc.pause();
-        let (shapes_paused, delay_paused) = run_grid(&ctx, &editor, &sim, true, 0.1);
+        let (shapes_paused, delay_paused) = run_grid(&ctx, &editor, &sim, &refs, true, 0.1);
         assert!(!current_dashes(&shapes_paused).is_empty());
         assert!(delay_paused > Duration::from_millis(100));
 
         // Offline mode shows no current dashes.
-        let (shapes_off, _) = run_grid(&ctx, &editor, &sim, false, 0.1);
+        let (shapes_off, _) = run_grid(&ctx, &editor, &sim, &refs, false, 0.1);
         assert!(current_dashes(&shapes_off).is_empty());
         Ok(())
     }
@@ -895,6 +1214,7 @@ mod tests {
             .parse()?;
         let editor = Editor::new(project.clone());
         let mut sim = Simulation::new(&project)?;
+        let refs = CrossReference::default();
         sim.mode(Mode::Run)?;
 
         // Pulse START twice to advance CTU to 2/4 and run ~500 ms so TON is mid-way.
@@ -909,7 +1229,7 @@ mod tests {
 
         let ctx = Context::default();
         crate::style::configure(&ctx);
-        let (shapes_on, _) = run_grid(&ctx, &editor, &sim, true, 0.2);
+        let (shapes_on, _) = run_grid(&ctx, &editor, &sim, &refs, true, 0.2);
         let texts: Vec<String> = shapes_on
             .iter()
             .filter_map(|item| match &item.shape {
@@ -940,7 +1260,7 @@ mod tests {
         );
 
         // Offline mode does not render progress bars.
-        let (shapes_off, _) = run_grid(&ctx, &editor, &sim, false, 0.2);
+        let (shapes_off, _) = run_grid(&ctx, &editor, &sim, &refs, false, 0.2);
         let offline_bars = shapes_off
             .iter()
             .filter(|item| {
@@ -951,6 +1271,55 @@ mod tests {
             })
             .count();
         assert_eq!(offline_bars, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn tooltip_reports_timer_et_pt_values_and_writer_rungs()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let project = LESSONS
+            .iter()
+            .find(|l| l.id == "star_delta")
+            .ok_or("missing star_delta lesson")?
+            .project()?;
+        let refs =
+            clp_ladder::compile(&project.program, &project.profile, &project.tags)?.references;
+        let mut sim = Simulation::new(&project)?;
+        sim.mode(Mode::Run)?;
+        sim.plant.set_control("start", Value::Bool(true))?;
+        for _ in 0..50 {
+            sim.tick(false)?;
+        }
+
+        // Timer block tooltip shows ET / PT, summary, and writer rung 02.
+        let ton_tip = build_tooltip("TON", &["T0".into(), "T#2s".into()], &sim, &refs, true);
+        assert!(ton_tip.title.starts_with("TON"));
+        assert!(
+            ton_tip
+                .live_lines
+                .iter()
+                .any(|(k, v)| k == "ET / PT" && v.contains("/ 2000 ms")),
+            "expected ET / PT in timer tooltip, got {:?}",
+            ton_tip.live_lines
+        );
+        assert_eq!(ton_tip.writers.as_deref(), Some("Escrito na rede 02"));
+
+        // Contact reading MAIN points to writer rung 01 and live value 1.
+        let main_tip = build_tooltip("NO", &["MAIN".into()], &sim, &refs, true);
+        assert_eq!(main_tip.writers.as_deref(), Some("Escrito na rede 01"));
+        assert!(
+            main_tip
+                .live_lines
+                .iter()
+                .any(|(k, v)| k == "Valor" && v == "1")
+        );
+
+        // Input contact without Ladder writer explains it comes from field I/O.
+        let start_tip = build_tooltip("NO", &["START".into()], &sim, &refs, true);
+        assert_eq!(
+            start_tip.writers.as_deref(),
+            Some("Entrada de campo (planta / E/S)")
+        );
         Ok(())
     }
 }
