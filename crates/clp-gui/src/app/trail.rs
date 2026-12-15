@@ -1,0 +1,639 @@
+use super::*;
+use clp_ladder::{ProgramMetrics, program_metrics};
+use clp_scenario::hunt::{Hunt, Verdict};
+
+/// Evaluation summary for a passing exercise submission using N6 metrics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct StarAward {
+    pub(super) stars: u8,
+    pub(super) metrics: ProgramMetrics,
+    pub(super) target_instructions: usize,
+    pub(super) feedback: String,
+}
+
+/// Active or recently finished fault-hunting round (P6).
+pub(super) struct HuntSession {
+    pub(super) active: Option<Hunt>,
+    pub(super) seed: u64,
+    pub(super) guess_port: String,
+    pub(super) guess_fault: Fault,
+    pub(super) last_verdict: Option<Verdict>,
+    pub(super) revealed: Option<(&'static str, Fault)>,
+    pub(super) started_ms: u64,
+}
+
+impl Default for HuntSession {
+    fn default() -> Self {
+        Self {
+            active: None,
+            seed: 1,
+            guess_port: String::new(),
+            guess_fault: Fault::StuckLow,
+            last_verdict: None,
+            revealed: None,
+            started_ms: 0,
+        }
+    }
+}
+
+/// Compute 1..=3 stars for a passing solution based on duplicate coils and instruction compactness.
+pub(super) fn evaluate_stars(
+    project: &Project,
+    reference_instructions: Option<usize>,
+) -> Option<StarAward> {
+    let metrics = program_metrics(&project.program, &project.profile, &project.tags).ok()?;
+    let target = reference_instructions
+        .unwrap_or(metrics.instructions)
+        .saturating_add(2);
+    let (stars, feedback) = if metrics.has_duplicate_coils() {
+        (
+            1,
+            format!(
+                "1/3 estrelas · {} instruções, {} bobina(s) duplicada(s). Remova bobinas duplicadas para a 2ª estrela.",
+                metrics.instructions, metrics.duplicate_coils
+            ),
+        )
+    } else if metrics.instructions <= target {
+        (
+            3,
+            format!(
+                "3/3 estrelas · Solução limpa e compacta ({} instruções, sem bobinas duplicadas).",
+                metrics.instructions
+            ),
+        )
+    } else {
+        (
+            2,
+            format!(
+                "2/3 estrelas · Sem bobinas duplicadas ({} instruções). Reduza para ≤ {target} para a 3ª estrela.",
+                metrics.instructions
+            ),
+        )
+    };
+    Some(StarAward {
+        stars,
+        metrics,
+        target_instructions: target,
+        feedback,
+    })
+}
+
+pub(super) fn star_glyphs(stars: u8) -> String {
+    let filled = usize::from(stars.min(3));
+    format!("{}{}", "★".repeat(filled), "☆".repeat(3 - filled))
+}
+
+impl Workbench {
+    /// Load saved lesson progress and enable disk persistence (called from native startup).
+    pub fn enable_progress_persistence(&mut self) {
+        self.progress_persist = true;
+        self.progress = platform::load_progress();
+    }
+
+    pub(super) fn active_lesson_id(&self) -> Option<&'static str> {
+        let current = self.editor.project.scenario().ok()?;
+        LESSONS
+            .iter()
+            .find(|lesson| {
+                clp_scenario::Scenario::parse(lesson.scenario)
+                    .is_ok_and(|s| s.name == current.name && s.plant == current.plant)
+            })
+            .map(|lesson| lesson.id)
+    }
+
+    fn reference_instructions_for_active(&self) -> Option<usize> {
+        let id = self.active_lesson_id()?;
+        let lesson = LESSONS.iter().find(|l| l.id == id)?;
+        let reference = lesson.project().ok()?;
+        program_metrics(&reference.program, &reference.profile, &reference.tags)
+            .ok()
+            .map(|m| m.instructions)
+    }
+
+    pub(super) fn verify_exercise(&mut self) {
+        self.dock = Dock::Exercise;
+        self.exercise_subtab = ExerciseTab::Verify;
+        if !self.commit_text() {
+            return;
+        }
+        let result = clp_scenario::verify(&self.editor.project);
+        self.report = self.record_result(result);
+        self.hint_level = 0;
+        self.star_award = None;
+        if let Some(report) = &self.report
+            && report.passed()
+        {
+            let target = self.reference_instructions_for_active();
+            if let Some(award) = evaluate_stars(&self.editor.project, target) {
+                if let Some(id) = self.active_lesson_id()
+                    && self.progress.record_stars(id, award.stars)
+                    && self.progress_persist
+                {
+                    platform::save_progress(&self.progress);
+                }
+                self.star_award = Some(award);
+            }
+        }
+    }
+
+    pub(super) fn start_fault_hunt(&mut self, seed: u64) {
+        // Ensure a plant with injectable suspects is loaded (defaulting to motor if needed).
+        if Hunt::suspects(&self.sim).is_empty()
+            && let Some(motor) = LESSONS.iter().find(|l| l.id == "motor")
+            && let Some(project) = self.record_result(motor.project())
+        {
+            self.request_open(project, None);
+            if self.pending.is_some() {
+                return;
+            }
+        }
+        if !self.recompile() {
+            return;
+        }
+        let suspects = Hunt::suspects(&self.sim);
+        let Some((first_port, first_fault)) = suspects.first().copied() else {
+            self.log("A planta atual não suporta caça-falhas", true);
+            return;
+        };
+        let result = Hunt::start(&mut self.sim, seed);
+        if let Some(hunt) = self.record_result(result) {
+            self.hunt = HuntSession {
+                active: Some(hunt),
+                seed,
+                guess_port: first_port.to_owned(),
+                guess_fault: first_fault,
+                last_verdict: None,
+                revealed: None,
+                started_ms: self.sim.now_ms,
+            };
+            self.dock = Dock::Exercise;
+            self.exercise_subtab = ExerciseTab::Hunt;
+            self.mode(Mode::Run);
+            self.log(
+                format!("Caça-falhas iniciado (seed {seed}) — encontre a falha escondida"),
+                false,
+            );
+        }
+    }
+
+    pub(super) fn submit_hunt_answer(&mut self) {
+        let port = self.hunt.guess_port.clone();
+        let fault = self.hunt.guess_fault;
+        let Some(mut hunt) = self.hunt.active.take() else {
+            return;
+        };
+        let verdict = hunt.answer(&self.sim, &port, fault);
+        self.hunt.last_verdict = Some(verdict.clone());
+        if verdict.correct() {
+            self.hunt.revealed = Some(hunt.reveal());
+            if self.progress.record_hunt(verdict.score) && self.progress_persist {
+                platform::save_progress(&self.progress);
+            }
+            self.log(
+                format!("Caça-falhas resolvido! Pontuação: {} pts", verdict.score),
+                false,
+            );
+        } else {
+            self.hunt.active = Some(hunt);
+            self.log(
+                if verdict.port_ok {
+                    "Porta correta, mas o tipo de falha é outro"
+                } else {
+                    "Diagnóstico incorreto — continue investigando"
+                },
+                true,
+            );
+        }
+    }
+
+    pub(super) fn reveal_hunt_answer(&mut self) {
+        if let Some(hunt) = self.hunt.active.take() {
+            let (port, fault) = hunt.reveal();
+            self.hunt.revealed = Some((port, fault));
+            self.log(
+                format!(
+                    "Gabarito do caça-falhas: {} — {}",
+                    process::caption(port),
+                    fault.label()
+                ),
+                false,
+            );
+        }
+    }
+
+    pub(super) fn exercise_and_hunt_ui(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
+        ui.horizontal(|ui| {
+            if tab(
+                ui,
+                self.exercise_subtab == ExerciseTab::Verify,
+                "Verificar e dicas",
+            ) {
+                self.exercise_subtab = ExerciseTab::Verify;
+            }
+            let hunt_title = if self.hunt.active.is_some() {
+                "Caça-falhas (ativo)"
+            } else {
+                "Caça-falhas"
+            };
+            if tab(ui, self.exercise_subtab == ExerciseTab::Hunt, hunt_title) {
+                self.exercise_subtab = ExerciseTab::Hunt;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("Trilha de aulas").clicked() {
+                    self.show_trail = true;
+                }
+            });
+        });
+        ui.separator();
+        match self.exercise_subtab {
+            ExerciseTab::Verify => self.verify_tab_ui(ui, p),
+            ExerciseTab::Hunt => self.hunt_tab_ui(ui, p),
+        }
+    }
+
+    fn verify_tab_ui(&mut self, ui: &mut Ui, p: Palette) {
+        ScrollArea::vertical()
+            .id_salt("exercise")
+            .auto_shrink([false; 2])
+            .show(ui, |ui| {
+                if let Ok(s) = self.editor.project.scenario() {
+                    ui.label(&s.description);
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button(if self.exercise.is_some() {
+                            "Restaurar programa original"
+                        } else {
+                            "Começar com programa em branco"
+                        })
+                        .clicked()
+                    {
+                        self.exercise_toggle();
+                        self.hint_level = 0;
+                        self.star_award = None;
+                    }
+                    if ui.add(button("Verificar", LIVE)).clicked() {
+                        self.verify_exercise();
+                    }
+                    if let Some(report) = &self.report {
+                        let good = report.checks.iter().filter(|c| c.passed).count();
+                        ui.label(label(
+                            format!("{good} de {} verificações passaram", report.checks.len()),
+                            13.0,
+                            if report.passed() { p.live } else { p.red },
+                        ));
+                        let max_levels = report
+                            .checks
+                            .iter()
+                            .filter(|c| !c.passed)
+                            .map(|c| c.assertion.hint_levels())
+                            .max()
+                            .unwrap_or(0);
+                        if !report.passed() && max_levels > 0 {
+                            if self.hint_level < max_levels {
+                                let next = self.hint_level + 1;
+                                if ui
+                                    .add(button(
+                                        &format!("Pedir dica ({next}/{max_levels})"),
+                                        p.blue,
+                                    ))
+                                    .clicked()
+                                {
+                                    self.hint_level = next;
+                                }
+                            } else {
+                                ui.label(label("Todas as dicas exibidas", 12.0, p.sub));
+                            }
+                        }
+                    }
+                });
+                if let Some(award) = &self.star_award {
+                    ui.add_space(4.0);
+                    Frame::NONE
+                        .fill(p.amber.gamma_multiply(0.16))
+                        .stroke(Stroke::new(1.2, p.amber))
+                        .corner_radius(5)
+                        .inner_margin(Margin::symmetric(10, 5))
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(label(star_glyphs(award.stars), 15.0, p.amber));
+                                ui.label(label(&award.feedback, 12.5, p.ink));
+                            });
+                        });
+                }
+                if let Some(report) = &self.report {
+                    if self.hint_level > 0 {
+                        let hints: Vec<&str> = report
+                            .checks
+                            .iter()
+                            .filter_map(|c| c.hint(self.hint_level - 1))
+                            .collect();
+                        if !hints.is_empty() {
+                            ui.add_space(4.0);
+                            Frame::NONE
+                                .fill(p.rung_selected)
+                                .stroke(Stroke::new(1.0, p.blue.gamma_multiply(0.5)))
+                                .corner_radius(5)
+                                .inner_margin(Margin::symmetric(10, 5))
+                                .show(ui, |ui| {
+                                    ui.label(label(
+                                        format!("Dica (nível {}):", self.hint_level),
+                                        12.5,
+                                        p.blue,
+                                    ));
+                                    for hint_text in hints {
+                                        ui.label(
+                                            RichText::new(format!("• {hint_text}"))
+                                                .size(12.5)
+                                                .color(p.ink),
+                                        );
+                                    }
+                                });
+                        }
+                    }
+                    ui.add_space(3.0);
+                    for check in &report.checks {
+                        ui.colored_label(
+                            if check.passed { p.live } else { p.red },
+                            check.to_string(),
+                        );
+                    }
+                }
+            });
+    }
+
+    fn hunt_tab_ui(&mut self, ui: &mut Ui, p: Palette) {
+        ScrollArea::vertical()
+            .id_salt("hunt")
+            .auto_shrink([false; 2])
+            .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(label("Seed:", 12.5, p.sub));
+                ui.add(egui::DragValue::new(&mut self.hunt.seed).range(1..=9999));
+                if ui
+                    .add(button(
+                        if self.hunt.active.is_some() {
+                            "Nova rodada"
+                        } else {
+                            "Iniciar caça-falhas"
+                        },
+                        p.blue,
+                    ))
+                    .clicked()
+                {
+                    let seed = self.hunt.seed;
+                    self.start_fault_hunt(seed);
+                }
+                if self.progress.hunt_best > 0 {
+                    ui.label(label(
+                        format!("Melhor pontuação: {} pts", self.progress.hunt_best),
+                        12.0,
+                        p.amber,
+                    ));
+                }
+            });
+
+            if let Some(hunt) = &self.hunt.active {
+                let elapsed_s = self.sim.now_ms.saturating_sub(self.hunt.started_ms) as f64 / 1000.0;
+                let forcings = hunt.forcings();
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(label(
+                        format!("Tempo virtual: {elapsed_s:.1} s   ·   Forçamentos: {forcings}"),
+                        12.5,
+                        p.sub,
+                    ));
+                });
+                let suspects = Hunt::suspects(&self.sim);
+                let mut ports: Vec<&'static str> = Vec::new();
+                for (port, _) in &suspects {
+                    if !ports.contains(port) {
+                        ports.push(port);
+                    }
+                }
+                if !ports.iter().any(|p| *p == self.hunt.guess_port)
+                    && let Some(&first) = ports.first()
+                {
+                    self.hunt.guess_port = first.to_owned();
+                }
+                let allowed_faults: Vec<Fault> = suspects
+                    .iter()
+                    .filter(|(port, _)| *port == self.hunt.guess_port)
+                    .map(|(_, f)| *f)
+                    .collect();
+                if !allowed_faults.contains(&self.hunt.guess_fault)
+                    && let Some(&first) = allowed_faults.first()
+                {
+                    self.hunt.guess_fault = first;
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ComboBox::from_id_salt("hunt-port")
+                        .selected_text(process::caption(&self.hunt.guess_port))
+                        .show_ui(ui, |ui| {
+                            for port in &ports {
+                                let text = format!("{} ({port})", process::caption(port));
+                                ui.selectable_value(
+                                    &mut self.hunt.guess_port,
+                                    (*port).to_owned(),
+                                    text,
+                                );
+                            }
+                        });
+                    ComboBox::from_id_salt("hunt-fault")
+                        .selected_text(self.hunt.guess_fault.label())
+                        .show_ui(ui, |ui| {
+                            for fault in &allowed_faults {
+                                ui.selectable_value(
+                                    &mut self.hunt.guess_fault,
+                                    *fault,
+                                    fault.label(),
+                                );
+                            }
+                        });
+                    if ui.add(button("Enviar diagnóstico", LIVE)).clicked() {
+                        self.submit_hunt_answer();
+                    }
+                    if ui.button("Revelar gabarito").clicked() {
+                        self.reveal_hunt_answer();
+                    }
+                });
+            } else {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "Uma falha escondida é injetada na planta pela seed. Investigue pelo Ladder, gráficos e forçamentos (cada forçamento custa 50 pts) e envie o diagnóstico.",
+                    )
+                    .color(p.sub),
+                );
+            }
+
+            if let Some(verdict) = &self.hunt.last_verdict {
+                ui.add_space(4.0);
+                let (msg, color) = if verdict.correct() {
+                    (
+                        format!(
+                            "Correto! {} pts ({:.1} s, {} forçamento(s))",
+                            verdict.score,
+                            verdict.elapsed_ms as f64 / 1000.0,
+                            verdict.forcings
+                        ),
+                        p.live,
+                    )
+                } else if verdict.port_ok {
+                    (
+                        "Porta certa, mas o tipo de falha é outro. Tente novamente ou revele o gabarito.".into(),
+                        p.amber,
+                    )
+                } else {
+                    (
+                        "Diagnóstico incorreto. Continue investigando pela planta e pelo Ladder.".into(),
+                        p.red,
+                    )
+                };
+                ui.label(label(msg, 13.0, color));
+            }
+            if let Some((port, fault)) = self.hunt.revealed {
+                ui.label(label(
+                    format!("Gabarito: {} ({port}) — {}", process::caption(port), fault.label()),
+                    12.5,
+                    p.ink,
+                ));
+            }
+        });
+    }
+
+    pub(super) fn trail_window(&mut self, ctx: &egui::Context) {
+        if !self.show_trail {
+            return;
+        }
+        let mut open = self.show_trail;
+        let mut open_lesson: Option<(&'static str, bool)> = None;
+        let mut launch_hunt = false;
+        let active_id = self.active_lesson_id();
+        let total_possible = LESSONS.len() * 3;
+        let earned = self.progress.total_stars();
+        let completed = self.progress.stars.values().filter(|&&s| s > 0).count();
+
+        egui::Window::new("Trilha de aulas")
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(540.0)
+            .default_height(460.0)
+            .show(ctx, |ui| {
+                let p = palette(ui);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(label(
+                        format!("★ {earned} / {total_possible} estrelas"),
+                        15.0,
+                        p.amber,
+                    ));
+                    ui.separator();
+                    ui.label(label(
+                        format!("{completed} de {} aulas concluídas", LESSONS.len()),
+                        13.0,
+                        p.sub,
+                    ));
+                    if self.progress.hunt_best > 0 {
+                        ui.separator();
+                        ui.label(label(
+                            format!("Caça-falhas: {} pts", self.progress.hunt_best),
+                            13.0,
+                            p.blue,
+                        ));
+                    }
+                });
+                let frac = if total_possible > 0 {
+                    earned as f32 / total_possible as f32
+                } else {
+                    0.0
+                };
+                ui.add(egui::ProgressBar::new(frac).show_percentage());
+                ui.add_space(6.0);
+                ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    for (idx, lesson) in LESSONS.iter().enumerate() {
+                        let name = clp_scenario::Scenario::parse(lesson.scenario)
+                            .map_or_else(|_| lesson.id.to_owned(), |s| s.name);
+                        let stars = self.progress.stars.get(lesson.id).copied().unwrap_or(0);
+                        let is_current = active_id == Some(lesson.id);
+                        Frame::NONE
+                            .fill(if is_current {
+                                p.rung_selected
+                            } else {
+                                p.surface
+                            })
+                            .stroke(Stroke::new(1.0, if is_current { p.blue } else { p.line }))
+                            .corner_radius(6)
+                            .inner_margin(Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("{:02}", idx + 1))
+                                            .monospace()
+                                            .color(p.sub),
+                                    );
+                                    ui.label(label(&name, 13.5, p.ink));
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui.small_button("Praticar").clicked() {
+                                            open_lesson = Some((lesson.id, true));
+                                        }
+                                        if ui.small_button("Abrir").clicked() {
+                                            open_lesson = Some((lesson.id, false));
+                                        }
+                                        ui.label(label(
+                                            star_glyphs(stars),
+                                            14.0,
+                                            if stars > 0 { p.amber } else { p.line },
+                                        ));
+                                    });
+                                });
+                            });
+                        ui.add_space(3.0);
+                    }
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(button("Iniciar Caça-falhas (motor)", p.blue))
+                        .clicked()
+                    {
+                        launch_hunt = true;
+                    }
+                    ui.label(
+                        RichText::new(
+                            "1★ passa nas verificações · 2★ sem bobina dupla · 3★ solução compacta",
+                        )
+                        .size(11.5)
+                        .color(p.sub),
+                    );
+                });
+            });
+
+        self.show_trail = open && open_lesson.is_none() && !launch_hunt;
+        if let Some((id, practice)) = open_lesson
+            && let Some(lesson) = LESSONS.iter().find(|l| l.id == id)
+            && let Some(project) = self.record_result(lesson.project())
+        {
+            self.request_open(project, None);
+            if practice && self.pending.is_none() {
+                self.dock = Dock::Exercise;
+                self.exercise_subtab = ExerciseTab::Verify;
+                if self.exercise.is_none() {
+                    self.exercise_toggle();
+                }
+            }
+        }
+        if launch_hunt {
+            if self.active_lesson_id() != Some("motor")
+                && let Some(motor) = LESSONS.iter().find(|l| l.id == "motor")
+                && let Some(project) = self.record_result(motor.project())
+            {
+                self.request_open(project, None);
+            }
+            if self.pending.is_none() {
+                let seed = self.hunt.seed;
+                self.start_fault_hunt(seed);
+            }
+        }
+    }
+}

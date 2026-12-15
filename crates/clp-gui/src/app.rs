@@ -21,6 +21,8 @@ mod palette;
 mod process;
 mod share;
 mod toolbar;
+mod trail;
+use trail::{HuntSession, StarAward};
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Page {
@@ -41,6 +43,11 @@ enum Sidebar {
     Plant,
     Io,
     Faults,
+}
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum ExerciseTab {
+    Verify,
+    Hunt,
 }
 
 struct BlockDialog {
@@ -109,6 +116,13 @@ pub struct Workbench {
     hovered_address: Option<Address>,
     next_hovered_address: Option<Address>,
     share: Option<share::ShareJob>,
+    progress: platform::Progress,
+    progress_persist: bool,
+    show_trail: bool,
+    hint_level: usize,
+    star_award: Option<StarAward>,
+    exercise_subtab: ExerciseTab,
+    hunt: HuntSession,
 }
 
 impl Workbench {
@@ -179,6 +193,13 @@ impl Workbench {
             hovered_address: None,
             next_hovered_address: None,
             share: None,
+            progress: platform::Progress::default(),
+            progress_persist: false,
+            show_trail: false,
+            hint_level: 0,
+            star_award: None,
+            exercise_subtab: ExerciseTab::Verify,
+            hunt: HuntSession::default(),
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -249,6 +270,8 @@ impl Workbench {
         self.budget_ms = 0.0;
         self.demonstration = None;
         self.report = None;
+        self.hint_level = 0;
+        self.star_award = None;
         self.last_notice = None;
         self.pulses.clear();
     }
@@ -264,6 +287,7 @@ impl Workbench {
         };
         sim.plc.breakpoints = self.sim.plc.breakpoints.clone();
         self.sim = sim;
+        self.hunt.active = None;
         self.references = build_references(&self.editor.project);
         self.compiled = Some(self.editor.revision);
         self.reset_monitor();
@@ -493,6 +517,7 @@ impl Workbench {
             .show(ui, |ui| self.editor_ui(ui));
         self.dialogs(ui.ctx());
         self.command_palette_ui(ui.ctx());
+        self.trail_window(ui.ctx());
         self.edited();
         if self.hovered_address != self.next_hovered_address {
             self.hovered_address = self.next_hovered_address;

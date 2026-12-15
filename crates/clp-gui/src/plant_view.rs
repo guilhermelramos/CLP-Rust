@@ -36,6 +36,17 @@ pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) -> Vec<Touch> {
 /// Draw the plant with optional cross-highlighting from Ladder or charts,
 /// reporting touches, hovered port, and clicked inspection port.
 pub fn draw_linked(ui: &mut Ui, id: &str, sim: &Simulation, highlight: Option<&str>) -> DrawReport {
+    draw_linked_with_faults(ui, id, sim, highlight, true)
+}
+
+/// Draw the plant like [`draw_linked`], allowing callers (such as fault-hunt mode) to hide fault overlays.
+pub fn draw_linked_with_faults(
+    ui: &mut Ui,
+    id: &str,
+    sim: &Simulation,
+    highlight: Option<&str>,
+    show_faults: bool,
+) -> DrawReport {
     let w = ui.available_width();
     let scale = w / 400.0;
     let (rect, _) = ui.allocate_exact_size(vec2(w, 246.0 * scale), Sense::hover());
@@ -76,7 +87,9 @@ pub fn draw_linked(ui: &mut Ui, id: &str, sim: &Simulation, highlight: Option<&s
         "coldroom" => s.coldroom(),
         _ => s.text(200.0, 120.0, "Processo externo", 15.0, SUB),
     }
-    s.faults();
+    if show_faults {
+        s.faults();
+    }
     s.zones();
     s.inspect_zones();
     DrawReport {

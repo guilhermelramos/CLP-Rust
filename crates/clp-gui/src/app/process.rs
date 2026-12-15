@@ -15,7 +15,7 @@ impl Workbench {
                     self.sidebar = id;
                 }
             }
-            if faults > 0 {
+            if faults > 0 && self.hunt.active.is_none() {
                 ui.label(label(format!("{faults} ativa(s)"), 12.0, p.red));
             }
         });
@@ -44,11 +44,12 @@ impl Workbench {
                                 }
                             });
                         });
-                        let report = plant_view::draw_linked(
+                        let report = plant_view::draw_linked_with_faults(
                             ui,
                             &s.plant,
                             &self.sim,
                             highlight_port.as_deref(),
+                            self.hunt.active.is_none(),
                         );
                         touches = report.touches;
                         hovered_port = report.hovered;
@@ -194,7 +195,11 @@ impl Workbench {
                 continue;
             };
             let forced = self.sim.plc.memory.forced(addr);
-            let fault = self.sim.plant.faults().get(name).copied();
+            let fault = if self.hunt.active.is_some() {
+                None
+            } else {
+                self.sim.plant.faults().get(name).copied()
+            };
             ui.push_id(name, |ui| {
                 let linked = self
                     .hovered_address
@@ -301,6 +306,16 @@ impl Workbench {
 
     fn faults(&mut self, ui: &mut Ui) {
         let p = palette(ui);
+        if self.hunt.active.is_some() {
+            ui.label(label("Modo caça-falhas ativo", 16.0, p.ink));
+            ui.label(
+                RichText::new(
+                    "A falha injetada fica oculta durante o desafio. Observe a planta, o Ladder e os forçamentos e envie seu diagnóstico na aba Exercício → Caça-falhas.",
+                )
+                .color(p.sub),
+            );
+            return;
+        }
         ui.label(label("Injeção de falhas", 16.0, p.ink));
         ui.label("Escolha o componente e observe a resposta do programa.");
         let mut power = !self.sim.plant.powered();
@@ -341,7 +356,7 @@ impl Workbench {
     }
 }
 
-fn caption(key: &str) -> &str {
+pub(super) fn caption(key: &str) -> &str {
     match key {
         "start" => "Partida",
         "stop" => "Parada",
