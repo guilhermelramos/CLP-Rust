@@ -723,24 +723,37 @@ impl Workbench {
             None => {}
         }
     }
-    pub(super) fn save(&mut self, choose_path: bool) {
+    pub(super) fn save(&mut self, choose_path: bool) -> bool {
         if !self.commit_text() {
-            return;
+            return false;
         }
         let path = if choose_path {
             None
         } else {
             self.open_path.clone()
         };
-        if let Some(Some(path)) =
-            self.record_result(platform::save_project(&self.editor.project, path))
-        {
-            self.saved = self.editor.revision;
-            self.record_recent(&path);
-            self.clear_autosave_state();
-            self.log(format!("Projeto salvo em {}", path.display()), false);
-            self.open_path = Some(path);
+        let result = platform::save_project(&self.editor.project, path);
+        self.finish_save(result, platform::DOWNLOADS)
+    }
+
+    pub(super) fn finish_save(
+        &mut self,
+        result: clp_scenario::Result<Option<PathBuf>>,
+        downloads: bool,
+    ) -> bool {
+        // On the web a successful handoff has no path. On desktop no path means Cancel.
+        match self.record_result(result) {
+            Some(Some(path)) => {
+                self.record_recent(&path);
+                self.log(format!("Projeto salvo em {}", path.display()), false);
+                self.open_path = Some(path);
+            }
+            Some(None) if downloads => self.log("Download de projeto.ron iniciado.", false),
+            _ => return false,
         }
+        self.saved = self.editor.revision;
+        self.clear_autosave_state();
+        true
     }
     pub(super) fn status(&mut self, ui: &mut Ui) {
         let p = palette(ui);

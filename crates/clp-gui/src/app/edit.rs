@@ -704,7 +704,7 @@ impl Workbench {
                 ui.heading("Alterações não salvas");
                 if platform::DOWNLOADS {
                     ui.label(
-                        "Baixe o projeto e confira o arquivo antes de descartar as alterações.",
+                        "Ao iniciar o download, a bancada continuará. Confira o arquivo no navegador.",
                     );
                 } else {
                     ui.label("Deseja salvar o projeto antes de continuar?");
@@ -724,10 +724,7 @@ impl Workbench {
                             BLUE,
                         ))
                         .clicked();
-                    if save {
-                        self.save(false);
-                    }
-                    if (discard || save && !self.dirty())
+                    if (discard || save && self.save(false))
                         && let Some(next) = self.pending.take()
                     {
                         match next {

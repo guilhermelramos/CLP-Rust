@@ -4784,3 +4784,44 @@ fn f1_on_docked_tabs_opens_the_corresponding_card() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn save_without_a_path_distinguishes_download_from_cancel() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    app.editor.add_rung();
+    assert!(!app.finish_save(Ok(None), false));
+    assert!(app.dirty());
+    assert!(!app.finish_save(Err(clp_scenario::Error::Invalid("download".into())), true));
+    assert!(app.dirty());
+    assert!(app.finish_save(Ok(None), true));
+    assert!(!app.dirty());
+    assert!(app.open_path.is_none());
+    app.editor.add_rung();
+    assert!(app.dirty());
+    Ok(())
+}
+
+#[test]
+fn unsaved_dialog_continues_only_after_successful_save() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("projeto.ron");
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let mut app = Workbench::from_lesson("tank")?;
+    app.editor.add_rung();
+    let expected = app.editor.project.to_ron()?;
+    app.open_path = Some(dir.path().join("missing").join("project.ron"));
+    app.request_open(Workbench::from_lesson("motor")?.editor.project, None);
+    frame(&mut app, &ctx, vec![]);
+    click_lowest(&mut app, &ctx, "Salvar")?;
+    assert!(app.last_notice.is_some());
+    assert!(app.pending.is_some());
+    assert!(app.dirty());
+    app.open_path = Some(path.clone());
+    click_lowest(&mut app, &ctx, "Salvar")?;
+    assert_eq!(Project::load(&path)?.to_ron()?, expected);
+    assert!(app.pending.is_none());
+    assert!(!app.dirty());
+    assert_eq!(app.active_lesson_id(), Some("motor"));
+    Ok(())
+}
