@@ -375,3 +375,67 @@ fn render_panel_screenshots() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn state_queries_work_while_the_tree_is_being_drawn() -> TestResult {
+    let mut app = app()?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    frame(&mut app, &ctx, vec![]);
+    // The Plant tab is on screen at the start, so the editor header offers to hide it.
+    assert!(app.is_pane_active(Pane::Plant));
+    app.panels.remember_frame_state();
+    let tree = app.panels.tree.take();
+    assert!(app.is_pane_active(Pane::Plant), "active while drawing");
+    assert!(app.is_pane_visible(Pane::Tags));
+    assert!(!app.is_pane_active(Pane::Tags));
+    assert!(!app.is_pane_visible(Pane::Xref));
+    app.toggle_panel(Pane::Plant);
+    app.panels.tree = tree;
+    app.panels.drain();
+    assert!(!app.is_pane_visible(Pane::Plant), "the click hid the plant");
+    Ok(())
+}
+
+#[test]
+fn split_panels_get_their_own_tab_group() -> TestResult {
+    let mut app = app()?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    split_events_beside_monitors(&mut app).ok_or("split failed")?;
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    let events = tree.tiles.find_pane(&Pane::Events).ok_or("events")?;
+    let parent = tree.tiles.parent_of(events).ok_or("parent")?;
+    assert!(matches!(
+        tree.tiles.get(parent),
+        Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(_)))
+    ));
+    Ok(())
+}
+
+#[test]
+fn the_editor_group_stays_without_a_tab_strip_when_mates_are_hidden() -> TestResult {
+    let mut app = app()?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    // Put the editor in a group with the Plant tab, then hide the Plant.
+    {
+        let tree = app.panels.tree.as_mut().ok_or("tree")?;
+        let editor = tree.tiles.find_pane(&Pane::Editor).ok_or("editor")?;
+        let plant = tree.tiles.find_pane(&Pane::Plant).ok_or("plant")?;
+        let group = tree.tiles.insert_tab_tile(Vec::new());
+        tree.move_tile_to_container(editor, group, 0, false);
+        tree.move_tile_to_container(plant, group, 1, false);
+        tree.move_tile_to_container(group, tree.root().ok_or("root")?, 0, false);
+    }
+    app.hide_panel(Pane::Plant);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert!(app.is_pane_visible(Pane::Editor));
+    assert_eq!(panes_of(&app).len(), Pane::OPTIONAL.len() + 1);
+    Ok(())
+}

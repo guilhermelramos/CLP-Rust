@@ -122,6 +122,9 @@ pub(super) struct PanelLayout {
     tree: Option<Tree<Pane>>,
     minimized: BTreeSet<Pane>,
     pending: Vec<Request>,
+    /// `(pane, visible, active)` taken just before the tree is lent to the host, so the
+    /// editor can still ask which panels are on screen while it draws.
+    frame_state: Vec<(Pane, bool, bool)>,
 }
 
 impl Default for PanelLayout {
@@ -130,6 +133,7 @@ impl Default for PanelLayout {
             tree: Some(default_tree()),
             minimized: BTreeSet::new(),
             pending: Vec::new(),
+            frame_state: Vec::new(),
         }
     }
 }
@@ -302,18 +306,31 @@ impl PanelLayout {
     }
 
     fn is_visible(&self, pane: Pane) -> bool {
-        self.tree.as_ref().is_some_and(|tree| {
-            tree.tiles
+        match self.tree.as_ref() {
+            Some(tree) => tree
+                .tiles
                 .find_pane(&pane)
-                .is_some_and(|id| tree.is_visible(id))
-        })
+                .is_some_and(|id| tree.is_visible(id)),
+            None => self.drawn_state(pane).is_some_and(|(visible, _)| visible),
+        }
     }
 
     /// Visible and the tab that is shown, in every tab container above it.
     fn is_active(&self, pane: Pane) -> bool {
-        let Some(tree) = self.tree.as_ref() else {
-            return false;
-        };
+        match self.tree.as_ref() {
+            Some(tree) => Self::tree_is_active(tree, pane),
+            None => self.drawn_state(pane).is_some_and(|(_, active)| active),
+        }
+    }
+
+    fn drawn_state(&self, pane: Pane) -> Option<(bool, bool)> {
+        self.frame_state
+            .iter()
+            .find(|(p, _, _)| *p == pane)
+            .map(|(_, visible, active)| (*visible, *active))
+    }
+
+    fn tree_is_active(tree: &Tree<Pane>, pane: Pane) -> bool {
         let Some(id) = tree.tiles.find_pane(&pane) else {
             return false;
         };
@@ -330,6 +347,16 @@ impl PanelLayout {
             child = parent;
         }
         true
+    }
+
+    fn remember_frame_state(&mut self) {
+        let Some(tree) = self.tree.as_ref() else {
+            return;
+        };
+        self.frame_state = reachable_panes(tree)
+            .into_iter()
+            .map(|(id, pane)| (pane, tree.is_visible(id), Self::tree_is_active(tree, pane)))
+            .collect();
     }
 }
 
@@ -409,6 +436,7 @@ impl Workbench {
             tree: Some(saved.tree),
             minimized,
             pending: Vec::new(),
+            frame_state: Vec::new(),
         };
     }
 
@@ -505,13 +533,20 @@ impl Workbench {
 
     /// Draws the tree in the space left by the header and the status bar.
     pub(super) fn panels_ui(&mut self, ui: &mut Ui) {
+        self.panels.remember_frame_state();
         let Some(mut tree) = self.panels.tree.take() else {
             return;
         };
         let editor_tile = tree.tiles.find_pane(&Pane::Editor);
+        let hidden: std::collections::HashSet<TileId> = reachable_panes(&tree)
+            .into_iter()
+            .filter(|(id, _)| !tree.is_visible(*id))
+            .map(|(id, _)| id)
+            .collect();
         let mut host = Host {
             app: self,
             editor_tile,
+            hidden,
             requests: Vec::new(),
         };
         tree.ui(&mut host, ui);
@@ -622,6 +657,8 @@ impl Workbench {
 struct Host<'a> {
     app: &'a mut Workbench,
     editor_tile: Option<TileId>,
+    /// Panels the user hid or minimized; their tabs do not count when sizing a group.
+    hidden: std::collections::HashSet<TileId>,
     requests: Vec<Request>,
 }
 
@@ -657,13 +694,24 @@ impl Behavior<Pane> for Host<'_> {
     }
 
     fn is_tab_bar_visible(&self, _tile_id: TileId, tabs: &egui_tiles::Tabs) -> bool {
-        !(tabs.children.len() == 1 && tabs.children.first().copied() == self.editor_tile)
+        // The editor never shows a tab strip of its own, even when its group-mates are hidden.
+        let Some(editor) = self.editor_tile else {
+            return true;
+        };
+        !(tabs.children.contains(&editor)
+            && tabs
+                .children
+                .iter()
+                .all(|id| *id == editor || self.hidden.contains(id)))
     }
 
     fn simplification_options(&self) -> SimplificationOptions {
         SimplificationOptions {
             // A panel alone in its group keeps its title strip and its hide/minimize buttons.
             prune_single_child_tabs: false,
+            // A panel split beside another one still gets a tab with its title, close,
+            // minimize and drag handle.
+            all_panes_must_have_tabs: true,
             ..SimplificationOptions::default()
         }
     }
@@ -769,6 +817,8 @@ impl Behavior<Pane> for Host<'_> {
         let Some(active) = active else {
             return;
         };
+        // Keep the button off the window edge.
+        ui.add_space(8.0);
         if active != Pane::Editor
             && ui
                 .add(egui::Button::new(label("–", 15.0, p.sub)).frame(false))
