@@ -352,33 +352,32 @@ impl Workbench {
 
     pub(super) fn time_travel_bar(&mut self, ui: &mut Ui) {
         let p = palette(ui);
-        let Some(clock) = self.inspected_snapshot().map(Snapshot::clock) else {
+        let Some(entry) = self.inspected_entry().cloned() else {
             return;
         };
-        let display_ms = self.snapshot_time_ms(clock.scans);
-        let total = self.snapshots.len();
-        let scans: Vec<u64> = self
-            .snapshots
-            .snapshots()
-            .map(|s| s.clock().scans)
-            .collect();
-        let mut idx = scans
+        let total = self.timeline.len();
+        let mut idx = self
+            .timeline
             .iter()
-            .position(|&s| s == clock.scans)
+            .position(|e| e.id == entry.id)
             .unwrap_or(total.saturating_sub(1));
+        let heading = if entry.powered {
+            format!(
+                "Voltar no tempo · t = {:.2} s (Scan {})",
+                entry.time_ms as f64 / 1000.0,
+                entry.scan
+            )
+        } else {
+            format!(
+                "Voltar no tempo · t = {:.2} s (Sem energia)",
+                entry.time_ms as f64 / 1000.0
+            )
+        };
         ui.horizontal_wrapped(|ui| {
-            ui.label(label(
-                format!(
-                    "Voltar no tempo · t = {:.2} s (Scan {})",
-                    display_ms as f64 / 1000.0,
-                    clock.scans
-                ),
-                13.0,
-                p.amber,
-            ));
+            ui.label(label(heading, 13.0, p.amber));
             if ui
                 .small_button("◀")
-                .on_hover_text("Scan anterior")
+                .on_hover_text("Instante anterior")
                 .clicked()
             {
                 self.step_scrub(-1);
@@ -390,15 +389,21 @@ impl Workbench {
                     .changed()
                 {
                     idx = pos;
-                    self.scrub_scan = Some(scans[idx]);
+                    self.scrub_id = Some(self.timeline[idx].id);
                     self.scrub_clamped = false;
                 }
             }
-            if ui.small_button("▶").on_hover_text("Próximo scan").clicked() {
+            if ui
+                .small_button("▶")
+                .on_hover_text("Próximo instante")
+                .clicked()
+            {
                 self.step_scrub(1);
             }
             let note = if self.scrub_clamped {
-                "Instante mais antigo mantido no histórico (600 scans)."
+                "Instante mais antigo mantido no histórico (600 amostras)."
+            } else if !entry.powered {
+                "CLP sem energia nesse instante (saídas desligadas)."
             } else {
                 "O Ladder exibe o estado gravado nesse instante."
             };

@@ -255,7 +255,7 @@ impl Workbench {
             });
         });
         if let Some(t) = clicked_time
-            && !self.snapshots.is_empty()
+            && !self.timeline.is_empty()
         {
             self.scrub_to_time(t);
         }
@@ -369,7 +369,7 @@ impl Workbench {
             self.jump_to_address(a);
         }
         if let Some(t) = clicked_t
-            && !self.snapshots.is_empty()
+            && !self.timeline.is_empty()
         {
             self.scrub_to_time(t);
         }
