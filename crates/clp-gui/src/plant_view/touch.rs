@@ -157,7 +157,7 @@ impl Scene<'_> {
             "oven" => {
                 let tip = "Arraste para mudar a referência";
                 self.slider("setpoint", (263.0, 102.0, 60.0), 240.0, tip);
-                self.toggle("automatic", (263.0, 176.0, 60.0, 12.0), "AUTO", "MANUAL");
+                self.toggle("automatic", (263.0, 175.0, 60.0, 16.0), "AUTO", "MANUAL");
                 if !self.held("automatic") {
                     let tip = "Arraste para mudar a potência manual";
                     self.slider("manual", (265.0, 168.0, 56.0), 100.0, tip);
