@@ -52,6 +52,8 @@ pub struct SessionDraft {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Progress {
     pub stars: BTreeMap<String, u8>,
+    /// Best stars per challenge id, kept apart so the lesson trail keeps its own total.
+    pub challenges: BTreeMap<String, u8>,
     pub hunt_best: u32,
 }
 
@@ -68,6 +70,25 @@ impl Progress {
         } else {
             false
         }
+    }
+
+    /// Keeps the best result of a challenge; returns whether it improved.
+    pub fn record_challenge(&mut self, challenge_id: &str, earned: u8) -> bool {
+        let clamped = earned.min(3);
+        if clamped == 0 {
+            return false;
+        }
+        let entry = self.challenges.entry(challenge_id.to_owned()).or_insert(0);
+        if clamped > *entry {
+            *entry = clamped;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn challenge_total(&self) -> usize {
+        self.challenges.values().map(|&s| usize::from(s)).sum()
     }
 
     pub fn record_hunt(&mut self, score: u32) -> bool {
@@ -108,6 +129,11 @@ pub(crate) fn load_progress_in(dir: &Path) -> Progress {
             && let Ok(stars) = raw.trim().parse::<u8>()
         {
             progress.record_stars(id.trim(), stars);
+        } else if let Some(rest) = line.strip_prefix("challenge:")
+            && let Some((id, raw)) = rest.split_once('=')
+            && let Ok(stars) = raw.trim().parse::<u8>()
+        {
+            progress.record_challenge(id.trim(), stars);
         } else if let Some(raw) = line.strip_prefix("hunt_best=")
             && let Ok(score) = raw.trim().parse::<u32>()
         {
@@ -122,6 +148,9 @@ pub(crate) fn save_progress_in(dir: &Path, progress: &Progress) -> std::io::Resu
     let mut out = String::new();
     for (id, stars) in &progress.stars {
         out.push_str(&format!("lesson:{id}={stars}\n"));
+    }
+    for (id, stars) in &progress.challenges {
+        out.push_str(&format!("challenge:{id}={stars}\n"));
     }
     out.push_str(&format!("hunt_best={}\n", progress.hunt_best));
     write_atomic(&dir.join("progress.txt"), out)
@@ -520,10 +549,15 @@ mod tests {
         assert!(p.record_stars("motor", 3));
         assert!(p.record_hunt(850));
         assert!(!p.record_hunt(400));
+        assert!(p.record_challenge("reversao", 2));
+        assert!(!p.record_challenge("reversao", 1));
+        assert!(!p.record_challenge("reversao", 0));
+        assert!(p.record_challenge("reversao", 3));
         save_progress_in(&dir, &p)?;
         let loaded = load_progress_in(&dir);
         assert_eq!(loaded, p);
         assert_eq!(loaded.total_stars(), 3);
+        assert_eq!(loaded.challenge_total(), 3);
         let _ = fs::remove_dir_all(&dir);
         Ok(())
     }

@@ -166,6 +166,10 @@ impl Workbench {
                 self.show_trail = true;
                 ui.close();
             }
+            if ui.button("Desafios").clicked() {
+                self.challenge.open = true;
+                ui.close();
+            }
             if ui.button("Caça-falhas").clicked() {
                 self.dock = Dock::Exercise;
                 self.exercise_subtab = ExerciseTab::Hunt;
@@ -559,6 +563,7 @@ impl Workbench {
             app.recovery = self.recovery.take();
             app.tutorial = self.tutorial;
             app.tutorial_persist = self.tutorial_persist;
+            app.challenge = self.challenge.carried();
             if let Some(file) = path {
                 app.set_path(file);
             }
@@ -856,6 +861,7 @@ impl Workbench {
         if pressed(Key::Escape) {
             self.show_shortcuts = false;
             self.show_trail = false;
+            self.challenge.open = false;
             self.block = None;
             self.comment = None;
             self.pending = None;
