@@ -436,7 +436,7 @@ impl Workbench {
         let mut draft = self.editor.project.clone();
         let mut pending_text = None;
         if self.page == Page::Text && self.source != draft.program.to_string() {
-            if let Ok(parsed) = self.source.parse::<Diagram>() {
+            if let Ok(parsed) = Diagram::parse_for_profile(&self.source, &draft.profile) {
                 draft.program = parsed;
             } else {
                 pending_text = Some(self.source.clone());

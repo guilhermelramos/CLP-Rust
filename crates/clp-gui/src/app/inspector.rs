@@ -68,8 +68,9 @@ pub(super) fn unknown_tag_candidate(
     profile: &Profile,
     tags: &BTreeMap<String, String>,
 ) -> Option<(usize, String)> {
+    let op = clp_ladder::canonical_op(profile, op);
     if matches!(
-        op,
+        op.as_str(),
         "LABEL" | "JMP" | "SUBROUTINE" | "CALL" | "FB" | "USE" | "RET" | "END"
     ) {
         return None;
@@ -237,10 +238,11 @@ pub(super) fn suggest_next_free_address_for(
     tags: &BTreeMap<String, String>,
     used: &BTreeSet<Address>,
 ) -> String {
-    let base = preferred_areas(op, arg_index);
+    let op = clp_ladder::canonical_op(profile, op);
+    let base = preferred_areas(&op, arg_index);
     let mut candidates: Vec<Area> = Vec::with_capacity(base.len());
     if let Some(idx) = arg_index
-        && let Some(kind) = infer_sibling_kind(op, args_text, idx, profile, tags)
+        && let Some(kind) = infer_sibling_kind(&op, args_text, idx, profile, tags)
     {
         for &area in base {
             if area.kind() == kind {
@@ -991,7 +993,8 @@ impl Workbench {
     }
 
     fn composed_property_args(&self) -> String {
-        match element_form_kind(&self.inspector.op) {
+        let canonical = clp_ladder::canonical_op(&self.editor.project.profile, &self.inspector.op);
+        match element_form_kind(&canonical) {
             ElementFormKind::Single => self.inspector.primary_operand.trim().to_owned(),
             ElementFormKind::Timer | ElementFormKind::Counter => {
                 let mut parts = Vec::new();
@@ -1093,7 +1096,9 @@ impl Workbench {
                 });
                 if self.inspector.op != prev_op {
                     // Keep args synchronized when switching between single/timer/counter/general.
-                    let joined = match element_form_kind(&prev_op) {
+                    let prev_canonical =
+                        clp_ladder::canonical_op(&self.editor.project.profile, &prev_op);
+                    let joined = match element_form_kind(&prev_canonical) {
                         ElementFormKind::Single => self.inspector.primary_operand.clone(),
                         ElementFormKind::Timer | ElementFormKind::Counter => {
                             let mut parts = vec![self.inspector.primary_operand.clone()];
@@ -1122,7 +1127,9 @@ impl Workbench {
                     };
                 }
 
-                let form_kind = element_form_kind(&self.inspector.op);
+                let canonical_op =
+                    clp_ladder::canonical_op(&self.editor.project.profile, &self.inspector.op);
+                let form_kind = element_form_kind(&canonical_op);
                 let combined_before = self.composed_property_args();
                 let assist = edit::assist_operands(
                     &self.inspector.op,
@@ -1310,8 +1317,10 @@ impl Workbench {
                 if apply_element && self.commit_text() {
                     let args_str = self.composed_property_args();
                     let code = format!("{}({})", self.inspector.op, args_str);
-                    if let Some(d) = self.record_result(code.parse::<Diagram>())
-                        && let [r] = d.rungs.as_slice()
+                    if let Some(d) = self.record_result(Diagram::parse_for_profile(
+                        &code,
+                        &self.editor.project.profile,
+                    )) && let [r] = d.rungs.as_slice()
                         && let [el] = r.elements.as_slice()
                     {
                         self.editor.insert(el.clone(), true);

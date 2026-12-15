@@ -433,7 +433,10 @@ impl Workbench {
 
     pub(super) fn commit_text(&mut self) -> bool {
         if self.page == Page::Text && self.source != self.editor.project.program.to_string() {
-            let Some(diagram) = self.record_result(self.source.parse::<Diagram>()) else {
+            let Some(diagram) = self.record_result(Diagram::parse_for_profile(
+                &self.source,
+                &self.editor.project.profile,
+            )) else {
                 return false;
             };
             self.editor.change(|p, c| {
@@ -723,8 +726,10 @@ impl Workbench {
             });
             if apply {
                 let code = format!("{}({})", block.op, block.args);
-                if let Some(d) = self.record_result(code.parse::<Diagram>())
-                    && let [r] = d.rungs.as_slice()
+                if let Some(d) = self.record_result(Diagram::parse_for_profile(
+                    &code,
+                    &self.editor.project.profile,
+                )) && let [r] = d.rungs.as_slice()
                     && let [el] = r.elements.as_slice()
                 {
                     self.editor.insert(el.clone(), block.replace);
@@ -963,14 +968,18 @@ pub(super) fn assist_operands(
     profile: &Profile,
     tags: &BTreeMap<String, String>,
 ) -> OperandAssist {
-    if matches!(op, "RET" | "END") {
+    let op = clp_ladder::canonical_op(profile, op);
+    if matches!(op.as_str(), "RET" | "END") {
         let trimmed = args_text.trim();
         return OperandAssist {
             invalid: (!trimmed.is_empty()).then(|| trimmed.to_owned()),
             suggestions: vec![],
         };
     }
-    if matches!(op, "LABEL" | "JMP" | "SUBROUTINE" | "CALL" | "FB" | "USE") {
+    if matches!(
+        op.as_str(),
+        "LABEL" | "JMP" | "SUBROUTINE" | "CALL" | "FB" | "USE"
+    ) {
         return OperandAssist {
             invalid: None,
             suggestions: vec![],

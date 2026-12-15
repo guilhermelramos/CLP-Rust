@@ -2143,5 +2143,103 @@ fn tags_and_properties_sidebar_edits_elements_and_creates_tags_inline() -> TestR
         }
     }
 
+    // 7. Profile mnemonics (L3: SLC XIC/OTE/MOV/EQU/LBL and Mitsubishi LD/OUT/RST/MOV)
+    //    work in address suggestion, unknown-tag detection, BlockDialog, and Text commit.
+    let slc = Profile::builtin("slc")?;
+    let fx = Profile::builtin("mitsubishi")?;
+    let empty = BTreeMap::new();
+    let none_used = BTreeSet::new();
+    for (prof, op, expected_area) in [
+        (&slc, "XIC", Area::Marker),
+        (&slc, "XIO", Area::Marker),
+        (&slc, "OTE", Area::Output),
+        (&slc, "OTL", Area::Output),
+        (&slc, "OTU", Area::Output),
+        (&slc, "MOV", Area::Word),
+        (&slc, "EQU", Area::Word),
+        (&fx, "LD", Area::Marker),
+        (&fx, "LDI", Area::Marker),
+        (&fx, "OUT", Area::Output),
+        (&fx, "RST", Area::Output),
+        (&fx, "MOV", Area::Word),
+    ] {
+        let suggested = inspector::suggest_next_free_address(op, prof, &empty, &none_used);
+        assert_eq!(
+            prof.address(&suggested)?.area,
+            expected_area,
+            "profile '{}' mnemonic '{op}' must suggest {expected_area:?}, got '{suggested}'",
+            prof.name
+        );
+    }
+    assert!(inspector::unknown_tag_candidate("LBL", "FIM", &slc, &empty).is_none());
+    assert!(inspector::unknown_tag_candidate("JSR", "SUB1", &slc, &empty).is_none());
+
+    // Inline tag creation + BlockDialog apply with SLC OTE and Mitsubishi LD mnemonics.
+    let mut slc_app = Workbench::from_lesson("motor")?;
+    slc_app.change_profile(slc.clone());
+    slc_app.new_block("OTE");
+    if let Some(dialog) = slc_app.block.as_mut() {
+        dialog.args = "LAMP_SLC".into();
+    }
+    frame(&mut slc_app, &ctx, vec![]);
+    click(&mut slc_app, &ctx, "+ Criar tag \"LAMP_SLC\"")?;
+    frame(&mut slc_app, &ctx, vec![]);
+    click(&mut slc_app, &ctx, "Criar tag")?;
+    frame(&mut slc_app, &ctx, vec![]);
+    let slc_lamp_addr = slc.address(
+        slc_app
+            .editor
+            .project
+            .tags
+            .get("LAMP_SLC")
+            .ok_or("missing LAMP_SLC")?,
+    )?;
+    assert_eq!(slc_lamp_addr.area, Area::Output);
+    click(&mut slc_app, &ctx, "Aplicar")?;
+    assert_eq!(
+        slc_app
+            .editor
+            .selected
+            .element(&slc_app.editor.project.program),
+        Some(&Element::block("COIL", ["LAMP_SLC"]))
+    );
+    slc_app.page = Page::Text;
+    slc_app.source = "XIC(START) OTE(LAMP_SLC)\n".into();
+    assert!(slc_app.commit_text());
+    assert!(slc_app.recompile());
+
+    let mut fx_app = Workbench::from_lesson("motor")?;
+    fx_app.change_profile(fx.clone());
+    fx_app.new_block("LD");
+    if let Some(dialog) = fx_app.block.as_mut() {
+        dialog.args = "AUX_FX".into();
+    }
+    frame(&mut fx_app, &ctx, vec![]);
+    click(&mut fx_app, &ctx, "+ Criar tag \"AUX_FX\"")?;
+    frame(&mut fx_app, &ctx, vec![]);
+    click(&mut fx_app, &ctx, "Criar tag")?;
+    frame(&mut fx_app, &ctx, vec![]);
+    let fx_aux_addr = fx.address(
+        fx_app
+            .editor
+            .project
+            .tags
+            .get("AUX_FX")
+            .ok_or("missing AUX_FX")?,
+    )?;
+    assert_eq!(fx_aux_addr.area, Area::Marker);
+    click(&mut fx_app, &ctx, "Aplicar")?;
+    assert_eq!(
+        fx_app
+            .editor
+            .selected
+            .element(&fx_app.editor.project.program),
+        Some(&Element::block("NO", ["AUX_FX"]))
+    );
+    fx_app.page = Page::Text;
+    fx_app.source = "LD(AUX_FX) OUT(KM)\n".into();
+    assert!(fx_app.commit_text());
+    assert!(fx_app.recompile());
+
     Ok(())
 }
