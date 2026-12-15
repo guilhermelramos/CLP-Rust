@@ -128,6 +128,7 @@ struct SavedLayout {
 }
 
 pub(super) struct PanelLayout {
+    hovered_tab: Option<Pane>,
     /// `None` only while the tree is drawn, because the host borrows the whole workbench.
     tree: Option<Tree<Pane>>,
     minimized: BTreeSet<Pane>,
@@ -144,6 +145,7 @@ impl Default for PanelLayout {
             minimized: BTreeSet::new(),
             pending: Vec::new(),
             frame_state: Vec::new(),
+            hovered_tab: None,
         }
     }
 }
@@ -454,6 +456,7 @@ impl Workbench {
             minimized,
             pending: Vec::new(),
             frame_state: Vec::new(),
+            hovered_tab: None,
         };
     }
 
@@ -479,8 +482,16 @@ impl Workbench {
         platform::config_dir().map(|dir| dir.join("layout.ron"))
     }
 
-    /// `Ctrl+1..9` toggle the main panels. Returns whether a key was used.
+    /// F1 on a tab opens its card. Ctrl+1..9 toggle the main panels.
     pub(super) fn panel_shortcuts(&mut self, ctx: &egui::Context) -> bool {
+        if let Some(id) = self
+            .panels
+            .hovered_tab
+            .and_then(cards_view::feature_for_pane)
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F1))
+        {
+            return self.open_feature_card(id, ctx.input(|i| i.time));
+        }
         for (digit, key) in DIGIT_KEYS {
             if !ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key)) {
                 continue;
@@ -549,6 +560,7 @@ impl Workbench {
     /// Draws the tree in the space left by the header and the status bar.
     pub(super) fn panels_ui(&mut self, ui: &mut Ui) {
         self.panels.remember_frame_state();
+        self.panels.hovered_tab = None;
         let Some(mut tree) = self.panels.tree.take() else {
             return;
         };
@@ -823,6 +835,9 @@ impl Behavior<Pane> for Host<'_> {
         tile_id: TileId,
         button_response: egui::Response,
     ) -> egui::Response {
+        if button_response.hovered() {
+            self.app.panels.hovered_tab = tiles.get_pane(&tile_id).copied();
+        }
         if self.app.tutorial_anchors.panel_tabs.is_none() {
             self.app.tutorial_anchors.panel_tabs = Some(button_response.rect);
         }

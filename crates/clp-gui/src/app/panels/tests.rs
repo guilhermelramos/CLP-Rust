@@ -347,6 +347,7 @@ fn render_panel_screenshots() -> TestResult {
     for (name, dark, w, h) in [
         ("paineis-instrucoes-claro", false, 1400, 880),
         ("paineis-instrucoes-escuro", true, 1400, 880),
+        ("paineis-instrucoes-industrial", true, 1400, 880),
         ("paineis-padrao-claro", false, 1400, 880),
         ("paineis-padrao-escuro", true, 1400, 880),
         ("paineis-personalizado-claro", false, 1400, 880),
@@ -356,6 +357,9 @@ fn render_panel_screenshots() -> TestResult {
         let mut app = app()?;
         app.play_lesson();
         if name.contains("instrucoes") {
+            if name.ends_with("industrial") {
+                app.set_experience(experience::Experience::Industrial);
+            }
             app.reveal(Pane::Diagnostics);
             app.minimize_panel(Pane::Events);
         }
