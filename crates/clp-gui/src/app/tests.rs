@@ -933,5 +933,101 @@ fn lesson_trail_stars_tiered_hints_and_fault_hunt_work() -> TestResult {
     assert!(verdict.correct());
     assert!(verdict.score > 0);
     assert_eq!(app.progress.hunt_best, verdict.score);
+
+    // 4. Edited incorrect solution in Text tab keeps report & hints across frames without recompiling,
+    //    and a later edit invalidates report, hints, and star_award together.
+    let mut edited_app = Workbench::from_lesson("motor")?;
+    edited_app.dock = Dock::Exercise;
+    edited_app.page = Page::Text;
+    edited_app.source = format!("NO(START) COIL(KM)\n{}", edited_app.source);
+    edited_app.verify_exercise();
+    for _ in 0..2 {
+        frame(&mut edited_app, &ctx, vec![]);
+    }
+    let edited_report = edited_app
+        .report
+        .as_ref()
+        .ok_or("report vanished after frame on uncompiled edit")?;
+    assert!(!edited_report.passed());
+    assert_eq!(edited_report.checks.len(), 6);
+    click(&mut edited_app, &ctx, "Pedir dica (1/3)")?;
+    assert_eq!(edited_app.hint_level, 1);
+
+    // Fix program -> verify earns stars -> edit again -> report, hints, and star_award clear together.
+    edited_app.source = motor_ref.program.to_string();
+    edited_app.verify_exercise();
+    frame(&mut edited_app, &ctx, vec![]);
+    assert!(edited_app.star_award.is_some());
+    edited_app.source = format!("NO(START) COIL(KM)\n{}", edited_app.source);
+    frame(&mut edited_app, &ctx, vec![]);
+    assert!(edited_app.report.is_none());
+    assert_eq!(edited_app.hint_level, 0);
+    assert!(edited_app.star_award.is_none());
+
+    // 5. Empty assertions or a custom scenario with the same name and a single trivial assertion
+    //    must NOT earn stars on the official lesson trail.
+    let mut empty_checks = motor_ref.clone();
+    empty_checks.program = Diagram::default();
+    empty_checks.scenarios[0].assertions.clear();
+    let mut empty_app = Workbench::new(empty_checks)?;
+    empty_app.verify_exercise();
+    assert!(empty_app.star_award.is_none());
+    assert!(empty_app.progress.stars.is_empty());
+
+    let mut trivial_checks = motor_ref.clone();
+    trivial_checks.program = Diagram::default();
+    trivial_checks.scenarios[0].assertions = vec![clp_scenario::Assertion {
+        kind: clp_scenario::AssertionKind::At,
+        at_ms: Some(0),
+        expr: "!KM".into(),
+        message: String::new(),
+        hints: Vec::new(),
+    }];
+    let mut trivial_app = Workbench::new(trivial_checks)?;
+    trivial_app.verify_exercise();
+    assert!(trivial_app.report.as_ref().is_some_and(Report::passed));
+    assert!(
+        trivial_app.star_award.is_none(),
+        "trivial custom scenario with official lesson name must not award stars"
+    );
+    assert!(trivial_app.progress.stars.is_empty());
+
+    // 6. Pending unsaved confirmation preserves Praticar / Caça-falhas after Descartar and cancels on Voltar.
+    let mut dirty_app = Workbench::from_lesson("tank")?;
+    dirty_app.editor.add_rung();
+    assert!(dirty_app.dirty());
+    let motor_proj = LESSONS
+        .iter()
+        .find(|l| l.id == "motor")
+        .ok_or("missing motor lesson")?
+        .project()?;
+    dirty_app.request_open_then(motor_proj.clone(), None, AfterOpen::Practice);
+    assert!(dirty_app.pending.is_some());
+    frame(&mut dirty_app, &ctx, vec![]);
+    click(&mut dirty_app, &ctx, "Voltar")?;
+    assert!(dirty_app.pending.is_none());
+    assert_eq!(dirty_app.active_lesson_id(), Some("tank"));
+    assert!(dirty_app.exercise.is_none());
+
+    dirty_app.request_open_then(motor_proj.clone(), None, AfterOpen::Practice);
+    frame(&mut dirty_app, &ctx, vec![]);
+    click(&mut dirty_app, &ctx, "Descartar")?;
+    assert_eq!(dirty_app.active_lesson_id(), Some("motor"));
+    assert!(
+        dirty_app.exercise.is_some(),
+        "Praticar must enter exercise blank mode after Descartar"
+    );
+    assert!(dirty_app.editor.project.program.rungs.is_empty());
+
+    dirty_app.editor.add_rung();
+    assert!(dirty_app.dirty());
+    dirty_app.request_open_then(motor_proj, None, AfterOpen::StartHunt(5));
+    frame(&mut dirty_app, &ctx, vec![]);
+    click(&mut dirty_app, &ctx, "Descartar")?;
+    assert_eq!(dirty_app.active_lesson_id(), Some("motor"));
+    assert!(
+        dirty_app.hunt.active.is_some(),
+        "Caça-falhas must start after Descartar"
+    );
     Ok(())
 }

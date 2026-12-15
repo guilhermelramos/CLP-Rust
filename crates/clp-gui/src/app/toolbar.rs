@@ -227,13 +227,36 @@ impl Workbench {
             || self.page == Page::Text && self.source != self.editor.project.program.to_string()
     }
     pub(super) fn request_open(&mut self, project: Project, path: Option<PathBuf>) {
+        self.request_open_then(project, path, AfterOpen::None);
+    }
+    pub(super) fn request_open_then(
+        &mut self,
+        project: Project,
+        path: Option<PathBuf>,
+        after: AfterOpen,
+    ) {
         if self.dirty() {
-            self.pending = Some(Pending::Open(Box::new(project), path));
-        } else {
-            self.load(project, path);
+            self.pending = Some(Pending::Open(Box::new(project), path, after));
+        } else if self.load(project, path) {
+            self.apply_after_open(after);
         }
     }
-    pub(super) fn load(&mut self, project: Project, path: Option<PathBuf>) {
+    pub(super) fn apply_after_open(&mut self, after: AfterOpen) {
+        match after {
+            AfterOpen::None => {}
+            AfterOpen::Practice => {
+                self.dock = Dock::Exercise;
+                self.exercise_subtab = ExerciseTab::Verify;
+                if self.exercise.is_none() {
+                    self.exercise_toggle();
+                }
+            }
+            AfterOpen::StartHunt(seed) => {
+                self.start_fault_hunt(seed);
+            }
+        }
+    }
+    pub(super) fn load(&mut self, project: Project, path: Option<PathBuf>) -> bool {
         let share = self.share.take();
         if let Some(mut app) = self.record_result(Self::new(project)) {
             app.theme = self.theme;
@@ -245,8 +268,10 @@ impl Workbench {
                 app.set_path(file);
             }
             *self = app;
+            true
         } else {
             self.share = share;
+            false
         }
     }
     fn file_menu(&mut self, ui: &mut Ui) {

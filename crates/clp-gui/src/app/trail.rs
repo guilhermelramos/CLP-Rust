@@ -110,42 +110,59 @@ impl Workbench {
             .map(|m| m.instructions)
     }
 
+    fn passes_official_lesson(&self, lesson_id: &str) -> bool {
+        let Some(lesson) = LESSONS.iter().find(|l| l.id == lesson_id) else {
+            return false;
+        };
+        let Ok(official_scenario) = clp_scenario::Scenario::parse(lesson.scenario) else {
+            return false;
+        };
+        let mut candidate = self.editor.project.clone();
+        candidate.scenarios = vec![official_scenario];
+        candidate.active = 0;
+        clp_scenario::verify(&candidate)
+            .is_ok_and(|official| !official.checks.is_empty() && official.passed())
+    }
+
     pub(super) fn verify_exercise(&mut self) {
         self.dock = Dock::Exercise;
         self.exercise_subtab = ExerciseTab::Verify;
+        self.clear_verification();
         if !self.commit_text() {
             return;
         }
         let result = clp_scenario::verify(&self.editor.project);
         self.report = self.record_result(result);
-        self.hint_level = 0;
-        self.star_award = None;
+        self.verified_revision = Some(self.editor.revision);
         if let Some(report) = &self.report
+            && !report.checks.is_empty()
             && report.passed()
         {
-            let target = self.reference_instructions_for_active();
-            if let Some(award) = evaluate_stars(&self.editor.project, target) {
-                if let Some(id) = self.active_lesson_id()
-                    && self.progress.record_stars(id, award.stars)
-                    && self.progress_persist
-                {
-                    platform::save_progress(&self.progress);
+            if let Some(id) = self.active_lesson_id() {
+                if self.passes_official_lesson(id) {
+                    let target = self.reference_instructions_for_active();
+                    if let Some(award) = evaluate_stars(&self.editor.project, target) {
+                        if self.progress.record_stars(id, award.stars) && self.progress_persist {
+                            self.record_result(platform::save_progress(&self.progress));
+                        }
+                        self.star_award = Some(award);
+                    }
                 }
-                self.star_award = Some(award);
+            } else {
+                self.star_award = evaluate_stars(&self.editor.project, None);
             }
         }
     }
 
     pub(super) fn start_fault_hunt(&mut self, seed: u64) {
         // Ensure a plant with injectable suspects is loaded (defaulting to motor if needed).
-        if Hunt::suspects(&self.sim).is_empty()
-            && let Some(motor) = LESSONS.iter().find(|l| l.id == "motor")
-            && let Some(project) = self.record_result(motor.project())
-        {
-            self.request_open(project, None);
-            if self.pending.is_some() {
-                return;
+        if Hunt::suspects(&self.sim).is_empty() {
+            if let Some(motor) = LESSONS.iter().find(|l| l.id == "motor")
+                && let Some(project) = self.record_result(motor.project())
+            {
+                self.request_open_then(project, None, AfterOpen::StartHunt(seed));
             }
+            return;
         }
         if !self.recompile() {
             return;
@@ -187,7 +204,7 @@ impl Workbench {
         if verdict.correct() {
             self.hunt.revealed = Some(hunt.reveal());
             if self.progress.record_hunt(verdict.score) && self.progress_persist {
-                platform::save_progress(&self.progress);
+                self.record_result(platform::save_progress(&self.progress));
             }
             self.log(
                 format!("Caça-falhas resolvido! Pontuação: {} pts", verdict.score),
@@ -614,24 +631,21 @@ impl Workbench {
             && let Some(lesson) = LESSONS.iter().find(|l| l.id == id)
             && let Some(project) = self.record_result(lesson.project())
         {
-            self.request_open(project, None);
-            if practice && self.pending.is_none() {
-                self.dock = Dock::Exercise;
-                self.exercise_subtab = ExerciseTab::Verify;
-                if self.exercise.is_none() {
-                    self.exercise_toggle();
-                }
-            }
+            let after = if practice {
+                AfterOpen::Practice
+            } else {
+                AfterOpen::None
+            };
+            self.request_open_then(project, None, after);
         }
         if launch_hunt {
-            if self.active_lesson_id() != Some("motor")
+            let seed = self.hunt.seed;
+            if (self.active_lesson_id() != Some("motor") || self.exercise.is_some())
                 && let Some(motor) = LESSONS.iter().find(|l| l.id == "motor")
                 && let Some(project) = self.record_result(motor.project())
             {
-                self.request_open(project, None);
-            }
-            if self.pending.is_none() {
-                let seed = self.hunt.seed;
+                self.request_open_then(project, None, AfterOpen::StartHunt(seed));
+            } else {
                 self.start_fault_hunt(seed);
             }
         }

@@ -61,8 +61,15 @@ struct Entry {
     warning: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AfterOpen {
+    None,
+    Practice,
+    StartHunt(u64),
+}
+
 enum Pending {
-    Open(Box<Project>, Option<PathBuf>),
+    Open(Box<Project>, Option<PathBuf>, AfterOpen),
     Close,
 }
 
@@ -121,6 +128,7 @@ pub struct Workbench {
     show_trail: bool,
     hint_level: usize,
     star_award: Option<StarAward>,
+    verified_revision: Option<u64>,
     exercise_subtab: ExerciseTab,
     hunt: HuntSession,
 }
@@ -198,6 +206,7 @@ impl Workbench {
             show_trail: false,
             hint_level: 0,
             star_award: None,
+            verified_revision: None,
             exercise_subtab: ExerciseTab::Verify,
             hunt: HuntSession::default(),
         };
@@ -263,15 +272,22 @@ impl Workbench {
         self.logs.truncate(300);
     }
 
+    pub(super) fn clear_verification(&mut self) {
+        self.report = None;
+        self.hint_level = 0;
+        self.star_award = None;
+        self.verified_revision = None;
+    }
+
     fn reset_monitor(&mut self) {
         self.history.clear();
         self.math_faults = [false; 2];
         self.release_at.clear();
         self.budget_ms = 0.0;
         self.demonstration = None;
-        self.report = None;
-        self.hint_level = 0;
-        self.star_award = None;
+        if self.verified_revision != Some(self.editor.revision) {
+            self.clear_verification();
+        }
         self.last_notice = None;
         self.pulses.clear();
     }
@@ -299,10 +315,16 @@ impl Workbench {
         true
     }
     fn edited(&mut self) {
+        if self.verified_revision.is_some_and(|rev| {
+            rev != self.editor.revision
+                || (self.page == Page::Text
+                    && self.source != self.editor.project.program.to_string())
+        }) {
+            self.clear_verification();
+        }
         if self.compiled != Some(self.editor.revision) {
             self.playing = false;
             self.demonstration = None;
-            self.report = None;
             if self.sim.plc.mode() != Mode::Program {
                 let result = self.sim.mode(Mode::Program);
                 self.record_result(result);

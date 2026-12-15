@@ -48,10 +48,11 @@ pub fn load_progress() -> Progress {
         .unwrap_or_default()
 }
 
-pub fn save_progress(progress: &Progress) {
-    if let Some(dir) = data_dir() {
-        let _ = save_progress_in(&dir, progress);
-    }
+pub fn save_progress(progress: &Progress) -> std::io::Result<()> {
+    let Some(dir) = data_dir() else {
+        return Ok(());
+    };
+    save_progress_in(&dir, progress)
 }
 
 pub(crate) fn load_progress_in(dir: &Path) -> Progress {
@@ -84,10 +85,18 @@ pub(crate) fn save_progress_in(dir: &Path, progress: &Progress) -> std::io::Resu
     let target = dir.join("progress.txt");
     let staging = dir.join("progress.txt.tmp");
     fs::write(&staging, out)?;
-    if target.exists() {
-        let _ = fs::remove_file(&target);
+    match fs::rename(&staging, &target) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            #[cfg(windows)]
+            if target.exists() {
+                fs::remove_file(&target)?;
+                return fs::rename(&staging, &target).or(Err(err));
+            }
+            let _ = fs::remove_file(&staging);
+            Err(err)
+        }
     }
-    fs::rename(&staging, &target)
 }
 
 fn directories() -> Option<ProjectDirs> {

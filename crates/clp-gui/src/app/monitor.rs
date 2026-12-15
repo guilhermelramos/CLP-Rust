@@ -550,6 +550,7 @@ impl Workbench {
             });
         }
         self.page = Page::Ladder;
+        self.clear_verification();
         self.recompile();
         self.mode(Mode::Program);
         self.dock = Dock::Exercise;
