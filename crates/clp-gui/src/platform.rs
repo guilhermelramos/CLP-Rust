@@ -114,7 +114,6 @@ fn remove_with_backup(path: &Path) {
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(sibling_with_suffix(path, ".tmp"));
     let _ = fs::remove_file(sibling_with_suffix(path, ".bak"));
-    let _ = fs::remove_file(sibling_with_suffix(path, ".old"));
 }
 
 fn write_atomic(target: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
@@ -135,10 +134,9 @@ where
 }
 
 /// Replace `target` with `staging` without deleting `target` or an existing `backup` before the
-/// new file is in place. If direct rename fails (for example on Windows), move `target` aside
-/// (using a separate `.old` slot if `backup` already exists so a pre-existing valid `.bak` is
-/// never removed before replacement succeeds), rename `staging` to `target`, and clean up backups
-/// only after success; on failure, roll back.
+/// new file is in place. If direct rename fails (for example on Windows), move `target` to
+/// `backup` first (refusing to overwrite an already-existing `backup` so neither file is lost),
+/// rename `staging` to `target`, and delete `backup` only after success; on failure, roll back.
 fn replace_file_with<F>(
     staging: &Path,
     target: &Path,
@@ -148,45 +146,29 @@ fn replace_file_with<F>(
 where
     F: FnMut(&Path, &Path) -> io::Result<()>,
 {
-    let displaced_slot = sibling_with_suffix(target, ".old");
     match rename(staging, target) {
         Ok(()) => {
             if backup.is_file() {
                 let _ = fs::remove_file(backup);
             }
-            if displaced_slot.is_file() {
-                let _ = fs::remove_file(&displaced_slot);
-            }
             Ok(())
         }
         Err(first_err) => {
-            if !target.is_file() || !staging.is_file() {
+            if !target.is_file() || !staging.is_file() || backup.exists() {
                 let _ = fs::remove_file(staging);
                 return Err(first_err);
             }
-            let preserve_existing_backup = backup.is_file();
-            let swap_slot = if preserve_existing_backup {
-                if displaced_slot.is_file() {
-                    let _ = fs::remove_file(&displaced_slot);
-                }
-                displaced_slot.as_path()
-            } else {
-                backup
-            };
-            if rename(target, swap_slot).is_err() {
+            if rename(target, backup).is_err() {
                 let _ = fs::remove_file(staging);
                 return Err(first_err);
             }
             match rename(staging, target) {
                 Ok(()) => {
-                    let _ = fs::remove_file(swap_slot);
-                    if preserve_existing_backup && backup.is_file() {
-                        let _ = fs::remove_file(backup);
-                    }
+                    let _ = fs::remove_file(backup);
                     Ok(())
                 }
                 Err(second_err) => {
-                    let _ = rename(swap_slot, target);
+                    let _ = rename(backup, target);
                     let _ = fs::remove_file(staging);
                     Err(second_err)
                 }
@@ -744,7 +726,6 @@ mod tests {
         let bundle = dir.join(AUTOSAVE_BUNDLE);
         let staging = sibling_with_suffix(&bundle, ".tmp");
         let backup = sibling_with_suffix(&bundle, ".bak");
-        let displaced = sibling_with_suffix(&bundle, ".old");
         fs::create_dir(&staging)?;
         assert!(
             save_autosave_in(
@@ -845,17 +826,64 @@ mod tests {
             "invalid internal RON in primary must fall back to valid .bak without rejecting incomplete pending_text"
         );
 
-        // 7. Subsequent successful save replaces with tank (including multiline CRLF text) and cleans backups.
+        // 7. Subsequent successful save replaces with tank (including multiline CRLF text) and cleans .bak.
         save_autosave_in(
             &dir,
             &tank_ron,
             Some(&tank_origin),
             tank_draft.pending_text.as_deref(),
         )?;
-        assert_eq!(load_autosave_in(&dir), Some(tank_draft));
+        assert_eq!(load_autosave_in(&dir), Some(tank_draft.clone()));
         assert!(!backup.exists());
-        assert!(!displaced.exists());
         assert!(!staging.exists());
+
+        // 7b. Valid target with a truncated .bak: if direct rename fails, both files stay untouched
+        // and the valid target remains visible (never displaced to an unreadable slot).
+        fs::write(&backup, "clpsim-autosave-v1\nron:999\ntruncated")?;
+        let res = save_autosave_with(
+            &dir,
+            &motor_ron,
+            Some(&motor_origin),
+            motor_draft.pending_text.as_deref(),
+            |from, to| {
+                if from == staging && to == bundle {
+                    return Err(io::Error::new(io::ErrorKind::AlreadyExists, "exists"));
+                }
+                fs::rename(from, to)
+            },
+        );
+        assert!(res.is_err());
+        assert!(bundle.is_file());
+        assert!(backup.is_file());
+        assert!(!staging.exists());
+        assert_eq!(load_autosave_in(&dir), Some(tank_draft.clone()));
+
+        // 7c. Valid newer target (tank) with a valid older .bak (motor): if direct rename fails,
+        // both files stay untouched and load_autosave_in still returns the newer tank draft.
+        let motor_bundle = encode_autosave_draft(
+            &motor_ron,
+            Some(&motor_origin),
+            motor_draft.pending_text.as_deref(),
+        );
+        fs::write(&backup, motor_bundle)?;
+        let res = save_autosave_with(
+            &dir,
+            &motor_ron,
+            Some(&motor_origin),
+            motor_draft.pending_text.as_deref(),
+            |from, to| {
+                if from == staging && to == bundle {
+                    return Err(io::Error::new(io::ErrorKind::AlreadyExists, "exists"));
+                }
+                fs::rename(from, to)
+            },
+        );
+        assert!(res.is_err());
+        assert!(bundle.is_file());
+        assert!(backup.is_file());
+        assert!(!staging.exists());
+        assert_eq!(load_autosave_in(&dir), Some(tank_draft));
+        let _ = fs::remove_file(&backup);
 
         // 8. Empty pending_text (Some("")) stays distinct from None.
         save_autosave_in(&dir, &tank_ron, None, Some(""))?;
