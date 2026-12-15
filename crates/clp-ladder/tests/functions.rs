@@ -251,12 +251,14 @@ fn cross_reference_marks_bit_writes_and_destinations() -> Result {
 fn standard_functions_export_to_plcopen() -> Result {
     let profile = Profile::builtin("iec")?;
     let xml = export_xml(
-        &"LIMIT(0,%MW0,100,%MW1)\nSEL(%MX0.0,%MW0,%MW1,%MW2)\nMIN(%MW0,%MW1,%MW3)\nSQRT(%MR0,%MR1)\nEXPT(%MR0,2.0,%MR2)\nTRUNC(%MR0,%MW4)"
+        &"LIMIT(0,%MW0,100,%MW1)\nSEL(%MX0.0,%MW0,%MW1,%MW2)\nMIN(%MW0,%MW1,%MW3)\nSQRT(%MR0,%MR1)\nEXPT(%MR0,2.0,%MR2)\nTRUNC(%MR0,%MW4)\nROUND(%MR0,%MD0)\nCONV(%MW0,%MD1)"
             .parse()?,
         &profile,
         &Tags::new(),
     )?;
-    for name in ["LIMIT", "SEL", "MIN", "SQRT", "EXPT", "TRUNC"] {
+    for name in [
+        "LIMIT", "SEL", "MIN", "SQRT", "EXPT", "TRUNC", "ROUND", "CONV",
+    ] {
         assert!(xml.contains(&format!(r#"typeName="{name}""#)), "{name}");
     }
     for pin in ["MN", "MX", "G", "IN0", "IN1"] {
