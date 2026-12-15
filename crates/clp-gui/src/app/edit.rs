@@ -80,8 +80,16 @@ impl Workbench {
                 } else {
                     Vec::new()
                 };
-                let online =
-                    self.compiled == Some(self.editor.revision) && self.sim.plc.mode() == Mode::Run;
+                let inspecting = self.inspected_snapshot().cloned();
+                let live_snapshot = inspecting.as_ref().map(|past| {
+                    let live = self.sim.plc.snapshot();
+                    let _ = self.sim.plc.restore(past);
+                    self.sim.plc.pause();
+                    live
+                });
+                let online = live_snapshot.is_some()
+                    || (self.compiled == Some(self.editor.revision)
+                        && self.sim.plc.mode() == Mode::Run);
                 let scroll_to = self.scroll_to_rung.take();
                 let active_phase = if self.slow_scan || self.sim.plc.phase_active() {
                     self.sim.plc.phase()
@@ -147,6 +155,9 @@ impl Workbench {
                         &mut self.pulses,
                     )
                 };
+                if let Some(live) = live_snapshot {
+                    let _ = self.sim.plc.restore(&live);
+                }
                 if let Some(addr) = out.hovered {
                     self.next_hovered_address = Some(addr);
                 }

@@ -1307,3 +1307,121 @@ fn slow_scan_steps_phases_highlights_rung_and_shows_image_field_divergence() -> 
     }
     Ok(())
 }
+
+#[test]
+fn time_travel_scrub_renders_historical_ladder_without_mutating_live_plc() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let km = *app.sim.links.get("main").ok_or("missing main link")?;
+    let km_token = app.sim.profile.format(km);
+
+    // Run 5 scans with motor OFF, then press start and run 5 scans with motor ON.
+    for _ in 0..5 {
+        app.scan(false);
+    }
+    let last_off_time = app.sim.now_ms as f64 / 1000.0;
+    assert_eq!(app.sim.plc.memory.read(km)?, Value::Bool(false));
+
+    app.control("start", Value::Bool(true));
+    app.scan(false);
+    let first_on_time = app.sim.now_ms as f64 / 1000.0;
+    assert_eq!(app.sim.plc.memory.read(km)?, Value::Bool(true));
+    // Verify the exact transition point in the chart matches the historical snapshot.
+    let chart_first_on = app
+        .history
+        .get(&km)
+        .and_then(|pts| pts.iter().find(|p| p[1] > 0.5).map(|p| p[0]))
+        .ok_or("missing KM=1 point in chart history")?;
+    assert!((chart_first_on - first_on_time).abs() < 1e-6);
+
+    for _ in 0..4 {
+        app.scan(false);
+    }
+    assert!(app.snapshots.len() >= 10);
+
+    // Clicking the exact KM 0->1 transition point must show KM=1 (not the previous scan's KM=0).
+    app.scrub_to_time(chart_first_on);
+    let on_snap = app.inspected_snapshot().ok_or("missing on snapshot")?;
+    assert_eq!(on_snap.read(km)?, Value::Bool(true));
+
+    // Clicking the last OFF point must show KM=0 while live PLC stays true, and status shows "Inspeção".
+    app.scrub_to_time(last_off_time);
+    assert!(app.inspected_snapshot().is_some());
+    assert!(!app.playing);
+    let mut shapes = vec![];
+    for _ in 0..3 {
+        shapes = frame(&mut app, &ctx, vec![]);
+    }
+    let has_text = |needle: &str, list: &[egui::epaint::ClippedShape]| {
+        list.iter().any(|item| {
+            matches!(
+                &item.shape,
+                egui::Shape::Text(t) if t.galley.text().contains(needle)
+            )
+        })
+    };
+    assert!(has_text("Voltar no tempo", &shapes));
+    assert!(has_text("Inspeção", &shapes));
+    assert!(
+        has_text(&format!("{km_token} = 0"), &shapes),
+        "expected Ladder to render historical KM = 0"
+    );
+    assert_eq!(
+        app.sim.plc.memory.read(km)?,
+        Value::Bool(true),
+        "live PLC memory must remain untouched after rendering historical snapshot"
+    );
+
+    // Returning to present restores live KM = 1 in the Ladder.
+    click(&mut app, &ctx, "Voltar ao presente")?;
+    assert!(app.scrub_scan.is_none());
+    let live_shapes = frame(&mut app, &ctx, vec![]);
+    assert!(
+        has_text(&format!("{km_token} = 1"), &live_shapes),
+        "expected Ladder to show live KM = 1 after returning to present"
+    );
+
+    // Cold/warm restart must capture the post-restart state and keep chart & snapshots aligned.
+    app.control("start", Value::Bool(false));
+    app.restart_plc(true, "Partida a frio");
+    assert_eq!(app.snapshots.len(), 1);
+    assert_eq!(
+        app.snapshots
+            .latest()
+            .ok_or("missing post-restart snapshot")?
+            .read(km)?,
+        Value::Bool(false),
+        "initial post-restart snapshot must not retain pre-restart KM = 1"
+    );
+    app.mode(Mode::Run);
+    for _ in 0..2 {
+        app.scan(false);
+    }
+    let post_restart_off_time = app.sim.now_ms as f64 / 1000.0;
+    app.control("start", Value::Bool(true));
+    app.scan(false);
+    let post_restart_on_time = app.sim.now_ms as f64 / 1000.0;
+    for _ in 0..2 {
+        app.scan(false);
+    }
+    // Scrubbing to post-restart chart timestamps lands on the exact matching snapshots.
+    app.scrub_to_time(post_restart_off_time);
+    assert_eq!(
+        app.inspected_snapshot()
+            .ok_or("missing post-restart off snapshot")?
+            .read(km)?,
+        Value::Bool(false)
+    );
+    app.scrub_to_time(post_restart_on_time);
+    assert_eq!(
+        app.inspected_snapshot()
+            .ok_or("missing post-restart on snapshot")?
+            .read(km)?,
+        Value::Bool(true)
+    );
+    // Scrubbing before the oldest available snapshot flags clamping.
+    app.scrub_to_time(0.0);
+    assert!(app.scrub_clamped);
+    Ok(())
+}

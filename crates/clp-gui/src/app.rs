@@ -1,6 +1,7 @@
 use crate::{Cursor, Editor, grid, platform, style::*};
 use clp_core::{
-    Address, Area, DataType, Mode, Outcome, PhaseOutcome, ProcessImage, ScanPhase, Speed, Value,
+    Address, Area, DataType, Mode, Outcome, PhaseOutcome, ProcessImage, ScanPhase, Snapshot,
+    SnapshotHistory, Speed, Value,
 };
 use clp_ladder::{Diagram, Element, resolve};
 use clp_plant::{Direction, Fault};
@@ -166,6 +167,10 @@ pub struct Workbench {
     slow_scan: bool,
     slow_auto: bool,
     slow_elapsed: f32,
+    snapshots: SnapshotHistory,
+    snapshot_times_ms: BTreeMap<u64, u64>,
+    scrub_scan: Option<u64>,
+    scrub_clamped: bool,
 }
 
 impl Workbench {
@@ -186,6 +191,11 @@ impl Workbench {
         let wiring_edit = project.wiring.clone();
         let source = project.program.to_string();
         let references = build_references(&project);
+        let mut snapshots = SnapshotHistory::new(1, 600)?;
+        let mut snapshot_times_ms = BTreeMap::new();
+        if snapshots.capture(&sim.plc) {
+            snapshot_times_ms.insert(sim.plc.clock.scans, sim.now_ms);
+        }
         let mut app = Self {
             editor: Editor::new(project),
             sim,
@@ -257,6 +267,10 @@ impl Workbench {
             slow_scan: false,
             slow_auto: false,
             slow_elapsed: 0.0,
+            snapshots,
+            snapshot_times_ms,
+            scrub_scan: None,
+            scrub_clamped: false,
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -507,6 +521,94 @@ impl Workbench {
         }
         self.last_notice = None;
         self.pulses.clear();
+        self.scrub_scan = None;
+        self.scrub_clamped = false;
+        self.snapshot_times_ms.clear();
+        if let Ok(fresh) = SnapshotHistory::new(1, 600) {
+            self.snapshots = fresh;
+            self.capture_snapshot();
+        }
+    }
+
+    pub(super) fn capture_snapshot(&mut self) {
+        if self.snapshots.capture(&self.sim.plc) {
+            let scan = self.sim.plc.clock.scans;
+            self.snapshot_times_ms.insert(scan, self.sim.now_ms);
+            if let Some(oldest) = self.snapshots.snapshots().next().map(|s| s.clock().scans) {
+                self.snapshot_times_ms
+                    .retain(|&k, _| k >= oldest && k <= scan);
+            }
+        }
+    }
+
+    pub(super) fn snapshot_time_ms(&self, scan: u64) -> u64 {
+        self.snapshot_times_ms
+            .get(&scan)
+            .copied()
+            .or_else(|| self.snapshots.at_scan(scan).map(|s| s.clock().now_ms))
+            .unwrap_or(0)
+    }
+
+    pub(super) fn inspected_snapshot(&self) -> Option<&Snapshot> {
+        self.scrub_scan
+            .and_then(|scan| self.snapshots.at_scan(scan))
+    }
+
+    pub(super) fn inspected_time_ms(&self) -> Option<u64> {
+        self.inspected_snapshot()
+            .map(|snap| self.snapshot_time_ms(snap.clock().scans))
+    }
+
+    pub(super) fn scrub_to_time(&mut self, seconds: f64) {
+        let target_ms = (seconds.max(0.0) * 1000.0).round() as u64;
+        let oldest_ms = self
+            .snapshots
+            .snapshots()
+            .next()
+            .map(|snap| self.snapshot_time_ms(snap.clock().scans));
+        let closest = self.snapshots.snapshots().min_by_key(|snap| {
+            let scan = snap.clock().scans;
+            let time_ms = self.snapshot_time_ms(scan);
+            (time_ms.abs_diff(target_ms), std::cmp::Reverse(scan))
+        });
+        if let Some(snap) = closest {
+            self.scrub_scan = Some(snap.clock().scans);
+            self.scrub_clamped = oldest_ms.is_some_and(|min_ms| target_ms < min_ms);
+            self.playing = false;
+        }
+    }
+
+    pub(super) fn step_scrub(&mut self, delta: isize) {
+        let scans: Vec<u64> = self
+            .snapshots
+            .snapshots()
+            .map(|s| s.clock().scans)
+            .collect();
+        if scans.is_empty() {
+            return;
+        }
+        let pos = self
+            .scrub_scan
+            .and_then(|cur| scans.iter().position(|&s| s == cur))
+            .unwrap_or(scans.len() - 1);
+        let next = (pos as isize + delta).clamp(0, scans.len() as isize - 1) as usize;
+        self.scrub_scan = Some(scans[next]);
+        self.scrub_clamped = false;
+        self.playing = false;
+    }
+
+    pub(super) fn exit_time_travel(&mut self) {
+        self.scrub_scan = None;
+        self.scrub_clamped = false;
+    }
+
+    pub(super) fn restart_plc(&mut self, cold: bool, title: &str) {
+        self.playing = false;
+        let result = self.sim.restart(cold);
+        self.record_result(result);
+        self.reset_monitor();
+        self.prepare_monitor();
+        self.log(title, false);
     }
 
     fn recompile(&mut self) -> bool {
@@ -542,6 +644,7 @@ impl Workbench {
         if self.compiled != Some(self.editor.revision) {
             self.playing = false;
             self.slow_auto = false;
+            self.scrub_scan = None;
             self.demonstration = None;
             if self.sim.plc.mode() != Mode::Program {
                 let result = self.sim.mode(Mode::Program);
@@ -558,6 +661,7 @@ impl Workbench {
         }
         let result = self.sim.mode(mode);
         if self.record_result(result).is_some() {
+            self.scrub_scan = None;
             if mode == Mode::Run && self.slow_scan {
                 self.playing = false;
                 self.slow_auto = true;
@@ -806,6 +910,7 @@ impl Workbench {
             self.mode(Mode::Stop);
         }
         self.playing = false;
+        self.scrub_scan = None;
         self.scan(true);
     }
     fn play_lesson(&mut self) {
@@ -831,6 +936,7 @@ impl Workbench {
                 self.log(format!("Ponto de parada na rede {}", i + 1), false);
             }
             Ok(_) => {
+                self.capture_snapshot();
                 self.sample();
                 for (i, (address, message)) in [
                     (clp_core::OVERFLOW, "Estouro numérico · $OVERFLOW"),
@@ -949,6 +1055,15 @@ impl Workbench {
                         .inner_margin(Margin::symmetric(14, 5)),
                 )
                 .show(ui, |ui| self.slow_scan_bar(ui));
+        }
+        if self.inspected_snapshot().is_some() {
+            Panel::top("time_travel")
+                .frame(
+                    Frame::NONE
+                        .fill(p.amber.gamma_multiply(0.16))
+                        .inner_margin(Margin::symmetric(14, 5)),
+                )
+                .show(ui, |ui| self.time_travel_bar(ui));
         }
         Panel::bottom("status")
             .frame(
