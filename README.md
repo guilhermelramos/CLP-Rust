@@ -199,7 +199,7 @@ O exemplo de `grade` usa uma pasta `entregas` com um programa `.ld` por aluno. P
 
 ## Construído para observar e reproduzir
 
-**372 testes locais passaram**, incluindo instruções, diagnósticos, mnemônicos nos 5 perfis, arrays, UDTs, painel livre, desafios, compatibilidade de projetos antigos, snapshots e interação com a interface. Os **17 cenários** (103 asserções) e os **8 desafios** passam nos perfis compatíveis. O relógio virtual, a seed e o passo fixo tornam os experimentos reproduzíveis.
+**A suíte de testes do workspace** cobre instruções, diagnósticos, mnemônicos nos 5 perfis, arrays, UDTs, painel livre, desafios, compatibilidade de projetos antigos, snapshots e interação com a interface (veja o comando em *Reproduzir as verificações*). Os **17 cenários** (103 asserções) e os **8 desafios** passam nos perfis compatíveis. O relógio virtual, a seed e o passo fixo tornam os experimentos reproduzíveis.
 
 O benchmark Criterion mediu **47,6 µs por scan de 1.000 redes de selo**, abaixo da meta de 1 ms, em Ryzen 5 5600, Linux x86-64 e Rust 1.100.1. A medição usa 50 amostras e inclui captura, execução e publicação das saídas. Veja o [benchmark](crates/clp-ladder/benches/scan.rs).
 
