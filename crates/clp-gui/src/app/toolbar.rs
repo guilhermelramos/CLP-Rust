@@ -835,6 +835,31 @@ impl Workbench {
                 .color(p.sub)
                 .size(13.0),
             );
+            ui.separator();
+            let (errors, warnings) = self.diagnostic_counts();
+            let count_color = if errors > 0 {
+                p.red
+            } else if warnings > 0 {
+                p.amber
+            } else {
+                p.live
+            };
+            let count_text = format!("Erros {errors} · Avisos {warnings}");
+            if ui
+                .selectable_label(
+                    self.diagnostics_open(),
+                    label(count_text, 12.0, count_color),
+                )
+                .on_hover_text(match (errors, warnings) {
+                    (0, 0) => "Nenhum erro ou aviso. Abrir diagnósticos".to_owned(),
+                    _ => format!(
+                        "{errors} erro(s) e {warnings} aviso(s). Abrir ou fechar diagnósticos"
+                    ),
+                })
+                .clicked()
+            {
+                self.toggle_diagnostics();
+            }
             if self.demonstration.is_some() {
                 ui.label(label("Cenário", 12.0, p.blue));
             }
