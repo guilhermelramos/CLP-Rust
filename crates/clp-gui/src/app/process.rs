@@ -121,14 +121,13 @@ impl Workbench {
                         self.control(name, Value::Bool(on));
                     }
                 } else {
-                    let color = if on {
-                        AMBER
-                    } else if name == "stop" {
-                        RED
-                    } else {
-                        LIVE
-                    };
-                    let r = ui.add(button(caption(name), color)).on_hover_text(
+                    let r = plant_view::command_button(
+                        ui,
+                        caption(name),
+                        plant_view::Contact::of(name),
+                        on,
+                    )
+                    .on_hover_text(
                         "Comando momentâneo de 180 ms. Use a aba E/S para manter acionado.",
                     );
                     if r.clicked() {

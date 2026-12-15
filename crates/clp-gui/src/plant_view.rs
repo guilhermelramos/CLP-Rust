@@ -1,4 +1,5 @@
 //! Vector equipment drawings, scaled uniformly in a 400 × 246 workspace.
+mod command;
 mod faults;
 mod panel;
 mod particles;
@@ -11,6 +12,8 @@ use eframe::egui::{
 };
 use std::{cell::RefCell, f32::consts::TAU};
 pub use touch::Touch;
+
+pub use command::{Contact, command_button};
 
 const STEEL: Color = Color::from_rgb(128, 156, 174);
 const LIGHT: Color = Color::from_rgb(214, 228, 235);
