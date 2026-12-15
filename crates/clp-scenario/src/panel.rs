@@ -50,6 +50,20 @@ impl Project {
         panel.elements.push(element.clone());
         panel.validate()?;
         let mut taken = self.wired();
+        // An address that a tag already names is in use even when nothing is wired to it. The
+        // tags of this device's own signals are left out: they keep the address they have.
+        let own: BTreeSet<String> = element
+            .ports()
+            .iter()
+            .map(|port| port.name.to_ascii_uppercase())
+            .collect();
+        for (name, token) in &self.tags {
+            if !own.contains(name)
+                && let Ok(address) = resolve_typed(&self.profile, &self.tags, &self.udts, token)
+            {
+                taken.insert(address);
+            }
+        }
         let mut wiring = self.wiring.clone();
         let mut tags = self.tags.clone();
         let mut assigned = vec![];
