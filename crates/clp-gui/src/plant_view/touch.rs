@@ -146,6 +146,10 @@ impl Scene<'_> {
                     self.call(name, 75.0, 191.0 - 70.0 * i as f32, &format!("{}º", i + 1));
                 }
             }
+            "gate" => {
+                self.key("remote", bottom.0, "Abre");
+                self.toggle("car", (96.0, 222.0, 64.0, 18.0), "CARRO", "SEM CARRO");
+            }
             "oven" => {
                 let tip = "Arraste para mudar a referência";
                 self.slider("setpoint", (263.0, 102.0, 60.0), 240.0, tip);

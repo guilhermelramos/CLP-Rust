@@ -1,6 +1,7 @@
 //! Vector equipment drawings, scaled uniformly in a 400 × 246 workspace.
 mod command;
 mod faults;
+mod gate;
 mod panel;
 mod particles;
 mod touch;
@@ -54,6 +55,7 @@ pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) -> Vec<Touch> {
         "traffic" => s.traffic(),
         "pneumatic" => s.cylinders(),
         "elevator" => s.elevator(),
+        "gate" => s.gate(),
         _ => s.text(200.0, 120.0, "Processo externo", 15.0, SUB),
     }
     s.faults();

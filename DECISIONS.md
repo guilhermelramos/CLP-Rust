@@ -28,6 +28,10 @@ O simulador usa um modelo didático comum inspirado na IEC 61131-3. As diferenç
 
 Para criar um perfil com sintaxe existente, copie um TOML, altere os limites e a lista de instruções e carregue-o pela GUI ou pelo caminho no cenário. Uma sintaxe nova requer um mapeamento em `clp-profiles`. O núcleo permanece independente das grafias.
 
+## Portão automático
+
+A planta `gate` simula um portão de correr: folha em trilho, fins de curso `closed` e `opened`, motores `opening` e `closing`, sinaleira `lamp` e dois comandos, `remote` (pulso) e `car` (o carro que corta o feixe da fotocélula enquanto o valor estiver mantido). Como o modelo só enxerga os atuadores, o programa lê o carro direto como entrada `CAR`, no mesmo desenho das chamadas do elevador. A folha leva 6 s para percorrer o trilho na velocidade nominal. A grandeza `state.strain` soma os segundos em que um motor empurrou a folha já parada no fim do trilho, o que acontece quando o fim de curso falha; `state.conflict` indica os dois motores ligados. A sinaleira do desenho pisca a 2 Hz pelo tempo virtual; o sinal `lamp` do CLP é contínuo. O exemplo reverte a abertura quando o carro corta o feixe durante o fechamento e fecha sozinho depois de 3 s aberto.
+
 ## Modelo de execução
 
 1. Em RUN, o CLP captura as entradas e atualiza os bits de sistema. As redes seguem a ordem do programa. Cada ramo recebe a continuidade da junção anterior. Todos são avaliados para atualizar estados de borda e tempo, e a saída da junção é o OU dos resultados.

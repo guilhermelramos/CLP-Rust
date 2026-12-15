@@ -35,7 +35,7 @@ macro_rules! lesson_tests {
 }
 lesson_tests!(
     motor, star_delta, panel, conveyor, traffic, tank, tank_pid, pneumatic, elevator, mixer, oven,
-    diagnostic
+    gate, diagnostic
 );
 
 #[test]
@@ -277,5 +277,45 @@ fn failing_checks_give_tiered_hints_from_vague_to_close() -> Result<(), Error> {
     plain.hints.clear();
     assert_eq!(plain.hint_levels(), 1);
     assert_eq!(plain.hint(5), Some(plain.message.as_str()));
+    Ok(())
+}
+
+#[test]
+fn gate_strains_against_the_stop_when_the_limit_switch_is_dead() -> Result<(), Error> {
+    let strain = |fault: Option<Fault>| -> Result<f32, Error> {
+        let mut sim = Simulation::new(&example("gate")?)?;
+        sim.inject("opened", fault)?;
+        sim.mode(Mode::Run)?;
+        sim.plant.set_control("remote", Value::Bool(true))?;
+        for _ in 0..1000 {
+            sim.tick(false)?;
+        }
+        Ok(sim
+            .state
+            .get("strain")
+            .map_or(0.0, |v| v.as_number() as f32))
+    };
+    assert!(strain(None)? < 0.3);
+    assert!(strain(Some(Fault::StuckLow))? > 1.0);
+    Ok(())
+}
+
+#[test]
+fn gate_that_ignores_the_photocell_is_caught_by_the_reversal_check() -> Result<(), Error> {
+    let mut p = example("gate")?;
+    p.program = p
+        .program
+        .to_string()
+        .replace("NO(CAR) NO(CLOSING)", "NO($OFF)")
+        .replace("NC(CAR) NC(CLOSED)", "NC(CLOSED)")
+        .parse()?;
+    let report = verify(&p)?;
+    assert!(!report.passed());
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|c| !c.passed && c.assertion.message.contains("reverta"))
+    );
     Ok(())
 }
