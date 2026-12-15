@@ -61,7 +61,14 @@ impl Workbench {
             Page::Ladder => {
                 let online =
                     self.compiled == Some(self.editor.revision) && self.sim.plc.mode() == Mode::Run;
-                if let Some(gesture) = grid::show(ui, &self.editor, &self.sim, online, self.zoom) {
+                if let Some(gesture) = grid::show(
+                    ui,
+                    &self.editor,
+                    &self.sim,
+                    &self.references,
+                    online,
+                    self.zoom,
+                ) {
                     match gesture {
                         Gesture::Select(c) => self.editor.selected = c,
                         Gesture::Edit(c) => {

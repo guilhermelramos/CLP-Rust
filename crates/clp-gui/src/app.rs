@@ -92,6 +92,7 @@ pub struct Workbench {
     closing: bool,
     math_faults: [bool; 2],
     theme: egui::ThemePreference,
+    references: clp_ladder::CrossReference,
 }
 
 impl Workbench {
@@ -111,6 +112,7 @@ impl Workbench {
         sim.mode(if ready { Mode::Run } else { Mode::Program })?;
         let wiring_edit = project.wiring.clone();
         let source = project.program.to_string();
+        let references = build_references(&project);
         let mut app = Self {
             editor: Editor::new(project),
             sim,
@@ -146,6 +148,7 @@ impl Workbench {
             closing: false,
             math_faults: [false; 2],
             theme: egui::ThemePreference::Light,
+            references,
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -230,6 +233,7 @@ impl Workbench {
         };
         sim.plc.breakpoints = self.sim.plc.breakpoints.clone();
         self.sim = sim;
+        self.references = build_references(&self.editor.project);
         self.compiled = Some(self.editor.revision);
         self.reset_monitor();
         self.prepare_monitor();
@@ -463,6 +467,12 @@ impl eframe::App for Workbench {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.show(ui);
     }
+}
+
+fn build_references(project: &Project) -> clp_ladder::CrossReference {
+    clp_ladder::compile(&project.program, &project.profile, &project.tags)
+        .map(|compiled| compiled.references)
+        .unwrap_or_default()
 }
 
 fn mode_name(mode: Mode) -> &'static str {
