@@ -34,7 +34,7 @@ macro_rules! lesson_tests {
     )*};
 }
 lesson_tests!(
-    motor, star_delta, conveyor, traffic, tank, tank_pid, pneumatic, elevator, mixer, oven,
+    motor, star_delta, panel, conveyor, traffic, tank, tank_pid, pneumatic, elevator, mixer, oven,
     diagnostic
 );
 
@@ -218,5 +218,33 @@ fn conversion_preserves_labels_and_fb_formals() -> Result<(), Error> {
     );
     assert!(source.contains("NO(T0) COIL(result)"));
     assert!(source.contains("LABEL(T0)"));
+    Ok(())
+}
+
+#[test]
+fn panel_horn_blinks_only_while_the_emergency_is_latched() -> Result<(), Error> {
+    let mut sim = Simulation::new(&example("panel")?)?;
+    sim.mode(Mode::Run)?;
+    let horn = |sim: &Simulation| sim.plant.signal("horn").is_ok_and(|v| v.as_number() != 0.0);
+    let (mut high, mut low) = (false, false);
+    for _ in 0..100 {
+        sim.tick(false)?;
+        assert!(!horn(&sim), "silent while the mushroom is released");
+    }
+    sim.plant.set_control("estop", Value::Bool(false))?;
+    for _ in 0..100 {
+        sim.tick(false)?;
+        if horn(&sim) {
+            high = true;
+        } else {
+            low = true;
+        }
+    }
+    assert!(high && low, "the horn must blink");
+    sim.plant.set_control("estop", Value::Bool(true))?;
+    for _ in 0..5 {
+        sim.tick(false)?;
+    }
+    assert!(!horn(&sim));
     Ok(())
 }

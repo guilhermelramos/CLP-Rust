@@ -1,5 +1,6 @@
 //! Vector equipment drawings, scaled uniformly in a 400 × 246 workspace.
 mod faults;
+mod panel;
 mod particles;
 use crate::style::*;
 use clp_scenario::Simulation;
@@ -40,6 +41,7 @@ pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) {
         "mixer" => s.mixer(),
         "oven" => s.oven(),
         "motor" | "star_delta" => s.motor(id == "star_delta"),
+        "panel" => s.panel(),
         "conveyor" => s.conveyor(),
         "traffic" => s.traffic(),
         "pneumatic" => s.cylinders(),

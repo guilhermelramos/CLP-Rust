@@ -55,6 +55,10 @@ O motor integra a planta em passos fixos e usa fluxos de ChaCha8 derivados da se
 
 A CLI verifica também instantes de evento, passos da planta, prazos e fim do roteiro entre scans. O CSV tem uma linha por instante de scan, começando em zero, com LF, ordenação estável, ponto decimal e colunas de imagem, símbolos, portas e estado físico. O [teste do forno](crates/clp-scenario/tests/lessons.rs) compara o arquivo completo por hash fixo nos dois jobs de CI, verifica a repetição da seed e a mudança com outra seed.
 
+## Painel de comando
+
+A planta `panel` é nova porque toda porta precisa de ligação, e acrescentar portas à `motor` quebraria cenários, projetos salvos e o mapa Modbus existentes. O botão cogumelo de emergência é o contato NF `estop`, que vale verdadeiro quando solto. Pressioná-lo o trava em falso e só um novo clique o destrava, pois o controle é mantido, como `permit`. A seletora Manual-0-Auto usa dois controles mantidos, `sel_manual` e `sel_auto`, e a posição 0 deixa ambos falsos. O modelo físico não lê os controles. Intertravamento, selo, jog, sinaleiros e buzina ficam no programa Ladder do aluno. A buzina pisca com `$CLK2`, e as ondas do desenho usam só o tempo virtual.
+
 ## Bibliotecas e extensibilidade
 
 O workspace usa Rust 2024. `thiserror` define os erros das bibliotecas e `anyhow` fica no binário da CLI. A interface usa egui via eframe com Glow, `egui_plot` e o seletor `rfd` sobre portal XDG no Linux. `directories` fornece as pastas de configuração e dados. A fonte DejaVu Sans Bold acompanha a [licença](crates/clp-gui/assets/LICENSE-DejaVu.txt).
