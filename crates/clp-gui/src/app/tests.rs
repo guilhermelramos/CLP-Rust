@@ -3124,3 +3124,573 @@ fn wiring_window_opens_and_closes_with_escape() -> TestResult {
     assert!(!app.wiring_open);
     Ok(())
 }
+fn all_rendered_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+    shapes
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn click_lowest(app: &mut Workbench, ctx: &Context, title: &str) -> TestResult {
+    let pos = frame(app, ctx, vec![])
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) if text.galley.text() == title => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .max_by(|a, b| a.y.total_cmp(&b.y))
+        .ok_or_else(|| format!("Missing widget {title}"))?;
+    click_at(app, ctx, pos);
+    Ok(())
+}
+
+fn click_containing(app: &mut Workbench, ctx: &Context, needle: &str) -> TestResult {
+    let pos = frame(app, ctx, vec![])
+        .iter()
+        .find_map(|item| match &item.shape {
+            egui::Shape::Text(text) if text.galley.text().contains(needle) => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .ok_or_else(|| format!("Missing widget containing {needle}"))?;
+    click_at(app, ctx, pos);
+    Ok(())
+}
+
+#[test]
+fn cards_library_opens_from_ctrl_k_filters_and_opens_sheet() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let key = |k, modifiers, pressed| egui::Event::Key {
+        key: k,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            key(Key::K, egui::Modifiers::COMMAND, true),
+            key(Key::K, egui::Modifiers::COMMAND, false),
+        ],
+    );
+    assert!(app.command_palette);
+    frame(&mut app, &ctx, vec![]);
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::Text("biblioteca de cartas".into()),
+            key(Key::Enter, egui::Modifiers::NONE, true),
+            key(Key::Enter, egui::Modifiers::NONE, false),
+        ],
+    );
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert!(app.cards.collection_open);
+    assert!(app.cards.detail.is_none());
+
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let texts = all_rendered_texts(&shapes);
+    assert!(texts.iter().any(|t| t == "Biblioteca de cartas"));
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("64 instruções") && t.contains("18 equipamentos"))
+    );
+
+    app.cards.query = "temporizador".into();
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let texts = all_rendered_texts(&shapes);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("Temporizador na energização (TON)"))
+    );
+    assert!(
+        !texts
+            .iter()
+            .any(|t| t.contains("Contato NA (normalmente aberto)"))
+    );
+    assert!(texts.iter().any(|t| t.contains("de 82 cartas")));
+    click_containing(&mut app, &ctx, "Temporizador na energização")?;
+    assert_eq!(
+        app.cards.detail.as_ref().map(|detail| detail.card.clone()),
+        Some(cards_view::CardRef::Instruction("TON".into()))
+    );
+    assert!(
+        app.cards.collection_open,
+        "collection stays behind the sheet to return to"
+    );
+    frame(&mut app, &ctx, vec![]);
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            key(Key::Escape, egui::Modifiers::NONE, true),
+            key(Key::Escape, egui::Modifiers::NONE, false),
+        ],
+    );
+    assert!(app.cards.detail.is_none());
+    assert!(app.cards.collection_open);
+
+    app.cards.query.clear();
+    app.cards.filter =
+        cards_view::CardFilter::Equipment(clp_scenario::equipment::EquipmentCategory::Sensor);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let texts = all_rendered_texts(&shapes);
+    assert!(texts.iter().any(|t| t.contains("6 de 82 cartas")));
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("Sensor indutivo (de proximidade)"))
+    );
+    assert!(
+        !texts
+            .iter()
+            .any(|t| t.contains("Temporizador na energização"))
+    );
+
+    app.cards.filter = cards_view::CardFilter::Features;
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let texts = all_rendered_texts(&shapes);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("cartas de botões e recursos do app estão em preparação"))
+    );
+
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            key(Key::Escape, egui::Modifiers::NONE, true),
+            key(Key::Escape, egui::Modifiers::NONE, false),
+        ],
+    );
+    assert!(!app.cards.collection_open);
+
+    // The Aprender menu also opens the collection directly (no placeholder button).
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(
+        !all_rendered_texts(&shapes)
+            .iter()
+            .any(|t| t.contains("em breve"))
+    );
+    click(&mut app, &ctx, "Aprender")?;
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, "Coleção de cartas")?;
+    assert!(app.cards.collection_open);
+    Ok(())
+}
+
+#[test]
+fn instruction_card_shows_timing_brands_and_experiment_opens_new_project() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    assert_eq!(app.editor.project.scenario()?.profile, "siemens");
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.open_instruction_card("TON", 0.0);
+    assert_eq!(
+        app.cards.detail.as_ref().map(|detail| detail.card.clone()),
+        Some(cards_view::CardRef::Instruction("TON".into()))
+    );
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let texts = all_rendered_texts(&shapes);
+    for expected in [
+        "Temporizador na energização (TON)",
+        "A carta",
+        "Em cada marca",
+        "Entradas",
+        "Saídas",
+        "Parâmetros",
+        "Experimentar",
+    ] {
+        assert!(
+            texts.iter().any(|text| text == expected),
+            "missing card text {expected:?}"
+        );
+    }
+
+    click(&mut app, &ctx, "Em cada marca")?;
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(
+        app.cards.detail.as_ref().map(|detail| detail.tab),
+        Some(cards_view::DetailTab::Brands)
+    );
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let texts = all_rendered_texts(&shapes);
+    assert!(texts.iter().any(|text| text == "Perfil ativo"));
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("Siemens S7-1200 (didático)"))
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("Genérico IEC 61131-3"))
+    );
+    assert!(texts.iter().any(|text| text.contains("TON(T0, T#5s)")));
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("XIC(I:0/0) TON(T4:0, T#5s)"))
+    );
+
+    click(&mut app, &ctx, "Experimentar")?;
+    assert!(app.cards.detail.is_none());
+    assert!(!app.cards.collection_open);
+    assert_eq!(app.editor.project.scenario()?.profile, "siemens");
+    assert!(app.active_lesson_id().is_none());
+    assert_eq!(
+        app.editor.project.scenario()?.name,
+        "Temporizador na energização (TON)"
+    );
+    assert!(app.editor.project.tags.contains_key("Start"));
+    assert!(app.editor.project.tags.contains_key("Lamp"));
+    assert!(!app.editor.project.program.rungs.is_empty());
+    Ok(())
+}
+
+#[test]
+fn question_mark_on_palette_and_block_dialog_opens_instruction_card() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let mut shapes = vec![];
+    for _ in 0..3 {
+        shapes = frame(&mut app, &ctx, vec![]);
+    }
+    let block_pos = shapes
+        .iter()
+        .find_map(|item| match &item.shape {
+            egui::Shape::Text(text) if text.galley.text() == "+ Bloco" => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .ok_or("Missing + Bloco button")?;
+    let icon = shapes
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Rect(rect)
+                if (rect.rect.width() - 42.0).abs() < 1.0
+                    && (rect.rect.height() - 27.0).abs() < 1.0
+                    && (rect.rect.center().y - block_pos.y).abs() < 6.0 =>
+            {
+                Some(rect.rect)
+            }
+            _ => None,
+        })
+        .min_by(|a, b| a.left().total_cmp(&b.left()))
+        .ok_or("Missing palette icon button")?;
+    // The small "?" lives in the top-right corner of the palette button.
+    click_at(&mut app, &ctx, pos2(icon.right() - 4.0, icon.top() + 4.0));
+    assert_eq!(
+        app.cards.detail.as_ref().map(|detail| detail.card.clone()),
+        Some(cards_view::CardRef::Instruction("NO".into()))
+    );
+    assert!(app.block.is_none());
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(app.cards.detail.is_none());
+
+    app.block = Some(BlockDialog {
+        placement: None,
+        op: "TON".into(),
+        args: String::new(),
+        replace: false,
+    });
+    for _ in 0..3 {
+        shapes = frame(&mut app, &ctx, vec![]);
+    }
+    let help = shapes
+        .iter()
+        .rev()
+        .find_map(|item| match &item.shape {
+            egui::Shape::Text(text) if text.galley.text() == "?" => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .ok_or("Missing ? button in block dialog")?;
+    click_at(&mut app, &ctx, help);
+    assert_eq!(
+        app.cards.detail.as_ref().map(|detail| detail.card.clone()),
+        Some(cards_view::CardRef::Instruction("TON".into()))
+    );
+    assert!(app.block.is_none());
+
+    // The Properties panel also has a "?" beside the instruction selector.
+    app.cards.detail = None;
+    let block_cursor = app
+        .editor
+        .project
+        .program
+        .rungs
+        .iter()
+        .enumerate()
+        .find_map(|(rung_index, rung)| {
+            rung.elements.iter().enumerate().find_map(|(el_index, el)| {
+                matches!(el, Element::Block { .. }).then_some(Cursor::root(rung_index, el_index))
+            })
+        })
+        .ok_or("missing block to inspect")?;
+    app.editor.selected = block_cursor;
+    app.reveal(Pane::Properties);
+    for _ in 0..3 {
+        shapes = frame(&mut app, &ctx, vec![]);
+    }
+    let label_pos = shapes
+        .iter()
+        .find_map(|item| match &item.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Instrução" => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .ok_or("Missing Instrução label in Properties")?;
+    let property_help = shapes
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) if text.galley.text() == "?" => {
+                let center = text.visual_bounding_rect().center();
+                ((center.y - label_pos.y).abs() < 14.0 && center.x > label_pos.x).then_some(center)
+            }
+            _ => None,
+        })
+        .min_by(|a, b| a.x.total_cmp(&b.x))
+        .ok_or("Missing ? in Properties instruction row")?;
+    click_at(&mut app, &ctx, property_help);
+    assert!(matches!(
+        app.cards.detail.as_ref().map(|detail| &detail.card),
+        Some(cards_view::CardRef::Instruction(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn plant_equipment_click_opens_card_and_experiment_loads_example() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let valve_addr = *app.sim.links.get("valve").ok_or("missing valve link")?;
+    let valve_writer = app
+        .references
+        .writers(valve_addr)
+        .into_iter()
+        .next()
+        .ok_or("missing valve writer rung")?;
+    app.editor.selected = Cursor::root(0, 0);
+    click(&mut app, &ctx, "Válvula")?;
+    assert_eq!(
+        app.cards.detail.as_ref().map(|detail| detail.card.clone()),
+        Some(cards_view::CardRef::Equipment("valvula_solenoide".into()))
+    );
+    assert!(app.page == Page::Ladder);
+    assert_eq!(app.editor.selected.rung, valve_writer);
+
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let texts = all_rendered_texts(&shapes);
+    for expected in [
+        "Válvula solenoide",
+        "Como liga no CLP",
+        "Na indústria",
+        "Diagrama de tempo",
+        "Experimentar",
+    ] {
+        assert!(
+            texts.iter().any(|text| text.contains(expected)),
+            "missing equipment card text {expected:?}"
+        );
+    }
+    click(&mut app, &ctx, "Experimentar")?;
+    assert!(app.cards.detail.is_none());
+    assert!(app.active_lesson_id().is_none());
+    assert_eq!(app.editor.project.scenario()?.profile, "siemens");
+    assert!(app.editor.project.tags.contains_key("Fill"));
+    assert!(app.editor.project.tags.contains_key("Valve"));
+    assert!(!app.editor.project.program.rungs.is_empty());
+    Ok(())
+}
+
+#[test]
+fn card_sheet_renders_timing_errors_and_related_links() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.open_instruction_card("NO", 0.0);
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let texts = all_rendered_texts(&shapes);
+    for expected in [
+        "Contato NA (normalmente aberto)",
+        "Diagrama de tempo",
+        "Pausar",
+        "Reiniciar",
+        "Erros comuns",
+        "Experimentar",
+    ] {
+        assert!(
+            texts.iter().any(|text| text.contains(expected)),
+            "missing compact card text {expected:?}"
+        );
+    }
+    assert!(
+        texts.iter().any(|text| text.contains("passo")),
+        "timing counter missing in {texts:#?}"
+    );
+    click_lowest(&mut app, &ctx, "Pausar")?;
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(
+        app.cards.detail.as_ref().map(|detail| detail.is_paused()),
+        Some(true)
+    );
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let texts = all_rendered_texts(&shapes);
+    assert!(texts.iter().any(|text| text == "Retomar"));
+    click_lowest(&mut app, &ctx, "Retomar")?;
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(
+        app.cards.detail.as_ref().map(|detail| detail.is_paused()),
+        Some(false)
+    );
+    Ok(())
+}
+
+#[test]
+fn render_card_screenshots() -> TestResult {
+    let Some(folder) = std::env::var_os("CLPSIM_CARD_SHOTS") else {
+        return Ok(());
+    };
+    let folder = std::path::PathBuf::from(folder);
+    fs::create_dir_all(&folder)?;
+    for (name, dark) in [
+        ("cartas-biblioteca-claro", false),
+        ("cartas-biblioteca-escuro", true),
+    ] {
+        let mut app = Workbench::from_lesson("motor")?;
+        app.open_cards_library();
+        if dark {
+            app.theme = egui::ThemePreference::Dark;
+        }
+        let mut renderer = crate::capture::Renderer::new(1400, 880, dark)?;
+        let pixels = renderer.render(&mut app, 4)?;
+        let mut encoder = png::Encoder::new(
+            BufWriter::new(fs::File::create(folder.join(format!("{name}.png")))?),
+            1400,
+            880,
+        );
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header()?.write_image_data(pixels)?;
+    }
+    for (name, dark, tab, instruction, start) in [
+        (
+            "cartas-detalhe-claro",
+            false,
+            cards_view::DetailTab::Sheet,
+            "NO",
+            -0.16,
+        ),
+        (
+            "cartas-detalhe-escuro",
+            true,
+            cards_view::DetailTab::Sheet,
+            "NO",
+            -0.16,
+        ),
+        (
+            "cartas-marcas-claro",
+            false,
+            cards_view::DetailTab::Brands,
+            "TON",
+            -0.45,
+        ),
+        (
+            "cartas-marcas-escuro",
+            true,
+            cards_view::DetailTab::Brands,
+            "TON",
+            -0.45,
+        ),
+    ] {
+        let mut app = Workbench::from_lesson("motor")?;
+        // Start the timing animation ahead so the playhead and active output show.
+        app.open_instruction_card(instruction, start);
+        if let Some(detail) = app.cards.detail.as_mut() {
+            detail.tab = tab;
+        }
+        if dark {
+            app.theme = egui::ThemePreference::Dark;
+        }
+        let mut renderer = crate::capture::Renderer::new(1400, 880, dark)?;
+        let pixels = renderer.render(&mut app, 4)?;
+        let mut encoder = png::Encoder::new(
+            BufWriter::new(fs::File::create(folder.join(format!("{name}.png")))?),
+            1400,
+            880,
+        );
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header()?.write_image_data(pixels)?;
+    }
+    for (name, dark) in [
+        ("cartas-equipamento-claro", false),
+        ("cartas-equipamento-escuro", true),
+    ] {
+        let mut app = Workbench::from_lesson("tank")?;
+        app.open_equipment_card("valvula_solenoide", 0.0);
+        if dark {
+            app.theme = egui::ThemePreference::Dark;
+        }
+        let mut renderer = crate::capture::Renderer::new(1400, 880, dark)?;
+        let pixels = renderer.render(&mut app, 4)?;
+        let mut encoder = png::Encoder::new(
+            BufWriter::new(fs::File::create(folder.join(format!("{name}.png")))?),
+            1400,
+            880,
+        );
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header()?.write_image_data(pixels)?;
+    }
+    Ok(())
+}

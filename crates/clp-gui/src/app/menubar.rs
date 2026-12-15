@@ -656,7 +656,7 @@ impl Workbench {
         self.command(ui, true, "Desafios", "", CommandAction::Challenges);
         self.command(ui, true, "Caça-falhas", "", CommandAction::OpenFaultHunt);
         ui.separator();
-        ui.add_enabled(false, egui::Button::new("Coleção de cartas (em breve)"));
+        self.command(ui, true, "Coleção de cartas", "", CommandAction::OpenCards);
         self.command(ui, true, "Tutorial interativo", "", CommandAction::Tutorial);
     }
 

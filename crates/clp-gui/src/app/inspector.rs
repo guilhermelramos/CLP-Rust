@@ -1242,6 +1242,7 @@ impl Workbench {
 
                 let mut apply_element = false;
                 let prev_op = self.inspector.op.clone();
+                let mut open_card = None;
                 ui.horizontal(|ui| {
                     ui.label(label("Instrução", 12.5, p.sub));
                     let profile = &self.editor.project.profile;
@@ -1254,7 +1255,18 @@ impl Workbench {
                                 ui.selectable_value(&mut self.inspector.op, op.clone(), label);
                             }
                         });
+                    if ui
+                        .small_button("?")
+                        .on_hover_text("Abrir a carta desta instrução")
+                        .clicked()
+                    {
+                        open_card = Some(clp_ladder::canonical_op(profile, &self.inspector.op));
+                    }
                 });
+                if let Some(op) = open_card {
+                    let now = ui.input(|i| i.time);
+                    self.open_instruction_card(&op, now);
+                }
                 if self.inspector.op != prev_op {
                     // Keep args synchronized when switching between single/timer/counter/general.
                     let prev_canonical =

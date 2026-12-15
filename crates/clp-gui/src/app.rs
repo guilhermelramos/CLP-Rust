@@ -17,6 +17,7 @@ use std::{
     time::Duration,
 };
 
+mod cards_view;
 mod challenge;
 mod diagnostics;
 mod edit;
@@ -194,6 +195,7 @@ pub struct Workbench {
     structured: structured::Form,
     inspector: InspectorState,
     diagnostics: diagnostics::DiagnosticsState,
+    cards: cards_view::CardsState,
 }
 
 impl Workbench {
@@ -305,6 +307,7 @@ impl Workbench {
             structured: structured::Form::default(),
             inspector: InspectorState::default(),
             diagnostics: diagnostics::DiagnosticsState::default(),
+            cards: cards_view::CardsState::default(),
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -1121,6 +1124,7 @@ impl Workbench {
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(p.paper))
             .show(ui, |ui| self.panels_ui(ui));
+        self.cards_view_ui(ui.ctx());
         self.dialogs(ui.ctx());
         self.new_project_ui(ui.ctx());
         self.command_palette_ui(ui.ctx());

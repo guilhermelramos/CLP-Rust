@@ -67,3 +67,18 @@ Em **Aprender → Trilha de aulas**, **Abrir** mostra a solução da aula e **Pr
 Em **Exercício → Caça-falhas**, escolha uma seed e inicie a rodada. A mesma seed na mesma planta repete a falha. Investigue os sinais e envie o diagnóstico. O tempo virtual, os forçamentos e os erros de diagnóstico reduzem a pontuação.
 
 A bancada guarda o melhor resultado de cada aula e o recorde do desafio. O salvamento automático mantém um rascunho local, inclusive do texto ainda inválido. Na abertura seguinte, escolha recuperar ou descartar o rascunho. Use **Ctrl+S** para salvar o projeto em um arquivo RON.
+
+## Cartas de instrução e equipamentos
+
+Cada instrução da paleta e cada equipamento da planta têm uma carta no estilo de carta de jogo: clique no **?** do botão da instrução (ou use o botão direito sobre ele), no **?** do diálogo de edição ou de **Propriedades**, ou clique num equipamento desenhado na planta. A ficha mostra o símbolo desenhado, o resumo, a descrição para iniciante, entradas/saídas/parâmetros, o diagrama de tempo animado do exemplo, erros comuns e a aba **Em cada marca** com as formas em IEC, Siemens, SLC, Mitsubishi e CLIC, com o perfil ativo em destaque.
+
+A **Coleção de cartas** fica em **Aprender → Coleção de cartas** (ou **Ctrl+K → Abrir biblioteca de cartas**) e traz busca e filtro por categoria. O botão **Experimentar** abre o exemplo da carta num projeto novo editável no perfil ativo (com queda para IEC quando necessário). A ficha fecha pelo **×** ou **Esc**.
+
+![Biblioteca de cartas, tema claro](images/cartas-biblioteca-claro.png)
+![Biblioteca de cartas, tema escuro](images/cartas-biblioteca-escuro.png)
+![Carta de instrução: contato NA (claro)](images/cartas-detalhe-claro.png)
+![Carta de instrução: contato NA (escuro)](images/cartas-detalhe-escuro.png)
+![Aba Em cada marca: TON (claro)](images/cartas-marcas-claro.png)
+![Aba Em cada marca: TON (escuro)](images/cartas-marcas-escuro.png)
+![Carta de equipamento: válvula solenoide (claro)](images/cartas-equipamento-claro.png)
+![Carta de equipamento: válvula solenoide (escuro)](images/cartas-equipamento-escuro.png)
