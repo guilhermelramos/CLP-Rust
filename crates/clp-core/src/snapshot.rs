@@ -1,7 +1,7 @@
 //! Complete PLC snapshots and periodic history for deterministic time travel.
 use crate::{
     Address, Clock, Error, Memory, Mode, Network, Node, Operation, Plc, ProcessImage, Program,
-    Value,
+    ScanPhase, Value,
 };
 use std::collections::VecDeque;
 
@@ -131,6 +131,8 @@ pub struct Snapshot {
     pub(crate) first: bool,
     pub(crate) pc: usize,
     pub(crate) suspended: bool,
+    pub(crate) phase_active: bool,
+    pub(crate) last_phase: Option<ScanPhase>,
     pub(crate) stack: Vec<usize>,
     pub(crate) cost: u64,
     pub(crate) last_cost_us: u64,
@@ -147,6 +149,14 @@ impl Snapshot {
 
     pub fn paused(&self) -> bool {
         self.paused
+    }
+
+    pub fn phase(&self) -> Option<ScanPhase> {
+        self.last_phase
+    }
+
+    pub fn phase_active(&self) -> bool {
+        self.phase_active
     }
 
     pub fn fault(&self) -> Option<&str> {
