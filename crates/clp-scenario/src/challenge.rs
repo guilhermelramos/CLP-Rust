@@ -171,6 +171,7 @@ impl Challenge {
         scenario.name = spec.title;
         scenario.description = spec.statement;
         scenario.assertions.clear();
+        scenario.events.clear();
         project.converted(profile)
     }
 

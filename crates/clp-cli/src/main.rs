@@ -289,11 +289,12 @@ fn challenge_command(
     for (i, result) in outcome.requirements.iter().enumerate() {
         let mark = if result.passed { "OK " } else { "FALHA" };
         println!("{mark} · {}. {}", i + 1, result.text);
-        if !result.passed
-            && hint > 0
-            && let Some(text) = spec.hint(i, hint - 1)
-        {
-            println!("  Dica {hint}: {text}");
+        if !result.passed {
+            for level in 1..=hint {
+                if let Some(text) = spec.hint(i, level - 1) {
+                    println!("  Dica {level}: {text}");
+                }
+            }
         }
     }
     println!("{}", outcome.feedback);
