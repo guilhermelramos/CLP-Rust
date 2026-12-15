@@ -970,6 +970,8 @@ fn lesson_trail_stars_tiered_hints_and_fault_hunt_work() -> TestResult {
     assert_eq!(app.progress.stars.get("motor"), Some(&3));
     app.execute_command(&ctx, palette::CommandAction::OpenTrail);
     assert!(app.show_trail);
+    // New windows need one extra frame before their text is laid out.
+    frame(&mut app, &ctx, vec![]);
     let trail_shapes = frame(&mut app, &ctx, vec![]);
     assert!(trail_shapes.iter().any(|item| matches!(
         &item.shape,
@@ -1241,6 +1243,37 @@ fn session_recovery_banner_and_recent_files_work() -> TestResult {
     assert_eq!(app.recent_files.first(), Some(&saved));
 
     let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn io_pane_points_to_watch_instead_of_duplicating_force_buttons() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.reveal(Pane::Io);
+    app.hide_panel(Pane::Watch);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    // The force buttons live only in "Observação e força": the I/O pane has no "Forçar"/"Liberar" button.
+    assert!(app.is_pane_active(Pane::Io));
+    assert!(!app.is_pane_active(Pane::Watch));
+    assert!(app.tutorial_anchors.force_btn.is_none());
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(!has_text(&shapes, "Liberar"));
+    assert!(!shapes.iter().any(|item| matches!(
+        &item.shape,
+        egui::Shape::Text(t) if t.galley.text() == "Forçar"
+    )));
+
+    // The pointer button reveals the Watch pane, where forcing is done.
+    click(&mut app, &ctx, "Forçar em Observação e força")?;
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert!(app.is_pane_active(Pane::Watch));
+    assert!(app.tutorial_anchors.force_btn.is_some());
     Ok(())
 }
 

@@ -272,7 +272,16 @@ impl Workbench {
                 if details && let Ok(v) = self.sim.plc.memory.read(addr) {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(format!("CLP {}", display(v))).color(p.sub));
-                        self.force_buttons(ui, addr, v);
+                        if self.sim.plc.memory.forced(addr).is_some() {
+                            ui.label(RichText::new("forçado").color(p.amber).strong());
+                        }
+                        if ui
+                            .small_button("Forçar em Observação e força")
+                            .on_hover_text("O forçamento fica concentrado na aba Observação e força")
+                            .clicked()
+                        {
+                            self.reveal(Pane::Watch);
+                        }
                     });
                     ui.separator();
                 }

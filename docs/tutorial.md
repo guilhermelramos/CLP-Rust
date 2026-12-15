@@ -31,7 +31,7 @@ O comando `demo` isola START, STOP e a bobina do exemplo de quatro scans. Os doi
 
 Escolha **Diagnóstico da partida** e clique em **Reproduzir cenário**. A 0,1×, compare a imagem `KM` com `port.main` e o retorno `RUNNING` no trace. Aos 500 ms, a bobina está ligada e o contator não responde. Aos 1.800 ms, o fio rompido derruba apenas a leitura do retorno. A rotação física continua em `state.rpm`.
 
-Na aba **Falhas**, aplique ou retire uma falha durante a execução. Em **Observação e força**, adicione endereços, compare imagem e campo e use **Liberar todas as forças** ao terminar. **Eventos** mostra comandos, falhas e erros. Para repetir o roteiro desde o início, clique em **Reproduzir cenário**.
+Na aba **Falhas**, aplique ou retire uma falha durante a execução. Em **Observação e força**, adicione endereços, force valores (0, 1 ou número) e libere com **Liberar**, compare imagem e campo e use **Liberar todas as forças** ao terminar. **Eventos** mostra comandos, falhas e erros. Para repetir o roteiro desde o início, clique em **Reproduzir cenário**.
 
 ![Estrela-triângulo com tempos de transição e diagrama dos bits](images/star_delta.png)
 
