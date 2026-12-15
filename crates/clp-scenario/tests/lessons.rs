@@ -35,7 +35,7 @@ macro_rules! lesson_tests {
 }
 lesson_tests!(
     motor, star_delta, panel, conveyor, traffic, tank, tank_pid, pneumatic, elevator, mixer, oven,
-    gate, parking, pumps, filling, diagnostic
+    gate, parking, pumps, filling, coldroom, diagnostic
 );
 
 #[test]
@@ -432,5 +432,37 @@ fn filling_that_ignores_the_nozzle_position_leaves_bottles_empty() -> Result<(),
             .iter()
             .any(|c| !c.passed && c.assertion.message.contains("válvula só pode abrir"))
     );
+    Ok(())
+}
+
+#[test]
+fn coldroom_without_the_defrost_interlock_runs_compressor_and_heater_together() -> Result<(), Error>
+{
+    let mut p = example("coldroom")?;
+    p.program = p
+        .program
+        .to_string()
+        .replace("NO(COOL) NC(DEFROST) {", "NO(COOL) {")
+        .parse()?;
+    let report = verify(&p)?;
+    assert!(!report.passed());
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|c| !c.passed && c.assertion.message.contains("juntos"))
+    );
+    Ok(())
+}
+
+#[test]
+fn coldroom_never_defrosts_when_the_ice_sensor_is_dead() -> Result<(), Error> {
+    let mut sim = Simulation::new(&example("coldroom")?)?;
+    sim.inject("ice", Some(Fault::StuckLow))?;
+    sim.mode(Mode::Run)?;
+    for _ in 0..2400 {
+        sim.tick(false)?;
+    }
+    assert!(sim.state.get("frost").is_some_and(|v| v.as_number() > 0.5));
     Ok(())
 }

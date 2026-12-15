@@ -58,6 +58,10 @@ A planta `gate` simula um portão de correr: folha em trilho, fins de curso `clo
 - PID usa ganhos paralelos, tempo em segundos e derivada sobre a variável medida. A integral avança até o limite, interrompe o acúmulo que aprofundaria a saturação e aceita a correção no sentido oposto. O modo manual limita a saída e rastreia a integral para a volta ao automático. Sem continuidade o bloco grava zero e descarta a amostra anterior.
 - O programa principal salta as declarações. A implementação associa parâmetros de FB por posição e compila uma cópia por instância, com estado próprio. As referências explícitas à memória são compartilhadas. O validador limita a profundidade de ramos a 32 níveis.
 
+## Câmara fria
+
+A planta `coldroom` é nova porque nenhuma outra tem uma grandeza que só piora quando o aluno esquece uma proteção: a serpentina forma gelo enquanto o compressor roda e perde rendimento. O modelo lê apenas `compressor`, `heater` e `warning`. A porta abre sozinha por um calendário em tempo virtual (8 s a cada 80 s), porque os modelos não veem os controles; o aluno só a vê pelo sensor `door`. O sensor `ice` liga com 50 % de gelo e desliga com 3 %, como um pressostato com histerese. A resistência de degelo derrete o gelo e aquece a câmara, então ligar compressor e resistência juntos desperdiça energia e a asserção `always` do cenário pega isso. O estado `peak` guarda a maior temperatura depois da primeira descida até 6 °C, para o cenário medir o desvio sem aritmética na expressão. Uma variação de 3 % (`spread`) vem da semente.
+
 ## Dicas em níveis
 
 Cada asserção pode trazer `hints`, uma lista da dica mais vaga à mais próxima da solução. `Assertion::hint(nível)` começa em 0 e repete a última dica além do fim da lista. Sem `hints`, a `message` serve como dica única. Quem escolhe o nível é a interface, por exemplo subindo um nível a cada Verificar que falha (item I15). A CLI mostra o nível pedido em `clp-cli run --hint N`. As aulas motor, estrela-triângulo e tanque já trazem os três níveis; o painel entra em seguida. As demais seguem só com a `message`.

@@ -77,6 +77,12 @@ fn anchor(plant: &str, port: &str) -> Option<(f32, f32)> {
         ("filling", "belt") => (200.0, 172.0),
         ("filling", "valve") => (200.0, 62.0),
         ("filling", "batch") => (360.0, 40.0),
+        ("coldroom", "temp") => (321.0, 158.0),
+        ("coldroom", "door") => (220.0, 150.0),
+        ("coldroom", "ice") => (120.0, 96.0),
+        ("coldroom", "compressor") => (300.0, 80.0),
+        ("coldroom", "heater") => (120.0, 86.0),
+        ("coldroom", "warning") => (346.0, 222.0),
         _ => return None,
     })
 }

@@ -1,4 +1,5 @@
 //! Vector equipment drawings, scaled uniformly in a 400 × 246 workspace.
+mod coldroom;
 mod command;
 mod faults;
 mod filling;
@@ -62,6 +63,7 @@ pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) -> Vec<Touch> {
         "pneumatic" => s.cylinders(),
         "elevator" => s.elevator(),
         "gate" => s.gate(),
+        "coldroom" => s.coldroom(),
         _ => s.text(200.0, 120.0, "Processo externo", 15.0, SUB),
     }
     s.faults();
