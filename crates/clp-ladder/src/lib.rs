@@ -22,6 +22,7 @@ pub enum Element {
 
 mod compile;
 mod control;
+mod diagnostics;
 mod metrics;
 mod plcopen;
 pub use metrics::{ProgramMetrics, program_metrics};
@@ -29,6 +30,7 @@ pub use plcopen::export_xml;
 mod text;
 mod xref;
 pub use compile::*;
+pub use diagnostics::{Diagnostic, Severity, diagnose};
 pub use xref::{Access, CrossReference, Reference, instance};
 
 #[derive(Debug, thiserror::Error)]

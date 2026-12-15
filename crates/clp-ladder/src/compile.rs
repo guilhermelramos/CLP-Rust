@@ -1,3 +1,4 @@
+use crate::diagnostics::{Diagnostic, semantic_diagnostics, sort};
 use crate::metrics::{ProgramMetrics, compute};
 use crate::{Access, CrossReference, Diagram, Element, Error, Tags};
 use clp_core::{Address, Network, Node, Operand, Operation, Program, Registry, Value};
@@ -12,6 +13,9 @@ pub struct Compiled {
     pub references: CrossReference,
     /// Complexity and style metrics of the source diagram.
     pub metrics: ProgramMetrics,
+    /// Errors and warnings from program verification, in stable order.
+    /// The legacy `warnings` list keeps only duplicate-coil messages.
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 pub fn resolve(
@@ -81,6 +85,7 @@ pub fn compile_with(
         addresses: BTreeSet::new(),
         references: CrossReference::default(),
         coils: BTreeMap::new(),
+        diagnostics: vec![],
         rung: 0,
         target: None,
         instances: BTreeSet::new(),
@@ -109,6 +114,14 @@ pub fn compile_with(
             visited: false,
         });
     }
+    let mut diagnostics = compiler.diagnostics;
+    diagnostics.extend(semantic_diagnostics(
+        diagram,
+        profile,
+        tags,
+        &compiler.references,
+    ));
+    sort(&mut diagnostics);
     Ok(Compiled {
         program: Program {
             main_len: plan.main_len,
@@ -118,6 +131,7 @@ pub fn compile_with(
         addresses: compiler.addresses,
         references: compiler.references,
         metrics: compute(diagram, profile, tags),
+        diagnostics,
     })
 }
 
@@ -134,6 +148,7 @@ struct Compiler<'a> {
     addresses: BTreeSet<Address>,
     references: CrossReference,
     coils: BTreeMap<Address, usize>,
+    diagnostics: Vec<Diagnostic>,
     rung: usize,
     target: Option<usize>,
     instances: BTreeSet<Address>,
@@ -224,11 +239,14 @@ impl Compiler<'_> {
             && let Some(Operand::Ref(addr)) = operands.first()
             && let Some(other) = self.coils.insert(*addr, self.rung)
         {
-            self.warnings.push(format!(
+            let message = format!(
                 "Bobina dupla em {} (redes {other} e {}). Vale a última escrita.",
                 self.profile.format(*addr),
                 self.rung
-            ));
+            );
+            self.warnings.push(message.clone());
+            self.diagnostics
+                .push(Diagnostic::warning(Some(self.rung - 1), message));
         }
         Ok(Operation::Block(block))
     }
