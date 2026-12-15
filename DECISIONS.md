@@ -185,13 +185,12 @@ O workspace usa Rust 2024. `thiserror` define os erros das bibliotecas e `anyhow
 | --- | --- |
 | `libm` | Funções transcendentais idênticas em todo sistema: física da planta e `EXPT` no núcleo |
 | `tokio` | Executa o servidor `tokio-modbus`, temporização, sockets e encerramento por Ctrl+C |
-| `time` | Formata o instante UTC obrigatório do cabeçalho PLCopen XML, isolado da simulação |
 | `tempfile` | Permite substituir o arquivo de destino após completar a gravação na mesma pasta, inclusive no Windows |
 | `roxmltree` | Nos testes, inspeciona conexões e variáveis do XML produzido e confere que o SVG do esquema elétrico é XML válido |
 | `rumqttc` | Cliente MQTT da telemetria opcional, só com `--features mqtt` (desligado por padrão); sem TLS e sem recursos padrão, para não trazer `rustls` nem relógio de parede |
 | `png` | Nos testes, codifica as capturas de tela das malhas egui renderizadas em CPU |
 | `gif` | Codifica o "Compartilhar experimento" em GIF reutilizando o render egui em CPU; puro Rust, MIT/Apache-2.0 |
-| `wasm-bindgen` e `wasm-bindgen-futures` | Ligam o canvas, a seleção assíncrona de arquivos e os downloads ao navegador. A feature homônima de `time` habilita o cabeçalho XML em WASM. |
+| `wasm-bindgen` e `wasm-bindgen-futures` | Ligam o canvas, a seleção assíncrona de arquivos e os downloads ao navegador. |
 
 Uma instrução nova implementa `Instruction` e uma fábrica registrada com `Registry::register`. Use `compile_with` e habilite o nome no TOML. O [teste de extensão](crates/clp-ladder/tests/scan.rs) exemplifica a API. A referência cruzada (`Compiled::references`) usa `Instruction::writes` para saber quais endereços a instrução grava; sem essa implementação, todos os operandos contam como leitura. Campos de timer e contador (`T0.ET`, `C0.CV`) compartilham a entrada da instância, e as redes de um FB aparecem na linha da definição. `Plc::snapshot` e `Plc::restore` guardam memória, estado das instruções, potência das redes, relógio, modo, suspensão, fase do scan e falha; instruções personalizadas com estado implementam `Instruction::snapshot`/`restore` (o padrão é sem estado). `SnapshotHistory` guarda cópias a cada N scans em um anel limitado; breakpoints e tempos ficam fora do snapshot. `Compiled::metrics` e `program_metrics` resumem o programa para avaliação (redes, instruções, contatos, bobinas, blocos, ramos paralelos, profundidade e bobinas duplicadas). Para uma nova planta, implemente `Plant`, crie um `Engine::new` e passe-o a `Simulation::with_plant`. O catálogo de modelos e o desenho na GUI servem para distribuí-la como aula.
 
@@ -226,6 +225,10 @@ O diagrama continua guardando sempre os nomes internos canônicos (`NO`, `NC`, `
 | LABEL / SUBROUTINE / CALL | LBL / SBR / JSR | canônico | canônico |
 
 A tabela é a mesma nas duas direções e não distingue maiúsculas. Nomes canônicos e os apelidos antigos `NA`/`NF` continuam aceitos em todos os perfis, para que projetos e aulas da fase 1 abram sem conversão. Um mnemônico de outro dialeto não é traduzido fora do seu perfil e é recusado pelo validador do perfil como instrução indisponível. `ONS`/`OSF` e `LDP`/`LDF` usam os contatos de borda `P`/`N` já existentes; os comparadores do FX continuam com os nomes canônicos porque o fabricante usa contatos comparadores (`LD=`, `AND=`), que não têm equivalente direto no formato de bloco do simulador.
+
+## Exportação PLCopen XML
+
+`export_xml` é determinístico: o cabeçalho `fileHeader` grava `creationDateTime="1970-01-01T00:00:00Z"` fixo, em vez do relógio do sistema, então o mesmo projeto gera sempre os mesmos bytes no Windows, no Linux e no WASM. A dependência `time` saiu do `clp-ladder` junto com a leitura do relógio. `NEG(valor, destino)` exporta como bloco `NEG` com entrada `IN` e saída `OUT`, no mesmo formato de `ABS`, e entra na lista de blocos suportados em `docs/interoperabilidade.md`.
 
 ## Metadados e valores iniciais de tags
 

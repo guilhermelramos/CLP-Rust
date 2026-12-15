@@ -73,6 +73,41 @@ fn typed_blocks_link_to_instances_and_write_results() -> Result<(), Box<dyn std:
 }
 
 #[test]
+fn deterministic_header_and_neg_block_export() -> Result<(), Box<dyn std::error::Error>> {
+    let profile = Profile::builtin("siemens")?;
+    let program = "NO(I0.0) NEG(MW0, MW1)".parse()?;
+    let first = export_xml(&program, &profile, &Tags::new())?;
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let second = export_xml(&program, &profile, &Tags::new())?;
+    assert_eq!(first, second, "export must not depend on the wall clock");
+    assert!(first.contains(r#"creationDateTime="1970-01-01T00:00:00Z""#));
+
+    let doc = Document::parse(&first)?;
+    let block = doc
+        .descendants()
+        .find(|e| e.attribute("typeName") == Some("NEG"))
+        .ok_or("NEG block missing")?;
+    let input = block
+        .descendants()
+        .find(|e| e.has_tag_name("variable") && e.attribute("formalParameter") == Some("IN"))
+        .ok_or("NEG IN pin missing")?;
+    assert!(
+        input
+            .descendants()
+            .any(|e| { e.has_tag_name("expression") && e.text() == Some("PlcWord0") })
+    );
+    let out = doc
+        .descendants()
+        .find(|e| e.has_tag_name("outVariable"))
+        .ok_or("NEG outVariable missing")?;
+    assert!(
+        out.descendants()
+            .any(|e| { e.has_tag_name("expression") && e.text() == Some("PlcWord1") })
+    );
+    Ok(())
+}
+
+#[test]
 fn unsupported_or_invalid_elements_never_disappear() -> Result<(), Box<dyn std::error::Error>> {
     let profile = Profile::builtin("siemens")?;
     for text in [

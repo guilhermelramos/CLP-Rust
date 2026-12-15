@@ -93,7 +93,6 @@ fn scale_x_overflow_checks_the_rounded_destination() -> Result<()> {
 }
 
 #[test]
-#[ignore = "T-8: exportação PLCopen XML usa relógio do sistema em creationDateTime"]
 fn plcopen_export_is_deterministic() -> Result<()> {
     let profile = Profile::builtin("siemens")?;
     let diagram = "NO(I0.0) COIL(Q0.0)".parse()?;

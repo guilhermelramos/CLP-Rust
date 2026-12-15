@@ -3,10 +3,11 @@ use crate::{Diagram, Element, Error, Tags, compile, literal, resolve};
 use clp_core::{Address, Area, DataType, Value};
 use clp_profiles::{Profile, Syntax};
 use std::collections::BTreeMap;
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const ROW: usize = 124;
 const COL: usize = 180;
+/// Fixed header timestamp so the same project always produces identical XML.
+const CREATION_DATE: &str = "1970-01-01T00:00:00Z";
 type Result<T> = std::result::Result<T, Error>;
 
 fn escape(s: &str) -> Result<String> {
@@ -244,7 +245,7 @@ impl Writer<'_> {
                 vec!["ENO", "OUT"],
                 "OUT",
             ),
-            "MOVE" | "ADD" | "SUB" | "MUL" | "DIV" | "MOD" | "ABS" => {
+            "MOVE" | "ADD" | "SUB" | "MUL" | "DIV" | "MOD" | "NEG" | "ABS" => {
                 let (dest, sources) = args.split_last().ok_or_else(|| self.error(op))?;
                 sink = Some(self.operand(dest)?);
                 let data = match sources {
@@ -345,13 +346,10 @@ pub fn export_xml(diagram: &Diagram, profile: &Profile, tags: &Tags) -> Result<S
     let vars = writer.interface()?;
     let body = writer.body;
     let version = env!("CARGO_PKG_VERSION");
-    let now = OffsetDateTime::now_utc()
-        .format(&Rfc3339)
-        .map_err(|e| Error::Export(e.to_string()))?;
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://www.plcopen.org/xml/tc6_0201" xmlns:xhtml="http://www.w3.org/1999/xhtml">
-<fileHeader companyName="clpsim" productName="clpsim" productVersion="{version}" creationDateTime="{now}"/>
+<fileHeader companyName="clpsim" productName="clpsim" productVersion="{version}" creationDateTime="{CREATION_DATE}"/>
 <contentHeader name="clpsim"><coordinateInfo>
 <fbd><scaling x="1" y="1"/></fbd><ld><scaling x="1" y="1"/></ld><sfc><scaling x="1" y="1"/></sfc>
 </coordinateInfo></contentHeader>
