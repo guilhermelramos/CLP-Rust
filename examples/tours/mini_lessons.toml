@@ -1,0 +1,387 @@
+# Mini-aulas por planta (Fase 3 · U7): uma mini-aula para cada uma das 15 plantas do clpsim.
+# Cada tag e endereço corresponde exatamente ao cenário oficial da aula em examples/scenarios/.
+
+[[mini_lesson]]
+plant = "motor"
+lesson_id = "motor"
+title = "Partida direta de motor"
+duration = "2 min"
+machine = "Um motor elétrico trifásico acionado por um único contator (KM) com proteção de relé térmico. É o circuito mais comum da indústria para acionar bombas, ventiladores e pequenas máquinas."
+goal = "Ligar o contator KM ao apertar START e mantê-lo ligado depois de soltar o botão (circuito de selo). Apertar STOP, perder o permissivo ou disparar o relé térmico deve desligar o motor na hora, sempre com prioridade para a parada."
+sensors = [
+  { tag = "START", address = "I0.0", role = "Botão NA de partida (1 enquanto apertado)" },
+  { tag = "STOP", address = "I0.1", role = "Botão NF de parada (1 em repouso, 0 ao apertar)" },
+  { tag = "THERMAL", address = "I0.2", role = "Relé térmico NF (1 normal, 0 em sobrecarga)" },
+  { tag = "RUNNING", address = "I0.3", role = "Retorno de rotação do motor" },
+  { tag = "PERMIT", address = "I0.4", role = "Permissivo externo de segurança (1 liberado)" },
+]
+actuators = [
+  { tag = "KM", address = "Q0.0", role = "Bobina do contator principal do motor" },
+]
+
+[mini_lesson.challenge]
+title = "Teste o selo e a proteção"
+prompt = "Com o CLP em RUN, clique em Liga na planta e solte: confira se KM permanece ligado pelo selo. Depois force THERMAL (I0.2) para 0 em Observação e força e veja o motor desligar."
+hint = "Se o motor desligar assim que você solta START, falta o ramo paralelo com NO(KM)."
+target = "plant"
+
+[[mini_lesson]]
+plant = "star_delta"
+lesson_id = "star_delta"
+title = "Partida estrela-triângulo"
+duration = "3 min"
+machine = "Um motor grande que precisa partir com corrente reduzida. Primeiro ele fecha em estrela (MAIN + STAR) para ganhar rotação suave e, depois de alguns segundos, troca para triângulo (MAIN + DELTA) em plena potência."
+goal = "Acionar MAIN e STAR por 2 s. Antes de fechar DELTA, abrir STAR e aguardar 300 ms com ambos desligados para evitar curto-circuito entre os contatores. STOP ou falha térmica derrubam tudo."
+sensors = [
+  { tag = "START", address = "%IX0.0", role = "Botão NA de partida" },
+  { tag = "STOP", address = "%IX0.1", role = "Botão NF de parada" },
+  { tag = "THERMAL", address = "%IX0.2", role = "Relé térmico NF (0 em sobrecarga)" },
+  { tag = "RUNNING", address = "%IX0.3", role = "Retorno de movimento do eixo" },
+]
+actuators = [
+  { tag = "MAIN", address = "%QX0.0", role = "Contator principal de linha" },
+  { tag = "STAR", address = "%QX0.1", role = "Contator de fechamento estrela" },
+  { tag = "DELTA", address = "%QX0.2", role = "Contator de fechamento triângulo" },
+]
+
+[mini_lesson.challenge]
+title = "Observe o tempo morto da troca"
+prompt = "Inicie o motor e acompanhe no Diagrama de bits (Ctrl+7) a pausa de 300 ms entre STAR desligar e DELTA ligar. Nunca deixe as duas bobinas em 1 ao mesmo tempo."
+hint = "Use o botão Passo ou clique no gráfico de bits para voltar no tempo e medir o intervalo."
+target = "ladder"
+
+[[mini_lesson]]
+plant = "panel"
+lesson_id = "panel"
+title = "Painel de comando industrial"
+duration = "3 min"
+machine = "Uma botoeira real de painel com seletora Manual-0-Automático, botão de emergência tipo cogumelo com trava, botões Liga/Desliga, três sinaleiros luminosos e buzina de alarme."
+goal = "Em Automático o motor funciona com selo; em Manual gira só enquanto START está pressionado (jog). A emergência desliga tudo, soa a buzina e impede o motor de voltar sozinho quando o cogumelo é destravado."
+sensors = [
+  { tag = "START", address = "I0.0", role = "Botão NA de partida / pulso em manual" },
+  { tag = "STOP", address = "I0.1", role = "Botão NF de parada" },
+  { tag = "SEL_MANUAL", address = "I0.2", role = "Chave seletora na posição Manual" },
+  { tag = "SEL_AUTO", address = "I0.3", role = "Chave seletora na posição Automático" },
+  { tag = "ESTOP", address = "I0.4", role = "Emergência NF com trava (0 quando acionada)" },
+  { tag = "THERMAL", address = "I0.5", role = "Relé térmico NF do motor" },
+  { tag = "RUNNING", address = "I0.6", role = "Retorno de rotação" },
+]
+actuators = [
+  { tag = "KM", address = "Q0.0", role = "Contator principal do motor" },
+  { tag = "LAMP_RUN", address = "Q0.1", role = "Sinaleiro verde de motor ligado" },
+  { tag = "LAMP_FAULT", address = "Q0.2", role = "Sinaleiro vermelho de falha/emergência" },
+  { tag = "LAMP_MANUAL", address = "Q0.3", role = "Sinaleiro de modo manual" },
+  { tag = "HORN", address = "Q0.4", role = "Buzina de alarme sonoro" },
+]
+
+[mini_lesson.challenge]
+title = "Acione e destrave a emergência"
+prompt = "Ligue o motor em Automático, clique no cogumelo de emergência na planta e depois destrave-o: verifique se o motor continua parado até um novo aperto em START."
+hint = "Na indústria, destravar a emergência nunca pode religar a máquina sozinho."
+target = "plant"
+
+[[mini_lesson]]
+plant = "conveyor"
+lesson_id = "conveyor"
+title = "Esteira de seleção de peças"
+duration = "2 min"
+machine = "Uma esteira transportadora com sensores de entrada, defeito e saída, além de um pistão pneumático que empurra peças defeituosas para fora da linha."
+goal = "Ligar a esteira com selo, contar peças na entrada e na saída com contadores (C0 e C1) e acionar o pistão de rejeito na cadência correta quando o sensor detecta defeito."
+sensors = [
+  { tag = "START", address = "X0", role = "Botão NA de partida da esteira" },
+  { tag = "STOP", address = "X1", role = "Botão NF de parada" },
+  { tag = "ENTRY", address = "X2", role = "Sensor fotoelétrico de entrada de peça" },
+  { tag = "DEFECT", address = "X3", role = "Sensor de peça com defeito" },
+  { tag = "EXIT", address = "X4", role = "Sensor fotoelétrico de saída" },
+  { tag = "THERMAL", address = "X5", role = "Relé térmico da esteira" },
+]
+actuators = [
+  { tag = "BELT", address = "Y0", role = "Motor da correia transportadora" },
+  { tag = "REJECT", address = "Y1", role = "Pistão pneumático de rejeito" },
+]
+
+[mini_lesson.challenge]
+title = "Acompanhe a contagem ao vivo"
+prompt = "Com a esteira rodando, observe os blocos de contador no Ladder enquanto as peças passam por ENTRY (X2) e EXIT (X4), e veja o pistão REJECT (Y1) atuar nas peças rejeitadas."
+hint = "Clique em Ampliar na planta se quiser ver os sensores e rótulos X/Y com mais detalhe."
+target = "expand_plant"
+
+[[mini_lesson]]
+plant = "traffic"
+lesson_id = "traffic"
+title = "Cruzamento com semáforo de pedestre"
+duration = "2 min"
+machine = "Um cruzamento de duas vias (A e B) com luzes verde, amarela e vermelha em cada sentido, além de um botão e um sinal luminoso para travessia de pedestres."
+goal = "Alternar 3 s de verde e 1 s de amarelo entre as vias A e B sem nunca liberar verde nas duas juntas. Quando o pedestre aperta o botão, memorizar o pedido e reservar 2 s com ambas as vias no vermelho."
+sensors = [
+  { tag = "REQUEST", address = "I:0/0", role = "Botão NA de pedido de travessia do pedestre" },
+]
+actuators = [
+  { tag = "RED_A", address = "O:0/0", role = "Luz vermelha da via A" },
+  { tag = "YELLOW_A", address = "O:0/1", role = "Luz amarela da via A" },
+  { tag = "GREEN_A", address = "O:0/2", role = "Luz verde da via A" },
+  { tag = "RED_B", address = "O:0/3", role = "Luz vermelha da via B" },
+  { tag = "YELLOW_B", address = "O:0/4", role = "Luz amarela da via B" },
+  { tag = "GREEN_B", address = "O:0/5", role = "Luz verde da via B" },
+  { tag = "WALK", address = "O:0/6", role = "Sinal verde de travessia de pedestres" },
+]
+
+[mini_lesson.challenge]
+title = "Peça a travessia do pedestre"
+prompt = "Clique no botão Pedestre na planta durante o verde da via A e observe no Ladder a memória PENDING guardar o pedido até chegar a vez do sinal WALK acender."
+hint = "Repare nos endereços no estilo Allen-Bradley SLC: I:0/0 para entrada e O:0/x para saída."
+target = "plant"
+
+[[mini_lesson]]
+plant = "tank"
+lesson_id = "tank"
+title = "Tanque com controle de nível"
+duration = "2 min"
+machine = "Um reservatório com bomba de enchimento, válvula de escoamento, duas boias de nível (baixo 20% e alto 80%) e um transmissor analógico que mede o nível contínuo em porcentagem."
+goal = "Encher o tanque com a bomba até atingir o sensor de nível alto (80%) e só então abrir a válvula para esvaziar até o nível baixo (20%), repetindo o ciclo com histerese enquanto estiver habilitado."
+sensors = [
+  { tag = "START", address = "I0.0", role = "Botão NA para habilitar o ciclo" },
+  { tag = "STOP", address = "I0.1", role = "Botão NF para parar o ciclo" },
+  { tag = "LOW", address = "I0.2", role = "Boia de nível baixo (20%)" },
+  { tag = "HIGH", address = "I0.3", role = "Boia de nível alto (80%)" },
+  { tag = "LEVEL", address = "AI0", role = "Transmissor analógico de nível (0 a 100%)" },
+]
+actuators = [
+  { tag = "PUMP", address = "Q0.0", role = "Bomba de enchimento do tanque" },
+  { tag = "VALVE", address = "Q0.1", role = "Válvula solenoide de descarga" },
+  { tag = "SPEED", address = "AQ0", role = "Velocidade analógica da bomba (usada na aula PID)" },
+]
+
+[mini_lesson.challenge]
+title = "Veja a histerese no gráfico"
+prompt = "Deixe o tanque completar um ciclo de subida e descida e clique no gráfico de Tendências (Ctrl+6) para voltar no tempo exatamente no instante em que HIGH (I0.3) desliga a bomba."
+hint = "Na histerese, a bomba não religa em 79% — ela espera o nível cair abaixo de LOW (20%)."
+target = "ladder"
+
+[[mini_lesson]]
+plant = "pneumatic"
+lesson_id = "pneumatic"
+title = "Sequência de cilindros pneumáticos"
+duration = "2 min"
+machine = "Dois cilindros pneumáticos (A e B) com retorno por mola e quatro sensores de fim de curso que avisam quando cada haste chegou totalmente recuada ou totalmente avançada."
+goal = "Após um pulso em START, executar a sequência clássica A+ B+ A- B-, sempre esperando o fim de curso confirmar cada movimento antes de passar para a próxima etapa."
+sensors = [
+  { tag = "START", address = "I1", role = "Botão NA de início de ciclo (perfil CLIC)" },
+  { tag = "A_IN", address = "I2", role = "Fim de curso do cilindro A recuado" },
+  { tag = "A_OUT", address = "I3", role = "Fim de curso do cilindro A avançado" },
+  { tag = "B_IN", address = "I4", role = "Fim de curso do cilindro B recuado" },
+  { tag = "B_OUT", address = "I5", role = "Fim de curso do cilindro B avançado" },
+]
+actuators = [
+  { tag = "EXTEND_A", address = "Q1", role = "Válvula que avança o cilindro A" },
+  { tag = "EXTEND_B", address = "Q2", role = "Válvula que avança o cilindro B" },
+]
+
+[mini_lesson.challenge]
+title = "Acompanhe cada etapa A+ B+ A- B-"
+prompt = "Clique em Iniciar na planta e observe a variável PHASE (W1) avançar passo a passo no Ladder conforme cada fim de curso (I2..I5) fecha."
+hint = "No perfil WEG CLIC, entradas e saídas começam em 1: I1..I5 e Q1..Q2."
+target = "plant"
+
+[[mini_lesson]]
+plant = "elevator"
+lesson_id = "elevator"
+title = "Elevador de três andares"
+duration = "3 min"
+machine = "Uma cabine de elevador que atende três andares com botões de chamada, sensores de parada em cada pavimento, medição contínua de altura e porta motorizada."
+goal = "Memorizar chamadas dos andares, acionar subida ou descida até o sensor do andar desejado e abrir a porta somente parado no patamar, nunca movendo a cabine com o comando de porta ativo."
+sensors = [
+  { tag = "CALL_1", address = "I0.0", role = "Botão de chamada do 1º andar" },
+  { tag = "CALL_2", address = "I0.1", role = "Botão de chamada do 2º andar" },
+  { tag = "CALL_3", address = "I0.2", role = "Botão de chamada do 3º andar" },
+  { tag = "FLOOR_1", address = "I0.3", role = "Sensor de chegada no 1º andar" },
+  { tag = "FLOOR_2", address = "I0.4", role = "Sensor de chegada no 2º andar" },
+  { tag = "FLOOR_3", address = "I0.5", role = "Sensor de chegada no 3º andar" },
+  { tag = "POSITION", address = "AI0", role = "Posição contínua da cabine" },
+]
+actuators = [
+  { tag = "UP", address = "Q0.0", role = "Motor de subida da cabine" },
+  { tag = "DOWN", address = "Q0.1", role = "Motor de descida da cabine" },
+  { tag = "OPEN", address = "Q0.2", role = "Comando de abertura da porta" },
+]
+
+[mini_lesson.challenge]
+title = "Chame a cabine e confira o intertravamento"
+prompt = "Clique em Chamada 3º na planta e acompanhe UP (Q0.0) ligar, parar ao acender FLOOR_3 (I0.5) e só então acionar OPEN (Q0.2) com a cabine parada."
+hint = "UP e DOWN jamais devem ficar ligados ao mesmo tempo (intertravamento elétrico e lógico)."
+target = "plant"
+
+[[mini_lesson]]
+plant = "mixer"
+lesson_id = "mixer"
+title = "Misturador por batelada"
+duration = "2 min"
+machine = "Um tanque industrial de receita que recebe dois ingredientes (válvulas A e B), agita com um motor misturador por tempo definido e descarrega o produto pronto pela válvula inferior."
+goal = "Ao apertar START, dosar o ingrediente A até 30% (DOSE_DONE), completar com B até 80% (FULL), ligar o misturador por 2 s e abrir a descarga até o sensor EMPTY indicar tanque vazio."
+sensors = [
+  { tag = "START", address = "X0", role = "Botão NA para iniciar a batelada" },
+  { tag = "EMPTY", address = "X1", role = "Sensor de tanque vazio" },
+  { tag = "DOSE_DONE", address = "X2", role = "Sensor de nível intermediário (30%)" },
+  { tag = "FULL", address = "X3", role = "Sensor de tanque cheio (80%)" },
+  { tag = "LEVEL", address = "AI0", role = "Nível contínuo da mistura" },
+]
+actuators = [
+  { tag = "DOSE_A", address = "Y0", role = "Válvula do ingrediente A" },
+  { tag = "DOSE_B", address = "Y1", role = "Válvula do ingrediente B" },
+  { tag = "MIX", address = "Y2", role = "Motor do agitador" },
+  { tag = "DRAIN", address = "Y3", role = "Válvula de descarga do produto" },
+]
+
+[mini_lesson.challenge]
+title = "Siga a receita em 4 etapas"
+prompt = "Clique em Iniciar na planta e confira na aba Tags (Ctrl+3) o registrador PHASE (D0) avançar enquanto DOSE_A, DOSE_B, MIX e DRAIN atuam um após o outro."
+hint = "Cada passo da batelada só liga uma etapa por vez, evitando desperdício de ingrediente."
+target = "tags_panel"
+
+[[mini_lesson]]
+plant = "oven"
+lesson_id = "oven"
+title = "Forno elétrico com controle PID"
+duration = "3 min"
+machine = "Um forno industrial com resistência de aquecimento controlada de forma contínua (0 a 100%), sensor de temperatura e chave para alternar entre modo Manual e Automático."
+goal = "Manter a temperatura do forno no valor desejado (150 °C) usando o bloco PID em Automático e permitir ajustar a potência diretamente em Manual, voltando ao Automático sem tranco."
+sensors = [
+  { tag = "AUTO", address = "I0.0", role = "Seletora de modo Automático (1) / Manual (0)" },
+  { tag = "MANUAL", address = "AI0", role = "Potência manual escolhida (0 a 100%)" },
+  { tag = "SETPOINT", address = "AI1", role = "Temperatura desejada (referência em °C)" },
+  { tag = "TEMP", address = "AI2", role = "Temperatura medida no forno (°C)" },
+]
+actuators = [
+  { tag = "HEAT", address = "AQ0", role = "Potência analógica aplicada à resistência (0 a 100%)" },
+]
+
+[mini_lesson.challenge]
+title = "Compare TEMP e SETPOINT no gráfico"
+prompt = "Deixe o forno aquecer por alguns segundos e observe no Ladder o bloco PID reduzir HEAT (AQ0) automaticamente conforme TEMP (AI2) se aproxima de 150 °C."
+hint = "Um controle liga/desliga simples oscilaria demais; o PID dosa a potência com suavidade."
+target = "ladder"
+
+[[mini_lesson]]
+plant = "gate"
+lesson_id = "gate"
+title = "Portão automático com fotocélula"
+duration = "2 min"
+machine = "Um portão deslizante motorizado com fins de curso de aberto e fechado, fotocélula de segurança para detectar veículos no vão e sinaleira de alerta."
+goal = "Abrir o portão pelo controle remoto, fechar sozinho após 3 s e reverter imediatamente para abertura se um carro cortar a fotocélula. Nunca acionar abrir e fechar juntos nem forçar contra o fim de curso."
+sensors = [
+  { tag = "REMOTE", address = "I0.0", role = "Pulso do controle remoto para abrir" },
+  { tag = "CAR", address = "I0.1", role = "Fotocélula: 1 quando há carro ou obstáculo no vão" },
+  { tag = "CLOSED", address = "I0.2", role = "Fim de curso de portão fechado" },
+  { tag = "OPENED", address = "I0.3", role = "Fim de curso de portão aberto" },
+]
+actuators = [
+  { tag = "OPENING", address = "Q0.0", role = "Motor no sentido de abertura" },
+  { tag = "CLOSING", address = "Q0.1", role = "Motor no sentido de fechamento" },
+  { tag = "LAMP", address = "Q0.2", role = "Sinaleira de portão em movimento" },
+]
+
+[mini_lesson.challenge]
+title = "Teste a reversão pela fotocélula"
+prompt = "Clique em Abre na planta; quando o portão começar a fechar após 3 s, clique no sensor de carro (CAR) e veja o comando inverter na hora para OPENING (Q0.0)."
+hint = "A segurança de esmagamento sempre tem prioridade sobre o fechamento automático."
+target = "plant"
+
+[[mini_lesson]]
+plant = "parking"
+lesson_id = "parking"
+title = "Estacionamento com contador de vagas"
+duration = "2 min"
+machine = "Um estacionamento para 4 carros com cancela de entrada, cancela de saída, sensores de presença/laço indutivo no piso e placa luminosa de LOTADO."
+goal = "Contar cada carro que passa pelo laço de entrada e descontar cada saída com um contador bidirecional (CTUD). Quando chegar a 4 carros, acender LOTADO e bloquear a cancela de entrada."
+sensors = [
+  { tag = "ENTRY_WAIT", address = "I0.0", role = "Carro aguardando na entrada" },
+  { tag = "ENTRY_LOOP", address = "I0.1", role = "Laço indutivo de passagem na entrada" },
+  { tag = "EXIT_WAIT", address = "I0.2", role = "Carro aguardando na saída" },
+  { tag = "EXIT_LOOP", address = "I0.3", role = "Laço indutivo de passagem na saída" },
+]
+actuators = [
+  { tag = "ENTRY_ARM", address = "Q0.0", role = "Cancela motorizada de entrada" },
+  { tag = "EXIT_ARM", address = "Q0.1", role = "Cancela motorizada de saída" },
+  { tag = "FULL_SIGN", address = "Q0.2", role = "Placa luminosa de LOTADO" },
+]
+
+[mini_lesson.challenge]
+title = "Veja o contador CTUD travar a entrada"
+prompt = "Acompanhe 4 carros entrarem na planta e veja no Ladder o valor CV do contador chegar a 4, acender FULL_SIGN (Q0.2) e impedir ENTRY_ARM (Q0.0) de abrir até alguém sair."
+hint = "Contar pela borda de subida do laço evita somar o mesmo carro várias vezes."
+target = "ladder"
+
+[[mini_lesson]]
+plant = "pumps"
+lesson_id = "pumps"
+title = "Bombas em revezamento e reserva"
+duration = "3 min"
+machine = "Um poço de drenagem com duas bombas (PUMP1 e PUMP2), boias de nível alto/baixo, retorno de funcionamento de cada motor, lâmpada de alarme e botão de reconhecimento."
+goal = "Ligar uma bomba quando o nível sobe até HIGH e desligar em LOW, alternando qual bomba é a principal a cada ciclo para dividir o desgaste. Se a principal falhar sem retorno (RUN1/RUN2), acionar a reserva e o alarme."
+sensors = [
+  { tag = "LOW", address = "I0.0", role = "Boia de nível baixo do poço" },
+  { tag = "HIGH", address = "I0.1", role = "Boia de nível alto do poço" },
+  { tag = "RUN1", address = "I0.2", role = "Retorno confirmando que a bomba 1 gira" },
+  { tag = "RUN2", address = "I0.3", role = "Retorno confirmando que a bomba 2 gira" },
+  { tag = "ACK", address = "I0.4", role = "Botão de reconhecimento de alarme" },
+]
+actuators = [
+  { tag = "PUMP1", address = "Q0.0", role = "Comando da bomba 1" },
+  { tag = "PUMP2", address = "Q0.1", role = "Comando da bomba 2" },
+  { tag = "ALARM", address = "Q0.2", role = "Lâmpada de falha no bombeamento" },
+]
+
+[mini_lesson.challenge]
+title = "Simule falha na bomba principal"
+prompt = "Force RUN1 (I0.2) para 0 em Observação e força enquanto PUMP1 tenta ligar e observe a bomba reserva PUMP2 assumir automaticamente com ALARM aceso."
+hint = "Conferir o retorno do motor evita que o poço transborde quando um disjuntor desarma."
+target = "watch_panel"
+
+[[mini_lesson]]
+plant = "filling"
+lesson_id = "filling"
+title = "Linha de envase de garrafas"
+duration = "2 min"
+machine = "Uma esteira de engarrafamento com bico de envase, sensor de garrafa posicionada sob o bico, sensor de garrafa cheia e sinaleiro que avisa quando um lote de 4 garrafas termina."
+goal = "Rodar a esteira até a garrafa parar sob o bico (PRESENT), fechar a esteira e abrir a válvula até FILLED acender, liberar a esteira novamente e contar lotes de 4 garrafas."
+sensors = [
+  { tag = "START", address = "I0.0", role = "Botão NA de início da linha" },
+  { tag = "STOP", address = "I0.1", role = "Botão NF de parada" },
+  { tag = "PRESENT", address = "I0.2", role = "Sensor de garrafa parada sob o bico" },
+  { tag = "FILLED", address = "I0.3", role = "Sensor de nível de garrafa cheia" },
+]
+actuators = [
+  { tag = "BELT", address = "Q0.0", role = "Motor da esteira de garrafas" },
+  { tag = "VALVE", address = "Q0.1", role = "Válvula solenoide de envase" },
+  { tag = "BATCH", address = "Q0.2", role = "Lâmpada de lote de 4 garrafas completo" },
+]
+
+[mini_lesson.challenge]
+title = "Confira o envasamento sem derramar"
+prompt = "Inicie a linha e verifique na planta que VALVE (Q0.1) só abre quando BELT (Q0.0) está parado e PRESENT (I0.2) está em 1."
+hint = "Abrir a válvula sem garrafa sob o bico ou com a esteira andando desperdiça produto."
+target = "plant"
+
+[[mini_lesson]]
+plant = "coldroom"
+lesson_id = "coldroom"
+title = "Câmara fria com degelo e alarme"
+duration = "3 min"
+machine = "Uma câmara frigorífica com compressor de refrigeração, resistência elétrica de degelo na serpentina, sensor analógico de temperatura, sensor de porta aberta, detector de gelo e lâmpada de alarme."
+goal = "Manter a temperatura entre 2 e 6 °C ligando o compressor, iniciar o degelo com a resistência quando houver gelo (jamais com o compressor ligado junto) e acionar o alarme se esquentar com a porta fechada."
+sensors = [
+  { tag = "TEMP", address = "AI0", role = "Sensor analógico de temperatura interna (°C)" },
+  { tag = "DOOR", address = "I0.0", role = "Sensor de porta aberta (1 aberta)" },
+  { tag = "ICE", address = "I0.1", role = "Sensor de acúmulo de gelo na serpentina" },
+]
+actuators = [
+  { tag = "COMP", address = "Q0.0", role = "Compressor de refrigeração" },
+  { tag = "HEATER", address = "Q0.1", role = "Resistência elétrica de degelo" },
+  { tag = "ALARM", address = "Q0.2", role = "Lâmpada de alarme de temperatura" },
+]
+
+[mini_lesson.challenge]
+title = "Dispare um ciclo de degelo"
+prompt = "Force ICE (I0.1) para 1 em Observação e força e confirme que o compressor COMP (Q0.0) desliga imediatamente antes de HEATER (Q0.1) aquecer a serpentina."
+hint = "Compressor e resistência de degelo são mutuamente exclusivos (intertravamento obrigatório)."
+target = "watch_panel"

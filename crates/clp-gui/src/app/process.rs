@@ -18,13 +18,11 @@ impl Workbench {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(label(&name, 16.0, p.ink));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui
-                                    .button("Ampliar")
-                                    .on_hover_text(
-                                        "Abre a planta em janela maior, com zoom e rótulos",
-                                    )
-                                    .clicked()
-                                {
+                                let expand_resp = ui.button("Ampliar").on_hover_text(
+                                    "Abre a planta em janela maior, com zoom e rótulos",
+                                );
+                                self.tutorial_anchors.expand_plant = Some(expand_resp.rect);
+                                if expand_resp.clicked() {
                                     self.plant_zoom_toggle();
                                 }
                                 if !self.sim.plant.powered() {

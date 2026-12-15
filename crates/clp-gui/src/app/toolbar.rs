@@ -155,7 +155,10 @@ impl Workbench {
         self.tool_tip(clock, Tool::Clock);
         group_gap(ui);
         // Debug.
-        if self.tool_button(ui, compact, Btn::new(Tool::Step, Icon::Step)) {
+        let (step_resp, step_clicked) =
+            self.tool_button_response(ui, compact, Btn::new(Tool::Step, Icon::Step));
+        self.tutorial_anchors.step = Some(step_resp.rect);
+        if step_clicked {
             self.execute_command(&ctx, CommandAction::Step);
         }
         let marked = self
@@ -171,11 +174,13 @@ impl Workbench {
             self.execute_command(&ctx, CommandAction::ToggleBreakpoint);
         }
         let slow = self.slow_scan;
-        if self.tool_button(
+        let (phases_resp, phases_clicked) = self.tool_button_response(
             ui,
             compact,
             Btn::new(Tool::Phases, Icon::Phases).selected(slow),
-        ) {
+        );
+        self.tutorial_anchors.phases = Some(phases_resp.rect);
+        if phases_clicked {
             self.execute_command(&ctx, CommandAction::TogglePhases);
         }
         group_gap(ui);
@@ -227,6 +232,11 @@ impl Workbench {
 
     /// One toolbar button with a drawn icon and, when there is room, a short label.
     fn tool_button(&mut self, ui: &mut Ui, compact: bool, btn: Btn) -> bool {
+        self.tool_button_response(ui, compact, btn).1
+    }
+
+    /// Like `tool_button`, also returning the drawn response so tours can anchor to its rect.
+    fn tool_button_response(&mut self, ui: &mut Ui, compact: bool, btn: Btn) -> (Response, bool) {
         let help = btn.tool.help();
         let text_width = if compact {
             0.0
@@ -286,10 +296,9 @@ impl Workbench {
             );
         }
         let response = self.tool_tip(response, btn.tool);
-        btn.enabled
-            && response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let clicked = btn.enabled && response.clicked();
+        (response, clicked)
     }
 
     /// PLC-style selector: three positions, the active one lit.
@@ -579,6 +588,9 @@ impl Workbench {
             AfterOpen::StartHunt(seed) => {
                 self.start_fault_hunt(seed);
             }
+            AfterOpen::StartMiniLesson(plant) => {
+                self.start_mini_lesson_now(plant);
+            }
         }
     }
     pub(super) fn load(&mut self, project: Project, path: Option<PathBuf>) -> bool {
@@ -854,6 +866,7 @@ impl Workbench {
             self.pending = None;
             self.search_open = false;
             self.command_palette = false;
+            self.close_guided();
             self.exit_time_travel();
             return;
         }

@@ -11,6 +11,7 @@ mod runner;
 mod schematic;
 mod simulation;
 mod storage;
+pub mod tours;
 use clp_core::{DataType, Value};
 use clp_ladder::{Diagram, Tags};
 pub use clp_plant::{ContactForm, FREE, IoElement, IoKind, IoPanel};

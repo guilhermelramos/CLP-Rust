@@ -22,6 +22,7 @@ O desenho parte do esquema elétrico. Os barramentos e as posições de contato 
 - DejaVu Sans nos títulos ajuda a distinguir as áreas. Ubuntu nos controles e Hack nos endereços separam instruções de valores. O código e os estados também usam texto e formas.
 - Os controles são nativos do egui. O painel inferior é redimensionável. A grade rola nas duas direções. A barra de ferramentas fica numa segunda linha, abaixo dos menus; abaixo de 1330 pontos de largura os botões mostram só o ícone. Para liberar espaço no editor, feche ou minimize o painel **Planta** (**Exibir → Painéis** ou Ctrl+1).
 - Todos os painéis laterais e inferiores são acopláveis: arraste a aba para reordenar ou soltar ao lado de outro painel, feche com o **x** da aba, minimize com o **–** (a aba vira uma etiqueta na faixa *Minimizados*) e traga de volta em **Exibir → Painéis**. Atalhos: Ctrl+1 Planta, Ctrl+3 Tags, Ctrl+4 Propriedades, Ctrl+5 Observação e força, Ctrl+6 Tendências, Ctrl+7 Diagrama de bits, Ctrl+8 Diagnósticos, Ctrl+9 Eventos. O layout é lembrado entre sessões; **Restaurar layout padrão** desfaz tudo.
+- Para aprender sem susto, abra **Aprender → Tours guiados (30–60 s)** ou **Aprender → Mini-aulas (15 plantas)** (ou **Ctrl+K → Aprender**): tours curtos destacam a área real da tela a cada passo, e cada uma das 15 plantas tem uma mini-aula com a máquina, sensores e atuadores com tag e endereço, o objetivo do programa e um desafio de 1 passo. Esc fecha o balão; **Aprender → Mini-aula desta planta** (ou o botão **Mini-aula** na aba **Exercício**, nas aulas) abre direto a explicação da planta aberta.
 
 ![Painéis no arranjo padrão (claro)](images/paineis-padrao-claro.png)
 ![Painéis personalizados: Eventos ao lado dos monitores, Diagrama de bits minimizado (escuro)](images/paineis-personalizado-escuro.png)
@@ -82,3 +83,8 @@ A **Coleção de cartas** fica em **Aprender → Coleção de cartas** (ou **Ctr
 ![Aba Em cada marca: TON (escuro)](images/cartas-marcas-escuro.png)
 ![Carta de equipamento: válvula solenoide (claro)](images/cartas-equipamento-claro.png)
 ![Carta de equipamento: válvula solenoide (escuro)](images/cartas-equipamento-escuro.png)
+
+## Tours guiados e mini-aulas
+
+![Tour guiado Seu primeiro programa destacando o contato NA (claro)](images/tour-guiado-claro.png)
+![Mini-aula do tanque destacando sensores e atuadores da aba Tags (escuro)](images/mini-aula-escuro.png)

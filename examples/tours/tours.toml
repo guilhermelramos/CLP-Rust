@@ -1,0 +1,170 @@
+# Tours guiados curtos (30–60 s) do clpsim (Fase 3 · U7).
+# Cada passo destaca um painel ou controle real da interface e explica em linguagem simples.
+
+[[tour]]
+id = "conheca_a_tela"
+title = "Conheça a tela"
+duration = "45 s"
+summary = "Entenda onde ficam o programa Ladder, a planta ao vivo, os painéis e a barra de status."
+
+[[tour.steps]]
+title = "Onde mora o programa (Ladder)"
+body = "Esta área central mostra o programa do CLP em Ladder. Leia cada degrau da esquerda para a direita: quando o caminho fecha, a corrente verde liga a bobina no fim da linha."
+target = "ladder"
+hint = "Clique duas vezes em qualquer contato ou bobina para ver ou editar o endereço."
+
+[[tour.steps]]
+title = "A máquina ao vivo (Planta)"
+body = "O painel Planta mostra a máquina real ligada ao CLP. Quando a saída liga no Ladder, bombas, motores e válvulas reagem aqui na hora — e você pode clicar nos botões da própria planta."
+target = "plant"
+hint = "Experimente apertar os botões Liga e Desliga desenhados na planta."
+
+[[tour.steps]]
+title = "Abas e painéis de apoio"
+body = "As abas ao redor trazem Tags, Propriedades, E/S, Falhas, Tendências, Diagrama de bits, Observação e força, Eventos e Exercício. Você pode alternar, arrastar ou esconder qualquer uma."
+target = "panel_tabs"
+hint = "Use Ctrl+1, Ctrl+3 a Ctrl+7 e Ctrl+9 para abrir ou fechar os painéis principais; Ctrl+8 abre os diagnósticos; Ctrl+2 fica reservado."
+
+[[tour.steps]]
+title = "Barra de status"
+body = "Aqui embaixo ficam o modo atual (RUN, STOP ou PROGRAM), o perfil do CLP, o número do scan, a contagem de erros/avisos e o tempo gasto por ciclo."
+target = "status_bar"
+hint = "Clique em Erros/Avisos na barra de status para abrir os diagnósticos; ali clique no item para saltar até a rede ou linha."
+
+[[tour]]
+id = "primeiro_programa"
+title = "Seu primeiro programa"
+duration = "60 s"
+summary = "Monte um comando simples com contato NA, bobina e coloque o CLP em RUN."
+
+[[tour.steps]]
+title = "1. Escolha um contato NA"
+body = "O contato normalmente aberto (-| |-) deixa a corrente passar quando o botão ou sensor ligado a ele está em 1. Clique no ícone ou arraste direto para um degrau da grade."
+target = "palette_contacts"
+hint = "Atalho rápido no teclado: aperte I para inserir um contato NA."
+
+[[tour.steps]]
+title = "2. Ligue uma bobina"
+body = "A bobina (-( )-) fica no fim do degrau e comanda uma saída do CLP, como um motor, uma lâmpada ou uma válvula. Quando a corrente chega nela, a saída liga."
+target = "palette_coil"
+hint = "Atalho rápido no teclado: aperte O para inserir uma bobina."
+
+[[tour.steps]]
+title = "3. Ajuste os endereços na grade"
+body = "Clique duas vezes no elemento da grade para escolher uma tag (como START ou PUMP) ou digite um endereço do perfil atual. O autocompletar sugere nomes prontos."
+target = "ladder"
+hint = "Use Ctrl+Z e Ctrl+Y à vontade para desfazer ou refazer qualquer edição."
+
+[[tour.steps]]
+title = "4. Coloque o CLP em RUN"
+body = "Clique em RUN (ou aperte F5) para rodar o programa. Agora a corrente verde acende ao vivo nos fios e a planta responde aos seus comandos."
+target = "run_button"
+hint = "Com o CLP em RUN, clique no botão Liga da planta para ver a saída acionar."
+
+[[tour]]
+id = "observar_forcar"
+title = "Observar e forçar"
+duration = "45 s"
+summary = "Veja valores em tempo real e simule falhas de sensores usando forçamentos."
+
+[[tour.steps]]
+title = "Acompanhe sinais ao vivo"
+body = "O painel Observação e força lista os sinais usados pelo projeto e os que você adicionar manualmente em Endereço ou símbolo, com o valor atualizado a cada scan, mesmo quando o sinal não aparece no desenho da planta."
+target = "watch_panel"
+hint = "Você pode abrir ou fechar este painel a qualquer momento com Ctrl+5."
+
+[[tour.steps]]
+title = "Force um sinal para 0 ou 1"
+body = "Na coluna Forçamento, clique em 0 ou 1 para travar o valor que o CLP enxerga, sem encostar na planta. Em sinal analógico, digite o valor e clique em Forçar. É o jeito seguro de testar proteções como relé térmico ou emergência."
+target = "force_control"
+hint = "Enquanto um sinal está forçado, ele ignora o valor real vindo do campo."
+
+[[tour.steps]]
+title = "Lembre de liberar o forçamento"
+body = "Terminou o teste? Clique em Liberar ao lado do sinal (ou em Liberar todas as forças, no topo do painel) para soltar o valor. Na indústria, esquecer um sinal forçado pode mascarar um defeito real."
+target = "watch_panel"
+hint = "Sinais forçados ficam marcados com F 0 ou F 1 na coluna Forçamento e exibem o botão Liberar."
+
+[[tour]]
+id = "passo_e_fases"
+title = "Passo a passo e fases do scan"
+duration = "50 s"
+summary = "Entenda o ciclo de varredura do CLP avançando um scan ou uma fase de cada vez."
+
+[[tour.steps]]
+title = "Avance um único ciclo (Passo)"
+body = "O botão Passo (F10) pausa a execução contínua e executa exatamente um scan do CLP. Assim você enxerga com calma o que mudou em cada contato e bobina."
+target = "step_button"
+hint = "Ótimo para investigar bordas de subida (P), contadores e selos rápidos."
+
+[[tour.steps]]
+title = "Ligue o modo Fases"
+body = "Um CLP real sempre repete três etapas: 1) lê todas as entradas para a imagem interna, 2) executa o Ladder rede por rede, 3) escreve as saídas no campo. Clique em Fases para ver cada etapa."
+target = "phases_button"
+hint = "Com Fases ativo, uma barra no topo deixa avançar uma fase por vez (Shift+F10)."
+
+[[tour.steps]]
+title = "Veja a rede ativa no Ladder"
+body = "Em câmera lenta, uma faixa colorida acompanha qual degrau está rodando naquele instante, mostrando quando a memória interna já mudou mas a saída física ainda aguarda o fim do scan."
+target = "ladder"
+hint = "Repare na ordem dos degraus: escrever antes ou depois de ler altera o comportamento."
+
+[[tour.steps]]
+title = "Confira a linha do tempo em Eventos"
+body = "O painel Eventos registra cada troca de modo, comando do cenário e disparo de proteção com o instante exato em segundos."
+target = "events_panel"
+hint = "Use Ctrl+9 para abrir ou fechar o registro de eventos."
+
+[[tour]]
+id = "planta_ampliada"
+title = "Usar a planta ampliada"
+duration = "40 s"
+summary = "Abra a máquina em janela maior ou tela cheia, com zoom e rótulos TAG · endereço."
+
+[[tour.steps]]
+title = "Clique em Ampliar"
+body = "O botão Ampliar abre a planta em uma janela separada e maior. Dentro dela você também pode entrar em Tela cheia (e apertar Esc para voltar)."
+target = "expand_plant"
+hint = "Ideal quando a planta tem muitos sensores ou você quer mostrar na aula."
+
+[[tour.steps]]
+title = "Zoom, arraste e rótulos claros"
+body = "Use Ctrl + roda do mouse para aproximar, arraste o fundo para mover e dê duplo clique para ajustar na tela. Os rótulos TAG · endereço mostram sensores em azul e atuadores em laranja."
+target = "plant"
+hint = "Alterne entre Sem rótulos, TAG · endereço e Com nomes direto na barra da planta ampliada."
+
+[[tour.steps]]
+title = "Destaque cruzado com o Ladder"
+body = "Passar o mouse em um equipamento da planta acende no Ladder as redes que usam aquele endereço — e clicar nele abre a ficha do equipamento e deixa a rede correspondente selecionada no Ladder."
+target = "ladder"
+hint = "O caminho inverso também funciona: passar o mouse num contato acende a peça na planta."
+
+[[tour]]
+id = "organizar_paineis"
+title = "Organizar painéis"
+duration = "45 s"
+summary = "Arraste abas, divida painéis lado a lado, minimize e salve seu próprio arranjo."
+
+[[tour.steps]]
+title = "Arraste abas e divida a tela"
+body = "Puxe qualquer aba pela etiqueta para mudar a ordem ou solte na lateral de outro painel para dividir lado a lado. Só o editor Ladder fica fixo no centro."
+target = "panel_tabs"
+hint = "Tente colocar Eventos ao lado de Tendências para ver gráficos e mensagens juntos."
+
+[[tour.steps]]
+title = "Atalhos rápidos dos painéis"
+body = "Você pode alternar os principais painéis pelo teclado: Ctrl+1 Planta, Ctrl+3 Tags, Ctrl+4 Propriedades, Ctrl+5 Observação, Ctrl+6 Tendências, Ctrl+7 Bits e Ctrl+9 Eventos. Ctrl+8 abre os diagnósticos e Ctrl+2 fica reservado."
+target = "tags_panel"
+hint = "Pressionar o atalho de uma aba já visível oculta o painel para dar mais espaço ao Ladder."
+
+[[tour.steps]]
+title = "Fechar (×) e minimizar (–)"
+body = "Nada desaparece de verdade: o × oculta a aba (ela volta em Exibir → Painéis) e o – minimiza para a faixa Minimizados no rodapé, onde um clique traz o painel de volta."
+target = "panel_tabs"
+hint = "Feche o que não estiver usando para trabalhar com foco total no programa."
+
+[[tour.steps]]
+title = "Layout salvo automaticamente"
+body = "Sua arrumação fica salva entre sessões (no computador e na web). Se quiser voltar ao formato inicial a qualquer hora, use Exibir → Painéis → Restaurar layout padrão ou o Ctrl+K."
+target = "status_bar"
+hint = "Abrir outro projeto ou aula preserva o layout que você montou."

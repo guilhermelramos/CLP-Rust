@@ -272,6 +272,16 @@ impl Workbench {
             if tab(ui, self.exercise_subtab == ExerciseTab::Hunt, hunt_title) {
                 self.exercise_subtab = ExerciseTab::Hunt;
             }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !self.is_free_project()
+                    && ui
+                        .small_button("Mini-aula")
+                        .on_hover_text("Explicação rápida desta planta e desafio de 1 passo")
+                        .clicked()
+                {
+                    self.start_current_plant_mini_lesson();
+                }
+            });
         });
         ui.separator();
         match self.exercise_subtab {
@@ -544,106 +554,346 @@ impl Workbench {
         let mut open = self.show_trail;
         let mut open_lesson: Option<(&'static str, bool)> = None;
         let mut launch_hunt = false;
+        let mut launch_tour: Option<String> = None;
+        let mut launch_classic_tutorial = false;
+        let mut launch_mini: Option<String> = None;
         let active_id = self.active_lesson_id();
+        let active_plant = self.editor.project.scenario().ok().map(|s| s.plant.clone());
         let total_possible = LESSONS.len() * 3;
         let earned = self.progress.total_stars();
         let completed = self.progress.stars.values().filter(|&&s| s > 0).count();
+        if self.guided.trail_tab == tutorial::TrailTab::MiniLessons
+            && self.guided.selected_plant.is_empty()
+        {
+            self.sync_selected_mini_plant();
+        }
+        let mut active_tab = self.guided.trail_tab;
+        let mut selected_plant = self.guided.selected_plant.clone();
 
         egui::Window::new("Trilha de aulas")
             .open(&mut open)
             .collapsible(false)
-            .default_width(540.0)
-            .default_height(460.0)
+            .default_width(640.0)
+            .default_height(490.0)
             .show(ctx, |ui| {
                 let p = palette(ui);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(label(
-                        format!("★ {earned} / {total_possible} estrelas"),
-                        15.0,
-                        p.amber,
-                    ));
-                    ui.separator();
-                    ui.label(label(
-                        format!("{completed} de {} aulas concluídas", LESSONS.len()),
-                        13.0,
-                        p.sub,
-                    ));
-                    if self.progress.hunt_best > 0 {
-                        ui.separator();
-                        ui.label(label(
-                            format!("Caça-falhas: {} pts", self.progress.hunt_best),
-                            13.0,
-                            p.blue,
-                        ));
+                ui.horizontal(|ui| {
+                    if tab(ui, active_tab == tutorial::TrailTab::Lessons, "Trilha de aulas") {
+                        active_tab = tutorial::TrailTab::Lessons;
                     }
-                });
-                let frac = if total_possible > 0 {
-                    earned as f32 / total_possible as f32
-                } else {
-                    0.0
-                };
-                ui.add(egui::ProgressBar::new(frac).show_percentage());
-                ui.add_space(6.0);
-                ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                    for (idx, lesson) in LESSONS.iter().enumerate() {
-                        let name = clp_scenario::Scenario::parse(lesson.scenario)
-                            .map_or_else(|_| lesson.id.to_owned(), |s| s.name);
-                        let stars = self.progress.stars.get(lesson.id).copied().unwrap_or(0);
-                        let is_current = active_id == Some(lesson.id);
-                        Frame::NONE
-                            .fill(if is_current {
-                                p.rung_selected
-                            } else {
-                                p.surface
-                            })
-                            .stroke(Stroke::new(1.0, if is_current { p.blue } else { p.line }))
-                            .corner_radius(6)
-                            .inner_margin(Margin::symmetric(10, 6))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(format!("{:02}", idx + 1))
-                                            .monospace()
-                                            .color(p.sub),
-                                    );
-                                    ui.label(label(&name, 13.5, p.ink));
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if ui.small_button("Praticar").clicked() {
-                                            open_lesson = Some((lesson.id, true));
-                                        }
-                                        if ui.small_button("Abrir").clicked() {
-                                            open_lesson = Some((lesson.id, false));
-                                        }
-                                        ui.label(label(
-                                            star_glyphs(stars),
-                                            14.0,
-                                            if stars > 0 { p.amber } else { p.line },
-                                        ));
-                                    });
-                                });
-                            });
-                        ui.add_space(3.0);
+                    if tab(ui, active_tab == tutorial::TrailTab::Tours, "Tours guiados (30–60 s)") {
+                        active_tab = tutorial::TrailTab::Tours;
+                    }
+                    if tab(ui, active_tab == tutorial::TrailTab::MiniLessons, "Mini-aulas (15 plantas)") {
+                        active_tab = tutorial::TrailTab::MiniLessons;
+                        if selected_plant.is_empty()
+                            && let Some(plant) = &active_plant
+                            && clp_scenario::tours::find_mini_lesson(plant).ok().flatten().is_some()
+                        {
+                            selected_plant = plant.clone();
+                        }
                     }
                 });
                 ui.separator();
-                ui.horizontal(|ui| {
-                    if ui
-                        .add(button("Iniciar Caça-falhas (motor)", p.blue))
-                        .clicked()
-                    {
-                        launch_hunt = true;
+
+                match active_tab {
+                    tutorial::TrailTab::Lessons => {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(label(
+                                format!("★ {earned} / {total_possible} estrelas"),
+                                15.0,
+                                p.amber,
+                            ));
+                            ui.separator();
+                            ui.label(label(
+                                format!("{completed} de {} aulas concluídas", LESSONS.len()),
+                                13.0,
+                                p.sub,
+                            ));
+                            if self.progress.hunt_best > 0 {
+                                ui.separator();
+                                ui.label(label(
+                                    format!("Caça-falhas: {} pts", self.progress.hunt_best),
+                                    13.0,
+                                    p.blue,
+                                ));
+                            }
+                        });
+                        let frac = if total_possible > 0 {
+                            earned as f32 / total_possible as f32
+                        } else {
+                            0.0
+                        };
+                        ui.add(egui::ProgressBar::new(frac).show_percentage());
+                        ui.add_space(6.0);
+                        ScrollArea::vertical()
+                            .id_salt("trail-lessons-list")
+                            .max_height(320.0)
+                            .show(ui, |ui| {
+                                for (idx, lesson) in LESSONS.iter().enumerate() {
+                                    let parsed = clp_scenario::Scenario::parse(lesson.scenario).ok();
+                                    let name = parsed
+                                        .as_ref()
+                                        .map_or_else(|| lesson.id.to_owned(), |s| s.name.clone());
+                                    let plant_id = parsed.as_ref().map(|s| s.plant.clone());
+                                    let stars = self.progress.stars.get(lesson.id).copied().unwrap_or(0);
+                                    let is_current = active_id == Some(lesson.id);
+                                    Frame::NONE
+                                        .fill(if is_current {
+                                            p.rung_selected
+                                        } else {
+                                            p.surface
+                                        })
+                                        .stroke(Stroke::new(
+                                            1.0,
+                                            if is_current { p.blue } else { p.line },
+                                        ))
+                                        .corner_radius(6)
+                                        .inner_margin(Margin::symmetric(10, 6))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new(format!("{:02}", idx + 1))
+                                                        .monospace()
+                                                        .color(p.sub),
+                                                );
+                                                ui.label(label(&name, 13.5, p.ink));
+                                                ui.with_layout(
+                                                    Layout::right_to_left(Align::Center),
+                                                    |ui| {
+                                                        if ui.small_button("Praticar").clicked() {
+                                                            open_lesson = Some((lesson.id, true));
+                                                        }
+                                                        if ui.small_button("Abrir").clicked() {
+                                                            open_lesson = Some((lesson.id, false));
+                                                        }
+                                                        if let Some(plant) = plant_id
+                                                            && ui
+                                                                .small_button("Mini-aula")
+                                                                .on_hover_text(
+                                                                    "Tour guiado desta planta com sensores, atuadores e desafio",
+                                                                )
+                                                                .clicked()
+                                                        {
+                                                            launch_mini = Some(plant);
+                                                        }
+                                                        ui.label(label(
+                                                            star_glyphs(stars),
+                                                            14.0,
+                                                            if stars > 0 { p.amber } else { p.line },
+                                                        ));
+                                                    },
+                                                );
+                                            });
+                                        });
+                                    ui.add_space(3.0);
+                                }
+                            });
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(button("Iniciar Caça-falhas (motor)", p.blue))
+                                .clicked()
+                            {
+                                launch_hunt = true;
+                            }
+                            ui.label(
+                                RichText::new(
+                                    "1★ passa nas verificações · 2★ sem bobina dupla · 3★ solução compacta",
+                                )
+                                .size(11.5)
+                                .color(p.sub),
+                            );
+                        });
                     }
-                    ui.label(
-                        RichText::new(
-                            "1★ passa nas verificações · 2★ sem bobina dupla · 3★ solução compacta",
-                        )
-                        .size(11.5)
-                        .color(p.sub),
-                    );
-                });
+                    tutorial::TrailTab::Tours => {
+                        ui.label(
+                            RichText::new(
+                                "Escolha um tour rápido: cada passo destaca a área real na tela e explica em linguagem simples. Aperte Esc ou Fechar quando quiser.",
+                            )
+                            .size(12.5)
+                            .color(p.sub),
+                        );
+                        ui.add_space(6.0);
+                        ScrollArea::vertical()
+                            .id_salt("trail-tours-list")
+                            .max_height(350.0)
+                            .show(ui, |ui| {
+                                for tour in Self::bundled_tours() {
+                                    Frame::NONE
+                                        .fill(p.surface)
+                                        .stroke(Stroke::new(1.0, p.line))
+                                        .corner_radius(6)
+                                        .inner_margin(Margin::symmetric(10, 8))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.vertical(|ui| {
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(label(&tour.title, 14.0, p.ink));
+                                                        ui.label(label(
+                                                            format!(
+                                                                "{} · {} passos",
+                                                                tour.duration,
+                                                                tour.steps.len()
+                                                            ),
+                                                            11.5,
+                                                            p.blue,
+                                                        ));
+                                                    });
+                                                    ui.label(
+                                                        RichText::new(&tour.summary)
+                                                            .size(12.0)
+                                                            .color(p.sub),
+                                                    );
+                                                });
+                                                ui.with_layout(
+                                                    Layout::right_to_left(Align::Center),
+                                                    |ui| {
+                                                        if ui
+                                                            .add(button("Iniciar tour", p.blue))
+                                                            .clicked()
+                                                        {
+                                                            launch_tour = Some(tour.id.clone());
+                                                        }
+                                                    },
+                                                );
+                                            });
+                                        });
+                                    ui.add_space(4.0);
+                                }
+                            });
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui.button("Tutorial inicial (3 passos)").clicked() {
+                                launch_classic_tutorial = true;
+                            }
+                            ui.label(
+                                RichText::new("Executar → Forçar sinais → Verificar exercício")
+                                    .size(11.5)
+                                    .color(p.sub),
+                            );
+                        });
+                    }
+                    tutorial::TrailTab::MiniLessons => {
+                        let items = Self::bundled_mini_lessons();
+                        if selected_plant.is_empty()
+                            && let Some(first) = items.first()
+                        {
+                            selected_plant = first.plant.clone();
+                        }
+                        ui.columns(2, |cols| {
+                            cols[0].label(label("Escolha a planta", 12.5, p.sub));
+                            cols[0].add_space(4.0);
+                            ScrollArea::vertical()
+                                .id_salt("mini-lesson-plants")
+                                .max_height(380.0)
+                                .show(&mut cols[0], |ui| {
+                                    for item in items {
+                                        let is_sel = selected_plant == item.plant;
+                                        let is_open = active_plant.as_deref() == Some(item.plant.as_str());
+                                        let text = if is_open {
+                                            format!("{} (aberta)", item.title)
+                                        } else {
+                                            item.title.clone()
+                                        };
+                                        if ui.selectable_label(is_sel, text).clicked() {
+                                            selected_plant = item.plant.clone();
+                                        }
+                                    }
+                                });
+
+                            let chosen = items
+                                .iter()
+                                .find(|m| m.plant == selected_plant)
+                                .or_else(|| items.first());
+                            if let Some(mini) = chosen {
+                                let col = &mut cols[1];
+                                col.horizontal_wrapped(|ui| {
+                                    ui.label(label(&mini.title, 15.0, p.ink));
+                                    ui.label(label(&mini.duration, 12.0, p.blue));
+                                });
+                                col.add_space(4.0);
+                                ScrollArea::vertical()
+                                    .id_salt("mini-lesson-detail")
+                                    .max_height(330.0)
+                                    .show(col, |ui| {
+                                        ui.label(label("O que é a máquina", 12.5, p.ink));
+                                        ui.label(
+                                            RichText::new(&mini.machine).size(12.0).color(p.sub),
+                                        );
+                                        ui.add_space(6.0);
+                                        tutorial::draw_signal_list(
+                                            ui,
+                                            "Sensores (entradas)",
+                                            &mini.sensors,
+                                            p.blue,
+                                            p,
+                                        );
+                                        ui.add_space(4.0);
+                                        tutorial::draw_signal_list(
+                                            ui,
+                                            "Atuadores (saídas)",
+                                            &mini.actuators,
+                                            p.amber,
+                                            p,
+                                        );
+                                        ui.add_space(6.0);
+                                        ui.label(label("O que o programa deve fazer", 12.5, p.ink));
+                                        ui.label(RichText::new(&mini.goal).size(12.0).color(p.sub));
+                                        ui.add_space(6.0);
+                                        Frame::NONE
+                                            .fill(p.pale)
+                                            .stroke(Stroke::new(1.0, p.blue))
+                                            .corner_radius(6)
+                                            .inner_margin(Margin::same(8))
+                                            .show(ui, |ui| {
+                                                ui.label(label(
+                                                    format!("Desafio de 1 passo: {}", mini.challenge.title),
+                                                    12.5,
+                                                    p.blue,
+                                                ));
+                                                ui.label(
+                                                    RichText::new(&mini.challenge.prompt)
+                                                        .size(12.0)
+                                                        .color(p.ink),
+                                                );
+                                            });
+                                    });
+                                col.add_space(6.0);
+                                col.horizontal_wrapped(|ui| {
+                                    if ui.add(button("Guiar na tela", p.blue)).clicked() {
+                                        launch_mini = Some(mini.plant.clone());
+                                    }
+                                    if ui.button("Praticar do zero").clicked()
+                                        && let Some(lesson) =
+                                            LESSONS.iter().find(|l| l.id == mini.lesson_id)
+                                    {
+                                        open_lesson = Some((lesson.id, true));
+                                    }
+                                });
+                            }
+                        });
+                    }
+                }
             });
 
-        self.show_trail = open && open_lesson.is_none() && !launch_hunt;
+        self.guided.trail_tab = active_tab;
+        self.guided.selected_plant = selected_plant;
+        self.show_trail = open
+            && open_lesson.is_none()
+            && !launch_hunt
+            && launch_tour.is_none()
+            && !launch_classic_tutorial
+            && launch_mini.is_none();
+        if let Some(tour_id) = launch_tour {
+            self.start_tour(&tour_id);
+        }
+        if launch_classic_tutorial {
+            self.start_tutorial_persisted();
+        }
+        if let Some(plant) = launch_mini {
+            self.start_mini_lesson(&plant);
+        }
         if let Some((id, practice)) = open_lesson
             && let Some(lesson) = LESSONS.iter().find(|l| l.id == id)
             && let Some(project) = self.record_result(lesson.project())
