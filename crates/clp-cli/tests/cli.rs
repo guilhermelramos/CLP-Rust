@@ -139,7 +139,7 @@ fn hunt_scores_the_answer_and_shows_the_key_only_when_wrong() -> Result {
     let project = clp_scenario::Project::load(&scenario)?;
     let mut sim = clp_scenario::Simulation::new(&project)?;
     let (port, fault) = clp_scenario::hunt::Hunt::start(&mut sim, 11)?.reveal();
-    let right = format!("{port}:{fault:?}");
+    let right = format!("{port}:{}", fault.key());
     let run = |answer: &str| {
         cli()
             .arg("hunt")
@@ -155,7 +155,7 @@ fn hunt_scores_the_answer_and_shows_the_key_only_when_wrong() -> Result {
     assert!(good.stderr.is_empty());
     let bad = run("nowhere:overload")?;
     assert!(String::from_utf8(bad.stdout)?.ends_with(",false,false,20,2,0\n"));
-    assert!(String::from_utf8(bad.stderr)?.contains("Gabarito"));
+    assert!(String::from_utf8(bad.stderr)?.contains(&format!("Gabarito: {right}")));
     assert!(
         !cli()
             .args(["hunt"])

@@ -61,6 +61,8 @@ impl Hunt {
     }
 
     /// Draw a fault from `seed`, inject it silently and start the clock.
+    ///
+    /// Faults already present in `sim` stay there, so call this on a clean simulation.
     pub fn start(sim: &mut Simulation, seed: u64) -> Result<Self> {
         let suspects = Self::suspects(sim);
         let count = suspects.len() as u64;

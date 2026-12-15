@@ -114,7 +114,7 @@ fn main() -> Result<()> {
                 verdict.score
             );
             if !verdict.correct() {
-                eprintln!("Gabarito: {real_port}:{real_fault:?}");
+                eprintln!("Gabarito: {real_port}:{}", real_fault.key());
             }
             Ok(())
         }

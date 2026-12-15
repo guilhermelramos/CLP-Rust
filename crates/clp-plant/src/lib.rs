@@ -101,6 +101,19 @@ impl std::str::FromStr for Fault {
 }
 
 impl Fault {
+    /// The snake_case name used in scenario files; `FromStr` reads it back.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::StuckLow => "stuck_low",
+            Self::StuckHigh => "stuck_high",
+            Self::Intermittent => "intermittent",
+            Self::BrokenWire => "broken_wire",
+            Self::Unresponsive => "unresponsive",
+            Self::Overload => "overload",
+            Self::ValveStuck => "valve_stuck",
+            Self::PowerLoss => "power_loss",
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::StuckLow => "Travado em 0",
