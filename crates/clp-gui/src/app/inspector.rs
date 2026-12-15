@@ -590,7 +590,7 @@ impl Workbench {
     pub(super) fn sidebar_tags(&mut self, ui: &mut Ui) {
         let p = palette(ui);
         ui.horizontal_wrapped(|ui| {
-            ui.label(label("Tabela de tags", 15.0, p.ink));
+            ui.label(label(self.look.term("Tabela de tags"), 15.0, p.ink));
             ui.label(
                 RichText::new(format!("({})", self.editor.project.tags.len()))
                     .size(12.5)
@@ -598,7 +598,7 @@ impl Workbench {
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
-                    .small_button("+ Nova tag")
+                    .small_button(format!("+ {}", self.look.term("Nova tag")))
                     .on_hover_text("Limpar formulário para criar nova tag")
                     .clicked()
                 {
@@ -864,9 +864,9 @@ impl Workbench {
                 .contains_key(self.inspector.tag_name.trim());
         ui.label(label(
             if editing_existing {
-                "Editar tag"
+                self.look.term("Editar tag")
             } else {
-                "Adicionar tag"
+                self.look.term("Adicionar tag")
             },
             13.5,
             p.ink,
@@ -1010,11 +1010,12 @@ impl Workbench {
         }
         ui.horizontal(|ui| {
             let btn_label = if editing_existing {
-                "Atualizar tag"
+                self.look.term("Atualizar tag")
             } else {
-                "Adicionar tag"
+                self.look.term("Adicionar tag")
             };
-            if ui.add(button(btn_label, p.blue)).clicked() {
+            let accent = self.look.accent(ui.visuals().dark_mode).unwrap_or(p.blue);
+            if ui.add(button(btn_label, accent)).clicked() {
                 submit = true;
             }
             if ui.button("Limpar").clicked() {

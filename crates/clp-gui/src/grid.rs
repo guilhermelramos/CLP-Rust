@@ -392,6 +392,8 @@ struct Grid<'a> {
     pulses: RefCell<&'a mut PulseTracker>,
     palette: Palette,
     highlighted: &'a [Cursor],
+    network_label: &'a dyn Fn(usize) -> String,
+    accent: Option<Color32>,
 }
 
 fn wire_phase(a: Pos2, b: Pos2, time: f32, zoom: f32) -> f32 {
@@ -1444,7 +1446,15 @@ impl Grid<'_> {
         let bp = self.sim.plc.breakpoints.contains(&number);
         let stopped = self.sim.plc.breakpoint() == Some(number);
         let executing = self.active_phase == Some(ScanPhase::ExecuteRung(number));
-        let x = rect.left() + 55.0;
+        let label = (self.network_label)(number);
+        let label_w = self
+            .ui
+            .painter()
+            .layout_no_wrap(label.clone(), FontId::monospace(12.0), self.palette.sub)
+            .size()
+            .x;
+        let marker_w = (label_w + 32.0).max(48.0);
+        let x = rect.left() + marker_w + 7.0;
         let right = rect.right() - 20.0;
         let body = Rect::from_min_max(pos2(x, rect.top() + 29.0), pos2(right, rect.bottom() - 5.0));
         let painter = self.ui.painter().clone();
@@ -1481,12 +1491,13 @@ impl Grid<'_> {
             } else if executing || linked {
                 p.blue.gamma_multiply(0.22)
             } else if selected {
-                p.rung_selected
+                self.accent
+                    .map_or(p.rung_selected, |accent| accent.gamma_multiply(0.16))
             } else {
                 p.pale
             },
         );
-        let marker = Rect::from_min_size(head.min, vec2(48.0, head.height()));
+        let marker = Rect::from_min_size(head.min, vec2(marker_w, head.height()));
         let hit = self
             .ui
             .interact(
@@ -1506,9 +1517,13 @@ impl Grid<'_> {
         painter.text(
             marker.right_center(),
             Align2::RIGHT_CENTER,
-            format!("{:02}", number + 1),
-            FontId::monospace(13.0),
-            if selected { p.blue } else { p.sub },
+            label,
+            FontId::monospace(12.0),
+            if selected {
+                self.accent.unwrap_or(p.blue)
+            } else {
+                p.sub
+            },
         );
         let title =
             Rect::from_min_max(pos2(x + 6.0, head.top()), pos2(right - 20.0, head.bottom()));
@@ -1614,6 +1629,8 @@ pub struct View<'a> {
     pub linked_hover: Option<Address>,
     pub scroll_to_rung: Option<usize>,
     pub active_phase: Option<ScanPhase>,
+    pub network_label: &'a dyn Fn(usize) -> String,
+    pub accent: Option<Color32>,
 }
 
 pub fn show(
@@ -1631,6 +1648,8 @@ pub fn show(
         linked_hover,
         scroll_to_rung,
         active_phase,
+        network_label,
+        accent,
     } = view;
     let mut output = GridOutput {
         gesture: None,
@@ -1704,6 +1723,8 @@ pub fn show(
                 pulses: RefCell::new(pulses),
                 palette: p,
                 highlighted,
+                network_label,
+                accent,
             };
             for (i, h) in heights.into_iter().enumerate() {
                 let (_, rect) = grid.ui.allocate_space(vec2(width, h));
@@ -2624,6 +2645,8 @@ mod tests {
                                             linked_hover: None,
                                             scroll_to_rung: None,
                                             active_phase: sim.plc.phase(),
+                                            network_label: &|i| format!("{:02}", i + 1),
+                                            accent: None,
                                         },
                                         &mut pulses,
                                     );
@@ -2690,6 +2713,8 @@ mod tests {
                             linked_hover: None,
                             scroll_to_rung: None,
                             active_phase: sim.plc.phase(),
+                            network_label: &|i| format!("{:02}", i + 1),
+                            accent: None,
                         },
                         pulses,
                     );
@@ -3048,6 +3073,8 @@ mod tests {
                             linked_hover: None,
                             scroll_to_rung: None,
                             active_phase: sim.plc.phase(),
+                            network_label: &|i| format!("{:02}", i + 1),
+                            accent: None,
                         },
                         &mut pulses,
                     );

@@ -17,6 +17,7 @@ use std::{
     time::Duration,
 };
 
+mod brand;
 mod cards_view;
 mod challenge;
 mod diagnostics;
@@ -319,6 +320,7 @@ impl Workbench {
             look: Look::default(),
             experience_prompt: false,
         };
+        app.sync_brand();
         app.prepare_monitor();
         if let Some(error) = problem {
             app.log(format!("Rascunho em PROGRAM · {error}"), true);
@@ -1088,7 +1090,17 @@ impl Workbench {
                     .fill(p.header_bg)
                     .inner_margin(Margin::symmetric(14, 9)),
             )
-            .show(ui, |ui| self.header(ui));
+            .show(ui, |ui| {
+                self.header(ui);
+                if let Some(accent) = self.look.accent(ui.visuals().dark_mode) {
+                    let rect = ui.max_rect();
+                    let stripe = egui::Rect::from_min_max(
+                        egui::pos2(rect.left(), rect.bottom() + 5.0),
+                        egui::pos2(rect.right(), rect.bottom() + 9.0),
+                    );
+                    ui.painter().rect_filled(stripe, 0.0, accent);
+                }
+            });
         if self.recovery.is_some() {
             Panel::top("recovery")
                 .frame(

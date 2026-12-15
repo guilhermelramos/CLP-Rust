@@ -11,11 +11,19 @@ impl Workbench {
             .inner_margin(Margin::symmetric(14, 8))
             .show(ui, |ui| {
                 ui.set_width((width - 28.0).max(250.0));
+                let accent = self.look.accent(ui.visuals().dark_mode);
                 ui.horizontal(|ui| {
-                    ui.label(label("Programa", 16.0, p.ink));
+                    ui.label(label(
+                        self.look.term("Programa"),
+                        16.0,
+                        accent.unwrap_or(p.ink),
+                    ));
                     ui.add_space(7.0);
-                    for (page, title) in [(Page::Ladder, "Ladder"), (Page::Text, "Texto")] {
-                        if tab(ui, self.page == page, title)
+                    for (page, title) in [
+                        (Page::Ladder, self.look.term("Ladder")),
+                        (Page::Text, self.look.term("Texto")),
+                    ] {
+                        if crate::style::tab_with(ui, self.page == page, title, accent)
                             && self.page != page
                             && self.commit_text()
                         {
@@ -84,6 +92,9 @@ impl Workbench {
                 let show_map = self.show_minimap
                     && ui.available_width() >= 480.0
                     && !self.editor.project.program.rungs.is_empty();
+                let look = self.look;
+                let network_label = move |index: usize| look.network_label(index);
+                let accent = self.look.accent(ui.visuals().dark_mode);
                 let view = grid::View {
                     online,
                     zoom: self.zoom,
@@ -91,6 +102,8 @@ impl Workbench {
                     linked_hover: self.hovered_address,
                     scroll_to_rung: scroll_to,
                     active_phase,
+                    network_label: &network_label,
+                    accent,
                 };
                 let out = if show_map {
                     let map_w = 104.0;
@@ -416,6 +429,7 @@ impl Workbench {
         };
         self.wiring_edit = project.wiring.clone();
         self.editor.change(|p, _| *p = project);
+        self.sync_brand();
         self.source = formatted_program(&self.editor.project);
         self.edited();
     }
@@ -515,36 +529,40 @@ impl Workbench {
             })
             .collapsible(false)
             .resizable(false)
-            .default_width(400.0)
+            .default_width(if self.look.industrial() { 470.0 } else { 400.0 })
             .show(ctx, |ui| {
                 let p = palette(ui);
-                ui.horizontal(|ui| {
-                    let profile = &self.editor.project.profile;
-                    let selected = clp_ladder::op_mnemonic(profile, &block.op);
-                    ComboBox::from_id_salt("ops")
-                        .selected_text(selected)
-                        .show_ui(ui, |ui| {
-                            for op in &profile.instructions {
-                                let label = clp_ladder::op_mnemonic(profile, op);
-                                ui.selectable_value(&mut block.op, op.clone(), label);
-                            }
-                        });
-                    self.explain(
-                        ui,
-                        hint(&clp_ladder::canonical_op(profile, &block.op)),
-                        14.0,
-                        p.sub,
-                    );
-                    if self.look.help_badges()
-                        && ui
-                            .small_button("?")
-                            .on_hover_text("Abrir a carta desta instrução")
-                            .clicked()
-                    {
-                        open_card = Some(clp_ladder::canonical_op(profile, &block.op));
-                        keep = false;
-                    }
-                });
+                let profile = &self.editor.project.profile;
+                if self.look.industrial() {
+                    instruction_picker(ui, self.look, profile, &mut block.op, p);
+                } else {
+                    ui.horizontal(|ui| {
+                        let selected = clp_ladder::op_mnemonic(profile, &block.op);
+                        ComboBox::from_id_salt("ops")
+                            .selected_text(selected)
+                            .show_ui(ui, |ui| {
+                                for op in &profile.instructions {
+                                    let label = clp_ladder::op_mnemonic(profile, op);
+                                    ui.selectable_value(&mut block.op, op.clone(), label);
+                                }
+                            });
+                        self.explain(
+                            ui,
+                            hint(&clp_ladder::canonical_op(profile, &block.op)),
+                            14.0,
+                            p.sub,
+                        );
+                        if self.look.help_badges()
+                            && ui
+                                .small_button("?")
+                                .on_hover_text("Abrir a carta desta instrução")
+                                .clicked()
+                        {
+                            open_card = Some(clp_ladder::canonical_op(profile, &block.op));
+                            keep = false;
+                        }
+                    });
+                }
                 let assist = assist_operands(
                     &block.op,
                     &block.args,
@@ -754,6 +772,56 @@ impl Workbench {
             self.start_tutorial_persisted();
         }
     }
+}
+
+/// Instruction picker of the block dialog. Educational keeps the flat list; Industrial groups
+/// the instructions in the active family's folders (tabs) and shows an address-format hint.
+fn instruction_picker(ui: &mut Ui, look: Look, profile: &Profile, op: &mut String, p: Palette) {
+    let canonical = clp_ladder::canonical_op(profile, op);
+    let folders = super::brand::available_folders(look.brand(), profile);
+    let mut chosen = folders
+        .iter()
+        .find(|(_, ops)| ops.iter().any(|candidate| *candidate == canonical))
+        .or_else(|| folders.first())
+        .map(|(name, _)| *name);
+    let accent = look.accent(ui.visuals().dark_mode).unwrap_or(p.blue);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (name, ops) in &folders {
+            let active = chosen == Some(*name);
+            let text = if active {
+                RichText::new(*name).size(12.0).color(accent).strong()
+            } else {
+                RichText::new(*name).size(12.0).color(p.sub)
+            };
+            if ui.selectable_label(active, text).clicked() && !active {
+                chosen = Some(*name);
+                if let Some(first) = ops.first() {
+                    *op = (*first).to_owned();
+                }
+            }
+        }
+    });
+    let available = chosen
+        .and_then(|name| folders.iter().find(|(folder, _)| *folder == name))
+        .map(|(_, ops)| ops.clone())
+        .unwrap_or_default();
+    let current_mnemonic = clp_ladder::op_mnemonic(profile, op);
+    ComboBox::from_id_salt("ops")
+        .selected_text(current_mnemonic)
+        .width(150.0)
+        .show_ui(ui, |ui| {
+            for candidate in &available {
+                let label = clp_ladder::op_mnemonic(profile, candidate);
+                ui.selectable_value(op, (*candidate).to_owned(), label);
+            }
+        });
+    ui.label(
+        RichText::new(super::brand::address_hint(profile))
+            .monospace()
+            .size(11.5)
+            .color(p.sub),
+    );
 }
 
 fn palette_icon_button(

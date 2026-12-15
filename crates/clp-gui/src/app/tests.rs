@@ -223,6 +223,286 @@ fn first_run_asks_for_the_mode_and_the_choice_is_remembered() -> TestResult {
 }
 
 #[test]
+fn industrial_brand_switches_terms_panels_headers_and_accent() -> TestResult {
+    let generic = experience::Look::default();
+    assert_eq!(generic.term("Rede"), "Rede");
+    assert_eq!(generic.pane_title(Pane::Tags), "Tags");
+    assert_eq!(generic.network_label(0), "01");
+    assert!(generic.accent(false).is_none());
+
+    for (id, rede, tags, net, light, dark) in [
+        (
+            "iec",
+            "Network",
+            "Variable table",
+            "Network 1",
+            (86, 106, 122),
+            (159, 180, 196),
+        ),
+        (
+            "siemens",
+            "Network",
+            "Tag table",
+            "Network 1",
+            (14, 124, 134),
+            (98, 196, 196),
+        ),
+        (
+            "slc",
+            "Rung",
+            "Controller Tags",
+            "Rung 0000",
+            (170, 70, 58),
+            (224, 141, 127),
+        ),
+        (
+            "mitsubishi",
+            "Ladder block",
+            "Device table",
+            "Ladder block 1",
+            (176, 90, 42),
+            (230, 160, 107),
+        ),
+        (
+            "clic",
+            "Rede",
+            "Tabela de variáveis",
+            "Rede 01",
+            (47, 95, 163),
+            (127, 167, 224),
+        ),
+    ] {
+        let mut app = Workbench::from_lesson("motor")?;
+        app.change_profile(Profile::builtin(id)?);
+        app.set_experience(experience::Experience::Industrial);
+        assert_eq!(
+            app.look.brand(),
+            brand::Brand::from_syntax(app.editor.project.profile.syntax)
+        );
+        assert_eq!(app.look.term("Rede"), rede, "{id}: network term");
+        assert_eq!(app.look.pane_title(Pane::Tags), tags, "{id}: tags panel");
+        assert_eq!(app.look.network_label(0), net, "{id}: network header");
+        assert_eq!(
+            app.look.accent(false),
+            Some(Color32::from_rgb(light.0, light.1, light.2)),
+            "{id}: light accent"
+        );
+        assert_eq!(
+            app.look.accent(true),
+            Some(Color32::from_rgb(dark.0, dark.1, dark.2)),
+            "{id}: dark accent"
+        );
+        // Educational keeps the generic vocabulary and blue highlights.
+        app.set_experience(experience::Experience::Educational);
+        assert_eq!(app.look.term("Rede"), "Rede");
+        assert_eq!(app.look.pane_title(Pane::Tags), "Tags");
+        assert!(app.look.accent(false).is_none());
+    }
+
+    // Opening another lesson keeps the Industrial choice and follows the new profile syntax.
+    let mut app = Workbench::from_lesson("motor")?;
+    app.set_experience(experience::Experience::Industrial);
+    app.change_profile(Profile::builtin("slc")?);
+    assert_eq!(app.look.brand(), brand::Brand::Slc);
+    let lesson = LESSONS[0].project()?;
+    assert!(app.load(lesson, None));
+    assert_eq!(app.look.experience, experience::Experience::Industrial);
+    assert_eq!(app.look.brand(), brand::Brand::Siemens);
+    Ok(())
+}
+
+#[test]
+fn industrial_electrical_view_stays_neutral_across_brands() -> TestResult {
+    // The electrical view keeps its generic Portuguese electrical terms in every brand: the
+    // brand vocabulary lives in the Ladder, panels and instruction box, never mixed into the
+    // wiring diagram or its title.
+    for (id, _) in BUILTINS {
+        let ctx = Context::default();
+        let mut app = Workbench::from_lesson("motor")?;
+        app.change_profile(Profile::builtin(id)?);
+        app.set_experience(experience::Experience::Industrial);
+        assert_eq!(
+            app.look.pane_title(Pane::Electrical),
+            "Visão elétrica",
+            "{id}: electrical pane title"
+        );
+        app.reveal(Pane::Electrical);
+        app.electrical.view = electrical::View::Command;
+        frame(&mut app, &ctx, vec![]);
+        let shapes = frame(&mut app, &ctx, vec![]);
+        for needle in ["Painel de comando", "Diagrama de comando", "Rede 1"] {
+            assert!(
+                has_text(&shapes, needle),
+                "{id}: neutral electrical text {needle:?} missing"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn every_profile_instruction_has_a_brand_folder() -> TestResult {
+    for (id, _) in BUILTINS {
+        let profile = Profile::builtin(id)?;
+        let family = brand::Brand::from_syntax(profile.syntax);
+        for op in &profile.instructions {
+            assert!(
+                family.folder_for(op).is_some(),
+                "{id}: instruction {op} has no folder in the brand palette"
+            );
+        }
+    }
+    assert_eq!(
+        brand::Brand::Siemens.folder_for("TON"),
+        Some("Timer operations")
+    );
+    assert_eq!(brand::Brand::Slc.folder_for("NO"), Some("Bit"));
+    assert_eq!(
+        brand::Brand::Mitsubishi.folder_for("COIL"),
+        Some("Contatos e bobinas")
+    );
+    assert_eq!(brand::Brand::Clic.folder_for("MOVE"), Some("Movimento"));
+    assert_eq!(brand::Brand::Iec.folder_for("CTU"), Some("Counters"));
+    assert!(brand::all_known_instructions().contains("PID"));
+    Ok(())
+}
+
+#[test]
+fn industrial_skin_renders_brand_panels_network_and_instruction_folders() -> TestResult {
+    for (id, tags_title, network, mnemonic, folders, address) in [
+        (
+            "siemens",
+            "Tag table",
+            "Network 1",
+            "NO",
+            &[
+                "Bit logic",
+                "Timer operations",
+                "Counter operations",
+                "Program control",
+            ][..],
+            "I0.0",
+        ),
+        (
+            "slc",
+            "Controller Tags",
+            "Rung 0000",
+            "XIC",
+            &["Bit", "Timer/Counter", "Compare", "Compute/Math"][..],
+            "I:0/0",
+        ),
+        (
+            "mitsubishi",
+            "Device table",
+            "Ladder block 1",
+            "LD",
+            &["Contatos e bobinas", "Temporizadores", "Contadores"][..],
+            "X0",
+        ),
+        (
+            "clic",
+            "Tabela de variáveis",
+            "Rede 01",
+            "NO",
+            &["Contatos e saídas", "Temporizadores", "Contadores"][..],
+            "I1",
+        ),
+        (
+            "iec",
+            "Variable table",
+            "Network 1",
+            "NO",
+            &["Bit logic", "Timers", "Counters"][..],
+            "%IX0.0",
+        ),
+    ] {
+        let ctx = Context::default();
+        Workbench::configure(&ctx);
+        let mut app = Workbench::from_lesson("motor")?;
+        app.change_profile(Profile::builtin(id)?);
+        app.set_experience(experience::Experience::Industrial);
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        let shapes = frame(&mut app, &ctx, vec![]);
+        let texts = all_rendered_texts(&shapes);
+        assert!(
+            texts.iter().any(|text| text.contains(tags_title)),
+            "{id}: panel title {tags_title:?} missing"
+        );
+        assert!(
+            texts.iter().any(|text| text.contains(network)),
+            "{id}: network header {network:?} missing"
+        );
+
+        app.new_block("NO");
+        frame(&mut app, &ctx, vec![]);
+        let shapes = frame(&mut app, &ctx, vec![]);
+        let texts = all_rendered_texts(&shapes);
+        for folder in folders {
+            assert!(
+                texts.iter().any(|text| text == folder),
+                "{id}: instruction folder {folder:?} missing"
+            );
+        }
+        assert!(
+            texts.iter().any(|text| text == mnemonic),
+            "{id}: mnemonic {mnemonic:?} missing from the instruction box"
+        );
+        assert!(
+            texts.iter().any(|text| text.contains(address)),
+            "{id}: address format hint {address:?} missing"
+        );
+        app.block = None;
+    }
+    Ok(())
+}
+
+#[test]
+fn render_brand_screenshots() -> TestResult {
+    let Some(folder) = std::env::var_os("CLPSIM_BRAND_SHOTS") else {
+        return Ok(());
+    };
+    let folder = std::path::PathBuf::from(folder);
+    fs::create_dir_all(&folder)?;
+    for (id, slug) in [
+        ("siemens", "siemens"),
+        ("slc", "slc"),
+        ("mitsubishi", "mitsubishi"),
+        ("clic", "clic"),
+        ("iec", "iec"),
+    ] {
+        for dark in [false, true] {
+            let mut app = Workbench::from_lesson("conveyor")?;
+            app.change_profile(Profile::builtin(id)?);
+            app.set_experience(experience::Experience::Industrial);
+            app.play_lesson();
+            while app.playing && app.sim.now_ms < 4_000 {
+                app.scan(false);
+            }
+            if dark {
+                app.theme = egui::ThemePreference::Dark;
+            }
+            let mut renderer = crate::capture::Renderer::new(1400, 880, dark)?;
+            let pixels = renderer.render(&mut app, 4)?;
+            let name = format!(
+                "marcas-{slug}-{}.png",
+                if dark { "escuro" } else { "claro" }
+            );
+            let mut encoder = png::Encoder::new(
+                BufWriter::new(fs::File::create(folder.join(name))?),
+                1400,
+                880,
+            );
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.write_header()?.write_image_data(pixels)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn render_experience_screenshots() -> TestResult {
     let Some(folder) = std::env::var_os("CLPSIM_MODE_SHOTS") else {
         return Ok(());

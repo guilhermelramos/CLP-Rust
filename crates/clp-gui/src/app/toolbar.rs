@@ -267,8 +267,12 @@ impl Workbench {
         };
         let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::click());
         let hot = response.hovered() || response.has_focus();
+        let active_fill = self
+            .look
+            .accent(ui.visuals().dark_mode)
+            .unwrap_or(BUTTON_ON);
         let fill = match (btn.selected, hot) {
-            (true, _) => BUTTON_ON,
+            (true, _) => active_fill,
             (false, true) => BUTTON_HOVER,
             (false, false) => BUTTON_FILL,
         };
@@ -616,7 +620,10 @@ impl Workbench {
     pub(super) fn load(&mut self, project: Project, path: Option<PathBuf>) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         let share = self.share.take();
+        let look = self.look;
         if let Some(mut app) = self.record_result(Self::new(project)) {
+            app.look = look;
+            app.sync_brand();
             app.theme = self.theme;
             app.show_minimap = self.show_minimap;
             app.panels = std::mem::take(&mut self.panels);
@@ -672,7 +679,10 @@ impl Workbench {
             let storage = self.storage.clone();
             let recent = self.recent_files.clone();
             let theme = self.theme;
+            let look = self.look;
             if let Some(mut app) = self.record_result(Self::new(draft.project)) {
+                app.look = look;
+                app.sync_brand();
                 app.theme = theme;
                 app.storage = storage;
                 app.recent_files = recent;
@@ -756,11 +766,12 @@ impl Workbench {
             ui.label(label(name, 12.0, color));
             ui.separator();
             let profile = self.sim.profile.name.clone();
+            let brand_name = self.look.brand().name();
             ui.menu_button(RichText::new(profile).color(p.sub).size(13.0), |ui| {
                 self.profile_menu(ui);
             })
             .response
-            .on_hover_text("Perfil do CLP. Clique para trocar");
+            .on_hover_text(format!("Perfil do CLP · {brand_name}. Clique para trocar"));
             ui.separator();
             ui.label(
                 RichText::new(format!(
