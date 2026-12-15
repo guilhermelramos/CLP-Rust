@@ -685,8 +685,10 @@ impl Workbench {
             if self.commit_text() {
                 let p = &self.editor.project;
                 let result = clp_ladder::export_xml(&p.program, &p.profile, &p.tags);
-                if let Some(xml) = self.record_result(result) {
-                    self.record_result(platform::export("xml", &xml));
+                if let Some(xml) = self.record_result(result)
+                    && let Some(Some(path)) = self.record_result(platform::export("xml", &xml))
+                {
+                    self.log(format!("PLCopen XML salvo em {}", path.display()), false);
                 }
             }
             ui.close();

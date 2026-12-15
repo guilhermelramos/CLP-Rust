@@ -69,7 +69,7 @@ cargo xtask web
 python -m http.server 8000 --bind 127.0.0.1 --directory target/web
 ```
 
-Abra [a bancada local](http://127.0.0.1:8000/) em um navegador com WebGL. Em **Arquivo**, baixe o projeto `.ron` e confira o arquivo antes de fechar a aba. Você pode reabrir o RON, importar Ladder ou um perfil TOML e exportar LD, XML e CSV. O limite de entrada e de CSV é 16 MiB. Para cenários TOML com arquivos relativos ou mais de 100 mil intervalos de simulação na exportação, use a versão desktop. O Modbus fica na CLI.
+Abra [a bancada local](http://127.0.0.1:8000/) em um navegador com WebGL. Em **Arquivo**, baixe o projeto `.ron` e confira o arquivo antes de fechar a aba. Você pode reabrir o RON, importar Ladder ou um perfil TOML e exportar LD, XML e CSV. O limite de entrada e de CSV é 16 MiB. Para cenários TOML com arquivos relativos ou mais de 100 mil intervalos de simulação na exportação, use a versão desktop. No navegador, o progresso e as edições ficam na aba atual. A recuperação de sessão e a exportação de GIF estão disponíveis no desktop. O Modbus fica na CLI.
 
 <details>
 <summary><strong>Instalar no Windows 10/11 · PowerShell</strong></summary>
@@ -176,11 +176,11 @@ O exemplo de `grade` usa uma pasta `entregas` com um programa `.ld` por aluno. P
 
 ## Construído para observar e reproduzir
 
-**205 testes locais passaram**, incluindo instruções, cenários, persistência, snapshots e interação com os controles da interface. Os **17 cenários** passaram nas **103 asserções**. O relógio virtual, a seed e o passo fixo tornam os experimentos reproduzíveis.
+**206 testes locais passaram**, incluindo instruções, cenários, persistência, snapshots e interação com os controles da interface. Os **17 cenários** passaram nas **103 asserções**. O relógio virtual, a seed e o passo fixo tornam os experimentos reproduzíveis.
 
 O benchmark Criterion mediu **47,6 µs por scan de 1.000 redes de selo**, abaixo da meta de 1 ms, em Ryzen 5 5600, Linux x86-64 e Rust 1.100.1. A medição usa 50 amostras e inclui captura, execução e publicação das saídas. Veja o [benchmark](crates/clp-ladder/benches/scan.rs).
 
-A [CI](.github/workflows/ci.yml) executa as verificações no Windows MSVC e no Arch Linux. A suíte com todos os recursos inclui testes de comunicação local e de interação com a interface.
+A [CI](.github/workflows/ci.yml) executa as verificações no Windows MSVC e no Arch Linux e compila a interface para WebAssembly. A suíte com todos os recursos inclui testes de comunicação local e de interação com a interface.
 
 <details>
 <summary><strong>Reproduzir as verificações</strong></summary>

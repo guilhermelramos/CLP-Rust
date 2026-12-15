@@ -1,4 +1,4 @@
-use super::{Import, Kind, Profile, Project, Selection, config_dir, data_dir, remember};
+use super::{Import, Kind, Profile, Project, Selection, config_dir, data_dir};
 use std::{fs, path::PathBuf};
 fn dialog() -> rfd::FileDialog {
     let mut dialog = rfd::FileDialog::new();
@@ -79,11 +79,12 @@ pub fn select(kind: Kind, ctx: &eframe::egui::Context) -> Selection {
     rx
 }
 
-pub fn export(extension: &str, text: &str) -> clp_scenario::Result<()> {
+pub fn export(extension: &str, text: &str) -> clp_scenario::Result<Option<PathBuf>> {
     if let Some(path) = save(extension) {
-        clp_scenario::save_text(path, text)?;
+        clp_scenario::save_text(&path, text)?;
+        return Ok(Some(path));
     }
-    Ok(())
+    Ok(None)
 }
 
 pub fn trace(project: &Project) -> clp_scenario::Result<Option<clp_scenario::Report>> {

@@ -1,6 +1,6 @@
 use super::{Import, Kind, Profile, Project, Selection};
 use clp_scenario::{Error, Report};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use wasm_bindgen::prelude::*;
 
 pub const OPEN_LABEL: &str = "Abrir projeto .ron…    Ctrl+O";
@@ -12,8 +12,6 @@ extern "C" {
     #[wasm_bindgen(catch)]
     fn download(name: &str, bytes: &[u8]) -> Result<(), JsValue>;
 }
-
-pub fn remember(_: &Path) {}
 
 pub fn select(kind: Kind, ctx: &eframe::egui::Context) -> Selection {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -50,8 +48,9 @@ fn offer(name: &str, bytes: &[u8]) -> clp_scenario::Result<()> {
     download(name, bytes).map_err(|_| Error::Invalid("Não foi possível iniciar o download".into()))
 }
 
-pub fn export(extension: &str, text: &str) -> clp_scenario::Result<()> {
-    offer(&format!("projeto.{extension}"), text.as_bytes())
+pub fn export(extension: &str, text: &str) -> clp_scenario::Result<Option<PathBuf>> {
+    offer(&format!("projeto.{extension}"), text.as_bytes())?;
+    Ok(None)
 }
 
 #[derive(Default)]
@@ -91,9 +90,8 @@ pub fn save_project(
     project: &Project,
     _: Option<PathBuf>,
 ) -> clp_scenario::Result<Option<PathBuf>> {
-    export("ron", &project.to_ron()?)?;
     // A browser cannot confirm a completed download or overwrite the original.
-    Ok(None)
+    export("ron", &project.to_ron()?)
 }
 
 // No native configuration or session files in the browser.
