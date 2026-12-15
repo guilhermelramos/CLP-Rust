@@ -1,6 +1,6 @@
 use crate::{Address, Area, Clock, Error, Layout, ProcessImage, Value};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Cell {
     image: Value,
     field: Value,
@@ -33,7 +33,7 @@ impl Cell {
 /// program are observed once per completed scan, so a value that toggles and
 /// returns within the same scan is not reported. Forcing is observed at once,
 /// with the instant of the last completed scan.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Memory {
     banks: [Vec<Cell>; Area::ALL.len()],
     now: Clock,

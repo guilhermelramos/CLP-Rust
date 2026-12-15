@@ -1,3 +1,4 @@
+use super::state::{Reader, Writer, invalid_state};
 use super::{Operand, Registry, arity};
 use crate::{Address, Context, DIV_ZERO, DataType, Error, Instruction, OVERFLOW, Value};
 
@@ -190,5 +191,23 @@ impl Instruction for Pid {
         self.integral = 0.0;
         self.last = None;
         self.was_manual = false;
+    }
+    fn snapshot(&self) -> Option<Vec<u8>> {
+        let mut writer = Writer::new();
+        writer.f64(self.integral);
+        writer.opt_sample(self.last);
+        writer.bool(self.was_manual);
+        Some(writer.finish())
+    }
+    fn restore(&mut self, state: Option<&[u8]>) -> Result<(), Error> {
+        let mut reader = Reader::new(state.ok_or_else(invalid_state)?);
+        let integral = reader.f64()?;
+        let last = reader.opt_sample()?;
+        let was_manual = reader.bool()?;
+        reader.finish()?;
+        self.integral = integral;
+        self.last = last;
+        self.was_manual = was_manual;
+        Ok(())
     }
 }

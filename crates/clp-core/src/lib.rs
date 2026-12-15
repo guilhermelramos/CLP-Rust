@@ -2,9 +2,11 @@
 mod instructions;
 mod memory;
 mod runtime;
+mod snapshot;
 pub use instructions::*;
 pub use memory::Memory;
 pub use runtime::*;
+pub use snapshot::{Snapshot, SnapshotHistory};
 mod types;
 pub use types::*;
 
@@ -45,6 +47,15 @@ pub struct Context<'a> {
 pub trait Instruction: Send {
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error>;
     fn restart(&mut self, _cold: bool) {}
+    /// Opaque state used by [`Plc::snapshot`]. Stateful custom instructions
+    /// should return `Some` bytes and restore them; the default is stateless.
+    fn snapshot(&self) -> Option<Vec<u8>> {
+        None
+    }
+    /// Restores bytes previously returned by [`Instruction::snapshot`].
+    fn restore(&mut self, _state: Option<&[u8]>) -> Result<(), Error> {
+        Ok(())
+    }
     /// Addresses written by this instruction. Timers and counters report
     /// their instance (`TimerQ`/`CounterQ`). Every other address operand is a
     /// read. Used by tooling such as the cross reference; never by the scan.

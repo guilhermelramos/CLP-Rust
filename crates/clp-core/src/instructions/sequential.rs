@@ -1,3 +1,4 @@
+use super::state::{Reader, Writer, invalid_state};
 use super::{Operand, Registry, arity};
 use crate::{Address, Area, Context, DataType, Error, Instruction, OVERFLOW, Value};
 
@@ -209,6 +210,27 @@ impl Instruction for Timer {
         self.started = None;
         self.restore = !cold;
     }
+    fn snapshot(&self) -> Option<Vec<u8>> {
+        let mut writer = Writer::new();
+        writer.bool(self.previous);
+        writer.opt_u64(self.started);
+        writer.u64(self.saved);
+        writer.bool(self.restore);
+        Some(writer.finish())
+    }
+    fn restore(&mut self, state: Option<&[u8]>) -> Result<(), Error> {
+        let mut reader = Reader::new(state.ok_or_else(invalid_state)?);
+        let previous = reader.bool()?;
+        let started = reader.opt_u64()?;
+        let saved = reader.u64()?;
+        let restore = reader.bool()?;
+        reader.finish()?;
+        self.previous = previous;
+        self.started = started;
+        self.saved = saved;
+        self.restore = restore;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -314,5 +336,20 @@ impl Instruction for Counter {
     fn restart(&mut self, _cold: bool) {
         self.last_up = false;
         self.last_down = false;
+    }
+    fn snapshot(&self) -> Option<Vec<u8>> {
+        let mut writer = Writer::new();
+        writer.bool(self.last_up);
+        writer.bool(self.last_down);
+        Some(writer.finish())
+    }
+    fn restore(&mut self, state: Option<&[u8]>) -> Result<(), Error> {
+        let mut reader = Reader::new(state.ok_or_else(invalid_state)?);
+        let last_up = reader.bool()?;
+        let last_down = reader.bool()?;
+        reader.finish()?;
+        self.last_up = last_up;
+        self.last_down = last_down;
+        Ok(())
     }
 }
