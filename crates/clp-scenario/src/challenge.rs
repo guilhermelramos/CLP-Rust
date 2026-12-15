@@ -5,7 +5,9 @@
 //! that is run against the student's project. The student sees the requirement text, never the
 //! hidden scenario. Hidden expressions only read `port.*`, `state.*` and `powered`, so they work
 //! on every profile and with any tag names.
-use crate::{Assertion, Error, Event, LESSONS, Lesson, Project, Result, Scenario, Wiring, verify};
+use crate::{
+    Assertion, Error, Event, IoElement, LESSONS, Project, Result, Scenario, Wiring, verify,
+};
 use clp_ladder::{Diagram, program_metrics};
 use clp_profiles::Profile;
 use serde::Deserialize;
@@ -31,8 +33,14 @@ pub struct Requirement {
 pub struct Spec {
     pub title: String,
     pub statement: String,
-    /// Id of the lesson that provides the plant, wiring, tags and timing.
-    pub base: String,
+    /// Id of the lesson that provides the plant, wiring, tags and timing. Exactly one of `base`
+    /// and `devices` is set.
+    #[serde(default)]
+    pub base: Option<String>,
+    /// Devices of a free I/O panel, wired and tagged automatically, for challenges that are not
+    /// tied to a bundled plant.
+    #[serde(default)]
+    pub devices: Vec<IoElement>,
     /// Instruction count of the reference solution plus a small tolerance, for the third star.
     pub par_instructions: usize,
     pub requirements: Vec<Requirement>,
@@ -41,6 +49,11 @@ pub struct Spec {
 impl Spec {
     pub fn parse(source: &str) -> Result<Self> {
         let spec: Self = toml::from_str(source).map_err(|e| Error::Invalid(e.to_string()))?;
+        if spec.base.is_some() == !spec.devices.is_empty() {
+            return Err(Error::Invalid(
+                "O desafio precisa de uma aula-base ou de dispositivos, só um dos dois".into(),
+            ));
+        }
         if spec.requirements.is_empty() || spec.par_instructions == 0 {
             return Err(Error::Invalid(
                 "O desafio precisa de requisitos e de um limite de instruções".into(),
@@ -119,6 +132,10 @@ pub const CHALLENGES: &[Challenge] = &[
     challenge!("estrela_triangulo"),
     challenge!("semaforo"),
     challenge!("esteira_contagem"),
+    challenge!("reversao"),
+    challenge!("partida_sequencial"),
+    challenge!("alarme_reconhecimento"),
+    challenge!("dosagem_tempo"),
 ];
 
 impl Challenge {
@@ -130,21 +147,31 @@ impl Challenge {
         Spec::parse(self.spec)
     }
 
-    fn lesson(spec: &Spec) -> Result<&'static Lesson> {
-        LESSONS
-            .iter()
-            .find(|l| l.id == spec.base)
-            .ok_or_else(|| Error::Invalid(format!("Lição base '{}' não encontrada", spec.base)))
+    /// The project the challenge starts from, in the profile of the lesson or in IEC for panels.
+    fn base_project(spec: &Spec) -> Result<Project> {
+        if let Some(id) = &spec.base {
+            return LESSONS
+                .iter()
+                .find(|l| l.id == *id)
+                .ok_or_else(|| Error::Invalid(format!("Lição base '{id}' não encontrada")))?
+                .project();
+        }
+        let mut project = Project::free(&spec.title, "iec")?;
+        for device in &spec.devices {
+            project.add_io(device.clone())?;
+        }
+        Ok(project)
     }
 
     fn project(&self, program: Diagram, profile: Profile) -> Result<Project> {
         let spec = self.spec()?;
-        let mut project = Self::lesson(&spec)?.project()?;
+        let mut project = Self::base_project(&spec)?;
         project.program = program;
         let scenario = &mut project.scenarios[0];
         scenario.name = spec.title;
         scenario.description = spec.statement;
         scenario.assertions.clear();
+        scenario.events.clear();
         project.converted(profile)
     }
 
@@ -168,7 +195,8 @@ impl Challenge {
     /// asked for; it only affects the stars.
     pub fn grade(&self, project: &Project, hints_used: usize) -> Result<Outcome> {
         let spec = self.spec()?;
-        let base = Self::lesson(&spec)?.project()?.scenario()?.clone();
+        let base_project = Self::base_project(&spec)?;
+        let base = base_project.scenario()?.clone();
         let student = project.scenario()?;
         if student.plant != base.plant {
             return Err(Error::Invalid(format!(
@@ -189,7 +217,7 @@ impl Challenge {
                 failed_at_ms: None,
             };
             if error.is_none() {
-                match self.run_requirement(project, &base, requirement) {
+                match self.run_requirement(project, &base_project, requirement) {
                     Ok(report) => {
                         result.passed = report.passed();
                         result.failed_at_ms = report
@@ -257,7 +285,7 @@ impl Challenge {
     fn run_requirement(
         &self,
         project: &Project,
-        base: &Scenario,
+        base_project: &Project,
         requirement: &Requirement,
     ) -> Result<crate::Report> {
         let student = project.scenario()?;
@@ -272,10 +300,12 @@ impl Challenge {
             duration_ms: requirement.duration_ms,
             events: requirement.events.clone(),
             assertions: requirement.assertions.clone(),
-            ..base.clone()
+            ..base_project.scenario()?.clone()
         };
         scenario.validate()?;
         let mut hidden = project.clone();
+        // The devices belong to the challenge: the student's wiring is what gets tested.
+        hidden.panel.clone_from(&base_project.panel);
         hidden.scenarios = vec![scenario];
         hidden.active = 0;
         verify(&hidden)

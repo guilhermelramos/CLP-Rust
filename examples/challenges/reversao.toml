@@ -1,0 +1,193 @@
+title = "Desafio · Reversão de motor"
+statement = "Monte a partida com reversão de um motor trifásico com dois contatores: KM_FWD gira para a frente e KM_REV para trás. Os botões FWD e REV dão a partida, e STOP é um botão normalmente fechado: em repouso o contato está fechado, então o programa lê o contato com NO(STOP) e ele abre ao apertar. Os dois contatores nunca podem fechar juntos, senão há curto entre fases. Inverta o sentido só depois de parar."
+par_instructions = 12
+
+[[devices]]
+name = "fwd"
+kind = { button = { form = "normally_open", latching = false } }
+
+[[devices]]
+name = "rev"
+kind = { button = { form = "normally_open", latching = false } }
+
+[[devices]]
+name = "stop"
+kind = { button = { form = "normally_closed", latching = false } }
+
+[[devices]]
+name = "km_fwd"
+kind = "motor"
+
+[[devices]]
+name = "km_rev"
+kind = "motor"
+
+
+[[requirements]]
+text = "FWD liga KM_FWD, que continua ligado depois de soltar o botão."
+hints = [
+  "O contator precisa se manter sozinho depois do pulso.",
+  "Use um selo: o próprio contato de KM_FWD em paralelo com FWD.",
+  "{ NO(FWD) | NO(KM_FWD) } NO(STOP) COIL(KM_FWD). O contato de STOP é NO porque o botão é normalmente fechado.",
+]
+duration_ms = 1500
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "fwd"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "fwd"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 900
+expr = "port.km_fwd && !port.km_rev"
+
+[[requirements]]
+text = "REV liga KM_REV, que também se mantém."
+hints = [
+  "O sentido contrário funciona como o direto, com outro contator.",
+  "Repita o selo para KM_REV, com o botão REV.",
+  "{ NO(REV) | NO(KM_REV) } NO(STOP) COIL(KM_REV).",
+]
+duration_ms = 1500
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "rev"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "rev"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 900
+expr = "port.km_rev && !port.km_fwd"
+
+[[requirements]]
+text = "STOP desliga o contator que estiver ligado."
+hints = [
+  "O motor não obedece à parada.",
+  "STOP é normalmente fechado: o contato lido no programa é NO(STOP), em série com as duas bobinas.",
+  "Ponha NO(STOP) em série nas duas redes, depois do ramo do selo.",
+]
+duration_ms = 3000
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "fwd"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "fwd"
+value = false
+[[requirements.events]]
+at_ms = 1000
+action = "set"
+target = "stop"
+value = false
+[[requirements.events]]
+at_ms = 1250
+action = "set"
+target = "stop"
+value = true
+[[requirements.events]]
+at_ms = 1800
+action = "set"
+target = "rev"
+value = true
+[[requirements.events]]
+at_ms = 2050
+action = "set"
+target = "rev"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 800
+expr = "port.km_fwd"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 1200
+expr = "!port.km_fwd && !port.km_rev"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 2500
+expr = "port.km_rev && !port.km_fwd"
+
+[[requirements]]
+text = "Com um sentido ligado, apertar o outro botão não fecha o segundo contator (intertravamento)."
+hints = [
+  "Os dois contatores fecharam juntos, e isso queima o motor.",
+  "Cada contator deve ser impedido pelo contato do outro.",
+  "Ponha NC(KM_REV) na rede de KM_FWD e NC(KM_FWD) na rede de KM_REV.",
+]
+duration_ms = 3000
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "fwd"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "fwd"
+value = false
+[[requirements.events]]
+at_ms = 1000
+action = "set"
+target = "rev"
+value = true
+[[requirements.events]]
+at_ms = 1250
+action = "set"
+target = "rev"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 1500
+expr = "port.km_fwd && !port.km_rev"
+[[requirements.assertions]]
+kind = "always"
+expr = "!(port.km_fwd && port.km_rev)"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 2900
+expr = "port.km_fwd && !port.km_rev"
+
+[[requirements]]
+text = "Apertar FWD e REV ao mesmo tempo nunca fecha os dois contatores."
+hints = [
+  "Os dois botões juntos não podem fechar os dois contatores.",
+  "O intertravamento deve valer também no mesmo instante.",
+  "Mantenha NC(KM_REV) e NC(KM_FWD) cruzados: o primeiro a fechar impede o outro.",
+]
+duration_ms = 2000
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "fwd"
+value = true
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "rev"
+value = true
+[[requirements.events]]
+at_ms = 400
+action = "set"
+target = "fwd"
+value = false
+[[requirements.events]]
+at_ms = 400
+action = "set"
+target = "rev"
+value = false
+[[requirements.assertions]]
+kind = "always"
+expr = "!(port.km_fwd && port.km_rev)"
