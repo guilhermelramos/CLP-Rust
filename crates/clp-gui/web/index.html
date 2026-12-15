@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>clpsim · Laboratório de automação</title>
+<style>
+  body { margin: 0; background: #102b40; color: white; font: 1rem system-ui }
+  canvas { display: block; width: 100vw; height: 100vh; min-width: 920px; min-height: 620px }
+  #status { position: fixed; inset: 35% 10% auto; text-align: center }
+</style>
+<canvas id="app" aria-label="Bancada de simulação Ladder"></canvas>
+<p id="status" role="status">Carregando o laboratório…</p>
+<script type="module">
+  const status = document.querySelector("#status");
+  try {
+    const { default: init, start } = await import("./clpsim.js");
+    await init();
+    await start(document.querySelector("#app"));
+    status.remove();
+    window.addEventListener("keydown", event => {
+      if (event.key === "F5" && !event.ctrlKey && !event.shiftKey) event.preventDefault();
+    });
+  } catch (error) {
+    status.textContent = "Falha ao abrir o clpsim. Confira a conexão e o suporte a WebGL.";
+    console.error(error);
+  }
+</script>
+</html>

@@ -2,6 +2,7 @@
 //! using the same CPU renderer as the documentation snapshots.
 use super::*;
 use crate::capture::{CaptureError, Renderer};
+use std::fs;
 use std::{
     io::{BufWriter, Write},
     path::Path,

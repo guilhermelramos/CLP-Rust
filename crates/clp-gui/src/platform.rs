@@ -1,5 +1,34 @@
 //! Native dialogs, app directories, and lightweight session persistence.
+use clp_profiles::Profile;
+use clp_scenario::Project;
+#[cfg(not(target_arch = "wasm32"))]
 use directories::ProjectDirs;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native::*;
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web::*;
+
+pub const DOWNLOADS: bool = cfg!(target_arch = "wasm32");
+
+pub enum Import {
+    Project(Box<Project>, Option<PathBuf>),
+    Ladder(String),
+    Profile(Box<Profile>),
+}
+
+pub enum Kind {
+    Project,
+    Ladder,
+    Profile,
+}
+
+pub type Selection = std::sync::mpsc::Receiver<Result<Import, String>>;
+
 use eframe::egui::ThemePreference;
 use std::{
     collections::BTreeMap,
@@ -177,32 +206,24 @@ where
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn directories() -> Option<ProjectDirs> {
     ProjectDirs::from("org", "clpsim", "clpsim")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn background(task: impl FnOnce() + Send + 'static) {
     std::thread::spawn(task);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn config_dir() -> Option<PathBuf> {
     directories().map(|dirs| dirs.config_dir().to_owned())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn data_dir() -> Option<PathBuf> {
     directories().map(|dirs| dirs.data_dir().to_owned())
-}
-
-fn dialog() -> rfd::FileDialog {
-    let mut dialog = rfd::FileDialog::new();
-    if let Some(path) = config_dir()
-        .and_then(|dir| fs::read_to_string(dir.join("last-directory")).ok())
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir())
-    {
-        dialog = dialog.set_directory(path);
-    }
-    dialog
 }
 
 pub fn remember(path: &Path) {
@@ -472,45 +493,6 @@ pub fn mark_tutorial_seen() {
     {
         let _ = fs::write(config.join("tutorial-seen"), "1");
     }
-}
-
-pub fn open() -> Option<PathBuf> {
-    dialog()
-        .set_title("Abrir projeto ou cenário")
-        .add_filter("Projeto ou cenário", &["ron", "toml"])
-        .pick_file()
-}
-
-pub fn open_ladder() -> Option<PathBuf> {
-    dialog()
-        .set_title("Importar Ladder")
-        .add_filter("Ladder", &["ld"])
-        .pick_file()
-}
-
-pub fn open_profile() -> Option<PathBuf> {
-    dialog()
-        .set_title("Carregar perfil TOML")
-        .add_filter("Perfil", &["toml"])
-        .pick_file()
-}
-
-pub fn save(extension: &str) -> Option<PathBuf> {
-    let mut dialog = dialog();
-    if let Some(data) = data_dir()
-        && fs::create_dir_all(&data).is_ok()
-    {
-        dialog = dialog.set_directory(data);
-    }
-    let default = format!("projeto.{extension}");
-    let mut path = dialog
-        .add_filter("clpsim", &[extension])
-        .set_file_name(default)
-        .save_file()?;
-    if path.extension().is_none() {
-        path.set_extension(extension);
-    }
-    Some(path)
 }
 
 #[cfg(test)]

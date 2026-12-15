@@ -1,5 +1,6 @@
 use clp_gui::Workbench;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     let path = std::env::args_os().nth(1);
     let options = eframe::NativeOptions {
@@ -25,4 +26,24 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub async fn start(
+    canvas: eframe::web_sys::HtmlCanvasElement,
+) -> Result<(), wasm_bindgen::JsValue> {
+    eframe::WebRunner::new()
+        .start(
+            canvas,
+            Default::default(),
+            Box::new(|cc| {
+                Workbench::configure(&cc.egui_ctx);
+                Ok(Box::new(Workbench::from_lesson("tank")?))
+            }),
+        )
+        .await
 }

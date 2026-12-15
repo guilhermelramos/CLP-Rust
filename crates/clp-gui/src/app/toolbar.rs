@@ -543,11 +543,15 @@ impl Workbench {
         }
     }
     pub(super) fn load(&mut self, project: Project, path: Option<PathBuf>) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
         let share = self.share.take();
         if let Some(mut app) = self.record_result(Self::new(project)) {
             app.theme = self.theme;
             app.show_minimap = self.show_minimap;
-            app.share = share;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                app.share = share;
+            }
             app.progress = self.progress.clone();
             app.progress_persist = self.progress_persist;
             app.storage = self.storage.clone();
@@ -562,7 +566,10 @@ impl Workbench {
             *self = app;
             true
         } else {
-            self.share = share;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.share = share;
+            }
             false
         }
     }
@@ -612,64 +619,63 @@ impl Workbench {
     }
 
     fn file_menu(&mut self, ui: &mut Ui) {
-        if ui.button("Abrir projeto ou cenário…    Ctrl+O").clicked() {
-            self.open();
+        if ui.button(platform::OPEN_LABEL).clicked() {
+            self.selection = Some(platform::select(platform::Kind::Project, ui.ctx()));
             ui.close();
         }
-        ui.menu_button("Recentes", |ui| {
-            let recent = self.recent_files.clone();
-            if recent.is_empty() {
-                ui.add_enabled(false, egui::Button::new("Nenhum arquivo recente"));
-                return;
-            }
-            for path in recent {
-                let name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .map(ToOwned::to_owned)
-                    .unwrap_or_else(|| path.display().to_string());
-                let full = path.display().to_string();
-                if ui.button(name).on_hover_text(full).clicked() {
-                    if let Some(p) = self.record_result(Project::load(&path)) {
-                        self.request_open(p, Some(path));
+        if !platform::DOWNLOADS {
+            ui.menu_button("Recentes", |ui| {
+                let recent = self.recent_files.clone();
+                if recent.is_empty() {
+                    ui.add_enabled(false, egui::Button::new("Nenhum arquivo recente"));
+                    return;
+                }
+                for path in recent {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(ToOwned::to_owned)
+                        .unwrap_or_else(|| path.display().to_string());
+                    let full = path.display().to_string();
+                    if ui.button(name).on_hover_text(full).clicked() {
+                        if let Some(p) = self.record_result(Project::load(&path)) {
+                            self.request_open(p, Some(path));
+                        }
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if ui.button("Limpar recentes").clicked() {
+                    self.recent_files.clear();
+                    if self.is_platform_storage() {
+                        platform::clear_recent();
                     }
                     ui.close();
                 }
-            }
-            ui.separator();
-            if ui.button("Limpar recentes").clicked() {
-                self.recent_files.clear();
-                if self.is_platform_storage() {
-                    platform::clear_recent();
-                }
-                ui.close();
-            }
-        });
-        if ui.button("Salvar projeto    Ctrl+S").clicked() {
+            });
+        }
+        let save_label = if platform::DOWNLOADS {
+            "Baixar projeto .ron    Ctrl+S"
+        } else {
+            "Salvar projeto    Ctrl+S"
+        };
+        if ui.button(save_label).clicked() {
             self.save(false);
             ui.close();
         }
-        if ui.button("Salvar como…").clicked() {
+        if !platform::DOWNLOADS && ui.button("Salvar como…").clicked() {
             self.save(true);
             ui.close();
         }
         ui.separator();
         if ui.button("Importar programa .ld…").clicked() {
-            if let Some(path) = platform::open_ladder()
-                && let Some(text) = self.record_result(fs::read_to_string(path))
-            {
-                self.source = text;
-                self.page = Page::Text;
-                self.commit_text();
-            }
+            self.selection = Some(platform::select(platform::Kind::Ladder, ui.ctx()));
             ui.close();
         }
         if ui.button("Exportar programa .ld…").clicked() {
-            if self.commit_text()
-                && let Some(path) = platform::save("ld")
-            {
-                self.record_result(clp_scenario::save_text(
-                    path,
+            if self.commit_text() {
+                self.record_result(platform::export(
+                    "ld",
                     &self.editor.project.program.to_string(),
                 ));
             }
@@ -679,39 +685,29 @@ impl Workbench {
             if self.commit_text() {
                 let p = &self.editor.project;
                 let result = clp_ladder::export_xml(&p.program, &p.profile, &p.tags);
-                if let Some(xml) = self.record_result(result)
-                    && let Some(path) = platform::save("xml")
-                    && self
-                        .record_result(clp_scenario::save_text(&path, &xml))
-                        .is_some()
-                {
-                    self.log(format!("PLCopen XML salvo em {}", path.display()), false);
+                if let Some(xml) = self.record_result(result) {
+                    self.record_result(platform::export("xml", &xml));
                 }
             }
             ui.close();
         }
         if ui.button("Carregar perfil TOML…").clicked() {
-            if let Some(path) = platform::open_profile()
-                && let Some(profile) = self.record_result(Profile::load(path))
-            {
-                self.change_profile(profile);
-            }
+            self.selection = Some(platform::select(platform::Kind::Profile, ui.ctx()));
             ui.close();
         }
         if ui.button("Exportar trace CSV…").clicked() {
             if self.commit_text()
-                && let Some(path) = platform::save("csv")
+                && let Some(Some(report)) =
+                    self.record_result(platform::trace(&self.editor.project))
             {
-                let result = clp_scenario::save_trace(&self.editor.project, path);
-                if let Some(report) = self.record_result(result) {
-                    self.log(
-                        format!("Trace gravado com {} amostras", report.samples),
-                        false,
-                    );
-                }
+                self.log(
+                    format!("Trace exportado com {} amostras", report.samples),
+                    false,
+                );
             }
             ui.close();
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if ui
             .button("Compartilhar experimento (GIF, até 6 s)…")
             .clicked()
@@ -738,11 +734,25 @@ impl Workbench {
             ui.close();
         }
     }
-    pub(super) fn open(&mut self) {
-        if let Some(path) = platform::open()
-            && let Some(p) = self.record_result(Project::load(&path))
-        {
-            self.request_open(p, Some(path));
+    pub(super) fn receive_file(&mut self) {
+        let Some(selection) = &self.selection else {
+            return;
+        };
+        let result = selection.try_recv();
+        if matches!(result, Err(std::sync::mpsc::TryRecvError::Empty)) {
+            return;
+        }
+        self.selection = None;
+        let Ok(result) = result else { return };
+        match self.record_result(result) {
+            Some(platform::Import::Project(project, path)) => self.request_open(*project, path),
+            Some(platform::Import::Ladder(text)) => {
+                self.source = text;
+                self.page = Page::Text;
+                self.commit_text();
+            }
+            Some(platform::Import::Profile(profile)) => self.change_profile(*profile),
+            None => {}
         }
     }
     pub(super) fn save(&mut self, choose_path: bool) {
@@ -753,12 +763,9 @@ impl Workbench {
             None
         } else {
             self.open_path.clone()
-        }
-        .or_else(|| platform::save("ron"));
-        if let Some(path) = path
-            && self
-                .record_result(self.editor.project.save(&path))
-                .is_some()
+        };
+        if let Some(Some(path)) =
+            self.record_result(platform::save_project(&self.editor.project, path))
         {
             self.saved = self.editor.revision;
             self.record_recent(&path);
@@ -769,6 +776,7 @@ impl Workbench {
     }
     pub(super) fn status(&mut self, ui: &mut Ui) {
         let p = palette(ui);
+        #[cfg(not(target_arch = "wasm32"))]
         let share = self.share_progress();
         ui.horizontal(|ui| {
             let mode = self.sim.plc.mode();
@@ -806,6 +814,7 @@ impl Workbench {
             if self.demonstration.is_some() {
                 ui.label(label("Cenário", 12.0, p.blue));
             }
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some((done, total)) = share {
                 ui.label(label(format!("GIF {done}/{total}"), 12.0, p.amber));
             }
@@ -895,7 +904,7 @@ impl Workbench {
             self.save(mods.shift);
         }
         if mods.command && pressed(Key::O) {
-            self.open();
+            self.selection = Some(platform::select(platform::Kind::Project, ctx));
         }
         if pressed(Key::F5) {
             self.mode(Mode::Run);

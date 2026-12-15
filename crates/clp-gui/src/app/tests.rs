@@ -1,5 +1,6 @@
 use super::*;
 use egui::{Context, RawInput, Rect, pos2};
+use std::fs;
 use std::{error::Error, io::BufWriter, path::Path};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -1687,5 +1688,33 @@ fn header_layout_does_not_overlap_on_narrow_or_wide_viewports() -> TestResult {
         }
     }
 
+    Ok(())
+}
+
+#[test]
+fn asynchronous_open_preserves_unsaved_edits_and_handles_cancel() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    app.editor.add_rung();
+    let before = app.editor.project.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.selection = Some(rx);
+    app.receive_file();
+    assert!(app.selection.is_some());
+    drop(tx);
+    app.receive_file();
+    assert!(app.selection.is_none());
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.selection = Some(rx);
+    tx.send(Ok(platform::Import::Project(
+        Box::new(LESSONS[0].project()?),
+        None,
+    )))?;
+    app.receive_file();
+    assert!(matches!(
+        app.pending,
+        Some(Pending::Open(_, None, AfterOpen::None))
+    ));
+    assert_eq!(app.editor.project, before);
+    assert!(app.dirty());
     Ok(())
 }

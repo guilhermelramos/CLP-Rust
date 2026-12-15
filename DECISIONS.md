@@ -119,4 +119,5 @@ Uma instrução nova implementa `Instruction` e uma fábrica registrada com `Reg
 ## Envase de garrafas
 
 A planta `filling` é nova porque as portas precisam de ligação e nenhuma planta existente tem presença de garrafa sob um bico. As garrafas entram na esteira a distância fixa, então nada surge com a esteira parada, e o modelo lê apenas `belt`, `valve` e `batch`. `present` fecha quando uma garrafa está a até 4 % do comprimento da esteira do bico e `filled` quando ela chega a 95 % de enchimento. Duas travas explicam os erros do aluno: `spill` se a válvula abre sem garrafa sob o bico e `overflow` se uma garrafa recebe mais do que cabe. `empty` conta garrafas que saem da esteira sem estar cheias. A posição e o nível de cada garrafa ficam em seis posições fixas no estado (`x0..x5`, `fill0..fill5`, com x igual a -1 para posição livre), para o CSV ter sempre as mesmas colunas. O contador de lote é um CTUD do aluno, zerado por `STOP`.
+| `wasm-bindgen` e `wasm-bindgen-futures` | Ligam o canvas, a seleção assíncrona de arquivos e os downloads ao navegador. A feature homônima de `time` habilita o cabeçalho XML em WASM. |
 
