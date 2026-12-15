@@ -51,7 +51,7 @@ Para criar um perfil com sintaxe existente, copie um TOML, altere os limites e a
 
 ## Dicas em níveis
 
-Cada asserção pode trazer `hints`, uma lista da dica mais vaga à mais próxima da solução. `Assertion::hint(nível)` começa em 0 e repete a última dica além do fim da lista. Sem `hints`, a `message` serve como dica única. Quem escolhe o nível é a interface, por exemplo subindo um nível a cada Verificar que falha (item I15). A CLI mostra o nível pedido em `clp-cli run --hint N`. As aulas motor, estrela-triângulo, tanque e painel já trazem os três níveis. As demais seguem só com a `message`.
+Cada asserção pode trazer `hints`, uma lista da dica mais vaga à mais próxima da solução. `Assertion::hint(nível)` começa em 0 e repete a última dica além do fim da lista. Sem `hints`, a `message` serve como dica única. Quem escolhe o nível é a interface, por exemplo subindo um nível a cada Verificar que falha (item I15). A CLI mostra o nível pedido em `clp-cli run --hint N`. As aulas motor, estrela-triângulo e tanque já trazem os três níveis; o painel entra em seguida. As demais seguem só com a `message`.
 
 ## Reprodutibilidade
 
