@@ -105,9 +105,9 @@ impl Workbench {
         self.tutorial = Some(step);
         match step {
             TutorialStep::Run => {}
-            TutorialStep::Force => self.dock = Dock::Watch,
+            TutorialStep::Force => self.reveal(Pane::Watch),
             TutorialStep::Verify => {
-                self.dock = Dock::Exercise;
+                self.reveal(Pane::Exercise);
                 self.exercise_subtab = ExerciseTab::Verify;
             }
         }

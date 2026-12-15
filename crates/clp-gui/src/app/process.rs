@@ -2,31 +2,13 @@ use super::*;
 use crate::plant_view::{self, LabelMode, Placement};
 
 impl Workbench {
-    pub(super) fn sidebar(&mut self, ui: &mut Ui) {
+    pub(super) fn sidebar_panel(&mut self, ui: &mut Ui, pane: Pane) {
         let p = palette(ui);
-        ui.horizontal_wrapped(|ui| {
-            let faults = self.sim.plant.faults().len();
-            for (id, title) in [
-                (Sidebar::Plant, "Planta"),
-                (Sidebar::Io, "E/S"),
-                (Sidebar::Faults, "Falhas"),
-                (Sidebar::Tags, "Tags"),
-                (Sidebar::Properties, "Propriedades"),
-            ] {
-                if tab(ui, self.sidebar == id, title) {
-                    self.sidebar = id;
-                }
-            }
-            if faults > 0 && self.hunt.active.is_none() {
-                ui.label(label(format!("{faults} ativa(s)"), 12.0, p.red));
-            }
-        });
-        ui.separator();
         ScrollArea::vertical()
             .auto_shrink([false; 2])
-            .id_salt("process")
-            .show(ui, |ui| match self.sidebar {
-                Sidebar::Plant => {
+            .id_salt(("process", pane))
+            .show(ui, |ui| match pane {
+                Pane::Plant => {
                     if let Ok((name, plant)) = self
                         .editor
                         .project
@@ -64,7 +46,7 @@ impl Workbench {
                     ui.label(label("Sinais de campo", 13.0, p.sub));
                     self.io_rows(ui, false);
                 }
-                Sidebar::Io => {
+                Pane::Io => {
                     ui.label(label("Entradas e saídas", 16.0, p.ink));
                     self.controls(ui);
                     self.io_rows(ui, true);
@@ -97,9 +79,10 @@ impl Workbench {
                         }
                     });
                 }
-                Sidebar::Faults => self.faults(ui),
-                Sidebar::Tags => self.sidebar_tags(ui),
-                Sidebar::Properties => self.sidebar_properties(ui),
+                Pane::Faults => self.faults(ui),
+                Pane::Tags => self.sidebar_tags(ui),
+                Pane::Properties => self.sidebar_properties(ui),
+                _ => {}
             });
     }
 

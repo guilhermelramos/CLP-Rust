@@ -1578,7 +1578,7 @@ impl Workbench {
                         self.inspector.tag_address = addr_str.clone();
                         self.inspector.tag_initial = self.inspector.selected_tag_initial.clone();
                         self.inspector.tag_comment = self.inspector.selected_tag_comment.clone();
-                        self.sidebar = Sidebar::Tags;
+                        self.reveal(Pane::Tags);
                     }
                 });
             });

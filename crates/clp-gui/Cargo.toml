@@ -13,7 +13,10 @@ clp-core.workspace = true
 clp-plant.workspace = true
 clp-profiles.workspace = true
 clp-scenario.workspace = true
-eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "wayland", "x11"] }
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "persistence", "wayland", "x11"] }
+egui_tiles = "0.18"
+serde.workspace = true
+ron.workspace = true
 egui_plot = "0.38.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

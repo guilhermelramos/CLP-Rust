@@ -97,8 +97,8 @@ fn write_gif(
         egui::ThemePreference::Light
     };
     app.page = Page::Ladder;
-    app.sidebar = Sidebar::Plant;
-    app.dock = Dock::Trend;
+    app.reveal(Pane::Plant);
+    app.reveal(Pane::Trend);
     if app.editor.project.scenario().is_ok() {
         app.play_lesson();
     } else {

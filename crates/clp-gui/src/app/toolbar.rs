@@ -176,7 +176,7 @@ impl Workbench {
                 ui.close();
             }
             if ui.button("Caça-falhas").clicked() {
-                self.dock = Dock::Exercise;
+                self.reveal(Pane::Exercise);
                 self.exercise_subtab = ExerciseTab::Hunt;
                 ui.close();
             }
@@ -192,7 +192,7 @@ impl Workbench {
                 self.step_phase();
                 ui.close();
             }
-            ui.checkbox(&mut self.show_plant, "Mostrar planta");
+            ui.menu_button("Painéis", |ui| self.panels_menu(ui));
             if ui
                 .button("Ampliar a planta")
                 .on_hover_text("Janela maior, com zoom e rótulos de cada sensor e atuador")
@@ -553,7 +553,7 @@ impl Workbench {
                 self.mode(Mode::Program);
             }
             AfterOpen::Practice => {
-                self.dock = Dock::Exercise;
+                self.reveal(Pane::Exercise);
                 self.exercise_subtab = ExerciseTab::Verify;
                 if self.exercise.is_none() {
                     self.exercise_toggle();
@@ -570,6 +570,8 @@ impl Workbench {
         if let Some(mut app) = self.record_result(Self::new(project)) {
             app.theme = self.theme;
             app.show_minimap = self.show_minimap;
+            app.panels = std::mem::take(&mut self.panels);
+            app.focus_default_monitor();
             #[cfg(not(target_arch = "wasm32"))]
             {
                 app.share = share;
@@ -940,6 +942,9 @@ impl Workbench {
             || self.comment.is_some()
             || self.pending.is_some()
         {
+            return;
+        }
+        if self.panel_shortcuts(ctx) {
             return;
         }
         if ctx.input_mut(|i| {

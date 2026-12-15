@@ -38,8 +38,13 @@ impl Workbench {
                     .extend(watch.iter().filter(|a| a.area == Area::Output).take(3));
             }
         }
+        self.focus_default_monitor();
+    }
+
+    /// A project with only digital signals opens on the bit diagram instead of the trend.
+    pub(super) fn focus_default_monitor(&mut self) {
         if self.history.keys().all(|a| a.area.kind() == DataType::Bool) {
-            self.dock = Dock::Bits;
+            self.focus(Pane::Bits);
         }
     }
 
@@ -55,72 +60,27 @@ impl Workbench {
         }
     }
 
-    pub(super) fn monitor(&mut self, ui: &mut Ui) {
+    pub(super) fn events_panel(&mut self, ui: &mut Ui) {
         let p = palette(ui);
-        ui.horizontal_wrapped(|ui| {
-            for (tab_id, title) in [
-                (Dock::Trend, "Tendências"),
-                (Dock::Bits, "Diagrama de bits"),
-                (Dock::Watch, "Observação e força"),
-                (Dock::Events, "Eventos"),
-                (Dock::Exercise, "Exercício"),
-            ] {
-                let inner = ui.scope(|ui| tab(ui, self.dock == tab_id, title));
-                if tab_id == Dock::Watch {
-                    self.tutorial_anchors.force_tab = Some(inner.response.rect);
-                } else if tab_id == Dock::Exercise {
-                    self.tutorial_anchors.verify_tab = Some(inner.response.rect);
-                }
-                if inner.inner {
-                    self.dock = tab_id;
-                }
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if self.demonstration.is_some() {
-                    if ui.button("Encerrar reprodução").clicked() {
-                        self.demonstration = None;
-                        self.pause();
-                    }
-                } else if !self.is_free_project() && ui.button("Reproduzir cenário").clicked() {
-                    self.play_lesson();
-                }
-                if self.dock == Dock::Trend || self.dock == Dock::Bits {
+        ScrollArea::vertical().id_salt("events").show(ui, |ui| {
+            for entry in &self.logs {
+                ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Clique no gráfico para voltar no tempo (s)")
-                            .size(12.5)
+                        RichText::new(format!("{:>8.3} s", entry.at as f64 / 1000.0))
+                            .monospace()
                             .color(p.sub),
                     );
-                }
-            });
-        });
-        ui.separator();
-        match self.dock {
-            Dock::Trend => self.trend(ui),
-            Dock::Bits => self.bits(ui),
-            Dock::Watch => self.watch(ui),
-            Dock::Events => {
-                ScrollArea::vertical().id_salt("events").show(ui, |ui| {
-                    for entry in &self.logs {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!("{:>8.3} s", entry.at as f64 / 1000.0))
-                                    .monospace()
-                                    .color(p.sub),
-                            );
-                            ui.label(RichText::new(&entry.text).color(if entry.warning {
-                                p.red
-                            } else {
-                                p.ink
-                            }));
-                        });
-                    }
+                    ui.label(RichText::new(&entry.text).color(if entry.warning {
+                        p.red
+                    } else {
+                        p.ink
+                    }));
                 });
             }
-            Dock::Exercise => self.exercise_and_hunt_ui(ui),
-        }
+        });
     }
 
-    fn trend(&mut self, ui: &mut Ui) {
+    pub(super) fn trend(&mut self, ui: &mut Ui) {
         let p = palette(ui);
         let h = ui.available_height().max(45.0);
         let w = (ui.available_width() - 260.0).max(100.0);
@@ -268,7 +228,7 @@ impl Workbench {
         }
     }
 
-    fn bits(&mut self, ui: &mut Ui) {
+    pub(super) fn bits(&mut self, ui: &mut Ui) {
         let pal = palette(ui);
         let end = (self.sim.now_ms as f32 / 1000.0).max(5.0);
         let start = (end - 15.0).max(0.0);
@@ -422,7 +382,7 @@ impl Workbench {
         }
     }
 
-    fn watch(&mut self, ui: &mut Ui) {
+    pub(super) fn watch(&mut self, ui: &mut Ui) {
         if self.sim.tags != self.editor.project.tags
             || self.sim.udts != self.editor.project.udts
             || self.sim.profile != self.editor.project.profile
@@ -719,6 +679,6 @@ impl Workbench {
         self.clear_verification();
         self.recompile();
         self.mode(Mode::Program);
-        self.dock = Dock::Exercise;
+        self.reveal(Pane::Exercise);
     }
 }

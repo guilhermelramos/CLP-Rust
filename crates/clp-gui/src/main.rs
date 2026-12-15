@@ -7,6 +7,7 @@ fn main() -> eframe::Result {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1400.0, 880.0])
             .with_min_inner_size([920.0, 620.0]),
+        persistence_path: Workbench::layout_path(),
         ..Default::default()
     };
     eframe::run_native(
@@ -23,6 +24,7 @@ fn main() -> eframe::Result {
             app.enable_progress_persistence();
             app.enable_session_persistence(&cc.egui_ctx, check_recovery);
             app.start_tutorial_if_first_run();
+            app.restore_layout(cc.storage);
             Ok(Box::new(app))
         }),
     )
@@ -42,7 +44,9 @@ pub async fn start(
             Default::default(),
             Box::new(|cc| {
                 Workbench::configure(&cc.egui_ctx);
-                Ok(Box::new(Workbench::from_lesson("tank")?))
+                let mut app = Workbench::from_lesson("tank")?;
+                app.restore_layout(cc.storage);
+                Ok(Box::new(app))
             }),
         )
         .await

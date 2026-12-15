@@ -24,6 +24,7 @@ mod inspector;
 mod monitor;
 mod new_project;
 mod palette;
+mod panels;
 mod plant_zoom;
 mod process;
 #[cfg(not(target_arch = "wasm32"))]
@@ -33,6 +34,7 @@ mod toolbar;
 mod trail;
 mod tutorial;
 use inspector::InspectorState;
+use panels::{Pane, PanelLayout};
 use trail::{HuntSession, StarAward};
 use tutorial::{TutorialAnchors, TutorialStep};
 
@@ -41,22 +43,6 @@ enum Page {
     Ladder,
     Text,
     Symbols,
-}
-#[derive(PartialEq, Eq, Clone, Copy)]
-enum Dock {
-    Trend,
-    Bits,
-    Watch,
-    Events,
-    Exercise,
-}
-#[derive(PartialEq, Eq, Clone, Copy)]
-enum Sidebar {
-    Plant,
-    Io,
-    Faults,
-    Tags,
-    Properties,
 }
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum ExerciseTab {
@@ -134,9 +120,7 @@ pub struct Workbench {
     last_notice: Option<String>,
     logs: VecDeque<Entry>,
     page: Page,
-    sidebar: Sidebar,
-    dock: Dock,
-    show_plant: bool,
+    panels: PanelLayout,
     zoom: f32,
     show_shortcuts: bool,
     comment: Option<(usize, String)>,
@@ -243,9 +227,7 @@ impl Workbench {
             budget_ms: 0.0,
             playing: ready,
             page: Page::Ladder,
-            sidebar: Sidebar::Plant,
-            dock: Dock::Trend,
-            show_plant: true,
+            panels: PanelLayout::default(),
             show_shortcuts: false,
             zoom: 1.0,
             comment: None,
@@ -1080,8 +1062,6 @@ impl Workbench {
         self.next_hovered_address = None;
         self.tutorial_anchors.clear();
         let p = palette(ui);
-        let width = ui.available_width();
-        let height = ui.available_height();
         Panel::top("header")
             .frame(
                 Frame::NONE
@@ -1123,31 +1103,18 @@ impl Workbench {
                     .inner_margin(Margin::symmetric(12, 3)),
             )
             .show(ui, |ui| self.status(ui));
-        Panel::bottom("monitor")
-            .resizable(true)
-            .default_size((height * 0.26).round())
-            .size_range(120.0..=height.max(300.0) * 0.60)
-            .frame(
-                Frame::NONE
-                    .fill(p.surface)
-                    .inner_margin(Margin::symmetric(13, 6)),
-            )
-            .show(ui, |ui| self.monitor(ui));
-        if self.show_plant && width >= 720.0 {
-            let side = (width * 0.32).clamp(300.0, 530.0);
-            Panel::right("plant")
-                .default_size(side)
-                .size_range(290.0..=width * 0.60)
+        if self.has_minimized_panels() {
+            Panel::bottom("minimized")
                 .frame(
                     Frame::NONE
                         .fill(p.surface)
-                        .inner_margin(Margin::symmetric(14, 9)),
+                        .inner_margin(Margin::symmetric(12, 3)),
                 )
-                .show(ui, |ui| self.sidebar(ui));
+                .show(ui, |ui| self.minimized_bar(ui));
         }
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(p.paper))
-            .show(ui, |ui| self.editor_ui(ui));
+            .show(ui, |ui| self.panels_ui(ui));
         self.dialogs(ui.ctx());
         self.new_project_ui(ui.ctx());
         self.command_palette_ui(ui.ctx());
@@ -1197,6 +1164,13 @@ impl eframe::App for Workbench {
     }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.show(ui);
+    }
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.save_layout(storage);
+    }
+    /// Only the panel layout is stored; the rest of the egui memory keeps its old behaviour.
+    fn persist_egui_memory(&self) -> bool {
+        false
     }
 }
 

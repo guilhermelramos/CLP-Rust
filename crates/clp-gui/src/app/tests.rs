@@ -26,15 +26,15 @@ fn all_views_render_without_a_display() -> TestResult {
             app.scan(false);
         }
         for (page, side, dock) in [
-            (Page::Ladder, Sidebar::Plant, Dock::Trend),
-            (Page::Symbols, Sidebar::Io, Dock::Watch),
-            (Page::Text, Sidebar::Faults, Dock::Events),
-            (Page::Ladder, Sidebar::Tags, Dock::Bits),
-            (Page::Ladder, Sidebar::Properties, Dock::Exercise),
+            (Page::Ladder, Pane::Plant, Pane::Trend),
+            (Page::Symbols, Pane::Io, Pane::Watch),
+            (Page::Text, Pane::Faults, Pane::Events),
+            (Page::Ladder, Pane::Tags, Pane::Bits),
+            (Page::Ladder, Pane::Properties, Pane::Exercise),
         ] {
             app.page = page;
-            app.sidebar = side;
-            app.dock = dock;
+            app.reveal(side);
+            app.reveal(dock);
             let mut frame = ctx.run_ui(viewport(920, 620), |ui| app.show(ui));
             frame.textures_delta.clear();
             assert!(frame.shapes.len() > 25);
@@ -103,17 +103,17 @@ fn render_documentation() -> TestResult {
     };
     fs::create_dir_all(&folder)?;
     for (id, at, dock, w, h) in [
-        ("tank", 10_500, Dock::Trend, 1400, 880),
-        ("star_delta", 3300, Dock::Bits, 1400, 880),
-        ("oven", 24_000, Dock::Trend, 1400, 880),
-        ("conveyor", 4700, Dock::Watch, 920, 620),
+        ("tank", 10_500, Pane::Trend, 1400, 880),
+        ("star_delta", 3300, Pane::Bits, 1400, 880),
+        ("oven", 24_000, Pane::Trend, 1400, 880),
+        ("conveyor", 4700, Pane::Watch, 920, 620),
     ] {
         let mut app = Workbench::from_lesson(id)?;
         app.play_lesson();
         while app.playing && app.sim.now_ms < at {
             app.scan(false);
         }
-        app.dock = dock;
+        app.reveal(dock);
         snapshot(
             &mut app,
             w,
@@ -290,15 +290,15 @@ fn dark_theme_toggles_visuals_and_persists_across_lessons() -> TestResult {
     // Loading another lesson preserves the chosen theme.
     app.load(LESSONS[0].project()?, None);
     for (page, side, dock) in [
-        (Page::Ladder, Sidebar::Plant, Dock::Trend),
-        (Page::Symbols, Sidebar::Io, Dock::Watch),
-        (Page::Text, Sidebar::Faults, Dock::Events),
-        (Page::Ladder, Sidebar::Plant, Dock::Bits),
-        (Page::Ladder, Sidebar::Plant, Dock::Exercise),
+        (Page::Ladder, Pane::Plant, Pane::Trend),
+        (Page::Symbols, Pane::Io, Pane::Watch),
+        (Page::Text, Pane::Faults, Pane::Events),
+        (Page::Ladder, Pane::Plant, Pane::Bits),
+        (Page::Ladder, Pane::Plant, Pane::Exercise),
     ] {
         app.page = page;
-        app.sidebar = side;
-        app.dock = dock;
+        app.reveal(side);
+        app.reveal(dock);
         let shapes = frame(&mut app, &ctx, vec![]);
         assert!(shapes.len() > 25);
     }
@@ -862,7 +862,7 @@ fn lesson_trail_stars_tiered_hints_and_fault_hunt_work() -> TestResult {
     let mut app = Workbench::from_lesson("motor")?;
     let ctx = Context::default();
     Workbench::configure(&ctx);
-    app.dock = Dock::Exercise;
+    app.reveal(Pane::Exercise);
     app.exercise_toggle();
     for _ in 0..3 {
         frame(&mut app, &ctx, vec![]);
@@ -903,7 +903,7 @@ fn lesson_trail_stars_tiered_hints_and_fault_hunt_work() -> TestResult {
     )));
     app.show_trail = false;
 
-    // 3. Fault-hunt hides the fault in Sidebar::Faults and plant drawing, counts forcings, and scores the diagnosis.
+    // 3. Fault-hunt hides the fault in Pane::Faults and plant drawing, counts forcings, and scores the diagnosis.
     app.start_fault_hunt(7);
     assert!(app.hunt.active.is_some());
     // Plant drawing hides fault overlays while the hunt is active.
@@ -928,7 +928,7 @@ fn lesson_trail_stars_tiered_hints_and_fault_hunt_work() -> TestResult {
         visible_shapes > hidden_shapes,
         "expected fault overlay to be hidden during hunt (hidden={hidden_shapes}, visible={visible_shapes})"
     );
-    app.sidebar = Sidebar::Faults;
+    app.reveal(Pane::Faults);
     let hunt_shapes = frame(&mut app, &ctx, vec![]);
     assert!(hunt_shapes.iter().any(|item| matches!(
         &item.shape,
@@ -955,7 +955,7 @@ fn lesson_trail_stars_tiered_hints_and_fault_hunt_work() -> TestResult {
     // 4. Edited incorrect solution in Text tab keeps report & hints across frames without recompiling,
     //    and a later edit invalidates report, hints, and star_award together.
     let mut edited_app = Workbench::from_lesson("motor")?;
-    edited_app.dock = Dock::Exercise;
+    edited_app.reveal(Pane::Exercise);
     edited_app.page = Page::Text;
     edited_app.source = format!("NO(START) COIL(KM)\n{}", edited_app.source);
     edited_app.verify_exercise();
@@ -1194,7 +1194,7 @@ fn interactive_tutorial_guides_run_force_and_verify() -> TestResult {
         frame(&mut app, &ctx, vec![]);
     }
     assert_eq!(app.tutorial, Some(TutorialStep::Force));
-    assert!(app.dock == Dock::Watch);
+    assert!(app.is_pane_active(Pane::Watch));
     assert!(app.tutorial_anchors.force_btn.is_some());
 
     // Clicking Próximo advances to step 3 (Verificar) and opens Exercício.
@@ -1203,7 +1203,7 @@ fn interactive_tutorial_guides_run_force_and_verify() -> TestResult {
         frame(&mut app, &ctx, vec![]);
     }
     assert_eq!(app.tutorial, Some(TutorialStep::Verify));
-    assert!(app.dock == Dock::Exercise);
+    assert!(app.is_pane_active(Pane::Exercise));
     assert!(app.tutorial_anchors.verify_btn.is_some());
 
     // Clicking Verificar completes the tutorial automatically.
@@ -1742,9 +1742,9 @@ fn tags_and_properties_sidebar_edits_elements_and_creates_tags_inline() -> TestR
     let ctx = Context::default();
     Workbench::configure(&ctx);
 
-    // 1. Sidebar::Tags shows the 6 columns (Nome, Tipo, Endereço, Inicial, Ao vivo, Comentário)
+    // 1. Pane::Tags shows the 6 columns (Nome, Tipo, Endereço, Inicial, Ao vivo, Comentário)
     // and supports creating tags with initial value + comment (and Undo).
-    app.sidebar = Sidebar::Tags;
+    app.reveal(Pane::Tags);
     let shapes = frame(&mut app, &ctx, vec![]);
     let has_text = |shapes: &[egui::epaint::ClippedShape], needle: &str| {
         shapes
@@ -1796,7 +1796,7 @@ fn tags_and_properties_sidebar_edits_elements_and_creates_tags_inline() -> TestR
     assert!(!app.editor.project.tags.contains_key("AUX_L7"));
     assert!(!app.editor.project.tag_meta.contains_key("AUX_L7"));
 
-    // 2. Sidebar::Properties edits a timer's Preset (PT) and rung comment with Undo support.
+    // 2. Pane::Properties edits a timer's Preset (PT) and rung comment with Undo support.
     let timer_cursor = app
         .editor
         .project
@@ -1812,7 +1812,7 @@ fn tags_and_properties_sidebar_edits_elements_and_creates_tags_inline() -> TestR
         })
         .ok_or("star_delta should have a TON timer")?;
     app.editor.selected = timer_cursor.clone();
-    app.sidebar = Sidebar::Properties;
+    app.reveal(Pane::Properties);
     let shapes = frame(&mut app, &ctx, vec![]);
     assert!(has_text(&shapes, "Preset (PT)"));
 
@@ -1854,7 +1854,7 @@ fn tags_and_properties_sidebar_edits_elements_and_creates_tags_inline() -> TestR
         Some(orig_element)
     );
 
-    // 3. Inline tag creation directly from Sidebar::Properties (contact inside seal-in branch).
+    // 3. Inline tag creation directly from Pane::Properties (contact inside seal-in branch).
     app.editor.selected = Cursor::root(0, 0).child(0);
     frame(&mut app, &ctx, vec![]);
     app.inspector_set_primary_for_test("BOTAO_EXTRA");
@@ -1912,7 +1912,7 @@ fn tags_and_properties_sidebar_edits_elements_and_creates_tags_inline() -> TestR
     // 5. Tag metadata in Properties stays synchronized after Undo and Tags-tab edits,
     //    while preserving unsaved edits when an unrelated project change occurs.
     let mut meta_app = Workbench::from_lesson("motor")?;
-    meta_app.sidebar = Sidebar::Properties;
+    meta_app.reveal(Pane::Properties);
     meta_app.editor.selected = Cursor::root(0, 0).child(0); // NO(START)
     frame(&mut meta_app, &ctx, vec![]);
     assert_eq!(meta_app.inspector_selected_tag_meta_for_test(), ("", ""));
@@ -2318,7 +2318,7 @@ fn gui_shows_profile_mnemonics_in_editor_palette_and_properties() -> TestResult 
 
     // Properties heading and instruction combo use the profile mnemonic too.
     app.editor.selected = Cursor::root(0, 1);
-    app.sidebar = Sidebar::Properties;
+    app.reveal(Pane::Properties);
     for _ in 0..2 {
         frame(&mut app, &ctx, vec![]);
     }
@@ -2630,8 +2630,8 @@ fn structured_tags_expand_and_link_to_properties() -> TestResult {
         .insert("Sensores".into(), "ARRAY[1..2] OF BOOL AT I0.0".into());
     project.program = "NO(Bomba.Ativo) COIL(Q0.0)".parse()?;
     let mut app = Workbench::new(project)?;
-    app.dock = Dock::Watch;
-    app.sidebar = Sidebar::Tags;
+    app.reveal(Pane::Watch);
+    app.reveal(Pane::Tags);
     let ctx = Context::default();
     Workbench::configure(&ctx);
     for _ in 0..3 {
@@ -2651,7 +2651,7 @@ fn structured_tags_expand_and_link_to_properties() -> TestResult {
     assert!(has(&mut app, "Selecione um membro"));
     click(&mut app, &ctx, "Sensores[2]")?;
     assert!(has(&mut app, "Editar tag"));
-    app.sidebar = Sidebar::Properties;
+    app.reveal(Pane::Properties);
     for _ in 0..3 {
         frame(&mut app, &ctx, vec![]);
     }
@@ -2669,7 +2669,7 @@ fn structured_editor_creates_type_and_array_from_sidebar() -> TestResult {
     let mut app = Workbench::new(Project::free("Tipos", "iec")?)?;
     let ctx = Context::default();
     Workbench::configure(&ctx);
-    app.sidebar = Sidebar::Tags;
+    app.reveal(Pane::Tags);
     let select = |app: &mut Workbench, title: &str| -> TestResult {
         for _ in 0..3 {
             frame(app, &ctx, vec![]);
