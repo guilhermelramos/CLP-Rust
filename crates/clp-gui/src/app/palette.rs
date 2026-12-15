@@ -350,6 +350,20 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
     items
 }
 
+/// Show the profile mnemonic in instruction commands and let search match it.
+pub(super) fn apply_profile_mnemonics(items: &mut [CommandItem], profile: &Profile) {
+    for item in items {
+        if let CommandAction::InsertOp(op) = item.action {
+            let mnemonic = clp_ladder::op_mnemonic(profile, op);
+            if mnemonic != op {
+                item.title = format!("{} ({})", item.title, mnemonic);
+                item.keywords.push(' ');
+                item.keywords.push_str(&mnemonic.to_lowercase());
+            }
+        }
+    }
+}
+
 fn item(
     category: &'static str,
     title: &str,
@@ -402,6 +416,7 @@ impl Workbench {
             return;
         }
         let mut items = all_commands();
+        apply_profile_mnemonics(&mut items, &self.editor.project.profile);
         if self.is_free_project() {
             items.retain(|item| {
                 !matches!(
@@ -558,7 +573,7 @@ impl Workbench {
                     return;
                 }
                 self.page = Page::Ladder;
-                self.source = self.editor.project.program.to_string();
+                self.source = formatted_program(&self.editor.project);
                 self.new_block(op);
             }
             CommandAction::Branch => {
@@ -567,7 +582,7 @@ impl Workbench {
                 }
                 self.page = Page::Ladder;
                 self.editor.branch();
-                self.source = self.editor.project.program.to_string();
+                self.source = formatted_program(&self.editor.project);
             }
             CommandAction::AddRung => {
                 if !self.commit_text() {
@@ -575,7 +590,7 @@ impl Workbench {
                 }
                 self.page = Page::Ladder;
                 self.editor.add_rung();
-                self.source = self.editor.project.program.to_string();
+                self.source = formatted_program(&self.editor.project);
             }
             CommandAction::Undo => {
                 if !self.commit_text() {
@@ -583,7 +598,7 @@ impl Workbench {
                 }
                 self.page = Page::Ladder;
                 self.editor.history(true);
-                self.source = self.editor.project.program.to_string();
+                self.source = formatted_program(&self.editor.project);
             }
             CommandAction::Redo => {
                 if !self.commit_text() {
@@ -591,12 +606,12 @@ impl Workbench {
                 }
                 self.page = Page::Ladder;
                 self.editor.history(false);
-                self.source = self.editor.project.program.to_string();
+                self.source = formatted_program(&self.editor.project);
             }
             CommandAction::Page(page) => {
                 if self.page != page && self.commit_text() {
                     self.page = page;
-                    self.source = self.editor.project.program.to_string();
+                    self.source = formatted_program(&self.editor.project);
                     self.wiring_edit = self.editor.project.wiring.clone();
                 }
             }

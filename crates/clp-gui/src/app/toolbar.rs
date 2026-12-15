@@ -519,7 +519,7 @@ impl Workbench {
 
     pub(super) fn dirty(&self) -> bool {
         self.saved != self.editor.revision
-            || self.page == Page::Text && self.source != self.editor.project.program.to_string()
+            || self.page == Page::Text && self.source != formatted_program(&self.editor.project)
     }
     pub(super) fn request_open(&mut self, project: Project, path: Option<PathBuf>) {
         self.request_open_then(project, path, AfterOpen::None);
@@ -696,10 +696,8 @@ impl Workbench {
         }
         if ui.button("Exportar programa .ld…").clicked() {
             if self.commit_text() {
-                self.record_result(platform::export(
-                    "ld",
-                    &self.editor.project.program.to_string(),
-                ));
+                let text = formatted_program(&self.editor.project);
+                self.record_result(platform::export("ld", &text));
             }
             ui.close();
         }
@@ -946,7 +944,7 @@ impl Workbench {
                     return;
                 }
                 self.page = Page::Ladder;
-                self.source = self.editor.project.program.to_string();
+                self.source = formatted_program(&self.editor.project);
                 self.wiring_edit = self.editor.project.wiring.clone();
             }
             self.search_open = true;

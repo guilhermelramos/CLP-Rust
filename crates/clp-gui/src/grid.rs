@@ -818,6 +818,7 @@ impl Grid<'_> {
         let z = self.zoom;
         let p = self.palette;
         let painter = self.ui.painter();
+        let mnemonic = clp_ladder::op_mnemonic(&self.sim.profile, op);
         let center = cell.center();
         let point = |x, y| center + vec2(x, y) * z;
         let before_level = self.smooth_level(anim_key(cursor, 12, 0), before);
@@ -1006,7 +1007,7 @@ impl Grid<'_> {
                 text.text(
                     point(0.0, -20.5),
                     Align2::CENTER_CENTER,
-                    op,
+                    &mnemonic,
                     bold(12.0 * z),
                     title_color,
                 );
@@ -1047,7 +1048,7 @@ impl Grid<'_> {
                 text.text(
                     point(0.0, -19.5),
                     Align2::CENTER_CENTER,
-                    op,
+                    &mnemonic,
                     bold(12.5 * z),
                     title_color,
                 );
@@ -1087,7 +1088,7 @@ impl Grid<'_> {
                 text.text(
                     point(0.0, if live.invalid { -19.0 } else { -13.0 }),
                     Align2::CENTER_CENTER,
-                    op,
+                    &mnemonic,
                     bold(12.5 * z),
                     title_color,
                 );
@@ -1900,7 +1901,8 @@ fn build_tooltip(
     on: bool,
 ) -> BlockTooltip {
     let (name, summary) = instruction_summary(op);
-    let title = format!("{op} — {name}");
+    let mnemonic = clp_ladder::op_mnemonic(&sim.profile, op);
+    let title = format!("{mnemonic} — {name}");
     let mut address = None;
     let mut live_lines = Vec::new();
     let mut forced = None;
@@ -2361,7 +2363,9 @@ fn search_series(
         cursor.index = i;
         match element {
             Element::Block { op, args } => {
-                let mut matched = op.to_ascii_uppercase().contains(needle);
+                let mnemonic = clp_ladder::op_mnemonic(profile, op);
+                let mut matched = op.to_ascii_uppercase().contains(needle)
+                    || mnemonic.to_ascii_uppercase().contains(needle);
                 if !matched {
                     for arg in args {
                         if arg.to_ascii_uppercase().contains(needle) {
@@ -3311,6 +3315,34 @@ mod tests {
             settled_delay > Duration::from_millis(100),
             "paused grid should stop repainting once conduction fade settles"
         );
+        Ok(())
+    }
+    #[test]
+    fn profile_mnemonics_appear_in_tooltips_and_search() -> Result<(), Box<dyn std::error::Error>> {
+        let p = clp_profiles::Profile::builtin("slc")?;
+        let mut project = clp_scenario::Project::free("SLC", "slc")?;
+        project.tags.insert("Start".into(), "I:0/0".into());
+        project.tags.insert("Lamp".into(), "O:0/0".into());
+        project.program = clp_ladder::Diagram::parse_for_profile(
+            "XIC(Start) OTE(Lamp)\nMOV(5, N7:0)\nEQU(N7:0, 5) OTE(Lamp)",
+            &p,
+        )?;
+        let refs = clp_ladder::compile(&project.program, &p, &project.tags)?.references;
+        let sim = Simulation::new(&project)?;
+        let coil = build_tooltip("COIL", &["Lamp".into()], &sim, &refs, false, false, false);
+        assert_eq!(coil.title, "OTE — Bobina");
+        let mov = build_tooltip(
+            "MOVE",
+            &["5".into(), "N7:0".into()],
+            &sim,
+            &refs,
+            false,
+            false,
+            false,
+        );
+        assert!(mov.title.starts_with("MOV"), "{}", mov.title);
+        assert!(!search(&project.program, &p, &project.tags, "XIC").is_empty());
+        assert!(!search(&project.program, &p, &project.tags, "OTE").is_empty());
         Ok(())
     }
 }

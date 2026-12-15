@@ -165,7 +165,7 @@ impl Workbench {
         }
         if self.page != Page::Ladder {
             self.page = Page::Ladder;
-            self.source = self.editor.project.program.to_string();
+            self.source = formatted_program(&self.editor.project);
             self.wiring_edit = self.editor.project.wiring.clone();
         }
         self.editor.selected = Cursor::root(rung, 0);
