@@ -68,6 +68,10 @@ A planta `panel` é nova porque toda porta precisa de ligação, e acrescentar p
 
 Nas plantas existentes, os comandos momentâneos (Partida, Parada, Pedir travessia, chamadas do elevador) aparecem como botões pulsadores redondos: verde com contato NA e vermelho com contato NF (só `stop`). É mudança apenas de desenho: as portas, os cenários, os projetos salvos e o mapa Modbus continuam iguais, e o comando segue como pulso de 180 ms. O botão afunda e escurece enquanto está acionado, seja pelo clique ou pelo valor mantido na aba E/S. A etiqueta NA/NF indica o contato físico do botão; o programa Ladder continua decidindo se lê o contato como NA ou NF. O desenho vive em `plant_view/command.rs` e a barra lateral só chama `command_button`.
 
+## Caça-falhas
+
+`clp_scenario::hunt::Hunt` esconde uma falha na planta. A lista de suspeitas é cada par porta × falha aceito pelo modelo, em ordem estável, e o sorteio usa só um hash inteiro da seed, sem `rand`. O mesmo vale para a pontuação: parte de 1000, perde 5 por segundo virtual, 50 por forçamento novo (soltar é grátis) e 100 por resposta errada anterior, com piso de 100 para quem acerta. Acertar a porta e errar o tipo vale metade. Errar a porta vale zero. Os forçamentos só são contados se passarem por `Hunt::force`. A CLI `clp-cli hunt` pontua respostas gravadas e a interface gráfica é o item I15.
+
 ## Bibliotecas e extensibilidade
 
 O workspace usa Rust 2024. `thiserror` define os erros das bibliotecas e `anyhow` fica no binário da CLI. A interface usa egui via eframe com Glow, `egui_plot` e o seletor `rfd` sobre portal XDG no Linux. `directories` fornece as pastas de configuração e dados. A fonte DejaVu Sans Bold acompanha a [licença](crates/clp-gui/assets/LICENSE-DejaVu.txt).

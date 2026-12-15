@@ -80,7 +80,40 @@ pub enum Fault {
     PowerLoss,
 }
 
+impl std::str::FromStr for Fault {
+    type Err = Error;
+    /// Parses the name used in scenario files, such as `stuck_high`; case and underscores are ignored.
+    fn from_str(text: &str) -> Result<Self, Error> {
+        Ok(
+            match text.trim().to_ascii_lowercase().replace('_', "").as_str() {
+                "stucklow" => Self::StuckLow,
+                "stuckhigh" => Self::StuckHigh,
+                "intermittent" => Self::Intermittent,
+                "brokenwire" => Self::BrokenWire,
+                "unresponsive" => Self::Unresponsive,
+                "overload" => Self::Overload,
+                "valvestuck" => Self::ValveStuck,
+                "powerloss" => Self::PowerLoss,
+                other => return Err(Error::Config(format!("Falha desconhecida: {other}"))),
+            },
+        )
+    }
+}
+
 impl Fault {
+    /// The snake_case name used in scenario files; `FromStr` reads it back.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::StuckLow => "stuck_low",
+            Self::StuckHigh => "stuck_high",
+            Self::Intermittent => "intermittent",
+            Self::BrokenWire => "broken_wire",
+            Self::Unresponsive => "unresponsive",
+            Self::Overload => "overload",
+            Self::ValveStuck => "valve_stuck",
+            Self::PowerLoss => "power_loss",
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::StuckLow => "Travado em 0",

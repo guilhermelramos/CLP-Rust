@@ -66,6 +66,18 @@ pub enum Command {
         #[arg(long, default_value = "siemens", value_parser = ["siemens", "mitsubishi"])]
         profile: String,
     },
+    #[command(about = "Caça-falhas: sorteia uma falha pela seed e pontua a resposta do aluno.")]
+    Hunt {
+        scenario: PathBuf,
+        #[arg(long, help = "Seed que sorteia a falha escondida.")]
+        seed: u64,
+        #[arg(long, help = "Resposta no formato porta:falha, como thermal:overload.")]
+        answer: Option<String>,
+        #[arg(long, default_value_t = 0, help = "Segundos virtuais gastos na busca.")]
+        seconds: u64,
+        #[arg(long, default_value_t = 0, help = "Quantidade de forçamentos usados.")]
+        forcings: u32,
+    },
     #[command(about = "Valida o texto Ladder com um perfil embutido ou um arquivo TOML.")]
     Check {
         program: PathBuf,
