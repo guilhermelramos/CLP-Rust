@@ -1,4 +1,6 @@
 mod modbus;
+#[cfg(feature = "mqtt")]
+mod telemetry;
 
 use anyhow::Result;
 use clap::Parser;
@@ -53,6 +55,23 @@ fn main() -> Result<()> {
             let project = clp_scenario::Project::load(scenario)?;
             modbus::serve(&project, (bind, port).into(), write, play)
         }
+        Command::Telemetry {
+            scenario,
+            broker,
+            port,
+            topic_prefix,
+            client_id,
+            every,
+            play,
+        } => telemetry_command(
+            &clp_scenario::Project::load(scenario)?,
+            broker,
+            port,
+            topic_prefix,
+            client_id,
+            every,
+            play,
+        ),
         Command::Run {
             scenario,
             trace,
@@ -157,6 +176,45 @@ fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+#[cfg(feature = "mqtt")]
+fn telemetry_command(
+    project: &clp_scenario::Project,
+    host: String,
+    port: u16,
+    prefix: String,
+    client_id: String,
+    every: u64,
+    play: bool,
+) -> Result<()> {
+    let mut options = telemetry::Options {
+        host,
+        port,
+        prefix,
+        client_id,
+        every,
+        play,
+        user: None,
+        password: None,
+        limit: None,
+    };
+    options.credentials_from_env();
+    telemetry::run(project, &options)?;
+    Ok(())
+}
+
+#[cfg(not(feature = "mqtt"))]
+fn telemetry_command(
+    _: &clp_scenario::Project,
+    _: String,
+    _: u16,
+    _: String,
+    _: String,
+    _: u64,
+    _: bool,
+) -> Result<()> {
+    anyhow::bail!("Telemetria MQTT desligada: compile com `cargo build -p clp-cli --features mqtt`")
 }
 
 fn load_profile(id: &str) -> Result<Profile> {

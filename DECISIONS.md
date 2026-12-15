@@ -1,5 +1,9 @@
 # Decisões técnicas do clpsim
 
+## Telemetria MQTT
+
+O comando `clp-cli telemetry` publica o estado da planta e os sinais ligados em JSON, mas só existe com `--features mqtt`, que fica desligado por padrão: a compilação normal não abre nenhuma conexão de saída. O conteúdo vem apenas da simulação (tempo virtual `t_ms`, estado e sinais em ordem fixa de chaves), então a mesma seed publica as mesmas mensagens; o relógio de parede só dita o ritmo. A publicação usa QoS 0 e descarta a amostra se a fila encher, para um broker lento nunca atrasar o scan. O tópico é `<prefixo>/<planta>/telemetry`. Usuário e senha vêm só das variáveis `CLPSIM_MQTT_USER` e `CLPSIM_MQTT_PASSWORD`, nunca de argumento (que apareceria na lista de processos) nem de arquivo do projeto. Como esta versão não inclui TLS, a senha só é aceita com broker em `localhost` ou em endereço de loopback; um broker remoto fica para quando houver uma decisão sobre TLS e certificados.
+
 ## Objetivo e perfis
 
 O simulador usa um modelo didático comum inspirado na IEC 61131-3. As diferenças entre perfis se concentram em sintaxe, recursos, limites e resolução. Os arquivos TOML fornecem os parâmetros completos. Não há emulação de firmware, barramento, rack, remanência de fabricante, protocolos proprietários ou formato de projeto comercial.
@@ -102,6 +106,7 @@ O workspace usa Rust 2024. `thiserror` define os erros das bibliotecas e `anyhow
 | `time` | Formata o instante UTC obrigatório do cabeçalho PLCopen XML, isolado da simulação |
 | `tempfile` | Permite substituir o arquivo de destino após completar a gravação na mesma pasta, inclusive no Windows |
 | `roxmltree` | Nos testes, inspeciona conexões e variáveis do XML produzido |
+| `rumqttc` | Cliente MQTT da telemetria opcional, só com `--features mqtt` (desligado por padrão); sem TLS e sem recursos padrão, para não trazer `rustls` nem relógio de parede |
 | `png` | Nos testes, codifica as capturas de tela das malhas egui renderizadas em CPU |
 
 Uma instrução nova implementa `Instruction` e uma fábrica registrada com `Registry::register`. Use `compile_with` e habilite o nome no TOML. O [teste de extensão](crates/clp-ladder/tests/scan.rs) exemplifica a API. A referência cruzada (`Compiled::references`) usa `Instruction::writes` para saber quais endereços a instrução grava; sem essa implementação, todos os operandos contam como leitura. Campos de timer e contador (`T0.ET`, `C0.CV`) compartilham a entrada da instância, e as redes de um FB aparecem na linha da definição. `Plc::snapshot` e `Plc::restore` guardam memória, estado das instruções, potência das redes, relógio, modo, suspensão, fase do scan e falha; instruções personalizadas com estado implementam `Instruction::snapshot`/`restore` (o padrão é sem estado). `SnapshotHistory` guarda cópias a cada N scans em um anel limitado; breakpoints e tempos ficam fora do snapshot. `Compiled::metrics` e `program_metrics` resumem o programa para avaliação (redes, instruções, contatos, bobinas, blocos, ramos paralelos, profundidade e bobinas duplicadas). Para uma nova planta, implemente `Plant`, crie um `Engine::new` e passe-o a `Simulation::with_plant`. O catálogo de modelos e o desenho na GUI servem para distribuí-la como aula.

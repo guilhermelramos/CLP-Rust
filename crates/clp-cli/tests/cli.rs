@@ -214,3 +214,18 @@ fn grade_writes_a_sorted_csv_with_one_row_per_program() -> Result {
     assert!(!missing.status.success());
     Ok(())
 }
+
+#[cfg(not(feature = "mqtt"))]
+#[test]
+fn telemetry_is_off_without_the_mqtt_feature() -> Result {
+    let scenario = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("scenarios")
+        .join("motor.toml");
+    let result = cli().arg("telemetry").arg(scenario).output()?;
+    assert!(!result.status.success());
+    assert!(String::from_utf8(result.stderr)?.contains("--features mqtt"));
+    Ok(())
+}
