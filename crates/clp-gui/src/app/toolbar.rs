@@ -193,6 +193,14 @@ impl Workbench {
                 ui.close();
             }
             ui.checkbox(&mut self.show_plant, "Mostrar planta");
+            if ui
+                .button("Ampliar a planta")
+                .on_hover_text("Janela maior, com zoom e rótulos de cada sensor e atuador")
+                .clicked()
+            {
+                self.plant_zoom_toggle();
+                ui.close();
+            }
             ui.separator();
             ui.label(label("Tema", 12.0, p.sub));
             let mut pref = self.theme;
@@ -905,6 +913,7 @@ impl Workbench {
             self.show_shortcuts = false;
             self.show_trail = false;
             self.challenge.open = false;
+            self.plant_zoom.leave_full();
             self.block = None;
             self.comment = None;
             self.pending = None;

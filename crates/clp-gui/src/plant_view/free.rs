@@ -198,22 +198,29 @@ impl Scene<'_> {
         self.text(cell.center_x(), cell.y + 9.0, tag, 8.5, SUB);
     }
 
-    /// Hold the contact while the pointer is down; release after the minimum hold time.
+    /// Hold the contact while the pointer is down; release after the minimum hold time. Only the
+    /// view that took the press releases it, so a second view of the same panel (the sidebar next
+    /// to the enlarged plant) cannot cut a hold short while the button is still down.
     fn momentary(&self, name: &'static str, r: &Response, rest: bool, current: bool) {
         let operated = current != rest;
         let id = Id::unique(("free_hold", name));
         let now = (self.sim.now_ms, self.ui.input(|i| i.time));
         if r.is_pointer_button_down_on() {
             if !operated {
-                self.ctx.data_mut(|d| d.insert_temp(id, now));
+                self.ctx
+                    .data_mut(|d| d.insert_temp(id, (now.0, now.1, r.id)));
                 self.push(Touch::Set(name, Value::Bool(!rest)));
             }
         } else if operated {
-            let since = self
+            let (since_ms, since_s, owner) = self
                 .ctx
-                .data(|d| d.get_temp::<(u64, f64)>(id))
-                .unwrap_or((0, 0.0));
-            if now.0.saturating_sub(since.0) >= MIN_HOLD_MS || now.1 - since.1 >= MAX_HOLD_S {
+                .data(|d| d.get_temp::<(u64, f64, Id)>(id))
+                .unwrap_or((0, 0.0, r.id));
+            let held_elsewhere = owner != r.id && self.ctx.input(|i| i.pointer.primary_down());
+            if held_elsewhere {
+                return;
+            }
+            if now.0.saturating_sub(since_ms) >= MIN_HOLD_MS || now.1 - since_s >= MAX_HOLD_S {
                 self.push(Touch::Set(name, Value::Bool(rest)));
             } else {
                 self.ctx.request_repaint();
