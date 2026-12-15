@@ -15,10 +15,13 @@ const MINUS: &str = "#1f5fa8";
 /// Kind of field device drawn for a port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Symbol {
+    /// Push button whose contact is open at rest and closes while pressed (signal 1).
     Push,
+    /// Push button with a normally closed contact: signal 1 at rest, 0 while pressed.
     PushNc,
     Selector,
     Sensor,
+    /// Overload relay auxiliary contact (97-98): closes, signal 1, when the bimetal trips.
     Thermal,
     Analog,
     Coil,
@@ -45,7 +48,7 @@ impl Symbol {
 
 fn input_symbol(port: &str, analog: bool, control: bool) -> Symbol {
     match (control, analog) {
-        (true, _) if matches!(port, "stop" | "estop") => Symbol::PushNc,
+        (true, _) if port == "estop" => Symbol::PushNc,
         (true, _) if port.starts_with("sel_") || port == "permit" => Symbol::Selector,
         (true, _) => Symbol::Push,
         (false, true) => Symbol::Analog,
@@ -78,6 +81,10 @@ pub struct Device {
     /// PLC address written the way the profile writes it.
     pub address: String,
     pub symbol: Symbol,
+    /// The contact is closed at rest (the port rests at 1). The contact is always drawn closed
+    /// exactly while the signal is 1, so only a device that rests at 1 gets the normally
+    /// closed mark.
+    pub normally_closed: bool,
     /// Designation such as `S1`, `K1` or `H2`.
     pub name: String,
     /// The program's tag for the address, or the port name in capitals.
@@ -164,28 +171,30 @@ impl Svg {
         ));
     }
 
-    /// Switch contact on a horizontal wire from `x` to `x + 80`.
-    fn contact(&mut self, x: f32, y: f32, closed: bool) {
+    /// Switch contact on a horizontal wire from `x` to `x + 80`; `nc` adds the normally closed bar.
+    fn contact(&mut self, x: f32, y: f32, nc: bool) {
         self.wire((x, y), (x + 25.0, y));
         self.wire((x + 55.0, y), (x + 80.0, y));
         self.ring(x + 25.0, y, 2.5);
         self.ring(x + 55.0, y, 2.5);
         self.wire((x + 25.0, y), (x + 53.0, y - 16.0));
-        if closed {
+        if nc {
             self.wire((x + 55.0, y - 18.0), (x + 55.0, y - 2.0));
         }
     }
 
-    fn symbol(&mut self, x: f32, y: f32, symbol: Symbol, name: &str) {
+    fn symbol(&mut self, x: f32, y: f32, device: &Device) {
+        let (symbol, name) = (device.symbol, device.name.as_str());
         match symbol {
             Symbol::Push | Symbol::PushNc | Symbol::Selector | Symbol::Thermal => {
-                self.contact(x, y, matches!(symbol, Symbol::PushNc | Symbol::Thermal));
+                self.contact(x, y, device.normally_closed);
                 match symbol {
                     Symbol::Thermal => {
                         self.raw(format!(
                             "<polyline points=\"{},{} {},{} {},{} {},{}\" fill=\"none\" stroke=\"{INK}\" stroke-width=\"1.2\"/>",
                             x + 30.0, y - 24.0, x + 36.0, y - 32.0, x + 44.0, y - 24.0, x + 50.0, y - 32.0
                         ));
+                        self.text(x + 60.0, y - 24.0, "start", 9.0, SUB, "97-98");
                     }
                     Symbol::Selector => {
                         self.dashed((x + 40.0, y - 8.0), (x + 40.0, y - 26.0));
@@ -304,6 +313,8 @@ fn devices(project: &Project) -> Result<(Vec<Device>, Vec<Device>)> {
             port: port.name,
             address: address.clone(),
             symbol,
+            normally_closed: matches!(symbol, Symbol::PushNc)
+                && port.initial == clp_core::Value::Bool(true),
             name: String::new(),
             label: tag.unwrap_or_else(|| port.name.to_uppercase()),
         };
@@ -346,7 +357,7 @@ fn control(svg: &mut Svg, top: f32, inputs: &[Device], outputs: &[Device], profi
         let y = top + 70.0 + i as f32 * PITCH;
         svg.wire((30.0, y), (110.0, y));
         svg.dot(30.0, y, 3.0);
-        svg.symbol(110.0, y, device.symbol, &device.name);
+        svg.symbol(110.0, y, device);
         svg.wire((190.0, y), (390.0, y));
         svg.bold(
             150.0,
@@ -360,7 +371,7 @@ fn control(svg: &mut Svg, top: f32, inputs: &[Device], outputs: &[Device], profi
     for (i, device) in outputs.iter().enumerate() {
         let y = top + 70.0 + i as f32 * PITCH;
         svg.wire((550.0, y), (700.0, y));
-        svg.symbol(700.0, y, device.symbol, &device.name);
+        svg.symbol(700.0, y, device);
         svg.wire((780.0, y), (930.0, y));
         svg.dot(930.0, y, 3.0);
         svg.bold(

@@ -12,6 +12,7 @@ mod labels;
 mod panel;
 mod parking;
 mod particles;
+pub mod power;
 mod pumps;
 mod touch;
 use crate::style::*;

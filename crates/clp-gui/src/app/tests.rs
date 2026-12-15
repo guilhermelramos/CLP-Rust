@@ -1,4 +1,5 @@
 use super::*;
+use clp_scenario::DeviceSymbol;
 use egui::{Context, RawInput, Rect, pos2};
 use std::fs;
 use std::{error::Error, io::BufWriter, path::Path};
@@ -110,8 +111,19 @@ fn render_electrical_screenshots() -> TestResult {
         for dark in [false, true] {
             let mut app = Workbench::from_lesson(lesson)?;
             app.play_lesson();
+            // The power circuit is shown with the motor already in delta, current on every wire.
+            let on = |app: &Workbench, port: &str| {
+                app.sim
+                    .links
+                    .get(port)
+                    .and_then(|a| app.sim.plc.memory.read(*a).ok())
+                    == Some(clp_core::Value::Bool(true))
+            };
             while app.playing && app.sim.now_ms < 6000 {
                 app.scan(false);
+                if view == electrical::View::Power && on(&app, "delta") && on(&app, "main") {
+                    break;
+                }
             }
             if dark {
                 app.theme = egui::ThemePreference::Dark;
@@ -120,7 +132,12 @@ fn render_electrical_screenshots() -> TestResult {
             app.electrical.view = view;
             let tone = if dark { "escuro" } else { "claro" };
             let path = Path::new(&folder).join(format!("eletrica-{name}-{tone}.png"));
-            snapshot_themed(&mut app, 1400, 880, dark, &path)?;
+            let (width, height) = if view == electrical::View::Power {
+                (1800, 1100)
+            } else {
+                (1400, 880)
+            };
+            snapshot_themed(&mut app, width, height, dark, &path)?;
         }
     }
     Ok(())
@@ -169,6 +186,177 @@ fn electrical_view_tabs_show_the_relay_diagram_and_the_power_circuit() -> TestRe
     let shapes = frame(&mut app, &ctx, vec![]);
     for needle in ["Q1", "K1", "K2", "K3", "F1"] {
         assert!(has_text(&shapes, needle), "missing {needle}");
+    }
+    Ok(())
+}
+
+/// The line segment that starts near `from`, with its far end and its width.
+fn segment_from(
+    shapes: &[egui::epaint::ClippedShape],
+    from: egui::Pos2,
+) -> Option<(egui::Pos2, f32)> {
+    shapes.iter().find_map(|item| match &item.shape {
+        egui::Shape::LineSegment { points, stroke }
+            if points[0].distance(from) < 2.5 && points[1].distance(points[0]) > 1.0 =>
+        {
+            Some((points[1], stroke.width))
+        }
+        _ => None,
+    })
+}
+
+const LIT: f32 = 2.6;
+
+#[test]
+fn every_lesson_draws_each_device_by_its_wiring_and_signal() -> TestResult {
+    for lesson in LESSONS {
+        let mut app = Workbench::from_lesson(lesson.id)?;
+        app.play_lesson();
+        app.reveal(Pane::Electrical);
+        app.electrical.view = electrical::View::Control;
+        let ctx = Context::default();
+        let model = clp_scenario::electrical(&app.editor.project)?;
+        let mut checked = 0;
+        for target in [0, 1200, 2600, 4500] {
+            while app.playing && app.sim.now_ms < target {
+                app.scan(false);
+            }
+            frame(&mut app, &ctx, vec![]);
+            let shapes = frame(&mut app, &ctx, vec![]);
+            let powered = app.sim.plant.powered();
+            for device in model.inputs.iter().chain(&model.outputs) {
+                let name = format!("{}: {} {}", lesson.id, device.name, device.port);
+                let value = app
+                    .sim
+                    .links
+                    .get(device.port)
+                    .and_then(|a| app.sim.plc.memory.read(*a).ok())
+                    .ok_or_else(|| format!("{name}: sem valor"))?;
+                let on = match value {
+                    Value::Bool(b) => b,
+                    Value::Real(r) => r > 0.0,
+                    _ => false,
+                };
+                let caption = text_center(&shapes, &format!("{} · {}", device.name, device.label))
+                    .ok_or_else(|| format!("{name}: sem legenda"))?;
+                let c = caption - egui::vec2(0.0, 22.0);
+                // The wire after the device is lit exactly while the signal is 1.
+                let (_, width) = segment_from(&shapes, c + egui::vec2(24.0, 0.0))
+                    .ok_or_else(|| format!("{name}: sem fio de saída"))?;
+                assert_eq!(
+                    width == LIT,
+                    on && powered,
+                    "{name}: fio com valor {value:?}"
+                );
+                let is_contact = matches!(
+                    device.symbol,
+                    DeviceSymbol::Push
+                        | DeviceSymbol::PushNc
+                        | DeviceSymbol::Selector
+                        | DeviceSymbol::Thermal
+                );
+                if !is_contact {
+                    continue;
+                }
+                // The contact is closed exactly while the signal is 1, so a normally closed
+                // button (it rests at 1) opens when it is actuated.
+                let (tip, _) = segment_from(&shapes, c + egui::vec2(-9.0, 0.0))
+                    .ok_or_else(|| format!("{name}: sem lâmina"))?;
+                let closed = tip.distance(c + egui::vec2(9.0, 0.0)) < 2.5;
+                assert_eq!(closed, on, "{name}: contato com valor {value:?}");
+                checked += 1;
+                let bar = segment_from(&shapes, c + egui::vec2(3.0, -7.0)).is_some();
+                assert_eq!(bar, device.normally_closed, "{name}: marca de contato NF");
+                let hint = app.sim.plant.ports().iter().find(|p| p.name == device.port);
+                if device.normally_closed {
+                    assert_eq!(hint.map(|p| p.initial), Some(Value::Bool(true)), "{name}");
+                }
+            }
+        }
+        let contacts = model.inputs.iter().filter(|d| {
+            matches!(
+                d.symbol,
+                DeviceSymbol::Push
+                    | DeviceSymbol::PushNc
+                    | DeviceSymbol::Selector
+                    | DeviceSymbol::Thermal
+            )
+        });
+        assert_eq!(
+            checked,
+            contacts.count() * 4,
+            "{}: contatos conferidos",
+            lesson.id
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_normally_closed_button_opens_when_it_is_actuated() -> TestResult {
+    let mut app = Workbench::from_lesson("panel")?;
+    app.play_lesson();
+    app.reveal(Pane::Electrical);
+    app.electrical.view = electrical::View::Control;
+    let ctx = Context::default();
+    let model = clp_scenario::electrical(&app.editor.project)?;
+    let estop = model
+        .inputs
+        .iter()
+        .find(|d| d.port == "estop")
+        .ok_or("a aula do painel tem parada de emergência")?;
+    let title = format!("{} · {}", estop.name, estop.label);
+    let draw = |app: &mut Workbench| -> Result<(bool, f32), Box<dyn Error>> {
+        app.scan(false);
+        frame(app, &ctx, vec![]);
+        let shapes = frame(app, &ctx, vec![]);
+        let caption = text_center(&shapes, &title).ok_or("sem legenda do botão de emergência")?;
+        let c = caption - egui::vec2(0.0, 22.0);
+        let (tip, _) = segment_from(&shapes, c + egui::vec2(-9.0, 0.0)).ok_or("sem lâmina")?;
+        let (_, wire) =
+            segment_from(&shapes, c + egui::vec2(24.0, 0.0)).ok_or("sem fio de saída")?;
+        Ok((tip.distance(c + egui::vec2(9.0, 0.0)) < 2.5, wire))
+    };
+    let (closed, wire) = draw(&mut app)?;
+    assert!(closed && wire == LIT, "rests closed with the signal at 1");
+    app.control("estop", Value::Bool(false));
+    let (closed, wire) = draw(&mut app)?;
+    assert!(!closed && wire != LIT, "actuated: contact open, wire dark");
+    Ok(())
+}
+
+#[test]
+fn the_star_delta_power_circuit_is_complete_and_fits_the_panel() -> TestResult {
+    for (width, height) in [(1400, 880), (1800, 1100)] {
+        let mut app = Workbench::from_lesson("star_delta")?;
+        app.reveal(Pane::Electrical);
+        app.electrical.view = electrical::View::Power;
+        let ctx = Context::default();
+        let mut raw = viewport(width, height);
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            raw.events.clear();
+            let mut output = ctx.run_ui(raw.clone(), |ui| app.show(ui));
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        for needle in [
+            "Q1", "K1", "F1", "K2", "K3", "U1", "V1", "W1", "U2", "V2", "W2",
+        ] {
+            assert!(
+                has_text(&shapes, needle),
+                "{width}x{height}: falta {needle}"
+            );
+        }
+        let (avail, drawn) = app
+            .electrical
+            .power_fit
+            .ok_or("o circuito não foi desenhado")?;
+        assert!(avail.is_finite(), "{width}x{height}: espaço infinito");
+        assert!(
+            drawn.x <= avail.x + 0.5 && drawn.y <= avail.y,
+            "{width}x{height}: circuito {drawn:?} maior que o espaço {avail:?}"
+        );
     }
     Ok(())
 }

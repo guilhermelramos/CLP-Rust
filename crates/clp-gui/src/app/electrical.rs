@@ -2,10 +2,11 @@
 //! circuit (push buttons, sensors, the PLC terminals and the loads), the command diagram that
 //! mirrors the Ladder program with relay symbols, and the three-phase power circuit.
 use super::*;
-use crate::plant_view::electrical::{self as sym, HALF, Ink};
+use crate::plant_view::electrical::{self as sym, Actuator, HALF, Ink};
+use crate::plant_view::power::{self, Part, PowerState, Xf};
 use clp_core::{Node, Operation};
 use clp_scenario::{DeviceSymbol, Electrical, ElectricalDevice};
-use eframe::egui::{Align2, Pos2, Rect, pos2};
+use eframe::egui::{Align2, Pos2, Rect, Vec2, pos2};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Width of one column of the command diagram, squeezed to fit a narrow panel.
@@ -27,6 +28,8 @@ pub(super) enum View {
 pub(super) struct ElectricalState {
     pub(super) view: View,
     cache: Option<(u64, Option<Electrical>)>,
+    /// Space the power circuit was offered and the size it took, to prove it is not clipped.
+    pub(super) power_fit: Option<(Vec2, Vec2)>,
 }
 
 /// What a click on a drawn device does.
@@ -267,10 +270,17 @@ impl Workbench {
             (_, v) if truth(v) => "1 (acionado)".to_owned(),
             _ => "0 (repouso)".to_owned(),
         };
-        let nf = if device.symbol == DeviceSymbol::PushNc {
-            "\nContato NF. Aqui o sinal vale 1 enquanto o botão está apertado, por isso o Ladder usa NC."
-        } else {
-            ""
+        let nf = match device.symbol {
+            DeviceSymbol::PushNc => {
+                "\nContato NF: fechado em repouso (sinal 1), abre quando o botão é acionado (sinal 0)."
+            }
+            DeviceSymbol::Push if device.port == "stop" => {
+                "\nA planta manda 1 enquanto o botão está apertado: o contato fecha ao apertar, e o Ladder usa NC para parar."
+            }
+            DeviceSymbol::Thermal => {
+                "\nContato auxiliar 97-98 do relé térmico: fecha (sinal 1) quando o bimetal dispara, e o Ladder usa NC."
+            }
+            _ => "",
         };
         format!(
             "{} · {} ({})\nSinal: {state}{nf}\n{extra}\nPassar o mouse realça a tag no Ladder.",
@@ -339,7 +349,7 @@ impl Workbench {
             let c = pos2(in_x, y);
             sym::wire(&painter, pos2(left, y), c - vec2(HALF, 0.0), powered, ink);
             sym::junction(&painter, pos2(left, y), powered, ink);
-            sym::device(&painter, device.symbol, c, on, ink);
+            sym::device(&painter, device.symbol, c, on, device.normally_closed, ink);
             sym::wire(
                 &painter,
                 c + vec2(HALF, 0.0),
@@ -370,7 +380,7 @@ impl Workbench {
             let on = truth(value);
             let c = pos2(out_x, y);
             sym::wire(&painter, pos2(clp.right(), y), c - vec2(HALF, 0.0), on, ink);
-            sym::device(&painter, device.symbol, c, on, ink);
+            sym::device(&painter, device.symbol, c, on, false, ink);
             sym::wire(&painter, c + vec2(HALF, 0.0), pos2(right, y), on, ink);
             sym::junction(&painter, pos2(right, y), on, ink);
             painter.text(
@@ -416,163 +426,120 @@ impl Workbench {
 
     fn power_view(&mut self, ui: &mut Ui, model: &Electrical) {
         let p = palette(ui);
-        let mut hits = Vec::new();
         let ink = ink_of(p);
         let Some(motor) = model.motor else {
             return;
         };
+        let layout = power::layout(motor.thermal, motor.star_delta);
+        let state = PowerState {
+            supply: self.sim.plant.powered(),
+            k1: truth(self.signal_of("main").1),
+            k2: motor.star_delta && truth(self.signal_of("star").1),
+            k3: motor.star_delta && truth(self.signal_of("delta").1),
+            tripped: motor.thermal && truth(self.signal_of("thermal").1),
+        };
+        // The circuit shrinks to the panel (down to 60 %) so it shows whole; below that the
+        // panel scrolls instead of clipping it.
+        let (margin, title, footer) = (16.0, 24.0, 52.0);
+        let avail = ui.available_size();
+        let k = Xf::fit(
+            vec2(avail.x - 2.0 * margin, avail.y - title - footer),
+            layout.size,
+        );
+        let drawn = layout.size * k;
         let (rect, _) = ui.allocate_exact_size(
-            vec2(
-                ui.available_width().max(400.0),
-                if motor.star_delta { 470.0 } else { 360.0 },
-            ),
+            vec2(drawn.x + 2.0 * margin, drawn.y + title),
             egui::Sense::hover(),
         );
+        self.electrical.power_fit = Some((avail, rect.size()));
         let painter = ui.painter_at(rect);
-        let find = |port: &str| model.outputs.iter().find(|d| d.port == port);
-        let state = |port: &str| truth(self.signal_of(port).1);
-        let main = state("main");
-        let tripped = motor.thermal && truth(self.signal_of("thermal").1);
-        let supply = self.sim.plant.powered();
-        let cx = rect.left() + 190.0;
-        let xs = [cx - 50.0, cx, cx + 50.0];
         painter.text(
-            pos2(rect.left() + 16.0, rect.top() + 8.0),
+            pos2(rect.left() + margin, rect.top() + 8.0),
             Align2::LEFT_CENTER,
             "Circuito de força · 3~ 380 V",
             bold(12.0),
             p.ink,
         );
-        for (x, name) in xs.iter().zip(["L1", "L2", "L3"]) {
-            painter.text(
-                pos2(*x, rect.top() + 30.0),
-                Align2::CENTER_CENTER,
-                name,
-                bold(11.5),
-                p.ink,
-            );
-        }
-        let q1 = rect.top() + 76.0;
-        let k1 = q1 + 62.0;
-        let f1 = k1 + 62.0;
-        let top_motor = f1 + if motor.thermal { 62.0 } else { 0.0 };
-        let motor_c = pos2(cx, top_motor + 36.0);
-        // phase wires: lit up to the first open contact
-        let mut live = supply;
-        let mut stages = vec![(q1, "Q1", "Disjuntor-motor", true, None)];
-        stages.push((k1, "K1", "Contator principal", main, find("main")));
-        if motor.thermal {
-            stages.push((f1, "F1", "Relé térmico", !tripped, None));
-        }
-        let mut previous = rect.top() + 40.0;
-        for (y, name, text, closed, device) in &stages {
-            for x in xs {
-                sym::wire(&painter, pos2(x, previous), pos2(x, y - 14.0), live, ink);
-            }
-            live = live && *closed;
-            sym::power_contact(&painter, xs, *y, *closed, live, ink);
-            painter.text(
-                pos2(xs[0] - 28.0, *y),
-                Align2::RIGHT_CENTER,
-                name,
-                bold(12.0),
-                p.ink,
-            );
-            painter.text(
-                pos2(xs[0] - 28.0, *y + 12.0),
-                Align2::RIGHT_CENTER,
-                text,
-                egui::FontId::proportional(10.5),
-                p.sub,
-            );
-            if let Some(device) = device {
-                let (address, value) = self.signal_of(device.port);
-                hits.push(Hit {
-                    rect: Rect::from_center_size(pos2(cx, *y), vec2(150.0, 34.0)),
-                    address,
-                    tip: self.device_tip(
-                        device,
-                        value,
-                        "Contator de força: fecha quando a bobina recebe 1.",
-                    ),
-                    action: Action::None,
-                });
-            }
-            previous = y + 14.0;
-        }
-        for x in xs {
-            sym::wire(
-                &painter,
-                pos2(x, previous),
-                pos2(x, motor_c.y - 15.0),
-                live,
-                ink,
-            );
-        }
-        sym::motor(&painter, motor_c, live, ink);
-        painter.text(
-            motor_c + vec2(60.0, 0.0),
-            Align2::LEFT_CENTER,
-            "Motor 3~",
-            egui::FontId::proportional(11.0),
-            p.sub,
-        );
-        if motor.star_delta {
-            let star = state("star");
-            let delta = state("delta");
-            let mut y = motor_c.y + 62.0;
-            for (name, text, closed, port) in [
-                ("K2", "Contator estrela", star, "star"),
-                ("K3", "Contator triângulo", delta, "delta"),
-            ] {
-                sym::power_contact(
-                    &painter,
-                    xs,
-                    y,
-                    closed,
-                    closed && main && supply && !tripped,
-                    ink,
-                );
-                painter.text(
-                    pos2(xs[0] - 28.0, y - 4.0),
-                    Align2::RIGHT_CENTER,
-                    name,
-                    bold(12.0),
-                    p.ink,
-                );
-                painter.text(
-                    pos2(xs[0] - 28.0, y + 10.0),
-                    Align2::RIGHT_CENTER,
-                    text,
-                    egui::FontId::proportional(10.5),
-                    p.sub,
-                );
-                if let Some(device) = find(port) {
-                    let (address, value) = self.signal_of(port);
-                    hits.push(Hit {
-                        rect: Rect::from_center_size(pos2(cx, y), vec2(150.0, 34.0)),
-                        address,
-                        tip: self.device_tip(device, value, ""),
-                        action: Action::None,
-                    });
-                }
-                y += 60.0;
-            }
-            let phase = if star {
-                "Partida em estrela: K1 e K2 fechados, o motor recebe tensão reduzida."
-            } else if delta {
-                "Em triângulo: K1 e K3 fechados, o motor recebe a tensão plena."
-            } else {
-                "Parado: nenhum contator de partida fechado."
+        let xf = Xf {
+            origin: rect.min + vec2(margin, title),
+            k,
+        };
+        power::paint(&painter, &layout, xf, state, ink);
+        let mut hits = Vec::new();
+        let device = |port: &str| {
+            model
+                .outputs
+                .iter()
+                .chain(&model.inputs)
+                .find(|d| d.port == port)
+        };
+        for (part, port, note) in [
+            (
+                Part::Q1,
+                None,
+                "Disjuntor-motor: protege o motor contra curto-circuito e sobrecarga e liga ou desliga o circuito à mão.",
+            ),
+            (
+                Part::K1,
+                Some("main"),
+                "Contator principal: fecha as três fases quando a bobina recebe 1.",
+            ),
+            (
+                Part::F1,
+                Some("thermal"),
+                "Relé térmico: o bimetal aquece com a corrente e, se ela passa do limite, abre o comando.",
+            ),
+            (
+                Part::K2,
+                Some("star"),
+                "Contator estrela: une os fins W2, U2 e V2 das três bobinas (ponto de estrela).",
+            ),
+            (
+                Part::K3,
+                Some("delta"),
+                "Contator triângulo: liga o fim de cada bobina ao início da seguinte (U1-W2, V1-U2, W1-V2).",
+            ),
+        ] {
+            let Some(area) = layout.part_rect(part) else {
+                continue;
             };
-            painter.text(
-                pos2(rect.left() + 16.0, y + 4.0),
-                Align2::LEFT_CENTER,
-                phase,
-                bold(11.5),
-                p.ink,
-            );
+            let (address, tip) = match port.and_then(device) {
+                Some(d) => {
+                    let (address, value) = self.signal_of(d.port);
+                    (address, self.device_tip(d, value, note))
+                }
+                None => (
+                    None,
+                    format!("{} · {}\n{note}", part.name(), part.caption()),
+                ),
+            };
+            hits.push(Hit {
+                rect: xf.rect(area.expand2(vec2(40.0, 2.0))),
+                address,
+                tip,
+                action: Action::None,
+            });
         }
+        let text = match (motor.star_delta, state.k1, state.k2, state.k3) {
+            _ if state.tripped => {
+                "Relé térmico disparou: o comando abre K1 e o motor para até alguém rearmar."
+            }
+            (true, true, true, _) => {
+                "Partida em estrela: K1 e K2 fechados, cada bobina recebe a tensão reduzida (fase dividida por raiz de 3)."
+            }
+            (true, true, _, true) => {
+                "Em triângulo: K1 e K3 fechados, cada bobina recebe a tensão plena da linha."
+            }
+            (true, ..) => {
+                "Parado: nenhum contator de partida fechado, K1 e K2 ou K3 juntos ligam o motor."
+            }
+            (false, true, ..) => {
+                "Partida direta: K1 fechado leva as três fases ao motor (U1, V1 e W1)."
+            }
+            (false, false, ..) => "Parado: K1 aberto, o motor não recebe as três fases.",
+        };
+        ui.add_space(4.0);
+        ui.label(label(text, 11.5, p.ink));
         self.electrical_hits(ui, hits);
     }
 
@@ -810,8 +777,12 @@ impl Rungs<'_> {
                 "NC" => !value,
                 _ => out,
             };
-            let push = device
-                .is_some_and(|d| matches!(d.symbol, DeviceSymbol::Push | DeviceSymbol::PushNc));
+            let actuator = device.map_or(Actuator::None, |d| match d.symbol {
+                DeviceSymbol::Push | DeviceSymbol::PushNc => Actuator::Push,
+                DeviceSymbol::Selector => Actuator::Knob,
+                DeviceSymbol::Thermal => Actuator::Bimetal,
+                _ => Actuator::None,
+            });
             self.wire(pos2(cell.left(), y), c - vec2(HALF, 0.0), power);
             self.wire(c + vec2(HALF, 0.0), pos2(cell.right(), y), out);
             sym::contact(
@@ -819,7 +790,7 @@ impl Rungs<'_> {
                 c,
                 closed,
                 op == "NC",
-                push,
+                actuator,
                 closed && power && on,
                 self.ink,
             );
@@ -847,7 +818,7 @@ impl Rungs<'_> {
         } else if is_coil(op) {
             let symbol = device.map_or(DeviceSymbol::Coil, |d| d.symbol);
             self.wire(pos2(cell.left(), y), c - vec2(HALF, 0.0), power);
-            sym::device(self.painter, symbol, c, out && on, self.ink);
+            sym::device(self.painter, symbol, c, out && on, false, self.ink);
             let mark = match op {
                 "SET" => "S",
                 "RESET" => "R",
