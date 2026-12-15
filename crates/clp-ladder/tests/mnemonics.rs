@@ -1,10 +1,14 @@
 //! Profile mnemonics: parse/format round trip and identical internal semantics.
-use clp_core::{Mode, Plc};
+use clp_core::{DataType, Mode, Plc, ProcessImage, Value};
 use clp_ladder::{
-    Diagram, Element, Rung, Tags, canonical_op, compile, op_mnemonic, program_metrics,
+    Diagram, Element, Rung, Tags, UdtDef, UdtDefs, canonical_op, compile, compile_with_udts,
+    op_mnemonic, program_metrics,
 };
-use clp_profiles::Profile;
-use std::error::Error;
+use clp_profiles::{BUILTINS, Profile, Syntax};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -290,18 +294,314 @@ fn formatting_does_not_touch_arguments_comments_or_parallel_branches() -> Result
     Ok(())
 }
 
+#[test]
+fn every_instruction_in_every_profile_round_trips_without_collision() -> Result {
+    for &(id, _) in BUILTINS {
+        let p = profile(id)?;
+        let mut seen = BTreeSet::new();
+        for op in &p.instructions {
+            let alias = op_mnemonic(&p, op);
+            assert!(
+                seen.insert(alias.clone()),
+                "{id}: mnemonic collision '{alias}' for op '{op}'"
+            );
+            assert_eq!(canonical_op(&p, &alias), *op, "{id}: {alias} -> {op}");
+            assert_eq!(
+                canonical_op(&p, &alias.to_ascii_lowercase()),
+                *op,
+                "{id}: lowercase {alias}"
+            );
+            assert_eq!(canonical_op(&p, op), *op, "{id}: canonical {op}");
+            assert_eq!(
+                op_mnemonic(&p, &op.to_ascii_lowercase()),
+                alias,
+                "{id}: lowercase canonical {op}"
+            );
+            if matches!(p.syntax, Syntax::Iec | Syntax::Siemens | Syntax::Clic) {
+                assert_eq!(alias, *op, "{id}: expected canonical name for {op}");
+            }
+
+            let diagram = Diagram {
+                rungs: vec![Rung {
+                    elements: vec![Element::Block {
+                        op: op.clone(),
+                        args: vec!["A".into()],
+                    }],
+                    comment: format!("{id}:{op}"),
+                }],
+            };
+            let formatted = diagram.format_for_profile(&p);
+            assert!(
+                formatted.starts_with(&format!("{alias}(A)")),
+                "{id} {op}: got '{formatted}'"
+            );
+            let parsed = Diagram::parse_for_profile(&formatted, &p)?;
+            assert_eq!(parsed, diagram, "{id} {op}");
+            assert_eq!(parsed.format_for_profile(&p), formatted, "{id} {op}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn slc_and_mitsubishi_dialects_match_canonical_execution_scan_by_scan() -> Result {
+    // Allen-Bradley SLC full alias execution equivalence.
+    let slc = profile("slc")?;
+    let slc_tags: Tags = [
+        ("Start", "I:0/0"),
+        ("Stop", "I:0/1"),
+        ("Motor", "O:0/0"),
+        ("Latch", "O:0/1"),
+        ("Rise", "O:0/2"),
+        ("Fall", "O:0/3"),
+        ("Cmp", "O:0/4"),
+        ("SubOut", "O:0/5"),
+        ("Word", "N7:0"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.into(), v.into()))
+    .collect();
+    let slc_dialect = "\
+XIC(Start) XIO(Stop) OTE(Motor)
+XIC(Start) OTL(Latch)
+XIC(Stop) OTU(Latch)
+ONS(Start) OTE(Rise)
+OSF(Start) OTE(Fall)
+XIC(Start) MOV(5, Word)
+XIC(Stop) MOV(0, Word)
+EQU(Word, 5) NEQ(Word, 0) GRT(Word, 4) GEQ(Word, 5) LES(Word, 6) LEQ(Word, 5) OTE(Cmp)
+JSR(Work)
+JMP(Done)
+LBL(Done)
+SBR(Work)
+XIC(Latch) OTE(SubOut)
+END()";
+    let slc_canonical = Diagram::parse_for_profile(slc_dialect, &slc)?.to_string();
+    let run_slc = |src: &str| -> Result<Vec<Vec<Value>>> {
+        let diagram = Diagram::parse_for_profile(src, &slc)?;
+        let compiled = compile(&diagram, &slc, &slc_tags)?;
+        let mut plc = Plc::new(&slc.memory, compiled.program, slc.timing(10))?;
+        plc.set_mode(Mode::Run)?;
+        let start = slc.address("I:0/0")?;
+        let stop = slc.address("I:0/1")?;
+        let watch = ["O:0/0", "O:0/1", "O:0/2", "O:0/3", "O:0/4", "O:0/5", "N7:0"]
+            .into_iter()
+            .map(|a| slc.address(a))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut history = vec![];
+        for (s, st) in [(true, false), (true, false), (false, false), (false, true)] {
+            plc.memory.set_input(start, Value::Bool(s))?;
+            plc.memory.set_input(stop, Value::Bool(st))?;
+            plc.scan()?;
+            let snap = watch
+                .iter()
+                .map(|&a| plc.memory.read(a))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            history.push(snap);
+        }
+        Ok(history)
+    };
+    let slc_a = run_slc(slc_dialect)?;
+    let slc_b = run_slc(&slc_canonical)?;
+    assert_eq!(slc_a, slc_b);
+    // Scan 1: Start=true -> Motor, Latch, Rise, Cmp, SubOut all true; Word=5.
+    assert_eq!(
+        slc_a[0],
+        vec![
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Int(5),
+        ]
+    );
+    // Scan 3: Start falls -> Fall=true, Latch stays true.
+    assert_eq!(slc_a[2][1], Value::Bool(true));
+    assert_eq!(slc_a[2][3], Value::Bool(true));
+    // Scan 4: Stop=true -> Latch reset, Word=0, Cmp=false.
+    assert_eq!(slc_a[3][1], Value::Bool(false));
+    assert_eq!(slc_a[3][4], Value::Bool(false));
+    assert_eq!(slc_a[3][6], Value::Int(0));
+
+    // Mitsubishi FX full alias execution equivalence.
+    let fx = profile("mitsubishi")?;
+    let fx_tags: Tags = [
+        ("Start", "X0"),
+        ("Stop", "X1"),
+        ("Motor", "Y0"),
+        ("Latch", "Y1"),
+        ("Rise", "Y2"),
+        ("Fall", "Y3"),
+        ("Word", "D0"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.into(), v.into()))
+    .collect();
+    let fx_dialect = "\
+LD(Start) LDI(Stop) OUT(Motor)
+LD(Start) SET(Latch)
+LD(Stop) RST(Latch)
+LDP(Start) OUT(Rise)
+LDF(Start) OUT(Fall)
+LD(Start) MOV(9, Word)
+LD(Stop) MOV(0, Word)";
+    let fx_canonical = Diagram::parse_for_profile(fx_dialect, &fx)?.to_string();
+    let run_fx = |src: &str| -> Result<Vec<Vec<Value>>> {
+        let diagram = Diagram::parse_for_profile(src, &fx)?;
+        let compiled = compile(&diagram, &fx, &fx_tags)?;
+        let mut plc = Plc::new(&fx.memory, compiled.program, fx.timing(10))?;
+        plc.set_mode(Mode::Run)?;
+        let start = fx.address("X0")?;
+        let stop = fx.address("X1")?;
+        let watch = ["Y0", "Y1", "Y2", "Y3", "D0"]
+            .into_iter()
+            .map(|a| fx.address(a))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut history = vec![];
+        for (s, st) in [(true, false), (true, false), (false, false), (false, true)] {
+            plc.memory.set_input(start, Value::Bool(s))?;
+            plc.memory.set_input(stop, Value::Bool(st))?;
+            plc.scan()?;
+            let snap = watch
+                .iter()
+                .map(|&a| plc.memory.read(a))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            history.push(snap);
+        }
+        Ok(history)
+    };
+    let fx_a = run_fx(fx_dialect)?;
+    let fx_b = run_fx(&fx_canonical)?;
+    assert_eq!(fx_a, fx_b);
+    assert_eq!(
+        fx_a[0],
+        vec![
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Int(9),
+        ]
+    );
+    assert_eq!(fx_a[2][3], Value::Bool(true));
+    assert_eq!(fx_a[3][1], Value::Bool(false));
+    assert_eq!(fx_a[3][4], Value::Int(0));
+    Ok(())
+}
+
+#[test]
+fn mnemonics_round_trip_with_arrays_udts_and_mnemonic_named_tags() -> Result {
+    let udts: UdtDefs = BTreeMap::from([(
+        "Motor".into(),
+        UdtDef {
+            fields: BTreeMap::from([
+                ("Run".into(), DataType::Bool),
+                ("Speed".into(), DataType::Int),
+            ]),
+        },
+    )]);
+
+    for (id, dialect, out_addr, idx_addr) in [
+        (
+            "slc",
+            "XIC(Motor1.Run) MOV(Data[Idx], Data[0]) OTE(OTE)\nEQU(Data[0], Motor1.Speed) OTE(XIC)",
+            "O:0/0",
+            "N7:20",
+        ),
+        (
+            "mitsubishi",
+            "LD(Motor1.Run) MOV(Data[Idx], Data[0]) OUT(OUT)\nEQ(Data[0], Motor1.Speed) OUT(LD)",
+            "Y0",
+            "D20",
+        ),
+    ] {
+        let p = profile(id)?;
+        let tags: Tags = BTreeMap::from([
+            ("Motor1".into(), "Motor".into()),
+            ("Data".into(), "ARRAY[0..3] OF INT".into()),
+            ("Idx".into(), idx_addr.into()),
+            (op_mnemonic(&p, "COIL"), out_addr.into()),
+            (
+                op_mnemonic(&p, "NO"),
+                p.format(clp_core::Address::new(clp_core::Area::Output, 1)),
+            ),
+        ]);
+        let parsed = Diagram::parse_for_profile(dialect, &p)?;
+        let formatted = parsed.format_for_profile(&p);
+        assert_eq!(formatted.trim(), dialect, "{id}");
+        assert_eq!(Diagram::parse_for_profile(&formatted, &p)?, parsed, "{id}");
+        let compiled = compile_with_udts(&parsed, &p, &tags, &udts)?;
+        assert!(compiled.arrays.contains_key("Data"), "{id}");
+        assert!(compiled.udts.contains_key("Motor1"), "{id}");
+    }
+    Ok(())
+}
+
 mod properties {
     use super::*;
     use proptest::prelude::*;
 
+    fn operand() -> impl Strategy<Value = String> {
+        prop_oneof![
+            "[A-Za-z0-9_#.:%]+",
+            ("[A-Za-z][A-Za-z0-9_]{0,6}", "[A-Za-z][A-Za-z0-9_]{0,6}")
+                .prop_map(|(tag, field)| format!("{tag}.{field}")),
+            (
+                "[A-Za-z][A-Za-z0-9_]{0,6}",
+                prop::sample::select(vec!["0", "3", "Idx", "Motor1.Index"]),
+            )
+                .prop_map(|(arr, idx)| format!("{arr}[{idx}]")),
+        ]
+    }
+
     fn block() -> impl Strategy<Value = Element> {
         let ops = [
-            "NO", "NC", "P", "N", "COIL", "NOT_COIL", "SET", "RESET", "MOVE", "EQ", "GT", "TON",
+            "NO",
+            "NC",
+            "P",
+            "N",
+            "COIL",
+            "NOT_COIL",
+            "SET",
+            "RESET",
+            "MOVE",
+            "EQ",
+            "NE",
+            "GT",
+            "GE",
+            "LT",
+            "LE",
+            "LABEL",
+            "SUBROUTINE",
+            "CALL",
+            "JMP",
+            "RET",
+            "END",
+            "FB",
+            "USE",
+            "TON",
             "CTU",
+            "ADD",
+            "PID",
+            "CONV",
+            "ROUND",
+            "TRUNC",
+            "LIMIT",
+            "MIN",
+            "MAX",
+            "SEL",
+            "SQRT",
+            "EXPT",
+            "TEST_BIT",
+            "SET_BIT",
+            "RESET_BIT",
+            "OUT_BIT",
         ];
         (
             prop::sample::select(ops.to_vec()),
-            prop::collection::vec("[A-Za-z0-9_#.:%]+", 0..3),
+            prop::collection::vec(operand(), 0..3),
         )
             .prop_map(|(op, args)| Element::Block {
                 op: op.into(),
@@ -335,12 +635,16 @@ mod properties {
     proptest! {
         #[test]
         fn round_trip_under_every_profile(d in diagram()) {
-            for id in ["iec", "siemens", "slc", "mitsubishi", "clic"] {
+            for &(id, _) in BUILTINS {
                 let p = Profile::builtin(id).map_err(|e| TestCaseError::fail(e.to_string()))?;
                 let text = d.format_for_profile(&p);
+                if matches!(p.syntax, Syntax::Iec | Syntax::Siemens | Syntax::Clic) {
+                    prop_assert_eq!(&text, &d.to_string(), "canonical profile {}", id);
+                }
                 let parsed = Diagram::parse_for_profile(&text, &p)
                     .map_err(|e| TestCaseError::fail(e.to_string()))?;
                 prop_assert_eq!(&parsed, &d, "profile {}", id);
+                prop_assert_eq!(parsed.format_for_profile(&p), text, "idempotent {}", id);
             }
         }
     }
