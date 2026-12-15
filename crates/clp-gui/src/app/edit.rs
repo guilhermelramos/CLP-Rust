@@ -69,6 +69,7 @@ impl Workbench {
                     &self.references,
                     online,
                     self.zoom,
+                    &mut self.pulses,
                 ) {
                     match gesture {
                         Gesture::Select(c) => self.editor.selected = c,

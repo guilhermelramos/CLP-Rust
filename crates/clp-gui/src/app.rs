@@ -93,6 +93,7 @@ pub struct Workbench {
     math_faults: [bool; 2],
     theme: egui::ThemePreference,
     references: clp_ladder::CrossReference,
+    pulses: grid::PulseTracker,
 }
 
 impl Workbench {
@@ -149,6 +150,7 @@ impl Workbench {
             math_faults: [false; 2],
             theme: egui::ThemePreference::Light,
             references,
+            pulses: grid::PulseTracker::default(),
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -220,6 +222,7 @@ impl Workbench {
         self.demonstration = None;
         self.report = None;
         self.last_notice = None;
+        self.pulses.clear();
     }
 
     fn recompile(&mut self) -> bool {
