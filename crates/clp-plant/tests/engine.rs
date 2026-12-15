@@ -1,5 +1,5 @@
 use clp_core::Value::{Bool, Real};
-use clp_plant::{Engine, Error, Fault, Signals, Variation};
+use clp_plant::{Direction, Engine, Error, Fault, Port, Signals, Variation};
 
 fn tank(seed: u64) -> Result<Engine, Error> {
     Engine::builtin(
@@ -72,4 +72,13 @@ fn noise_is_sampled_per_step_and_not_per_read() -> Result<(), Error> {
     }
     assert_ne!(a.signal("level")?, c.signal("level")?);
     Ok(())
+}
+
+#[test]
+fn overload_is_only_allowed_on_a_thermal_input() {
+    let thermal = |direction| Port::new("thermal", direction, Bool(false));
+    assert!(Fault::Overload.allowed(&thermal(Direction::Sensor)));
+    assert!(Fault::Overload.allowed(&thermal(Direction::Control)));
+    assert!(!Fault::Overload.allowed(&thermal(Direction::Actuator)));
+    assert!(!Fault::Overload.allowed(&Port::new("start", Direction::Control, Bool(false))));
 }
