@@ -76,7 +76,6 @@ fn click(app: &mut Workbench, ctx: &egui::Context, title: &str) -> Result<()> {
 }
 
 #[test]
-#[ignore = "T-14: tema escolhido não é salvo na storage do app; no navegador o reload volta ao claro"]
 fn theme_preference_is_persisted_in_app_storage() -> Result<()> {
     let mut app = Workbench::from_lesson("tank")?;
     let ctx = egui::Context::default();
