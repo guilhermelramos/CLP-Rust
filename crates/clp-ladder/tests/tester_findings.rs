@@ -29,8 +29,8 @@ fn tick(plc: &mut Plc, inputs: &[bool]) -> Result<()> {
 }
 
 #[test]
-#[ignore = "T-1: TP perde subida no scan de vencimento e mantém ET=PT com Q=0"]
-fn tp_retriggers_after_expiry_and_clears_et() -> Result<()> {
+#[ignore = "T-1 (dúvida): confirmar contra CODESYS se TP aceita subida no scan de vencimento"]
+fn tp_accepts_rising_edge_on_expiry_scan() -> Result<()> {
     let (profile, mut plc) = rig("NO(I0.0) TP(T0, T#25ms)")?;
     let mut trace = Vec::new();
     for bit in [true, false, false, true, true, false] {
@@ -40,6 +40,8 @@ fn tp_retriggers_after_expiry_and_clears_et() -> Result<()> {
             read(&profile, &plc, "T0.ET")?.as_number() as u64,
         ));
     }
+    // IEC 61131-3 keeps ET=PT while IN stays high after expiry; that part is correct.
+    // Only the order between expiry and the new rising edge in the same scan is open.
     assert_eq!(
         trace,
         vec![
@@ -50,16 +52,8 @@ fn tp_retriggers_after_expiry_and_clears_et() -> Result<()> {
             (true, 10),
             (false, 0)
         ],
-        "T-1: a subida em t=30 ms deveria iniciar novo pulso depois do vencimento em 25 ms"
+        "T-1 (dúvida): a subida em t=30 ms deveria iniciar novo pulso depois do vencimento em 25 ms"
     );
-
-    // With IN held high, ET must clear when the pulse expires (Q goes false).
-    let (profile, mut plc) = rig("NO(I0.0) TP(T0, T#30ms)")?;
-    for _ in 0..4 {
-        tick(&mut plc, &[true])?;
-    }
-    assert_eq!(read(&profile, &plc, "T0")?, Value::Bool(false));
-    assert_eq!(read(&profile, &plc, "T0.ET")?, Value::Time(0));
     Ok(())
 }
 
