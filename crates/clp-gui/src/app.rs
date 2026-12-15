@@ -1192,18 +1192,36 @@ impl Workbench {
     }
 }
 
+const THEME_KEY: &str = "clpsim.theme.v1";
+
+impl Workbench {
+    fn save_theme_preference(&self, storage: &mut dyn eframe::Storage) {
+        if !self.is_platform_storage() {
+            storage.set_string(THEME_KEY, platform::theme_tag(self.theme).to_owned());
+        }
+    }
+}
+
 impl eframe::App for Workbench {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.advance(ctx);
     }
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let previous = self.theme;
         self.show(ui);
+        // A browser reload may precede the next automatic save.
+        if previous != self.theme
+            && let Some(storage) = frame.storage_mut()
+        {
+            self.save_theme_preference(storage);
+        }
     }
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.save_layout(storage);
         self.save_experience(storage);
+        self.save_theme_preference(storage);
     }
-    /// Only the panel layout is stored; the rest of the egui memory keeps its old behaviour.
+    /// Only explicit preferences and the panel layout are stored; the rest of the egui memory keeps its old behaviour.
     fn persist_egui_memory(&self) -> bool {
         false
     }

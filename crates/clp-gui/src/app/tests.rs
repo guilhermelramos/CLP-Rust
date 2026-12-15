@@ -182,6 +182,25 @@ fn both_modes_reach_every_panel_and_the_help_cards() -> TestResult {
 }
 
 #[test]
+fn theme_survives_without_a_saved_layout() -> TestResult {
+    use egui::ThemePreference::{Dark, Light, System};
+    let mut storage = MemoryStorage::default();
+    let mut app = Workbench::from_lesson("tank")?;
+    for theme in [Dark, System, Light] {
+        app.theme = theme;
+        eframe::App::save(&mut app, &mut storage);
+        storage.0.retain(|key, _| key == THEME_KEY);
+        app.theme = if theme == Light { Dark } else { Light };
+        app.restore_layout(Some(&storage));
+        assert_eq!(app.theme, theme);
+    }
+    eframe::Storage::set_string(&mut storage, THEME_KEY, "unknown".into());
+    app.restore_layout(Some(&storage));
+    assert_eq!(app.theme, Light);
+    Ok(())
+}
+
+#[test]
 fn first_run_asks_for_the_mode_and_the_choice_is_remembered() -> TestResult {
     let ctx = Context::default();
     // Without storage (tests, embedded use) nothing is asked.
