@@ -1,0 +1,273 @@
+(
+    profile: (
+        name: "Allen-Bradley SLC 500 (didático)",
+        syntax: slc,
+        timer_resolution_ms: 10,
+        watchdog_us: 50000,
+        instructions: [
+            "ABS",
+            "ADD",
+            "AND",
+            "CALL",
+            "COIL",
+            "CTD",
+            "CTU",
+            "CTUD",
+            "DIV",
+            "END",
+            "EQ",
+            "FB",
+            "GE",
+            "GT",
+            "JMP",
+            "LABEL",
+            "LE",
+            "LT",
+            "MOD",
+            "MOVE",
+            "MUL",
+            "N",
+            "NC",
+            "NE",
+            "NEG",
+            "NO",
+            "NORM_X",
+            "NOT",
+            "NOT_COIL",
+            "OR",
+            "P",
+            "PID",
+            "RESET",
+            "RET",
+            "ROL",
+            "ROR",
+            "RS",
+            "RTO",
+            "SCALE_X",
+            "SET",
+            "SHL",
+            "SHR",
+            "SR",
+            "SUB",
+            "SUBROUTINE",
+            "TOF",
+            "TON",
+            "TONR",
+            "TP",
+            "USE",
+            "XOR",
+        ],
+        memory: (
+            inputs: 32,
+            outputs: 32,
+            analog_inputs: 8,
+            analog_outputs: 8,
+            markers: 256,
+            words: 128,
+            dwords: 64,
+            reals: 64,
+            times: 32,
+            timers: 64,
+            counters: 64,
+        ),
+    ),
+    program: (
+        rungs: [
+            (
+                elements: [
+                    Block(
+                        op: "NO",
+                        args: [
+                            "ENTRY_LOOP",
+                        ],
+                    ),
+                    Block(
+                        op: "CTUD",
+                        args: [
+                            "C5:0",
+                            "4",
+                            "EXIT_LOOP",
+                        ],
+                    ),
+                ],
+                comment: "Vagas ocupadas: sobe na entrada e desce na saída",
+            ),
+            (
+                elements: [
+                    Block(
+                        op: "NO",
+                        args: [
+                            "C5:0",
+                        ],
+                    ),
+                    Block(
+                        op: "COIL",
+                        args: [
+                            "FULL_SIGN",
+                        ],
+                    ),
+                ],
+                comment: "Placa de lotado com todas as vagas ocupadas",
+            ),
+            (
+                elements: [
+                    Parallel([
+                        [
+                            Block(
+                                op: "NO",
+                                args: [
+                                    "ENTRY_WAIT",
+                                ],
+                            ),
+                            Block(
+                                op: "NC",
+                                args: [
+                                    "C5:0",
+                                ],
+                            ),
+                        ],
+                        [
+                            Block(
+                                op: "NO",
+                                args: [
+                                    "ENTRY_LOOP",
+                                ],
+                            ),
+                        ],
+                    ]),
+                    Block(
+                        op: "COIL",
+                        args: [
+                            "ENTRY_ARM",
+                        ],
+                    ),
+                ],
+                comment: "Cancela de entrada só com vaga livre",
+            ),
+            (
+                elements: [
+                    Parallel([
+                        [
+                            Block(
+                                op: "NO",
+                                args: [
+                                    "EXIT_WAIT",
+                                ],
+                            ),
+                        ],
+                        [
+                            Block(
+                                op: "NO",
+                                args: [
+                                    "EXIT_LOOP",
+                                ],
+                            ),
+                        ],
+                    ]),
+                    Block(
+                        op: "COIL",
+                        args: [
+                            "EXIT_ARM",
+                        ],
+                    ),
+                ],
+                comment: "Cancela de saída",
+            ),
+        ],
+    ),
+    tags: {
+        "ENTRY_ARM": "O:0/0",
+        "ENTRY_LOOP": "I:0/1",
+        "ENTRY_WAIT": "I:0/0",
+        "EXIT_ARM": "O:0/1",
+        "EXIT_LOOP": "I:0/3",
+        "EXIT_WAIT": "I:0/2",
+        "FULL_SIGN": "O:0/2",
+    },
+    wiring: {
+        "entry_arm": "O:0/0",
+        "entry_loop": "I:0/1",
+        "entry_wait": "I:0/0",
+        "exit_arm": "O:0/1",
+        "exit_loop": "I:0/3",
+        "exit_wait": "I:0/2",
+        "full_sign": "O:0/2",
+    },
+    scenarios: [
+        (
+            name: "Estacionamento com vagas",
+            description: "Conte os carros que entram e saem, acenda LOTADO quando as quatro vagas estiverem ocupadas e só abra a cancela de entrada com vaga livre.",
+            profile: "slc",
+            plant: "parking",
+            seed: 42,
+            program: "../programs/parking.ld",
+            wiring: {
+                "entry_arm": "O:0/0",
+                "entry_loop": "I:0/1",
+                "entry_wait": "I:0/0",
+                "exit_arm": "O:0/1",
+                "exit_loop": "I:0/3",
+                "exit_wait": "I:0/2",
+                "full_sign": "O:0/2",
+            },
+            duration_ms: 36000,
+            scan_ms: 10,
+            step_ms: 5,
+            tags: {
+                "ENTRY_ARM": "O:0/0",
+                "ENTRY_LOOP": "I:0/1",
+                "ENTRY_WAIT": "I:0/0",
+                "EXIT_ARM": "O:0/1",
+                "EXIT_LOOP": "I:0/3",
+                "EXIT_WAIT": "I:0/2",
+                "FULL_SIGN": "O:0/2",
+            },
+            retain: [],
+            variation: (
+                spread: 0.0,
+                noise: 0.0,
+                drift_per_s: 0.0,
+            ),
+            events: [],
+            assertions: [
+                (
+                    kind: at,
+                    at_ms: Some(8500),
+                    expr: "C5:0.CV == 3 && !FULL_SIGN",
+                    message: "O contador deve acompanhar os carros que entram; com 3 vagas ocupadas a placa fica apagada.",
+                ),
+                (
+                    kind: at,
+                    at_ms: Some(13000),
+                    expr: "C5:0.CV == 4 && FULL_SIGN && !ENTRY_ARM && ENTRY_WAIT",
+                    message: "Com as 4 vagas ocupadas acenda LOTADO e mantenha a cancela de entrada fechada.",
+                ),
+                (
+                    kind: at,
+                    at_ms: Some(15200),
+                    expr: "C5:0.CV == 3 && !FULL_SIGN && ENTRY_ARM",
+                    message: "Quando um carro sai, o contador deve baixar, a placa apagar e a cancela de entrada liberar.",
+                ),
+                (
+                    kind: at,
+                    at_ms: Some(18500),
+                    expr: "C5:0.CV == 4 && FULL_SIGN && !ENTRY_ARM && state.cars == 4",
+                    message: "Depois que o carro que esperava entra, o estacionamento lota de novo.",
+                ),
+                (
+                    kind: at,
+                    at_ms: Some(29500),
+                    expr: "EXIT_ARM && FULL_SIGN",
+                    message: "A cancela de saída abre para o carro que quer sair mesmo com o estacionamento lotado.",
+                ),
+                (
+                    kind: always,
+                    at_ms: None,
+                    expr: "state.cars <= 4 && !state.overflow",
+                    message: "Nunca deixe entrar mais carros do que o número de vagas.",
+                ),
+            ],
+        ),
+    ],
+    active: 0,
+)

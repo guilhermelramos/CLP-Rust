@@ -1,0 +1,355 @@
+(
+    profile: (
+        name: "Siemens S7-1200 (didático)",
+        syntax: siemens,
+        timer_resolution_ms: 1,
+        watchdog_us: 50000,
+        instructions: [
+            "ABS",
+            "ADD",
+            "AND",
+            "CALL",
+            "COIL",
+            "CTD",
+            "CTU",
+            "CTUD",
+            "DIV",
+            "END",
+            "EQ",
+            "FB",
+            "GE",
+            "GT",
+            "JMP",
+            "LABEL",
+            "LE",
+            "LT",
+            "MOD",
+            "MOVE",
+            "MUL",
+            "N",
+            "NC",
+            "NE",
+            "NEG",
+            "NO",
+            "NORM_X",
+            "NOT",
+            "NOT_COIL",
+            "OR",
+            "P",
+            "PID",
+            "RESET",
+            "RET",
+            "ROL",
+            "ROR",
+            "RS",
+            "RTO",
+            "SCALE_X",
+            "SET",
+            "SHL",
+            "SHR",
+            "SR",
+            "SUB",
+            "SUBROUTINE",
+            "TOF",
+            "TON",
+            "TONR",
+            "TP",
+            "USE",
+            "XOR",
+        ],
+        memory: (
+            inputs: 32,
+            outputs: 32,
+            analog_inputs: 8,
+            analog_outputs: 8,
+            markers: 256,
+            words: 128,
+            dwords: 64,
+            reals: 64,
+            times: 32,
+            timers: 64,
+            counters: 64,
+        ),
+    ),
+    program: (
+        rungs: [
+            (
+                elements: [
+                    Parallel([
+                        [
+                            Block(
+                                op: "NO",
+                                args: [
+                                    "START",
+                                ],
+                            ),
+                        ],
+                        [
+                            Block(
+                                op: "NO",
+                                args: [
+                                    "MAIN",
+                                ],
+                            ),
+                        ],
+                    ]),
+                    Block(
+                        op: "NC",
+                        args: [
+                            "STOP",
+                        ],
+                    ),
+                    Block(
+                        op: "NC",
+                        args: [
+                            "THERMAL",
+                        ],
+                    ),
+                    Block(
+                        op: "COIL",
+                        args: [
+                            "MAIN",
+                        ],
+                    ),
+                ],
+                comment: "Comando geral",
+            ),
+            (
+                elements: [
+                    Block(
+                        op: "NO",
+                        args: [
+                            "MAIN",
+                        ],
+                    ),
+                    Block(
+                        op: "TON",
+                        args: [
+                            "T0",
+                            "T#2s",
+                        ],
+                    ),
+                ],
+                comment: "Aceleração em estrela",
+            ),
+            (
+                elements: [
+                    Block(
+                        op: "NO",
+                        args: [
+                            "MAIN",
+                        ],
+                    ),
+                    Block(
+                        op: "NC",
+                        args: [
+                            "T0",
+                        ],
+                    ),
+                    Block(
+                        op: "NC",
+                        args: [
+                            "DELTA",
+                        ],
+                    ),
+                    Block(
+                        op: "COIL",
+                        args: [
+                            "STAR",
+                        ],
+                    ),
+                ],
+                comment: "Contator estrela",
+            ),
+            (
+                elements: [
+                    Block(
+                        op: "NO",
+                        args: [
+                            "MAIN",
+                        ],
+                    ),
+                    Block(
+                        op: "NO",
+                        args: [
+                            "T0",
+                        ],
+                    ),
+                    Block(
+                        op: "TON",
+                        args: [
+                            "T1",
+                            "T#300ms",
+                        ],
+                    ),
+                ],
+                comment: "Intervalo de transição",
+            ),
+            (
+                elements: [
+                    Block(
+                        op: "NO",
+                        args: [
+                            "MAIN",
+                        ],
+                    ),
+                    Block(
+                        op: "NO",
+                        args: [
+                            "T1",
+                        ],
+                    ),
+                    Block(
+                        op: "NC",
+                        args: [
+                            "STAR",
+                        ],
+                    ),
+                    Block(
+                        op: "COIL",
+                        args: [
+                            "DELTA",
+                        ],
+                    ),
+                ],
+                comment: "Fechamento em triângulo",
+            ),
+        ],
+    ),
+    tags: {
+        "DELTA": "Q0.2",
+        "MAIN": "Q0.0",
+        "RUNNING": "I0.3",
+        "STAR": "Q0.1",
+        "START": "I0.0",
+        "STOP": "I0.1",
+        "THERMAL": "I0.2",
+    },
+    wiring: {
+        "delta": "Q0.2",
+        "main": "Q0.0",
+        "running": "I0.3",
+        "star": "Q0.1",
+        "start": "I0.0",
+        "stop": "I0.1",
+        "thermal": "I0.2",
+    },
+    scenarios: [
+        (
+            name: "Estrela-triângulo",
+            description: "Acione MAIN e STAR por 2 s. Aguarde 300 ms com ambos os contatores de comutação abertos antes de energizar DELTA. STOP desliga tudo.",
+            profile: "siemens",
+            plant: "star_delta",
+            seed: 42,
+            program: "../programs/star_delta.ld",
+            wiring: {
+                "delta": "Q0.2",
+                "main": "Q0.0",
+                "running": "I0.3",
+                "star": "Q0.1",
+                "start": "I0.0",
+                "stop": "I0.1",
+                "thermal": "I0.2",
+            },
+            duration_ms: 5000,
+            scan_ms: 10,
+            step_ms: 5,
+            tags: {
+                "DELTA": "Q0.2",
+                "MAIN": "Q0.0",
+                "RUNNING": "I0.3",
+                "STAR": "Q0.1",
+                "START": "I0.0",
+                "STOP": "I0.1",
+                "THERMAL": "I0.2",
+            },
+            retain: [],
+            variation: (
+                spread: 0.0,
+                noise: 0.0,
+                drift_per_s: 0.0,
+            ),
+            events: [
+                (
+                    at_ms: 100,
+                    action: set,
+                    target: "start",
+                    value: Some(true),
+                    fault: None,
+                ),
+                (
+                    at_ms: 350,
+                    action: set,
+                    target: "start",
+                    value: Some(false),
+                    fault: None,
+                ),
+                (
+                    at_ms: 4500,
+                    action: set,
+                    target: "stop",
+                    value: Some(true),
+                    fault: None,
+                ),
+            ],
+            assertions: [
+                (
+                    kind: always,
+                    at_ms: None,
+                    expr: "!(STAR && DELTA) && !state.conflict",
+                    message: "STAR e DELTA nunca devem fechar juntos.",
+                    hints: [
+                        "Dois contatores de comutação fecharam ao mesmo tempo.",
+                        "Cada contator deve impedir o outro, o que se chama intertravamento.",
+                        "Ponha NC(DELTA) na rede de STAR e NC(STAR) na rede de DELTA.",
+                    ],
+                ),
+                (
+                    kind: at,
+                    at_ms: Some(1000),
+                    expr: "MAIN && STAR && !DELTA",
+                    message: "Inicie em estrela.",
+                    hints: [
+                        "Na partida o motor deve acelerar com a ligação reduzida.",
+                        "STAR deve fechar junto com MAIN, logo depois de START.",
+                        "Use NO(MAIN) NC(T0) NC(DELTA) COIL(STAR): STAR vale enquanto o TON de 2 s não terminou.",
+                    ],
+                ),
+                (
+                    kind: at,
+                    at_ms: Some(2250),
+                    expr: "MAIN && !STAR && !DELTA",
+                    message: "Falta o intervalo de transição.",
+                    hints: [
+                        "Entre a estrela e o triângulo há uma pausa curta.",
+                        "Nesses 300 ms nenhum dos dois comutadores fica fechado.",
+                        "Use um segundo TON de 300 ms, ligado quando o primeiro termina, e só então libere DELTA.",
+                    ],
+                ),
+                (
+                    kind: at,
+                    at_ms: Some(3000),
+                    expr: "MAIN && DELTA && RUNNING",
+                    message: "Troque para triângulo depois do intervalo.",
+                    hints: [
+                        "Passado o intervalo, o motor deve ir para a ligação definitiva.",
+                        "DELTA fecha depois do segundo timer, com STAR aberto.",
+                        "Use NO(MAIN) NO(T1) NC(STAR) COIL(DELTA).",
+                    ],
+                ),
+                (
+                    kind: at,
+                    at_ms: Some(4500),
+                    expr: "!MAIN && !STAR && !DELTA",
+                    message: "A parada deve abrir os três contatores.",
+                    hints: [
+                        "STOP deve desligar tudo, não só um contator.",
+                        "Os contatores STAR e DELTA dependem de MAIN.",
+                        "Ponha NC(STOP) na rede de MAIN e NO(MAIN) em série nas redes de STAR e DELTA.",
+                    ],
+                ),
+            ],
+        ),
+    ],
+    active: 0,
+)
