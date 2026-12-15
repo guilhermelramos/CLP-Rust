@@ -18,6 +18,7 @@ use std::{
 };
 
 mod edit;
+mod inspector;
 mod monitor;
 mod palette;
 mod process;
@@ -26,6 +27,7 @@ mod share;
 mod toolbar;
 mod trail;
 mod tutorial;
+use inspector::InspectorState;
 use trail::{HuntSession, StarAward};
 use tutorial::{TutorialAnchors, TutorialStep};
 
@@ -48,6 +50,8 @@ enum Sidebar {
     Plant,
     Io,
     Faults,
+    Tags,
+    Properties,
 }
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum ExerciseTab {
@@ -184,6 +188,7 @@ pub struct Workbench {
     next_timeline_id: u64,
     scrub_id: Option<u64>,
     scrub_clamped: bool,
+    inspector: InspectorState,
 }
 
 impl Workbench {
@@ -289,6 +294,7 @@ impl Workbench {
             next_timeline_id: 1,
             scrub_id: None,
             scrub_clamped: false,
+            inspector: InspectorState::default(),
         };
         app.prepare_monitor();
         if let Some(error) = problem {

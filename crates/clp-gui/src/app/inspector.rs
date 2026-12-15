@@ -1,0 +1,1303 @@
+use super::*;
+use clp_profiles::AddressStatus;
+use clp_scenario::{TagMeta, parse_initial_value};
+
+#[derive(Default)]
+pub(super) struct InspectorState {
+    synced_cursor: Cursor,
+    synced_revision: u64,
+    synced_initialized: bool,
+    synced_element: Option<Element>,
+    synced_rung_comment: String,
+    op: String,
+    args: String,
+    primary_operand: String,
+    preset: String,
+    extra_args: String,
+    rung_comment: String,
+    selected_tag_name: Option<String>,
+    selected_tag_initial: String,
+    selected_tag_comment: String,
+    tag_filter: String,
+    tag_name: String,
+    tag_address: String,
+    tag_initial: String,
+    tag_comment: String,
+    quick_tag_name: Option<String>,
+    quick_tag_address: String,
+    quick_tag_initial: String,
+    quick_tag_comment: String,
+    quick_tag_error: Option<String>,
+    tag_form_error: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ElementFormKind {
+    Single,
+    Timer,
+    Counter,
+    General,
+}
+
+fn element_form_kind(op: &str) -> ElementFormKind {
+    match op {
+        "NO" | "NC" | "P" | "N" | "COIL" | "NOT_COIL" | "SET" | "RESET" => ElementFormKind::Single,
+        "TON" | "TOF" | "TP" | "RTO" | "TONR" => ElementFormKind::Timer,
+        "CTU" | "CTD" | "CTUD" => ElementFormKind::Counter,
+        _ => ElementFormKind::General,
+    }
+}
+
+pub(super) fn is_valid_tag_name(token: &str) -> bool {
+    let mut chars = token.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return false;
+    }
+    !token.eq_ignore_ascii_case("TRUE") && !token.eq_ignore_ascii_case("FALSE")
+}
+
+pub(super) fn unknown_tag_candidate(
+    op: &str,
+    args_text: &str,
+    profile: &Profile,
+    tags: &BTreeMap<String, String>,
+) -> Option<String> {
+    if matches!(
+        op,
+        "LABEL" | "JMP" | "SUBROUTINE" | "CALL" | "FB" | "USE" | "RET" | "END"
+    ) {
+        return None;
+    }
+    for raw in args_text.split(',').rev() {
+        let tok = raw.trim();
+        if tok.is_empty()
+            || !is_valid_tag_name(tok)
+            || tags.contains_key(tok)
+            || clp_ladder::literal(tok).is_some()
+            || matches!(profile.check_address(tok), AddressStatus::Valid(_))
+        {
+            continue;
+        }
+        return Some(tok.to_owned());
+    }
+    None
+}
+
+pub(super) fn suggest_next_free_address(
+    op: &str,
+    profile: &Profile,
+    tags: &BTreeMap<String, String>,
+    used: &BTreeSet<Address>,
+) -> String {
+    let preferred = match op {
+        "TON" | "TOF" | "TP" | "RTO" | "TONR" => Area::TimerQ,
+        "CTU" | "CTD" | "CTUD" => Area::CounterQ,
+        "NORM_X" | "SCALE_X" | "PID" => Area::Real,
+        "ADD" | "SUB" | "MUL" | "DIV" | "MOD" | "AND" | "OR" | "XOR" | "SHL" | "SHR" | "ROL"
+        | "ROR" | "NOT" | "NEG" | "ABS" | "MOVE" | "EQ" | "NE" | "GT" | "GE" | "LT" | "LE" => {
+            Area::Word
+        }
+        _ => Area::Marker,
+    };
+    let mut occupied: BTreeSet<Address> = used.clone();
+    for token in tags.values() {
+        if let Ok(addr) = profile.address(token) {
+            occupied.insert(addr);
+        }
+    }
+    let candidates = [
+        preferred,
+        Area::Word,
+        Area::Marker,
+        Area::Output,
+        Area::Input,
+    ];
+    for area in candidates {
+        let count = profile.memory.count(area);
+        for idx in 0..count {
+            let candidate = Address::new(area, idx);
+            if !occupied.contains(&candidate) {
+                return profile.format(candidate);
+            }
+        }
+    }
+    for area in candidates {
+        if profile.memory.count(area) > 0 {
+            return profile.format(Address::new(area, 0));
+        }
+    }
+    String::new()
+}
+
+pub(super) fn tag_type_label(addr: Address) -> &'static str {
+    match addr.area {
+        Area::TimerQ => "TIMER",
+        Area::CounterQ => "CONT.",
+        Area::Input
+        | Area::Output
+        | Area::Marker
+        | Area::TimerIn
+        | Area::CounterDown
+        | Area::System => "BOOL",
+        Area::Word | Area::CounterCv => "INT",
+        Area::DWord => "DINT",
+        Area::Real | Area::AnalogInput | Area::AnalogOutput => "REAL",
+        Area::Time | Area::TimerPt | Area::TimerEt => "TIME",
+    }
+}
+
+fn format_time_ms(ms: u64) -> String {
+    if ms >= 1000 {
+        format!("{:.2} s", ms as f64 / 1000.0)
+    } else {
+        format!("{ms} ms")
+    }
+}
+
+impl Workbench {
+    fn read_value_for_display(&self, addr: Address) -> Option<Value> {
+        if let Some(snap) = self.inspected_snapshot() {
+            snap.read(addr).ok()
+        } else {
+            self.sim.plc.memory.read(addr).ok()
+        }
+    }
+
+    fn format_live_tag_value(&self, addr: Address, p: Palette) -> (String, Color32) {
+        match addr.area {
+            Area::TimerQ => {
+                let q = matches!(self.read_value_for_display(addr), Some(Value::Bool(true)));
+                let et = match self.read_value_for_display(Address::new(Area::TimerEt, addr.index))
+                {
+                    Some(Value::Time(ms)) => ms,
+                    _ => 0,
+                };
+                let pt = match self.read_value_for_display(Address::new(Area::TimerPt, addr.index))
+                {
+                    Some(Value::Time(ms)) => ms,
+                    _ => 0,
+                };
+                let color = if q { p.live } else { p.sub };
+                let text = if pt > 0 {
+                    format!("{} / {}", format_time_ms(et), format_time_ms(pt))
+                } else {
+                    format_time_ms(et)
+                };
+                (text, color)
+            }
+            Area::CounterQ => {
+                let q = matches!(self.read_value_for_display(addr), Some(Value::Bool(true)));
+                let cv =
+                    match self.read_value_for_display(Address::new(Area::CounterCv, addr.index)) {
+                        Some(Value::Int(v)) => v,
+                        _ => 0,
+                    };
+                let color = if q { p.live } else { p.ink };
+                (format!("{cv}"), color)
+            }
+            _ => match self.read_value_for_display(addr) {
+                Some(Value::Bool(true)) => ("1".into(), p.live),
+                Some(Value::Bool(false)) => ("0".into(), p.sub),
+                Some(Value::Int(v)) => (v.to_string(), p.ink),
+                Some(Value::DInt(v)) => (v.to_string(), p.ink),
+                Some(Value::Real(v)) => (format!("{v:.2}"), p.ink),
+                Some(Value::Time(ms)) => (format_time_ms(ms), p.ink),
+                None => ("—".into(), p.sub),
+            },
+        }
+    }
+
+    pub(super) fn upsert_tag(
+        &mut self,
+        name: &str,
+        address_token: &str,
+        initial: &str,
+        comment: &str,
+    ) -> Result<(), String> {
+        let name = name.trim();
+        let token = address_token.trim();
+        let initial_trimmed = initial.trim();
+        let comment_trimmed = comment.trim();
+        if name.is_empty() {
+            return Err("Informe o nome da tag.".into());
+        }
+        if !is_valid_tag_name(name) {
+            return Err(
+                "Nome de tag inválido (use letras, números e _, começando por letra).".into(),
+            );
+        }
+        let addr = self
+            .editor
+            .project
+            .profile
+            .address(token)
+            .map_err(|e| e.to_string())?;
+        let mut tags = self.editor.project.tags.clone();
+        tags.insert(name.to_owned(), token.to_owned());
+        clp_ladder::compile(&Diagram::default(), &self.editor.project.profile, &tags)
+            .map_err(|e| e.to_string())?;
+        if !initial_trimmed.is_empty() {
+            if addr.area == Area::System {
+                return Err("Bits de sistema não aceitam valor inicial.".into());
+            }
+            parse_initial_value(initial_trimmed, addr.area.kind()).map_err(|e| e.to_string())?;
+        }
+        let meta = TagMeta {
+            initial: (!initial_trimmed.is_empty()).then(|| initial_trimmed.to_owned()),
+            comment: comment_trimmed.to_owned(),
+        };
+        let name_owned = name.to_owned();
+        self.editor.change(|p, _| {
+            p.tags = tags;
+            if meta.is_empty() {
+                p.tag_meta.remove(&name_owned);
+            } else {
+                p.tag_meta.insert(name_owned.clone(), meta);
+            }
+        });
+        self.references = build_references(&self.editor.project);
+        Ok(())
+    }
+
+    pub(super) fn remove_tag(&mut self, name: &str) {
+        let key = name.to_owned();
+        self.editor.change(|p, _| {
+            p.tags.remove(&key);
+            p.tag_meta.remove(&key);
+        });
+        self.references = build_references(&self.editor.project);
+    }
+
+    pub(super) fn inline_tag_creator_ui(
+        &mut self,
+        ui: &mut Ui,
+        op: &str,
+        candidate: &str,
+    ) -> Option<String> {
+        let p = palette(ui);
+        let active = self.inspector.quick_tag_name.as_deref() == Some(candidate);
+        if !active {
+            if ui
+                .small_button(format!("+ Criar tag \"{candidate}\""))
+                .on_hover_text("Criar esta tag sem sair do editor")
+                .clicked()
+            {
+                self.inspector.quick_tag_name = Some(candidate.to_owned());
+                self.inspector.quick_tag_address = suggest_next_free_address(
+                    op,
+                    &self.editor.project.profile,
+                    &self.editor.project.tags,
+                    &self.sim.used,
+                );
+                self.inspector.quick_tag_initial.clear();
+                self.inspector.quick_tag_comment.clear();
+                self.inspector.quick_tag_error = None;
+            }
+            return None;
+        }
+
+        let mut created = None;
+        let mut cancel = false;
+        let mut submit = false;
+        Frame::NONE
+            .fill(p.pale)
+            .corner_radius(6.0)
+            .inner_margin(Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                let addr_assist = self
+                    .editor
+                    .project
+                    .profile
+                    .assist_address(self.inspector.quick_tag_address.trim(), 5);
+                let detected_addr = match addr_assist.status {
+                    AddressStatus::Valid(a) => Some(a),
+                    _ => None,
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(label(format!("Nova tag: {candidate}"), 12.5, p.ink));
+                    if let Some(addr) = detected_addr {
+                        ui.label(
+                            RichText::new(tag_type_label(addr))
+                                .monospace()
+                                .size(11.5)
+                                .color(p.blue),
+                        );
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(label("End.", 12.0, p.sub));
+                    let mut edit = TextEdit::singleline(&mut self.inspector.quick_tag_address)
+                        .desired_width(110.0)
+                        .hint_text("Ex.: M0.0");
+                    if addr_assist.status == AddressStatus::Invalid {
+                        edit = edit.text_color(p.red);
+                    }
+                    let f = ui.add(edit);
+                    if f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        submit = true;
+                    }
+                    ui.label(label("Inicial", 12.0, p.sub));
+                    let f2 = ui.add(
+                        TextEdit::singleline(&mut self.inspector.quick_tag_initial)
+                            .desired_width(76.0)
+                            .hint_text("Opcional"),
+                    );
+                    if f2.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        submit = true;
+                    }
+                });
+                if !self.inspector.quick_tag_address.trim().is_empty()
+                    && !addr_assist.suggestions.is_empty()
+                    && detected_addr.is_none()
+                {
+                    ui.horizontal_wrapped(|ui| {
+                        for s in &addr_assist.suggestions {
+                            if ui.small_button(s).clicked() {
+                                self.inspector.quick_tag_address = s.clone();
+                            }
+                        }
+                    });
+                }
+                ui.horizontal(|ui| {
+                    ui.label(label("Com.", 12.0, p.sub));
+                    let f3 = ui.add(
+                        TextEdit::singleline(&mut self.inspector.quick_tag_comment)
+                            .desired_width(210.0)
+                            .hint_text("Comentário (opcional)"),
+                    );
+                    if f3.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        submit = true;
+                    }
+                });
+                if let Some(err) = &self.inspector.quick_tag_error {
+                    ui.label(RichText::new(err).size(12.0).color(p.red));
+                }
+                ui.horizontal(|ui| {
+                    if ui.add(button("Criar tag", p.blue)).clicked() {
+                        submit = true;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if submit {
+            let addr = self.inspector.quick_tag_address.clone();
+            let init = self.inspector.quick_tag_initial.clone();
+            let comm = self.inspector.quick_tag_comment.clone();
+            match self.upsert_tag(candidate, &addr, &init, &comm) {
+                Ok(()) => {
+                    self.inspector.quick_tag_name = None;
+                    self.inspector.quick_tag_error = None;
+                    self.log(format!("Tag '{candidate}' criada em {addr}"), false);
+                    created = Some(candidate.to_owned());
+                }
+                Err(err) => {
+                    self.inspector.quick_tag_error = Some(err);
+                }
+            }
+        } else if cancel {
+            self.inspector.quick_tag_name = None;
+            self.inspector.quick_tag_error = None;
+        }
+        created
+    }
+
+    pub(super) fn sidebar_tags(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(label("Tabela de tags", 15.0, p.ink));
+            ui.label(
+                RichText::new(format!("({})", self.editor.project.tags.len()))
+                    .size(12.5)
+                    .color(p.sub),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .small_button("+ Nova tag")
+                    .on_hover_text("Limpar formulário para criar nova tag")
+                    .clicked()
+                {
+                    self.inspector.tag_name.clear();
+                    self.inspector.tag_address = suggest_next_free_address(
+                        "NO",
+                        &self.editor.project.profile,
+                        &self.editor.project.tags,
+                        &self.sim.used,
+                    );
+                    self.inspector.tag_initial.clear();
+                    self.inspector.tag_comment.clear();
+                    self.inspector.tag_form_error = None;
+                }
+            });
+        });
+        ui.add(
+            TextEdit::singleline(&mut self.inspector.tag_filter)
+                .desired_width(ui.available_width())
+                .hint_text("Filtrar por nome, endereço ou comentário…"),
+        );
+        ui.add_space(4.0);
+
+        let filter = self.inspector.tag_filter.trim().to_ascii_lowercase();
+        let rows: Vec<(String, String, Option<Address>, TagMeta)> = self
+            .editor
+            .project
+            .tags
+            .iter()
+            .filter_map(|(name, addr_str)| {
+                let addr = self.editor.project.profile.address(addr_str).ok();
+                let meta = self
+                    .editor
+                    .project
+                    .tag_meta
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_default();
+                if !filter.is_empty() {
+                    let kind = addr.map_or("inválido", tag_type_label);
+                    let hay =
+                        format!("{name} {addr_str} {kind} {}", meta.comment).to_ascii_lowercase();
+                    if !hay.contains(&filter) {
+                        return None;
+                    }
+                }
+                Some((name.clone(), addr_str.clone(), addr, meta))
+            })
+            .collect();
+
+        let mut select_row: Option<(String, String, TagMeta)> = None;
+        let mut jump_addr: Option<Address> = None;
+        let mut remove_name: Option<String> = None;
+
+        ScrollArea::horizontal()
+            .id_salt("sidebar_tags_table")
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                egui::Grid::new("sidebar_tags_grid")
+                    .striped(true)
+                    .spacing(vec2(8.0, 4.0))
+                    .show(ui, |ui| {
+                        for heading in [
+                            "Nome",
+                            "Tipo",
+                            "Endereço",
+                            "Inicial",
+                            "Ao vivo",
+                            "Comentário",
+                            "",
+                        ] {
+                            ui.label(label(heading, 12.0, p.sub));
+                        }
+                        ui.end_row();
+                        for (name, addr_str, addr, meta) in &rows {
+                            let is_selected = self.inspector.tag_name == *name;
+                            let name_resp = ui.selectable_label(is_selected, name);
+                            if let Some(a) = *addr {
+                                if name_resp.hovered() {
+                                    self.next_hovered_address = Some(a);
+                                }
+                                if name_resp.double_clicked() {
+                                    jump_addr = Some(a);
+                                }
+                            }
+                            if name_resp.clicked() {
+                                select_row = Some((name.clone(), addr_str.clone(), meta.clone()));
+                            }
+                            if let Some(a) = *addr {
+                                ui.label(
+                                    RichText::new(tag_type_label(a))
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(p.blue),
+                                );
+                            } else {
+                                ui.label(RichText::new("Inválido").size(11.5).color(p.red));
+                            }
+                            ui.monospace(addr_str);
+                            let init_str = meta.initial.as_deref().unwrap_or("—");
+                            ui.label(
+                                RichText::new(init_str)
+                                    .monospace()
+                                    .size(11.5)
+                                    .color(if meta.initial.is_some() { p.ink } else { p.sub }),
+                            );
+                            if let Some(a) = *addr {
+                                let (live_text, live_color) = self.format_live_tag_value(a, p);
+                                ui.label(
+                                    RichText::new(live_text)
+                                        .monospace()
+                                        .size(12.0)
+                                        .color(live_color),
+                                );
+                            } else {
+                                ui.label(RichText::new("—").color(p.sub));
+                            }
+                            ui.label(
+                                RichText::new(if meta.comment.is_empty() {
+                                    "—"
+                                } else {
+                                    meta.comment.as_str()
+                                })
+                                .size(12.0)
+                                .color(
+                                    if meta.comment.is_empty() {
+                                        p.sub
+                                    } else {
+                                        p.ink
+                                    },
+                                ),
+                            );
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                if let Some(a) = *addr
+                                    && ui
+                                        .small_button("↗")
+                                        .on_hover_text("Ir para a rede onde é usada")
+                                        .clicked()
+                                {
+                                    jump_addr = Some(a);
+                                }
+                                if ui.small_button("×").on_hover_text("Remover tag").clicked() {
+                                    remove_name = Some(name.clone());
+                                }
+                            });
+                            ui.end_row();
+                        }
+                    });
+            });
+
+        if rows.is_empty() {
+            ui.label(
+                RichText::new(if self.editor.project.tags.is_empty() {
+                    "Nenhuma tag definida no projeto."
+                } else {
+                    "Nenhuma tag encontrada para esse filtro."
+                })
+                .size(12.5)
+                .color(p.sub),
+            );
+        }
+
+        if let Some((name, addr_str, meta)) = select_row {
+            self.inspector.tag_name = name;
+            self.inspector.tag_address = addr_str;
+            self.inspector.tag_initial = meta.initial.unwrap_or_default();
+            self.inspector.tag_comment = meta.comment;
+            self.inspector.tag_form_error = None;
+        }
+        if let Some(addr) = jump_addr {
+            self.jump_to_address(addr);
+        }
+        if let Some(name) = remove_name {
+            if self.inspector.tag_name == name {
+                self.inspector.tag_name.clear();
+                self.inspector.tag_address.clear();
+                self.inspector.tag_initial.clear();
+                self.inspector.tag_comment.clear();
+            }
+            self.remove_tag(&name);
+        }
+
+        ui.add_space(6.0);
+        ui.separator();
+        let editing_existing = self
+            .editor
+            .project
+            .tags
+            .contains_key(self.inspector.tag_name.trim());
+        ui.label(label(
+            if editing_existing {
+                "Editar tag"
+            } else {
+                "Adicionar tag"
+            },
+            13.5,
+            p.ink,
+        ));
+        let addr_assist = self
+            .editor
+            .project
+            .profile
+            .assist_address(self.inspector.tag_address.trim(), 6);
+        let detected_addr = match addr_assist.status {
+            AddressStatus::Valid(a) => Some(a),
+            _ => None,
+        };
+        let mut submit = false;
+        egui::Grid::new("sidebar_tag_form")
+            .num_columns(2)
+            .spacing(vec2(8.0, 4.0))
+            .show(ui, |ui| {
+                ui.label(label("Nome", 12.0, p.sub));
+                let f = ui.add(
+                    TextEdit::singleline(&mut self.inspector.tag_name)
+                        .desired_width(175.0)
+                        .hint_text("Ex.: BOMBA_AUX"),
+                );
+                if f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    submit = true;
+                }
+                ui.end_row();
+
+                ui.label(label("Endereço", 12.0, p.sub));
+                ui.horizontal(|ui| {
+                    let mut edit = TextEdit::singleline(&mut self.inspector.tag_address)
+                        .desired_width(110.0)
+                        .hint_text("Ex.: M0.0");
+                    if addr_assist.status == AddressStatus::Invalid {
+                        edit = edit.text_color(p.red);
+                    }
+                    let f = ui.add(edit);
+                    if f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        submit = true;
+                    }
+                    if let Some(a) = detected_addr {
+                        ui.label(
+                            RichText::new(tag_type_label(a))
+                                .monospace()
+                                .size(11.5)
+                                .color(p.blue),
+                        );
+                    }
+                });
+                ui.end_row();
+
+                ui.label(label("Inicial", 12.0, p.sub));
+                let f = ui.add(
+                    TextEdit::singleline(&mut self.inspector.tag_initial)
+                        .desired_width(175.0)
+                        .hint_text("Opcional (ex.: TRUE, 10, T#2s)"),
+                );
+                if f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    submit = true;
+                }
+                ui.end_row();
+
+                ui.label(label("Comentário", 12.0, p.sub));
+                let f = ui.add(
+                    TextEdit::singleline(&mut self.inspector.tag_comment)
+                        .desired_width(175.0)
+                        .hint_text("Descrição da variável"),
+                );
+                if f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    submit = true;
+                }
+                ui.end_row();
+            });
+
+        if addr_assist.status == AddressStatus::Invalid {
+            ui.label(
+                RichText::new("Endereço inválido para o perfil atual.")
+                    .size(12.0)
+                    .color(p.red),
+            );
+        } else if !self.inspector.tag_address.trim().is_empty()
+            && !addr_assist.suggestions.is_empty()
+            && detected_addr.is_none()
+        {
+            ui.horizontal_wrapped(|ui| {
+                for suggestion in &addr_assist.suggestions {
+                    if ui.small_button(suggestion).clicked() {
+                        self.inspector.tag_address = suggestion.clone();
+                    }
+                }
+            });
+        }
+        if let Some(err) = &self.inspector.tag_form_error {
+            ui.label(RichText::new(err).size(12.0).color(p.red));
+        }
+        ui.horizontal(|ui| {
+            let btn_label = if editing_existing {
+                "Atualizar tag"
+            } else {
+                "Adicionar tag"
+            };
+            if ui.add(button(btn_label, p.blue)).clicked() {
+                submit = true;
+            }
+            if ui.button("Limpar").clicked() {
+                self.inspector.tag_name.clear();
+                self.inspector.tag_address.clear();
+                self.inspector.tag_initial.clear();
+                self.inspector.tag_comment.clear();
+                self.inspector.tag_form_error = None;
+            }
+        });
+        if submit {
+            let name = self.inspector.tag_name.clone();
+            let addr = self.inspector.tag_address.clone();
+            let init = self.inspector.tag_initial.clone();
+            let comm = self.inspector.tag_comment.clone();
+            match self.upsert_tag(&name, &addr, &init, &comm) {
+                Ok(()) => {
+                    self.inspector.tag_form_error = None;
+                    if !editing_existing {
+                        self.inspector.tag_name.clear();
+                        self.inspector.tag_address.clear();
+                        self.inspector.tag_initial.clear();
+                        self.inspector.tag_comment.clear();
+                    }
+                    self.log(format!("Tag '{}' salva", name.trim()), false);
+                }
+                Err(err) => {
+                    self.inspector.tag_form_error = Some(err);
+                }
+            }
+        }
+    }
+
+    fn sync_properties(&mut self) {
+        if self.inspector.synced_initialized
+            && self.inspector.synced_cursor == self.editor.selected
+            && self.inspector.synced_revision == self.editor.revision
+        {
+            return;
+        }
+        let cursor_changed = !self.inspector.synced_initialized
+            || self.inspector.synced_cursor != self.editor.selected;
+        self.inspector.synced_cursor = self.editor.selected.clone();
+        self.inspector.synced_revision = self.editor.revision;
+        self.inspector.synced_initialized = true;
+        if cursor_changed {
+            self.inspector.quick_tag_name = None;
+            self.inspector.quick_tag_error = None;
+        }
+
+        let project_comment = self
+            .editor
+            .project
+            .program
+            .rungs
+            .get(self.editor.selected.rung)
+            .map(|r| r.comment.clone())
+            .unwrap_or_default();
+        if cursor_changed || project_comment != self.inspector.synced_rung_comment {
+            self.inspector.rung_comment = project_comment.clone();
+        }
+        self.inspector.synced_rung_comment = project_comment;
+
+        let project_element = self
+            .editor
+            .selected
+            .element(&self.editor.project.program)
+            .cloned();
+        let element_changed = cursor_changed || project_element != self.inspector.synced_element;
+        if element_changed {
+            if let Some(Element::Block { op, args }) = &project_element {
+                self.inspector.op = op.clone();
+                self.inspector.args = args.join(", ");
+                self.inspector.primary_operand = args.first().cloned().unwrap_or_default();
+                self.inspector.preset = args.get(1).cloned().unwrap_or_default();
+                self.inspector.extra_args = if args.len() > 2 {
+                    args[2..].join(", ")
+                } else {
+                    String::new()
+                };
+            } else {
+                self.inspector.op.clear();
+                self.inspector.args.clear();
+                self.inspector.primary_operand.clear();
+                self.inspector.preset.clear();
+                self.inspector.extra_args.clear();
+            }
+        }
+        self.inspector.synced_element = project_element;
+
+        let primary_trimmed = self.inspector.primary_operand.trim().to_owned();
+        if self.editor.project.tags.contains_key(&primary_trimmed) {
+            let meta = self
+                .editor
+                .project
+                .tag_meta
+                .get(&primary_trimmed)
+                .cloned()
+                .unwrap_or_default();
+            if cursor_changed
+                || element_changed
+                || self.inspector.selected_tag_name.as_deref() != Some(primary_trimmed.as_str())
+            {
+                self.inspector.selected_tag_name = Some(primary_trimmed);
+                self.inspector.selected_tag_initial = meta.initial.unwrap_or_default();
+                self.inspector.selected_tag_comment = meta.comment;
+            }
+        } else {
+            self.inspector.selected_tag_name = None;
+            self.inspector.selected_tag_initial.clear();
+            self.inspector.selected_tag_comment.clear();
+        }
+    }
+
+    fn composed_property_args(&self) -> String {
+        match element_form_kind(&self.inspector.op) {
+            ElementFormKind::Single => self.inspector.primary_operand.trim().to_owned(),
+            ElementFormKind::Timer | ElementFormKind::Counter => {
+                let mut parts = Vec::new();
+                let first = self.inspector.primary_operand.trim();
+                let second = self.inspector.preset.trim();
+                let extra = self.inspector.extra_args.trim();
+                if !first.is_empty() || !second.is_empty() || !extra.is_empty() {
+                    parts.push(first.to_owned());
+                }
+                if !second.is_empty() || !extra.is_empty() {
+                    parts.push(second.to_owned());
+                }
+                if !extra.is_empty() {
+                    for part in extra.split(',') {
+                        let t = part.trim();
+                        if !t.is_empty() {
+                            parts.push(t.to_owned());
+                        }
+                    }
+                }
+                parts.join(", ")
+            }
+            ElementFormKind::General => self.inspector.args.trim().to_owned(),
+        }
+    }
+
+    pub(super) fn sidebar_properties(&mut self, ui: &mut Ui) {
+        self.sync_properties();
+        let p = palette(ui);
+        let rung_index = self.editor.selected.rung;
+        let selected_kind = self
+            .editor
+            .selected
+            .element(&self.editor.project.program)
+            .cloned();
+
+        match selected_kind {
+            Some(Element::Block { .. }) => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(label(
+                        format!("Rede {:02} · {}", rung_index + 1, self.inspector.op),
+                        15.0,
+                        p.ink,
+                    ));
+                    ui.label(
+                        RichText::new(edit::hint(&self.inspector.op))
+                            .size(12.0)
+                            .color(p.sub),
+                    );
+                });
+
+                // Live value preview for the primary operand if it resolves to an address.
+                let primary_tok = self.inspector.primary_operand.trim().to_owned();
+                if !primary_tok.is_empty()
+                    && let Ok(addr) = resolve(
+                        &self.editor.project.profile,
+                        &self.editor.project.tags,
+                        &primary_tok,
+                    )
+                {
+                    let (live_text, live_color) = self.format_live_tag_value(addr, p);
+                    let formatted = self.editor.project.profile.format(addr);
+                    Frame::NONE
+                        .fill(p.pale)
+                        .corner_radius(6.0)
+                        .inner_margin(Margin::symmetric(8, 5))
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.monospace(&formatted);
+                                ui.label(
+                                    RichText::new(tag_type_label(addr))
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(p.blue),
+                                );
+                                ui.label(label("Ao vivo:", 12.0, p.sub));
+                                ui.label(
+                                    RichText::new(live_text)
+                                        .monospace()
+                                        .size(12.5)
+                                        .color(live_color),
+                                );
+                            });
+                        });
+                    ui.add_space(4.0);
+                }
+
+                let mut apply_element = false;
+                let prev_op = self.inspector.op.clone();
+                ui.horizontal(|ui| {
+                    ui.label(label("Instrução", 12.5, p.sub));
+                    ComboBox::from_id_salt("prop_op")
+                        .selected_text(&self.inspector.op)
+                        .show_ui(ui, |ui| {
+                            for op in &self.editor.project.profile.instructions {
+                                ui.selectable_value(&mut self.inspector.op, op.clone(), op);
+                            }
+                        });
+                });
+                if self.inspector.op != prev_op {
+                    // Keep args synchronized when switching between single/timer/counter/general.
+                    let joined = match element_form_kind(&prev_op) {
+                        ElementFormKind::Single => self.inspector.primary_operand.clone(),
+                        ElementFormKind::Timer | ElementFormKind::Counter => {
+                            let mut parts = vec![self.inspector.primary_operand.clone()];
+                            if !self.inspector.preset.trim().is_empty() {
+                                parts.push(self.inspector.preset.clone());
+                            }
+                            if !self.inspector.extra_args.trim().is_empty() {
+                                parts.push(self.inspector.extra_args.clone());
+                            }
+                            parts.join(", ")
+                        }
+                        ElementFormKind::General => self.inspector.args.clone(),
+                    };
+                    self.inspector.args = joined.clone();
+                    let split: Vec<String> = joined
+                        .split(',')
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    self.inspector.primary_operand = split.first().cloned().unwrap_or_default();
+                    self.inspector.preset = split.get(1).cloned().unwrap_or_default();
+                    self.inspector.extra_args = if split.len() > 2 {
+                        split[2..].join(", ")
+                    } else {
+                        String::new()
+                    };
+                }
+
+                let form_kind = element_form_kind(&self.inspector.op);
+                let combined_before = self.composed_property_args();
+                let assist = edit::assist_operands(
+                    &self.inspector.op,
+                    &combined_before,
+                    &self.editor.project.profile,
+                    &self.editor.project.tags,
+                );
+                let has_invalid = assist.invalid.is_some();
+
+                match form_kind {
+                    ElementFormKind::Single => {
+                        ui.horizontal(|ui| {
+                            ui.label(label("Operando", 12.5, p.sub));
+                            let mut edit_box =
+                                TextEdit::singleline(&mut self.inspector.primary_operand)
+                                    .desired_width(180.0)
+                                    .hint_text("Tag ou endereço (ex.: START, I0.0)");
+                            if has_invalid {
+                                edit_box = edit_box.text_color(p.red);
+                            }
+                            let field = ui.add(edit_box);
+                            if field.has_focus()
+                                && !assist.suggestions.is_empty()
+                                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))
+                            {
+                                self.inspector.primary_operand = assist.suggestions[0].0.clone();
+                            }
+                            if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                                apply_element = true;
+                            }
+                        });
+                    }
+                    ElementFormKind::Timer | ElementFormKind::Counter => {
+                        let is_timer = form_kind == ElementFormKind::Timer;
+                        egui::Grid::new("prop_timer_counter")
+                            .num_columns(2)
+                            .spacing(vec2(8.0, 4.0))
+                            .show(ui, |ui| {
+                                ui.label(label(
+                                    if is_timer { "Temporizador" } else { "Contador" },
+                                    12.5,
+                                    p.sub,
+                                ));
+                                let f1 = ui.add(
+                                    TextEdit::singleline(&mut self.inspector.primary_operand)
+                                        .desired_width(160.0)
+                                        .hint_text(if is_timer { "Ex.: T0" } else { "Ex.: C0" }),
+                                );
+                                if f1.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                                    apply_element = true;
+                                }
+                                ui.end_row();
+
+                                ui.label(label(
+                                    if is_timer {
+                                        "Preset (PT)"
+                                    } else {
+                                        "Preset (PV)"
+                                    },
+                                    12.5,
+                                    p.sub,
+                                ));
+                                let f2 = ui.add(
+                                    TextEdit::singleline(&mut self.inspector.preset)
+                                        .desired_width(160.0)
+                                        .hint_text(if is_timer {
+                                            "Ex.: T#3s ou T#500ms"
+                                        } else {
+                                            "Ex.: 5"
+                                        }),
+                                );
+                                if f2.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                                    apply_element = true;
+                                }
+                                ui.end_row();
+
+                                ui.label(label(
+                                    if is_timer {
+                                        "Reset (opc.)"
+                                    } else {
+                                        "Extras (opc.)"
+                                    },
+                                    12.5,
+                                    p.sub,
+                                ));
+                                let f3 = ui.add(
+                                    TextEdit::singleline(&mut self.inspector.extra_args)
+                                        .desired_width(160.0)
+                                        .hint_text("Opcional"),
+                                );
+                                if f3.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                                    apply_element = true;
+                                }
+                                ui.end_row();
+                            });
+                    }
+                    ElementFormKind::General => {
+                        ui.label(label("Operandos", 12.5, p.sub));
+                        let mut edit_box = TextEdit::singleline(&mut self.inspector.args)
+                            .desired_width(ui.available_width())
+                            .hint_text("Separe os operandos por vírgula");
+                        if has_invalid {
+                            edit_box = edit_box.text_color(p.red);
+                        }
+                        let field = ui.add(edit_box);
+                        if field.has_focus()
+                            && !assist.suggestions.is_empty()
+                            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))
+                        {
+                            self.inspector.args = edit::replace_last_operand(
+                                &self.inspector.args,
+                                &assist.suggestions[0].0,
+                            );
+                        }
+                        if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                            apply_element = true;
+                        }
+                    }
+                }
+
+                let combined = self.composed_property_args();
+                let op_now = self.inspector.op.clone();
+                let assist_now = edit::assist_operands(
+                    &op_now,
+                    &combined,
+                    &self.editor.project.profile,
+                    &self.editor.project.tags,
+                );
+                if let Some(bad) = &assist_now.invalid {
+                    ui.label(
+                        RichText::new(format!("Operando inválido: {bad}"))
+                            .size(12.0)
+                            .color(p.red),
+                    );
+                }
+                if let Some(candidate) = unknown_tag_candidate(
+                    &op_now,
+                    &combined,
+                    &self.editor.project.profile,
+                    &self.editor.project.tags,
+                ) && self
+                    .inline_tag_creator_ui(ui, &op_now, &candidate)
+                    .is_some()
+                {
+                    apply_element = true;
+                }
+                if !assist_now.suggestions.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for (insert, caption) in assist_now.suggestions.iter().take(6) {
+                            if ui
+                                .small_button(caption)
+                                .on_hover_text("Clique para preencher operando")
+                                .clicked()
+                            {
+                                match form_kind {
+                                    ElementFormKind::Single => {
+                                        self.inspector.primary_operand = insert.clone();
+                                    }
+                                    ElementFormKind::Timer | ElementFormKind::Counter => {
+                                        if self.inspector.primary_operand.trim().is_empty() {
+                                            self.inspector.primary_operand = insert.clone();
+                                        } else {
+                                            self.inspector.extra_args = edit::replace_last_operand(
+                                                &self.inspector.extra_args,
+                                                insert,
+                                            );
+                                        }
+                                    }
+                                    ElementFormKind::General => {
+                                        self.inspector.args = edit::replace_last_operand(
+                                            &self.inspector.args,
+                                            insert,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+
+                ui.add_space(4.0);
+                if ui.add(button("Aplicar elemento", p.blue)).clicked() {
+                    apply_element = true;
+                }
+                if apply_element && self.commit_text() {
+                    let args_str = self.composed_property_args();
+                    let code = format!("{}({})", self.inspector.op, args_str);
+                    if let Some(d) = self.record_result(code.parse::<Diagram>())
+                        && let [r] = d.rungs.as_slice()
+                        && let [el] = r.elements.as_slice()
+                    {
+                        self.editor.insert(el.clone(), true);
+                        self.source = self.editor.project.program.to_string();
+                    }
+                }
+            }
+            Some(Element::Parallel(paths)) => {
+                ui.label(label(
+                    format!(
+                        "Rede {:02} · Junção paralela ({} ramos)",
+                        rung_index + 1,
+                        paths.len()
+                    ),
+                    15.0,
+                    p.ink,
+                ));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("+ Adicionar ramo").clicked() && self.commit_text() {
+                        self.editor.branch();
+                        self.source = self.editor.project.program.to_string();
+                    }
+                });
+            }
+            None => {
+                ui.label(label(
+                    format!("Rede {:02} · Posição vazia", rung_index + 1),
+                    15.0,
+                    p.ink,
+                ));
+                ui.label(
+                    RichText::new("Selecione um elemento na rede para editar suas propriedades.")
+                        .size(12.5)
+                        .color(p.sub),
+                );
+                if ui.button("Inserir contato NA").clicked() {
+                    self.new_block("NO");
+                }
+            }
+        }
+
+        // Rung comment editor (always available when a rung exists).
+        if rung_index < self.editor.project.program.rungs.len() {
+            ui.add_space(6.0);
+            ui.separator();
+            ui.label(label("Comentário da rede", 13.5, p.ink));
+            let mut save_comment = false;
+            let field = ui.add(
+                TextEdit::singleline(&mut self.inspector.rung_comment)
+                    .desired_width(ui.available_width())
+                    .hint_text("Descreva a função desta rede…"),
+            );
+            if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                save_comment = true;
+            }
+            if ui.button("Salvar comentário").clicked() {
+                save_comment = true;
+            }
+            if save_comment && self.commit_text() {
+                let text = self.inspector.rung_comment.trim().to_owned();
+                self.editor.change(|proj, _| {
+                    if let Some(r) = proj.program.rungs.get_mut(rung_index) {
+                        r.comment = text;
+                    }
+                });
+                self.source = self.editor.project.program.to_string();
+            }
+        }
+
+        // Linked tag metadata editor when the primary operand is a defined tag.
+        if let Some(tag_name) = self.inspector.selected_tag_name.clone()
+            && let Some(addr_str) = self.editor.project.tags.get(&tag_name).cloned()
+        {
+            ui.add_space(6.0);
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(label(format!("Tag {tag_name}"), 13.5, p.ink));
+                ui.monospace(&addr_str);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.small_button("Abrir tabela").clicked() {
+                        self.inspector.tag_name = tag_name.clone();
+                        self.inspector.tag_address = addr_str.clone();
+                        self.inspector.tag_initial = self.inspector.selected_tag_initial.clone();
+                        self.inspector.tag_comment = self.inspector.selected_tag_comment.clone();
+                        self.sidebar = Sidebar::Tags;
+                    }
+                });
+            });
+            let mut save_tag_meta = false;
+            egui::Grid::new("prop_tag_meta")
+                .num_columns(2)
+                .spacing(vec2(8.0, 4.0))
+                .show(ui, |ui| {
+                    ui.label(label("Valor inicial", 12.0, p.sub));
+                    let f1 = ui.add(
+                        TextEdit::singleline(&mut self.inspector.selected_tag_initial)
+                            .desired_width(160.0)
+                            .hint_text("Opcional"),
+                    );
+                    if f1.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        save_tag_meta = true;
+                    }
+                    ui.end_row();
+
+                    ui.label(label("Comentário", 12.0, p.sub));
+                    let f2 = ui.add(
+                        TextEdit::singleline(&mut self.inspector.selected_tag_comment)
+                            .desired_width(160.0)
+                            .hint_text("Descrição da tag"),
+                    );
+                    if f2.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        save_tag_meta = true;
+                    }
+                    ui.end_row();
+                });
+            if ui.button("Salvar metadados da tag").clicked() {
+                save_tag_meta = true;
+            }
+            if save_tag_meta {
+                let init = self.inspector.selected_tag_initial.clone();
+                let comm = self.inspector.selected_tag_comment.clone();
+                if let Err(err) = self.upsert_tag(&tag_name, &addr_str, &init, &comm) {
+                    self.log(err, true);
+                } else {
+                    self.log(format!("Tag '{tag_name}' atualizada"), false);
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn inspector_set_preset_and_comment_for_test(
+        &mut self,
+        preset: &str,
+        comment: &str,
+    ) {
+        self.inspector.preset = preset.to_owned();
+        self.inspector.rung_comment = comment.to_owned();
+    }
+
+    #[cfg(test)]
+    pub(super) fn inspector_set_primary_for_test(&mut self, primary: &str) {
+        self.inspector.primary_operand = primary.to_owned();
+    }
+}

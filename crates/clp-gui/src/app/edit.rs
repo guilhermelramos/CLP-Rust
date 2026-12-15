@@ -357,6 +357,11 @@ impl Workbench {
                     self.edit_selected();
                     ui.close();
                 }
+                if ui.button("Propriedades do elemento").clicked() {
+                    self.show_plant = true;
+                    self.sidebar = Sidebar::Properties;
+                    ui.close();
+                }
                 if ui.button("Remover elemento    Del").clicked() {
                     self.editor.remove();
                     ui.close();
@@ -478,7 +483,14 @@ impl Workbench {
                 }
             });
             ui.separator();
-            ui.label(label("Símbolos", 15.0, p.ink));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(label("Símbolos", 15.0, p.ink));
+                if ui.small_button("Abrir no painel lateral").clicked() {
+                    self.page = Page::Ladder;
+                    self.show_plant = true;
+                    self.sidebar = Sidebar::Tags;
+                }
+            });
             let addr_assist = self
                 .editor
                 .project
@@ -557,9 +569,7 @@ impl Workbench {
                         ui.end_row();
                     }
                     if let Some(name) = remove {
-                        self.editor.change(|p, _| {
-                            p.tags.remove(&name);
-                        });
+                        self.remove_tag(&name);
                     }
                 });
             ui.separator();
@@ -678,6 +688,14 @@ impl Workbench {
                             .size(12.5)
                             .color(p.red),
                     );
+                }
+                if let Some(candidate) = inspector::unknown_tag_candidate(
+                    &block.op,
+                    &block.args,
+                    &self.editor.project.profile,
+                    &self.editor.project.tags,
+                ) {
+                    self.inline_tag_creator_ui(ui, &block.op, &candidate);
                 }
                 if !assist.suggestions.is_empty() {
                     ui.horizontal_wrapped(|ui| {
@@ -1029,7 +1047,7 @@ pub(super) fn assist_operands(
     }
 }
 
-fn hint(op: &str) -> &'static str {
+pub(super) fn hint(op: &str) -> &'static str {
     match op {
         "TON" | "TOF" | "TP" | "RTO" | "TONR" => "Timer, TIME, reset opcional",
         "CTU" | "CTD" => "Contador, PV, reset ou carga",

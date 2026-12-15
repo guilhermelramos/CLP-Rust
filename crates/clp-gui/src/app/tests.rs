@@ -29,8 +29,8 @@ fn all_views_render_without_a_display() -> TestResult {
             (Page::Ladder, Sidebar::Plant, Dock::Trend),
             (Page::Symbols, Sidebar::Io, Dock::Watch),
             (Page::Text, Sidebar::Faults, Dock::Events),
-            (Page::Ladder, Sidebar::Plant, Dock::Bits),
-            (Page::Ladder, Sidebar::Plant, Dock::Exercise),
+            (Page::Ladder, Sidebar::Tags, Dock::Bits),
+            (Page::Ladder, Sidebar::Properties, Dock::Exercise),
         ] {
             app.page = page;
             app.sidebar = side;
@@ -1716,5 +1716,181 @@ fn asynchronous_open_preserves_unsaved_edits_and_handles_cancel() -> TestResult 
     ));
     assert_eq!(app.editor.project, before);
     assert!(app.dirty());
+    Ok(())
+}
+
+#[test]
+fn tags_and_properties_sidebar_edits_elements_and_creates_tags_inline() -> TestResult {
+    let mut app = Workbench::from_lesson("star_delta")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+
+    // 1. Sidebar::Tags shows the 6 columns (Nome, Tipo, Endereço, Inicial, Ao vivo, Comentário)
+    // and supports creating tags with initial value + comment (and Undo).
+    app.sidebar = Sidebar::Tags;
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let has_text = |shapes: &[egui::epaint::ClippedShape], needle: &str| {
+        shapes
+            .iter()
+            .any(|item| matches!(&item.shape, egui::Shape::Text(t) if t.galley.text() == needle))
+    };
+    for col in [
+        "Nome",
+        "Tipo",
+        "Endereço",
+        "Inicial",
+        "Ao vivo",
+        "Comentário",
+    ] {
+        assert!(has_text(&shapes, col), "missing Tags column '{col}'");
+    }
+
+    app.upsert_tag("AUX_L7", "%MX0.6", "TRUE", "Selo auxiliar L7")
+        .map_err(|e| format!("upsert_tag failed: {e}"))?;
+    assert_eq!(
+        app.editor.project.tags.get("AUX_L7").map(String::as_str),
+        Some("%MX0.6")
+    );
+    assert_eq!(
+        app.editor
+            .project
+            .tag_meta
+            .get("AUX_L7")
+            .and_then(|m| m.initial.as_deref()),
+        Some("TRUE")
+    );
+    assert!(app.recompile());
+    let aux_addr = resolve(
+        &app.editor.project.profile,
+        &app.editor.project.tags,
+        "AUX_L7",
+    )?;
+    assert_eq!(app.sim.plc.memory.read(aux_addr)?, Value::Bool(true));
+
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "AUX_L7"));
+    assert!(has_text(&shapes, "BOOL"));
+    assert!(has_text(&shapes, "%MX0.6"));
+    assert!(has_text(&shapes, "TRUE"));
+    assert!(has_text(&shapes, "Selo auxiliar L7"));
+
+    // Undo reverts tag creation cleanly.
+    app.editor.history(true);
+    assert!(!app.editor.project.tags.contains_key("AUX_L7"));
+    assert!(!app.editor.project.tag_meta.contains_key("AUX_L7"));
+
+    // 2. Sidebar::Properties edits a timer's Preset (PT) and rung comment with Undo support.
+    let timer_cursor = app
+        .editor
+        .project
+        .program
+        .rungs
+        .iter()
+        .enumerate()
+        .find_map(|(rung_idx, rung)| {
+            rung.elements.iter().enumerate().find_map(|(el_idx, el)| {
+                matches!(el, Element::Block { op, .. } if op == "TON")
+                    .then(|| Cursor::root(rung_idx, el_idx))
+            })
+        })
+        .ok_or("star_delta should have a TON timer")?;
+    app.editor.selected = timer_cursor.clone();
+    app.sidebar = Sidebar::Properties;
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Preset (PT)"));
+
+    let orig_element = app
+        .editor
+        .selected
+        .element(&app.editor.project.program)
+        .cloned()
+        .ok_or("missing selected TON")?;
+    let orig_comment = app.editor.project.program.rungs[timer_cursor.rung]
+        .comment
+        .clone();
+
+    app.inspector_set_preset_and_comment_for_test("T#5s", "Temporização estrela ajustada");
+    click(&mut app, &ctx, "Aplicar elemento")?;
+    click(&mut app, &ctx, "Salvar comentário")?;
+    match app.editor.selected.element(&app.editor.project.program) {
+        Some(Element::Block { op, args }) => {
+            assert_eq!(op, "TON");
+            assert_eq!(args.get(1).map(String::as_str), Some("T#5s"));
+        }
+        other => return Err(format!("unexpected element after preset edit: {other:?}").into()),
+    }
+    assert_eq!(
+        app.editor.project.program.rungs[timer_cursor.rung].comment,
+        "Temporização estrela ajustada"
+    );
+    app.editor.history(true);
+    assert_eq!(
+        app.editor.project.program.rungs[timer_cursor.rung].comment,
+        orig_comment
+    );
+    app.editor.history(true);
+    assert_eq!(
+        app.editor
+            .selected
+            .element(&app.editor.project.program)
+            .cloned(),
+        Some(orig_element)
+    );
+
+    // 3. Inline tag creation directly from Sidebar::Properties (contact inside seal-in branch).
+    app.editor.selected = Cursor::root(0, 0).child(0);
+    frame(&mut app, &ctx, vec![]);
+    app.inspector_set_primary_for_test("BOTAO_EXTRA");
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(
+        has_text(&shapes, "+ Criar tag \"BOTAO_EXTRA\""),
+        "expected inline tag creator button in Properties panel"
+    );
+    click(&mut app, &ctx, "+ Criar tag \"BOTAO_EXTRA\"")?;
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, "Criar tag")?;
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.editor.project.tags.contains_key("BOTAO_EXTRA"));
+    assert_eq!(
+        app.editor.selected.element(&app.editor.project.program),
+        Some(&Element::block("NO", ["BOTAO_EXTRA"]))
+    );
+
+    // 4. Inline tag creation directly inside BlockDialog ("Inserir elemento").
+    app.new_block("COIL");
+    if let Some(dialog) = app.block.as_mut() {
+        dialog.args = "LAMPADA_NOVA".into();
+    }
+    frame(&mut app, &ctx, vec![]);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(
+        has_text(&shapes, "+ Criar tag \"LAMPADA_NOVA\""),
+        "expected inline tag creator button in BlockDialog"
+    );
+    click(&mut app, &ctx, "+ Criar tag \"LAMPADA_NOVA\"")?;
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, "Criar tag")?;
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.editor.project.tags.contains_key("LAMPADA_NOVA"));
+    click(&mut app, &ctx, "Aplicar")?;
+    assert!(app.block.is_none());
+    assert_eq!(
+        app.editor.selected.element(&app.editor.project.program),
+        Some(&Element::block("COIL", ["LAMPADA_NOVA"]))
+    );
+
+    // 5. Next-free-address suggestion works across all 5 vendor profiles.
+    for id in ["iec", "siemens", "slc", "mitsubishi", "clic"] {
+        let prof = Profile::builtin(id)?;
+        for op in ["NO", "TON", "CTU", "ADD", "SCALE_X"] {
+            let suggested =
+                inspector::suggest_next_free_address(op, &prof, &BTreeMap::new(), &BTreeSet::new());
+            assert!(
+                prof.address(&suggested).is_ok(),
+                "profile '{id}' op '{op}' suggested invalid address '{suggested}'"
+            );
+        }
+    }
+
     Ok(())
 }
