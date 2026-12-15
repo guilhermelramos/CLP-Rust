@@ -14,7 +14,7 @@ common_errors = [
   "Montar longe demais da peça: a distância nominal é medida com aço comum.",
 ]
 instructions = ["NO", "TON", "COIL"]
-plants = ["conveyor", "gate", "parking", "filling"]
+plants = ["conveyor", "gate", "parking"]
 
 [[equipment.connection]]
 name = "Marrom"
@@ -114,7 +114,7 @@ common_errors = [
   "Confundir fim de curso aberto com cilindro recuado: veja qual lado fecha o contato.",
 ]
 instructions = ["NO", "NC", "COIL"]
-plants = ["pneumatic", "elevator", "gate", "conveyor"]
+plants = ["pneumatic", "elevator", "gate"]
 
 [[equipment.connection]]
 name = "Contato"
@@ -205,16 +205,16 @@ id = "transmissor_analogico"
 name = "Transmissor analógico (4 a 20 mA)"
 category = "sensor"
 summary = "Mede uma grandeza contínua, como nível ou temperatura, e envia um valor proporcional."
-description = "O transmissor analógico mede uma grandeza, como temperatura, pressão ou nível, e a converte em uma corrente de 4 a 20 mA. O valor 4 mA significa o mínimo da faixa e 20 mA significa o máximo. O módulo de entrada analógica do CLP transforma essa corrente em um número inteiro. O programa usa NORM_X e SCALE_X para converter esse número na unidade real, como graus ou litros."
+description = "O transmissor analógico mede uma grandeza, como temperatura, pressão ou nível, e a converte em uma corrente de 4 a 20 mA. O valor 4 mA significa o mínimo da faixa e 20 mA significa o máximo. O módulo de entrada analógica do CLP transforma essa corrente em um número (no clpsim, um REAL). O programa usa NORM_X e SCALE_X para converter esse número na unidade real, como graus ou litros."
 symbol = "TT para temperatura, LT para nível, PT para pressão; círculo com letras de instrumento"
 industry = "A corrente de 4 a 20 mA é o padrão da indústria porque resiste a ruído e detecta fio rompido: se a corrente cai a 0 mA, o instrumento está desconectado e não apenas marcando zero."
 common_errors = [
   "Esquecer de escalar o valor bruto do módulo e comparar litros com números de 0 a 27648.",
   "Não tratar a falha: corrente abaixo de 4 mA indica fio rompido, mas o programa vê apenas um valor baixo.",
-  "Misturar tipos INT e REAL em NORM_X e SCALE_X.",
+  "Misturar tipos em NORM_X e SCALE_X: a entrada analógica %IW é REAL, e o resultado vai para variáveis do tipo certo.",
 ]
 instructions = ["NORM_X", "SCALE_X", "PID"]
-plants = ["tank", "oven", "coldroom"]
+plants = ["tank", "mixer", "oven", "coldroom"]
 
 [[equipment.connection]]
 name = "Alimentação"
@@ -223,12 +223,12 @@ description = "Em muitos transmissores de 2 fios o mesmo par de fios alimenta e 
 
 [[equipment.connection]]
 name = "Entrada analógica"
-kind = "INT (%IW)"
-description = "O módulo converte 4 a 20 mA em um número, em geral de 0 a 27648."
+kind = "REAL (%IW)"
+description = "O módulo converte 4 a 20 mA em um número, em geral de 0 a 27648; no clpsim a entrada analógica é do tipo REAL."
 
 [equipment.example]
-program = "NORM_X(0, Raw, 27648, Norm)\nSCALE_X(0, Norm, 100, Level)"
-tags = { Raw = "%MW0", Norm = "%MR0", Level = "%MW1" }
+program = "NORM_X(0.0, Raw, 27648.0, Norm)\nSCALE_X(0.0, Norm, 100.0, Level)"
+tags = { Raw = "%IW0", Norm = "%MR0", Level = "%MR1" }
 
 [[equipment.timing]]
 at_ms = 0
@@ -264,7 +264,7 @@ common_errors = [
   "Usar só o canal A e não saber o sentido da rotação.",
 ]
 instructions = ["P", "CTU", "CTUD", "COIL"]
-plants = ["elevator", "conveyor"]
+plants = ["elevator"]
 
 [[equipment.connection]]
 name = "Canais A e B"

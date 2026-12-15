@@ -14,7 +14,7 @@ common_errors = [
   "Rearmar o relé sem investigar a causa; ele vai disparar de novo.",
 ]
 instructions = ["NO", "NC", "COIL"]
-plants = ["motor", "star_delta", "pumps"]
+plants = ["motor", "star_delta", "panel", "conveyor"]
 
 [[equipment.connection]]
 name = "Contato 95-96"
@@ -64,7 +64,7 @@ common_errors = [
   "Não ler o contato auxiliar de retorno e seguir o ciclo mesmo com o contator colado.",
 ]
 instructions = ["COIL", "NO", "NC", "TON"]
-plants = ["motor", "star_delta", "panel", "pumps"]
+plants = ["motor", "star_delta", "panel", "conveyor", "tank", "elevator", "mixer", "gate", "pumps", "filling"]
 
 [[equipment.connection]]
 name = "Bobina A1-A2"
@@ -114,7 +114,7 @@ common_errors = [
   "Ignorar a corrente de partida e dimensionar a proteção só pela corrente nominal.",
 ]
 instructions = ["COIL", "NO", "NC", "TON"]
-plants = ["motor", "star_delta", "conveyor", "pumps", "elevator", "mixer", "gate"]
+plants = ["motor", "star_delta", "panel", "conveyor", "tank", "elevator", "mixer", "gate", "pumps", "filling"]
 
 [[equipment.connection]]
 name = "Fases L1, L2, L3"
@@ -127,27 +127,27 @@ kind = "BOOL (%QX)"
 description = "O CLP comanda apenas a bobina do contator, nunca o motor."
 
 [equipment.example]
-program = "{ NO(Start) | NO(Motor) } NC(Stop) NO(ThermalOk) COIL(Motor)"
-tags = { Start = "%IX0.0", Stop = "%IX0.1", ThermalOk = "%IX0.2", Motor = "%QX0.0" }
+program = "{ NO(Start) | NO(Motor) } NO(StopOk) NO(ThermalOk) COIL(Motor)"
+tags = { Start = "%IX0.0", StopOk = "%IX0.1", ThermalOk = "%IX0.2", Motor = "%QX0.0" }
 
 [[equipment.timing]]
 at_ms = 0
-inputs = { Start = false, Stop = false, ThermalOk = true }
+inputs = { Start = false, StopOk = true, ThermalOk = true }
 outputs = { Motor = false }
 
 [[equipment.timing]]
 at_ms = 100
-inputs = { Start = true, Stop = false, ThermalOk = true }
+inputs = { Start = true, StopOk = true, ThermalOk = true }
 outputs = { Motor = true }
 
 [[equipment.timing]]
 at_ms = 200
-inputs = { Start = false, Stop = false, ThermalOk = true }
+inputs = { Start = false, StopOk = true, ThermalOk = true }
 outputs = { Motor = true }
 
 [[equipment.timing]]
 at_ms = 300
-inputs = { Start = false, Stop = false, ThermalOk = false }
+inputs = { Start = false, StopOk = true, ThermalOk = false }
 outputs = { Motor = false }
 
 [[equipment]]
@@ -164,7 +164,7 @@ common_errors = [
   "Esperar que a válvula feche rápido: o fluido continua se movendo por alguns instantes.",
 ]
 instructions = ["COIL", "SET", "RESET", "TON"]
-plants = ["tank", "mixer", "pneumatic", "filling", "coldroom"]
+plants = ["tank", "mixer", "pneumatic", "conveyor", "filling"]
 
 [[equipment.connection]]
 name = "Bobina"
@@ -214,7 +214,7 @@ common_errors = [
   "Esquecer que a válvula de uma bobina com mola volta sozinha ao perder energia.",
 ]
 instructions = ["COIL", "NO", "NC", "SET", "RESET"]
-plants = ["pneumatic", "filling"]
+plants = ["pneumatic", "conveyor"]
 
 [[equipment.connection]]
 name = "Válvula de comando"
@@ -264,16 +264,16 @@ common_errors = [
   "Esquecer que o forno continua quente depois de desligar a resistência.",
 ]
 instructions = ["COIL", "NO", "NC", "PID"]
-plants = ["oven"]
+plants = ["oven", "coldroom"]
 
 [[equipment.connection]]
 name = "Contator ou relé de estado sólido"
-kind = "Saída digital (%QX)"
-description = "Liga a potência da resistência."
+kind = "Saída digital (%QX) ou analógica REAL (%QW)"
+description = "Liga a potência da resistência; no forno do clpsim a saída analógica dosa a potência."
 
 [[equipment.connection]]
 name = "Termostato ou sensor de temperatura"
-kind = "BOOL (%IX) ou INT (%IW)"
+kind = "BOOL (%IX) ou REAL (%IW)"
 description = "Informa se está quente demais."
 
 [equipment.example]
@@ -309,7 +309,7 @@ common_errors = [
   "Acender a lâmpada pela entrada em vez de pelo estado real da máquina.",
 ]
 instructions = ["COIL", "NO", "NC", "TON"]
-plants = ["panel", "traffic", "motor", "star_delta"]
+plants = ["panel", "traffic", "gate", "pumps", "filling", "parking", "coldroom"]
 
 [[equipment.connection]]
 name = "Terminais"
@@ -341,7 +341,7 @@ name = "Buzina (alarme sonoro)"
 category = "sinalizacao"
 summary = "Emite som para avisar uma falha ou um perigo."
 description = "A buzina é um alarme sonoro ligado a uma saída digital. Ela avisa quando há falha, partida iminente ou perigo, mesmo se o operador não estiver olhando para o painel. Normalmente soa por alguns segundos ou até que alguém reconheça o alarme com um botão. Para não incomodar, o programa costuma limitar o tempo de som."
-symbol = "H2 ou -B1; semicírculo com ondas sonoras"
+symbol = "H2 ou HA1; semicírculo com ondas sonoras"
 industry = "Avisam antes da partida de uma esteira, soam em alarmes e acompanham o semáforo de pedestres."
 common_errors = [
   "Deixar a buzina soar sem fim, sem botão de reconhecimento.",
@@ -349,7 +349,7 @@ common_errors = [
   "Esquecer o tempo de aviso antes da partida da máquina.",
 ]
 instructions = ["COIL", "TON", "SET", "RESET"]
-plants = ["pumps", "traffic", "conveyor", "gate"]
+plants = ["panel"]
 
 [[equipment.connection]]
 name = "Terminais"

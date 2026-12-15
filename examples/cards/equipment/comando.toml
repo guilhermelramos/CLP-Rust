@@ -14,7 +14,7 @@ common_errors = [
   "Confundir a entrada física com o contato do Ladder: o botão aberto manda 0, e o contato NA do programa só conduz com 1.",
 ]
 instructions = ["NO", "COIL"]
-plants = ["motor", "star_delta", "panel", "elevator", "mixer"]
+plants = ["motor", "star_delta", "panel", "conveyor", "traffic", "tank", "pneumatic", "elevator", "mixer", "gate", "pumps", "filling"]
 
 [[equipment.connection]]
 name = "Terminais"
@@ -27,27 +27,27 @@ kind = "BOOL (%IX)"
 description = "Vale 1 enquanto o botão está apertado e 0 quando solto."
 
 [equipment.example]
-program = "{ NO(Start) | NO(Motor) } NC(Stop) COIL(Motor)"
-tags = { Start = "%IX0.0", Stop = "%IX0.1", Motor = "%QX0.0" }
+program = "{ NO(Start) | NO(Motor) } NO(StopOk) COIL(Motor)"
+tags = { Start = "%IX0.0", StopOk = "%IX0.1", Motor = "%QX0.0" }
 
 [[equipment.timing]]
 at_ms = 0
-inputs = { Start = false, Stop = false }
+inputs = { Start = false, StopOk = true }
 outputs = { Motor = false }
 
 [[equipment.timing]]
 at_ms = 100
-inputs = { Start = true, Stop = false }
+inputs = { Start = true, StopOk = true }
 outputs = { Motor = true }
 
 [[equipment.timing]]
 at_ms = 200
-inputs = { Start = false, Stop = false }
+inputs = { Start = false, StopOk = true }
 outputs = { Motor = true }
 
 [[equipment.timing]]
 at_ms = 300
-inputs = { Start = false, Stop = true }
+inputs = { Start = false, StopOk = false }
 outputs = { Motor = false }
 
 [[equipment]]
@@ -64,7 +64,7 @@ common_errors = [
   "Esquecer o valor inicial 1 da entrada ao simular sem a planta e achar que o programa travou.",
 ]
 instructions = ["NO", "NC", "COIL"]
-plants = ["motor", "star_delta", "panel", "pumps", "mixer"]
+plants = ["motor", "star_delta", "panel", "conveyor", "tank", "filling"]
 
 [[equipment.connection]]
 name = "Terminais"
@@ -119,7 +119,7 @@ common_errors = [
   "Ligar a emergência como contato NA, perdendo a falha segura.",
 ]
 instructions = ["NO", "COIL"]
-plants = ["motor", "star_delta", "panel", "elevator", "conveyor", "gate"]
+plants = ["panel"]
 
 [[equipment.connection]]
 name = "Terminais"
@@ -174,7 +174,7 @@ common_errors = [
   "Usar apenas uma entrada para três posições, sem saber distinguir a posição central.",
 ]
 instructions = ["NO", "COIL"]
-plants = ["panel", "motor", "pumps", "elevator", "conveyor"]
+plants = ["panel", "oven"]
 
 [[equipment.connection]]
 name = "Terminais"
