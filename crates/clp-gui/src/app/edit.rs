@@ -1,5 +1,6 @@
 use super::*;
 use crate::grid::Gesture;
+use clp_profiles::AddressStatus;
 
 impl Workbench {
     pub(super) fn editor_ui(&mut self, ui: &mut Ui) {
@@ -287,17 +288,25 @@ impl Workbench {
             });
             ui.separator();
             ui.label(label("Símbolos", 15.0, p.ink));
+            let addr_assist = self
+                .editor
+                .project
+                .profile
+                .assist_address(self.symbol_address.trim(), 6);
+            let addr_invalid = addr_assist.status == AddressStatus::Invalid;
             ui.horizontal_wrapped(|ui| {
                 ui.add(
                     TextEdit::singleline(&mut self.symbol_name)
                         .hint_text("Nome")
                         .desired_width(145.0),
                 );
-                ui.add(
-                    TextEdit::singleline(&mut self.symbol_address)
-                        .hint_text("Endereço")
-                        .desired_width(115.0),
-                );
+                let mut addr_edit = TextEdit::singleline(&mut self.symbol_address)
+                    .hint_text("Endereço")
+                    .desired_width(115.0);
+                if addr_invalid {
+                    addr_edit = addr_edit.text_color(p.red);
+                }
+                ui.add(addr_edit);
                 if ui.button("Adicionar ou atualizar").clicked() {
                     let name = self.symbol_name.trim().to_string();
                     let token = self.symbol_address.trim().to_string();
@@ -322,6 +331,24 @@ impl Workbench {
                     }
                 }
             });
+            if addr_invalid {
+                ui.label(
+                    RichText::new("Endereço inválido para o perfil atual.")
+                        .size(12.5)
+                        .color(p.red),
+                );
+            } else if !self.symbol_address.trim().is_empty()
+                && !addr_assist.suggestions.is_empty()
+                && !matches!(addr_assist.status, AddressStatus::Valid(_))
+            {
+                ui.horizontal_wrapped(|ui| {
+                    for suggestion in &addr_assist.suggestions {
+                        if ui.small_button(suggestion).clicked() {
+                            self.symbol_address = suggestion.clone();
+                        }
+                    }
+                });
+            }
             egui::Grid::new("tag-list")
                 .striped(true)
                 .min_col_width(110.0)
@@ -413,6 +440,7 @@ impl Workbench {
             .resizable(false)
             .default_width(400.0)
             .show(ctx, |ui| {
+                let p = palette(ui);
                 ui.horizontal(|ui| {
                     ComboBox::from_id_salt("ops")
                         .selected_text(&block.op)
@@ -421,27 +449,59 @@ impl Workbench {
                                 ui.selectable_value(&mut block.op, op.clone(), op);
                             }
                         });
-                    let p = palette(ui);
                     ui.label(RichText::new(hint(&block.op)).color(p.sub));
                 });
-                let field = ui.add(
-                    TextEdit::singleline(&mut block.args)
-                        .desired_width(370.0)
-                        .hint_text("Separe os operandos por vírgula"),
+                let assist = assist_operands(
+                    &block.op,
+                    &block.args,
+                    &self.editor.project.profile,
+                    &self.editor.project.tags,
                 );
+                let mut edit = TextEdit::singleline(&mut block.args)
+                    .desired_width(370.0)
+                    .hint_text("Separe os operandos por vírgula");
+                if assist.invalid.is_some() {
+                    edit = edit.text_color(p.red);
+                }
+                let field = ui.add(edit);
+                if assist.invalid.is_some() {
+                    ui.painter().rect_stroke(
+                        field.rect,
+                        4.0,
+                        Stroke::new(1.5, p.red),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+                if field.has_focus()
+                    && !assist.suggestions.is_empty()
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))
+                {
+                    block.args = replace_last_operand(&block.args, &assist.suggestions[0].0);
+                }
                 if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     apply = true;
                 }
-                ui.horizontal_wrapped(|ui| {
-                    for tag in self.editor.project.tags.keys() {
-                        if ui.small_button(tag).clicked() {
-                            if !block.args.is_empty() {
-                                block.args.push_str(", ");
+                if let Some(bad) = &assist.invalid {
+                    ui.label(
+                        RichText::new(format!("Operando inválido: {bad}"))
+                            .size(12.5)
+                            .color(p.red),
+                    );
+                }
+                if !assist.suggestions.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for (insert, caption) in &assist.suggestions {
+                            if ui
+                                .small_button(caption)
+                                .on_hover_text("Clique ou pressione Tab para completar")
+                                .clicked()
+                            {
+                                block.args = replace_last_operand(&block.args, insert);
+                                field.request_focus();
                             }
-                            block.args.push_str(tag);
                         }
-                    }
-                });
+                    });
+                }
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui.add(button("Aplicar", BLUE)).clicked() {
@@ -606,6 +666,134 @@ fn draw_palette_symbol(painter: &egui::Painter, center: egui::Pos2, op: &str, co
             bold(10.5),
             color,
         );
+    }
+}
+
+pub(super) struct OperandAssist {
+    pub invalid: Option<String>,
+    pub suggestions: Vec<(String, String)>,
+}
+
+fn is_literal_prefix(token: &str) -> bool {
+    if token.is_empty() {
+        return false;
+    }
+    let upper = token.to_ascii_uppercase();
+    if upper.starts_with("T#")
+        || upper == "T"
+        || upper.starts_with("TIME#")
+        || upper.starts_with("DINT#")
+        || upper.starts_with("INT#")
+        || upper.starts_with("REAL#")
+        || "TRUE".starts_with(&upper)
+        || "FALSE".starts_with(&upper)
+    {
+        return true;
+    }
+    let rest = token.strip_prefix('-').unwrap_or(token);
+    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+pub(super) fn replace_last_operand(args: &str, replacement: &str) -> String {
+    if let Some((head, _)) = args.rsplit_once(',') {
+        let head = head.trim_end();
+        if head.is_empty() {
+            replacement.to_owned()
+        } else {
+            format!("{head}, {replacement}")
+        }
+    } else {
+        replacement.to_owned()
+    }
+}
+
+pub(super) fn assist_operands(
+    op: &str,
+    args_text: &str,
+    profile: &Profile,
+    tags: &BTreeMap<String, String>,
+) -> OperandAssist {
+    if matches!(op, "RET" | "END") {
+        let trimmed = args_text.trim();
+        return OperandAssist {
+            invalid: (!trimmed.is_empty()).then(|| trimmed.to_owned()),
+            suggestions: vec![],
+        };
+    }
+    if matches!(op, "LABEL" | "JMP" | "SUBROUTINE" | "CALL" | "FB" | "USE") {
+        return OperandAssist {
+            invalid: None,
+            suggestions: vec![],
+        };
+    }
+
+    let parts: Vec<&str> = args_text.split(',').collect();
+    let (completed, current_raw) = if let Some((last, head)) = parts.split_last() {
+        (head, *last)
+    } else {
+        (&[][..], "")
+    };
+
+    let mut invalid = None;
+    for raw in completed {
+        let tok = raw.trim();
+        if tok.is_empty() {
+            invalid = Some("(vazio)".into());
+            break;
+        }
+        let valid = tags.contains_key(tok)
+            || clp_ladder::literal(tok).is_some()
+            || matches!(profile.check_address(tok), AddressStatus::Valid(_));
+        if !valid {
+            invalid = Some(tok.to_owned());
+            break;
+        }
+    }
+
+    let current = current_raw.trim();
+    let upper = current.to_ascii_uppercase();
+    let mut suggestions = Vec::new();
+    let mut matched_tag_prefix = false;
+
+    for (name, addr) in tags {
+        if current.is_empty() || name.to_ascii_uppercase().starts_with(&upper) {
+            if !current.is_empty() {
+                matched_tag_prefix = true;
+            }
+            suggestions.push((name.clone(), format!("{name} · {addr}")));
+        }
+    }
+    if !current.is_empty() {
+        for (name, addr) in tags {
+            let name_up = name.to_ascii_uppercase();
+            if !name_up.starts_with(&upper) && name_up.contains(&upper) {
+                suggestions.push((name.clone(), format!("{name} · {addr}")));
+            }
+        }
+    }
+
+    let addr_assist = profile.assist_address(current, 8);
+    if invalid.is_none()
+        && !current.is_empty()
+        && !tags.contains_key(current)
+        && !matched_tag_prefix
+        && clp_ladder::literal(current).is_none()
+        && !is_literal_prefix(current)
+        && addr_assist.status == AddressStatus::Invalid
+    {
+        invalid = Some(current.to_owned());
+    }
+
+    for cand in addr_assist.suggestions {
+        if !suggestions.iter().any(|(val, _)| val == &cand) {
+            suggestions.push((cand.clone(), cand));
+        }
+    }
+    suggestions.truncate(10);
+
+    OperandAssist {
+        invalid,
+        suggestions,
     }
 }
 

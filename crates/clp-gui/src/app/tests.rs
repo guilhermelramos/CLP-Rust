@@ -488,3 +488,57 @@ fn palette_renders_drawn_ladder_icons_and_opens_block_dialog() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn operand_autocomplete_suggests_tags_addresses_and_flags_invalid() -> TestResult {
+    let project = LESSONS
+        .iter()
+        .find(|l| l.id == "motor")
+        .ok_or("missing motor lesson")?
+        .project()?;
+
+    // Symbol prefix suggests matching tags without flagging invalid.
+    let st = edit::assist_operands("NO", "st", &project.profile, &project.tags);
+    assert_eq!(st.invalid, None);
+    assert!(st.suggestions.iter().any(|(v, _)| v == "START"));
+    assert!(st.suggestions.iter().any(|(v, _)| v == "STOP"));
+
+    // Address prefix suggests profile addresses without flagging invalid.
+    let addr = edit::assist_operands("NO", "I0.", &project.profile, &project.tags);
+    assert_eq!(addr.invalid, None);
+    assert!(addr.suggestions.iter().any(|(v, _)| v == "I0.0"));
+
+    // Incomplete TIME literal prefix is accepted while typing.
+    let timer = edit::assist_operands("TON", "T0, T#2", &project.profile, &project.tags);
+    assert_eq!(timer.invalid, None);
+
+    // Invalid address or unknown tag is flagged red.
+    let bad = edit::assist_operands("NO", "Q99.9", &project.profile, &project.tags);
+    assert_eq!(bad.invalid.as_deref(), Some("Q99.9"));
+
+    // Replacing the last operand preserves earlier comma-separated operands.
+    assert_eq!(edit::replace_last_operand("T0, I0", "I0.1"), "T0, I0.1");
+    assert_eq!(edit::replace_last_operand("st", "START"), "START");
+
+    // Rendering the block dialog with an invalid operand displays the red error note.
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.block = Some(BlockDialog {
+        op: "NO".into(),
+        args: "Q99.9".into(),
+        replace: false,
+    });
+    let mut shapes = vec![];
+    for _ in 0..3 {
+        shapes = frame(&mut app, &ctx, vec![]);
+    }
+    assert!(
+        shapes.iter().any(|item| matches!(
+            &item.shape,
+            egui::Shape::Text(t) if t.galley.text().contains("Operando inválido: Q99.9")
+        )),
+        "expected invalid operand warning in block dialog"
+    );
+    Ok(())
+}

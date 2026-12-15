@@ -260,12 +260,32 @@ impl Workbench {
     }
 
     fn watch(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
+        let watch_assist =
+            edit::assist_operands("NO", &self.watch_input, &self.sim.profile, &self.sim.tags);
         ui.horizontal(|ui| {
-            let field = ui.add(
-                TextEdit::singleline(&mut self.watch_input)
-                    .hint_text("Endereço ou símbolo")
-                    .desired_width(160.0),
-            );
+            let mut input = TextEdit::singleline(&mut self.watch_input)
+                .hint_text("Endereço ou símbolo")
+                .desired_width(160.0);
+            if watch_assist.invalid.is_some() {
+                input = input.text_color(p.red);
+            }
+            let field = ui.add(input);
+            if watch_assist.invalid.is_some() {
+                ui.painter().rect_stroke(
+                    field.rect,
+                    4.0,
+                    Stroke::new(1.5, p.red),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            if field.has_focus()
+                && !watch_assist.suggestions.is_empty()
+                && !self.watch_input.trim().is_empty()
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))
+            {
+                self.watch_input = watch_assist.suggestions[0].0.clone();
+            }
             if ui.button("Observar").clicked()
                 || (field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
             {
@@ -289,6 +309,25 @@ impl Workbench {
                 }
             }
         });
+        if !self.watch_input.trim().is_empty() {
+            if let Some(bad) = &watch_assist.invalid {
+                ui.label(
+                    RichText::new(format!("Endereço inválido: {bad}"))
+                        .size(12.0)
+                        .color(p.red),
+                );
+            } else if !watch_assist.suggestions.is_empty()
+                && resolve(&self.sim.profile, &self.sim.tags, self.watch_input.trim()).is_err()
+            {
+                ui.horizontal_wrapped(|ui| {
+                    for (insert, caption) in watch_assist.suggestions.iter().take(6) {
+                        if ui.small_button(caption).clicked() {
+                            self.watch_input = insert.clone();
+                        }
+                    }
+                });
+            }
+        }
         ScrollArea::vertical().id_salt("watch").show(ui, |ui| {
             egui::Grid::new("watch-grid")
                 .num_columns(6)
