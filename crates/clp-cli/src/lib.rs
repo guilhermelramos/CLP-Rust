@@ -41,6 +41,26 @@ pub enum Command {
         #[arg(long, help = "Reproduz os eventos programados uma vez.")]
         play: bool,
     },
+    #[command(
+        about = "Publica a telemetria da planta em um broker MQTT (exige --features mqtt).",
+        long_about = "Publica estado e sinais da planta em JSON. Usuário e senha vêm só das variáveis \
+CLPSIM_MQTT_USER e CLPSIM_MQTT_PASSWORD. Esta versão não usa TLS: a senha só é aceita com broker local."
+    )]
+    Telemetry {
+        scenario: PathBuf,
+        #[arg(long, default_value = "127.0.0.1", help = "Endereço do broker.")]
+        broker: String,
+        #[arg(long, default_value_t = 1883)]
+        port: u16,
+        #[arg(long, default_value = "clpsim", help = "Prefixo do tópico.")]
+        topic_prefix: String,
+        #[arg(long, default_value = "clpsim", help = "Identificador do cliente.")]
+        client_id: String,
+        #[arg(long, default_value_t = 20, help = "Publica a cada N scans.")]
+        every: u64,
+        #[arg(long, help = "Reproduz os eventos programados uma vez.")]
+        play: bool,
+    },
     #[command(about = "Exporta um cenário, projeto ou programa Ladder em PLCopen XML.")]
     Export {
         input: PathBuf,
