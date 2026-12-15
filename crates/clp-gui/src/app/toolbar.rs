@@ -140,6 +140,10 @@ impl Workbench {
                     ui.selectable_value(&mut selected, speed, speed_name(speed));
                 }
             });
+        self.feature_rects.insert(
+            super::cards_view::feature_for_tool(Tool::Speed).to_owned(),
+            combo.response.rect,
+        );
         self.tool_tip(combo.response, Tool::Speed);
         self.set_speed(selected);
         let time = format!(
@@ -151,6 +155,10 @@ impl Workbench {
             RichText::new(time)
                 .font(FontId::monospace(16.0))
                 .color(p.header_fg),
+        );
+        self.feature_rects.insert(
+            super::cards_view::feature_for_tool(Tool::Clock).to_owned(),
+            clock.rect,
         );
         self.tool_tip(clock, Tool::Clock);
         group_gap(ui);
@@ -295,6 +303,10 @@ impl Workbench {
                 ink,
             );
         }
+        self.feature_rects.insert(
+            super::cards_view::feature_for_tool(btn.tool).to_owned(),
+            rect,
+        );
         let response = self.tool_tip(response, btn.tool);
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         let clicked = btn.enabled && response.clicked();
@@ -314,6 +326,8 @@ impl Workbench {
         ui.spacing_mut().item_spacing.x = 1.0;
         for (index, (mode, text, tool, color)) in segments.into_iter().enumerate() {
             let (rect, response) = ui.allocate_exact_size(vec2(60.0, HEIGHT), Sense::click());
+            self.feature_rects
+                .insert(super::cards_view::feature_for_tool(tool).to_owned(), rect);
             let active = current == mode;
             let radius = match index {
                 0 => CornerRadius {
@@ -855,8 +869,6 @@ impl Workbench {
         let pressed = |key| ctx.input(|i| i.key_pressed(key));
         if pressed(Key::Escape) {
             self.show_shortcuts = false;
-            self.help_card = None;
-            self.help_tool = None;
             self.wiring_open = false;
             self.show_trail = false;
             self.challenge.open = false;

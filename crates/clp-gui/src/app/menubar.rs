@@ -55,6 +55,7 @@ pub(super) struct ToolHelp {
     pub what: &'static str,
     pub shortcut: &'static str,
     /// Identifier of the help card of this feature (see `open_help_card`).
+    #[allow(dead_code)]
     pub topic: &'static str,
 }
 
@@ -220,57 +221,18 @@ fn menu_item(ui: &mut Ui, enabled: bool, title: &str, shortcut: &str) -> bool {
 }
 
 impl Workbench {
-    /// Hook for the help cards. A click on "?" or F1 over a button lands here with the topic of
-    /// the feature. The card library (`cards_view`) replaces the small fallback window.
+    /// Hook for the help cards. A click on "?" or F1 over a feature opens the real feature card.
+    #[allow(dead_code)]
     pub(super) fn open_help_card(&mut self, topic: &'static str) {
-        self.help_card = Some(topic);
-        self.help_tool = None;
+        if let Some(id) = cards_view::feature_for_topic(topic) {
+            self.open_feature_card(id, 0.0);
+        }
     }
 
     /// Opens the card of one exact toolbar button (buttons such as Salvar and Novo share a topic).
     pub(super) fn open_tool_card(&mut self, tool: Tool) {
-        self.open_help_card(tool.help().topic);
-        self.help_tool = Some(tool);
-    }
-
-    /// Fallback window of the help hook: shows what the button already says about itself.
-    pub(super) fn help_card_window(&mut self, ctx: &egui::Context) {
-        let Some(topic) = self.help_card else {
-            return;
-        };
-        let mut open = true;
-        let tool = self.help_tool.or_else(|| Tool::from_topic(topic));
-        egui::Window::new("Ficha")
-            .id(egui::Id::NULL.with("help-card"))
-            .collapsible(false)
-            .resizable(false)
-            .default_width(340.0)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                let p = palette(ui);
-                match tool {
-                    Some(tool) => {
-                        let help = tool.help();
-                        ui.label(label(help.name, 16.0, p.ink));
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(help.what).size(14.0).color(p.ink));
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(help.shortcut_line())
-                                .monospace()
-                                .size(12.5)
-                                .color(p.sub),
-                        );
-                    }
-                    None => {
-                        ui.label(RichText::new(topic).size(14.0).color(p.ink));
-                    }
-                }
-            });
-        if !open {
-            self.help_card = None;
-            self.help_tool = None;
-        }
+        let id = cards_view::feature_for_tool(tool);
+        self.open_feature_card(id, 0.0);
     }
 
     /// Runs `action` as if it had been chosen in the command palette.
@@ -288,14 +250,26 @@ impl Workbench {
     }
 
     pub(super) fn menu_bar(&mut self, ui: &mut Ui) {
-        ui.menu_button("Arquivo", |ui| self.file_menu(ui));
-        ui.menu_button("Editar", |ui| self.edit_menu(ui));
-        ui.menu_button("Exibir", |ui| self.view_menu(ui));
-        ui.menu_button("Projeto", |ui| self.project_menu(ui));
-        ui.menu_button("Simulação", |ui| self.simulation_menu(ui));
-        ui.menu_button("Depurar", |ui| self.debug_menu(ui));
-        ui.menu_button("Aprender", |ui| self.learn_menu(ui));
-        ui.menu_button("Ajuda", |ui| self.help_menu(ui));
+        let arquivo = ui.menu_button("Arquivo", |ui| self.file_menu(ui));
+        let editar = ui.menu_button("Editar", |ui| self.edit_menu(ui));
+        let exibir = ui.menu_button("Exibir", |ui| self.view_menu(ui));
+        let projeto = ui.menu_button("Projeto", |ui| self.project_menu(ui));
+        let simulacao = ui.menu_button("Simulação", |ui| self.simulation_menu(ui));
+        let depurar = ui.menu_button("Depurar", |ui| self.debug_menu(ui));
+        let aprender = ui.menu_button("Aprender", |ui| self.learn_menu(ui));
+        let ajuda = ui.menu_button("Ajuda", |ui| self.help_menu(ui));
+        for (label, response) in [
+            ("Arquivo", arquivo.response),
+            ("Editar", editar.response),
+            ("Exibir", exibir.response),
+            ("Projeto", projeto.response),
+            ("Simulação", simulacao.response),
+            ("Depurar", depurar.response),
+            ("Aprender", aprender.response),
+            ("Ajuda", ajuda.response),
+        ] {
+            self.feature_rects.insert(label.to_owned(), response.rect);
+        }
     }
 
     fn file_menu(&mut self, ui: &mut Ui) {

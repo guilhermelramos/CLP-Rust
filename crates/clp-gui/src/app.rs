@@ -8,7 +8,7 @@ use clp_plant::{Direction, Fault};
 use clp_profiles::{BUILTINS, Profile};
 use clp_scenario::{Event, LESSONS, Project, Report, Simulation};
 use eframe::egui::{
-    self, Align, Color32, ComboBox, Frame, Key, Layout, Margin, Panel, RichText, ScrollArea,
+    self, Align, Color32, ComboBox, Frame, Key, Layout, Margin, Panel, Rect, RichText, ScrollArea,
     Stroke, TextEdit, Ui, vec2,
 };
 use std::{
@@ -132,9 +132,6 @@ pub struct Workbench {
     wiring_edit: BTreeMap<String, String>,
     wiring_open: bool,
     hover_tool: Option<menubar::Tool>,
-    help_card: Option<&'static str>,
-    /// The exact toolbar button behind `help_card`, when several buttons share a topic.
-    help_tool: Option<menubar::Tool>,
     additional_watch: BTreeSet<Address>,
     watch_input: String,
     plotted: BTreeSet<Address>,
@@ -198,6 +195,8 @@ pub struct Workbench {
     inspector: InspectorState,
     diagnostics: diagnostics::DiagnosticsState,
     cards: cards_view::CardsState,
+    /// Rectangles of the real toolbar buttons and menu labels, used by the feature-card spotlight.
+    feature_rects: BTreeMap<String, Rect>,
 }
 
 impl Workbench {
@@ -244,8 +243,6 @@ impl Workbench {
             wiring_edit,
             wiring_open: false,
             hover_tool: None,
-            help_card: None,
-            help_tool: None,
             watch_input: String::new(),
             additional_watch: BTreeSet::new(),
             plotted: BTreeSet::new(),
@@ -311,6 +308,7 @@ impl Workbench {
             inspector: InspectorState::default(),
             diagnostics: diagnostics::DiagnosticsState::default(),
             cards: cards_view::CardsState::default(),
+            feature_rects: BTreeMap::new(),
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -1073,6 +1071,7 @@ impl Workbench {
         self.diagnostics_tick(ui.ctx());
         self.next_hovered_address = None;
         self.tutorial_anchors.clear();
+        self.feature_rects.clear();
         let p = palette(ui);
         Panel::top("header")
             .frame(
@@ -1137,7 +1136,6 @@ impl Workbench {
         self.plant_zoom_ui(ui.ctx());
         self.tutorial_overlay(ui.ctx());
         self.diagnostics_window(ui.ctx());
-        self.help_card_window(ui.ctx());
         self.wiring_window(ui.ctx());
         self.edited();
         if self.hovered_address != self.next_hovered_address {

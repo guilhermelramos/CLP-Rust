@@ -4,14 +4,18 @@
 //! filters. Opening one shows a large collectible-style sheet with the drawn symbol, content,
 //! an animated timing diagram, its forms in the five profiles ("Em cada marca") and an
 //! "Experimentar" action that loads the example into a new project. The same sheet type is
-//! prepared to receive app button/feature cards later (`FeatureCard`).
+//! and app button/feature cards (toolbar buttons and menu commands).
 use super::*;
 use clp_plant::PLANTS;
 use clp_scenario::cards::{
     self, Card, CardCategory, CardExample, CardField, CardValue, TimingStep,
 };
 use clp_scenario::equipment::{self, EquipmentCard, EquipmentCategory};
+use clp_scenario::features::{self, FeatureCard};
 use eframe::egui::{Align2, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, UiBuilder, pos2};
+use std::sync::OnceLock;
+
+use super::icons::Icon;
 
 const CARD_HEIGHT: f32 = 166.0;
 const CARD_GAP: f32 = 10.0;
@@ -114,6 +118,13 @@ impl CardDetail {
     }
 }
 
+/// Short-lived highlight of the real toolbar button or menu after "Mostrar na tela".
+#[derive(Clone, Debug)]
+pub(super) struct Spotlight {
+    pub id: String,
+    pub started_at: f64,
+}
+
 /// State of the card library and the open sheet.
 #[derive(Default)]
 pub(super) struct CardsState {
@@ -121,6 +132,7 @@ pub(super) struct CardsState {
     pub(super) query: String,
     pub(super) filter: CardFilter,
     pub(super) detail: Option<CardDetail>,
+    pub(super) spotlight: Option<Spotlight>,
 }
 
 impl CardsState {
@@ -141,27 +153,9 @@ impl CardsState {
     }
 }
 
-/// Content of an app button/feature card, ready for future U4b content.
-///
-/// The sheet renders this through the exact same layout as instruction and equipment cards;
-/// the bundled library currently has no feature cards (`feature_cards` is empty).
-#[derive(Clone, Debug)]
-pub(super) struct FeatureCard {
-    pub id: String,
-    pub name: String,
-    pub category: String,
-    pub summary: String,
-    pub description: String,
-    pub inputs: Vec<CardField>,
-    pub outputs: Vec<CardField>,
-    pub parameters: Vec<CardField>,
-    pub example: Option<CardExample>,
-    pub timing: Vec<TimingStep>,
-    pub common_errors: Vec<String>,
-}
-
-fn feature_cards() -> &'static [FeatureCard] {
-    &[]
+/// Bundled cards of app buttons and features, loaded and validated in `clp-scenario`.
+pub(super) fn feature_cards() -> &'static [FeatureCard] {
+    features::all().unwrap_or(&[])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -302,7 +296,7 @@ fn accent_ink(dark: bool) -> Color32 {
 enum SymbolArt {
     Instruction(String),
     Equipment(String),
-    Feature,
+    Feature(String),
 }
 
 #[derive(Clone)]
@@ -470,7 +464,7 @@ impl Sheet {
             category_key: CategoryKey::Feature,
             summary: card.summary.clone(),
             description: card.description.clone(),
-            symbol: SymbolArt::Feature,
+            symbol: SymbolArt::Feature(card.id.clone()),
             mnemonic: "Recurso".into(),
             inputs: card.inputs.clone(),
             outputs: card.outputs.clone(),
@@ -549,6 +543,274 @@ fn experiment_equipment_example(
         return Ok(project);
     };
     Ok(project.converted(profile).unwrap_or(project))
+}
+
+/// How a real toolbar button or menu command looks, for the card art and the 2 s spotlight.
+#[derive(Clone, Debug)]
+pub(super) enum FeatureVisual {
+    Tool {
+        icon: Option<Icon>,
+        label: &'static str,
+        name: &'static str,
+        shortcut: &'static str,
+    },
+    Menu {
+        menu: &'static str,
+        title: String,
+        shortcut: &'static str,
+    },
+}
+
+fn tool_icon(tool: menubar::Tool) -> Option<Icon> {
+    use menubar::Tool;
+    match tool {
+        Tool::New => Some(Icon::New),
+        Tool::Open => Some(Icon::Open),
+        Tool::Save => Some(Icon::Save),
+        Tool::Undo => Some(Icon::Undo),
+        Tool::Redo => Some(Icon::Redo),
+        Tool::Pause => Some(Icon::Pause),
+        Tool::Resume => Some(Icon::Resume),
+        Tool::Step => Some(Icon::Step),
+        Tool::Breakpoint => Some(Icon::Breakpoint),
+        Tool::Phases => Some(Icon::Phases),
+        Tool::Theme => Some(Icon::Theme),
+        Tool::PlantZoom => Some(Icon::Plant),
+        Tool::Run | Tool::Stop | Tool::Program | Tool::Speed | Tool::Clock => None,
+    }
+}
+
+fn menu_label(category: &str) -> &'static str {
+    match category {
+        "Edição" => "Editar",
+        "Arquivo" => "Arquivo",
+        "Exibir" => "Exibir",
+        "Projeto" => "Projeto",
+        "Simulação" => "Simulação",
+        "Depurar" => "Depurar",
+        "Aprender" => "Aprender",
+        "Ajuda" => "Ajuda",
+        _ => "Ajuda",
+    }
+}
+
+fn feature_visuals() -> &'static BTreeMap<String, FeatureVisual> {
+    static VISUALS: OnceLock<BTreeMap<String, FeatureVisual>> = OnceLock::new();
+    VISUALS.get_or_init(|| {
+        let mut map = BTreeMap::new();
+        for tool in menubar::ALL_TOOLS {
+            let id = feature_for_tool(tool);
+            let help = tool.help();
+            map.insert(
+                id.to_owned(),
+                FeatureVisual::Tool {
+                    icon: tool_icon(tool),
+                    label: help.label,
+                    name: help.name,
+                    shortcut: help.shortcut,
+                },
+            );
+        }
+        for item in palette::all_commands() {
+            let Some(id) = feature_for_command(&item.action) else {
+                continue;
+            };
+            if map.contains_key(id) {
+                continue;
+            }
+            let menu = features::find(id)
+                .ok()
+                .flatten()
+                .map_or("Exibir", |card| menu_label(&card.category));
+            map.insert(
+                id.to_owned(),
+                FeatureVisual::Menu {
+                    menu,
+                    title: item.title,
+                    shortcut: item.shortcut,
+                },
+            );
+        }
+        for (id, menu, title, shortcut) in [
+            ("abrir_recente", "Arquivo", "Abrir arquivo recente", ""),
+            ("limpar_recentes", "Arquivo", "Limpar recentes", ""),
+            ("paleta_comandos", "Ajuda", "Paleta de comandos…", "Ctrl+K"),
+        ] {
+            map.entry(id.to_owned())
+                .or_insert_with(|| FeatureVisual::Menu {
+                    menu,
+                    title: title.to_owned(),
+                    shortcut,
+                });
+        }
+        map
+    })
+}
+
+pub(super) fn feature_visual(id: &str) -> Option<&'static FeatureVisual> {
+    feature_visuals().get(id)
+}
+
+fn paint_feature_symbol(painter: &egui::Painter, rect: Rect, id: &str, ink: Color32) {
+    let Some(visual) = feature_visual(id) else {
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "?",
+            FontId::proportional(24.0),
+            ink,
+        );
+        return;
+    };
+    let compact = rect.width() < 100.0 || rect.height() < 70.0;
+    match visual {
+        FeatureVisual::Tool {
+            icon,
+            label,
+            shortcut,
+            ..
+        } => {
+            if compact {
+                let plate = rect.shrink(4.0);
+                painter.rect_filled(plate, CornerRadius::same(6), ink.gamma_multiply(0.16));
+                painter.text(
+                    plate.center(),
+                    Align2::CENTER_CENTER,
+                    truncate_chars(label, 5),
+                    FontId::new(11.0, egui::FontFamily::Name("heading".into())),
+                    ink,
+                );
+                return;
+            }
+            let plate = Rect::from_center_size(
+                pos2(rect.center().x, rect.center().y - 8.0),
+                vec2(
+                    (rect.width() - 36.0).clamp(96.0, 196.0),
+                    (rect.height() * 0.36).clamp(36.0, 48.0),
+                ),
+            );
+            painter.rect_filled(plate, CornerRadius::same(8), ink.gamma_multiply(0.17));
+            painter.rect_stroke(
+                plate,
+                CornerRadius::same(8),
+                Stroke::new(1.6, ink),
+                egui::StrokeKind::Inside,
+            );
+            let font = FontId::new(17.0, egui::FontFamily::Name("heading".into()));
+            if let Some(icon) = icon {
+                icon.paint(painter, pos2(plate.left() + 25.0, plate.center().y), ink);
+                painter.text(
+                    pos2(plate.left() + 44.0, plate.center().y),
+                    Align2::LEFT_CENTER,
+                    truncate_chars(label, 12),
+                    font,
+                    ink,
+                );
+            } else {
+                painter.text(
+                    plate.center(),
+                    Align2::CENTER_CENTER,
+                    truncate_chars(label, 12),
+                    font,
+                    ink,
+                );
+            }
+            if !shortcut.is_empty() {
+                let key = truncate_chars(shortcut, 15);
+                let size = painter
+                    .layout_no_wrap(key.clone(), FontId::monospace(11.5), ink)
+                    .size();
+                let key_rect = Rect::from_center_size(
+                    pos2(rect.center().x, plate.bottom() + 19.0),
+                    size + vec2(18.0, 8.0),
+                );
+                painter.rect_filled(key_rect, CornerRadius::same(5), ink.gamma_multiply(0.14));
+                painter.rect_stroke(
+                    key_rect,
+                    CornerRadius::same(5),
+                    Stroke::new(1.0, ink.gamma_multiply(0.65)),
+                    egui::StrokeKind::Inside,
+                );
+                painter.text(
+                    key_rect.center(),
+                    Align2::CENTER_CENTER,
+                    key,
+                    FontId::monospace(11.5),
+                    ink,
+                );
+            }
+        }
+        FeatureVisual::Menu {
+            menu,
+            title,
+            shortcut,
+        } => {
+            if compact {
+                painter.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    menu.chars().take(3).collect::<String>(),
+                    FontId::new(11.0, egui::FontFamily::Name("heading".into())),
+                    ink,
+                );
+                return;
+            }
+            painter.text(
+                pos2(rect.center().x, rect.top() + 8.0),
+                Align2::CENTER_TOP,
+                format!("Menu {menu}"),
+                FontId::proportional(11.0),
+                ink.gamma_multiply(0.88),
+            );
+            let row = Rect::from_min_max(
+                pos2(rect.left() + 2.0, rect.top() + 26.0),
+                pos2(rect.right() - 2.0, rect.bottom() - 6.0),
+            );
+            painter.rect_filled(row, CornerRadius::same(8), ink.gamma_multiply(0.14));
+            painter.rect_stroke(
+                row,
+                CornerRadius::same(8),
+                Stroke::new(1.4, ink.gamma_multiply(0.82)),
+                egui::StrokeKind::Inside,
+            );
+            let title_y = row.top() + 18.0;
+            let gx = row.left() + 13.0;
+            for dy in [-4.5_f32, 0.0, 4.5] {
+                painter.line_segment(
+                    [pos2(gx, title_y + dy), pos2(gx + 10.0, title_y + dy)],
+                    Stroke::new(1.5, ink),
+                );
+            }
+            let title_room = (row.width() - 48.0).max(40.0);
+            let chars = ((title_room / 7.4).max(10.0)) as usize;
+            let title_text = truncate_chars(title, chars.min(28));
+            painter.text(
+                pos2(row.left() + 31.0, title_y),
+                Align2::LEFT_CENTER,
+                title_text,
+                FontId::proportional(14.0),
+                ink,
+            );
+            if !shortcut.is_empty() {
+                let key_text = truncate_chars(shortcut, 15);
+                let key_size = painter
+                    .layout_no_wrap(key_text.clone(), FontId::monospace(10.5), ink)
+                    .size();
+                let key_rect = Rect::from_center_size(
+                    pos2(row.right() - 10.0 - key_size.x * 0.5, row.bottom() - 15.0),
+                    key_size + vec2(12.0, 5.0),
+                );
+                painter.rect_filled(key_rect, CornerRadius::same(4), ink.gamma_multiply(0.16));
+                painter.text(
+                    key_rect.center(),
+                    Align2::CENTER_CENTER,
+                    key_text,
+                    FontId::monospace(10.5),
+                    ink,
+                );
+            }
+        }
+    }
 }
 
 fn sheet_for(reference: &CardRef, active_id: Option<&str>) -> Option<Sheet> {
@@ -755,7 +1017,7 @@ fn listing_for(reference: &CardRef, active_id: Option<&str>) -> Option<CardListi
                 category: card.category.clone(),
                 category_key: CategoryKey::Feature,
                 badge: "Recurso".into(),
-                symbol: SymbolArt::Feature,
+                symbol: SymbolArt::Feature(card.id.clone()),
             })
         }
     }
@@ -1091,25 +1353,7 @@ fn paint_symbol(painter: &egui::Painter, rect: Rect, art: &SymbolArt, ink: Color
             draw_instruction_symbol(painter, op, point, stroke, ink, scale)
         }
         SymbolArt::Equipment(id) => draw_equipment_symbol(painter, id, point, stroke, ink, scale),
-        SymbolArt::Feature => {
-            let box_rect = Rect::from_center_size(center, vec2(72.0, 48.0) * scale);
-            painter.rect_stroke(
-                box_rect,
-                CornerRadius::same((8.0 * scale).max(2.0) as u8),
-                stroke(2.6),
-                egui::StrokeKind::Inside,
-            );
-            painter.text(
-                center,
-                Align2::CENTER_CENTER,
-                "?",
-                FontId::new(
-                    (30.0 * scale).max(12.0),
-                    egui::FontFamily::Name("heading".into()),
-                ),
-                ink,
-            );
-        }
+        SymbolArt::Feature(id) => paint_feature_symbol(painter, rect, id, ink),
     }
 }
 
@@ -1480,6 +1724,7 @@ enum CardsAction {
     Open(CardRef),
     OpenRelated(CardRef),
     Experiment(CardRef),
+    ShowOnScreen(String),
 }
 
 fn collection_window(
@@ -1572,23 +1817,12 @@ fn collection_window(
                     .inner_margin(Margin::symmetric(18, 24))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        let message = if state.filter == CardFilter::Features {
-                            "As cartas de botões e recursos do app estão em preparação."
-                        } else if state.query.trim().is_empty() {
+                        let message = if state.query.trim().is_empty() {
                             "Nenhuma carta nesta categoria."
                         } else {
                             "Nenhuma carta encontrada para essa busca."
                         };
                         ui.label(label(message, 14.0, p.ink));
-                        if state.filter == CardFilter::Features {
-                            ui.label(
-                                RichText::new(
-                                    "O formato da ficha já está pronto para receber esse conteúdo.",
-                                )
-                                .size(12.5)
-                                .color(p.sub),
-                            );
-                        }
                     });
                 return;
             }
@@ -1774,6 +2008,10 @@ fn detail_ui(
     let total_w = ui.available_width();
     let body_h = (window_h - 112.0).max(200.0);
     let wide = total_w >= 720.0;
+    let feature_id = match &sheet.symbol {
+        SymbolArt::Feature(id) => Some(id.as_str()),
+        _ => None,
+    };
     let experiment_enabled = sheet.example.is_some();
     if wide {
         let left_w = 242.0;
@@ -1786,20 +2024,36 @@ fn detail_ui(
                     let art_h = (body_h - 48.0).clamp(190.0, 400.0);
                     card_art(ui, sheet, left_w, art_h, dark);
                     ui.add_space(8.0);
-                    let experiment = ui.add_enabled(
-                        experiment_enabled,
-                        egui::Button::new(label("Experimentar", 13.5, accent_ink(dark)))
-                            .fill(accent)
-                            .stroke(Stroke::NONE)
-                            .min_size(vec2(left_w, 34.0)),
-                    );
-                    if experiment
-                        .on_hover_text(
-                            "Abre este exemplo num projeto novo e editável, com o perfil ativo quando disponível.",
-                        )
-                        .clicked()
-                    {
-                        action = Some(CardsAction::Experiment(detail.card.clone()));
+                    if let Some(id) = feature_id {
+                        let show = ui.add(
+                            egui::Button::new(label("Mostrar na tela", 13.5, accent_ink(dark)))
+                                .fill(accent)
+                                .stroke(Stroke::NONE)
+                                .min_size(vec2(left_w, 34.0)),
+                        );
+                        if show
+                            .on_hover_text(
+                                "Fecha a ficha e destaca o botão ou menu correspondente por dois segundos.",
+                            )
+                            .clicked()
+                        {
+                            action = Some(CardsAction::ShowOnScreen(id.to_owned()));
+                        }
+                    } else if experiment_enabled {
+                        let experiment = ui.add(
+                            egui::Button::new(label("Experimentar", 13.5, accent_ink(dark)))
+                                .fill(accent)
+                                .stroke(Stroke::NONE)
+                                .min_size(vec2(left_w, 34.0)),
+                        );
+                        if experiment
+                            .on_hover_text(
+                                "Abre este exemplo num projeto novo e editável, com o perfil ativo quando disponível.",
+                            )
+                            .clicked()
+                        {
+                            action = Some(CardsAction::Experiment(detail.card.clone()));
+                        }
                     }
                     if let Some(notice) = &detail.notice {
                         ui.label(RichText::new(notice).size(11.5).color(p.red));
@@ -1833,20 +2087,36 @@ fn detail_ui(
                 let art_h = 200.0;
                 card_art(ui, sheet, total_w, art_h, dark);
                 ui.add_space(8.0);
-                let experiment = ui.add_enabled(
-                    experiment_enabled,
-                    egui::Button::new(label("Experimentar", 13.5, accent_ink(dark)))
-                        .fill(accent)
-                        .stroke(Stroke::NONE)
-                        .min_size(vec2(total_w, 34.0)),
-                );
-                if experiment
-                    .on_hover_text(
-                        "Abre este exemplo num projeto novo e editável, com o perfil ativo quando disponível.",
-                    )
-                    .clicked()
-                {
-                    action = Some(CardsAction::Experiment(detail.card.clone()));
+                if let Some(id) = feature_id {
+                    let show = ui.add(
+                        egui::Button::new(label("Mostrar na tela", 13.5, accent_ink(dark)))
+                            .fill(accent)
+                            .stroke(Stroke::NONE)
+                            .min_size(vec2(total_w, 34.0)),
+                    );
+                    if show
+                        .on_hover_text(
+                            "Fecha a ficha e destaca o botão ou menu correspondente por dois segundos.",
+                        )
+                        .clicked()
+                    {
+                        action = Some(CardsAction::ShowOnScreen(id.to_owned()));
+                    }
+                } else if experiment_enabled {
+                    let experiment = ui.add(
+                        egui::Button::new(label("Experimentar", 13.5, accent_ink(dark)))
+                            .fill(accent)
+                            .stroke(Stroke::NONE)
+                            .min_size(vec2(total_w, 34.0)),
+                    );
+                    if experiment
+                        .on_hover_text(
+                            "Abre este exemplo num projeto novo e editável, com o perfil ativo quando disponível.",
+                        )
+                        .clicked()
+                    {
+                        action = Some(CardsAction::Experiment(detail.card.clone()));
+                    }
                 }
                 if let Some(notice) = &detail.notice {
                     ui.label(RichText::new(notice).size(11.5).color(p.red));
@@ -1947,16 +2217,21 @@ fn detail_content(
         section_heading(ui, "Na indústria", p);
         info_block(ui, industry, p);
     }
+    let (inputs_title, outputs_title, parameters_title) = if sheet.kind == CardKind::Feature {
+        ("Como usar", "O que acontece", "Atalho e onde fica")
+    } else {
+        ("Entradas", "Saídas", "Parâmetros")
+    };
     if !sheet.inputs.is_empty() {
-        section_heading(ui, "Entradas", p);
+        section_heading(ui, inputs_title, p);
         field_list(ui, &sheet.inputs, p);
     }
     if !sheet.outputs.is_empty() {
-        section_heading(ui, "Saídas", p);
+        section_heading(ui, outputs_title, p);
         field_list(ui, &sheet.outputs, p);
     }
     if !sheet.parameters.is_empty() {
-        section_heading(ui, "Parâmetros", p);
+        section_heading(ui, parameters_title, p);
         field_list(ui, &sheet.parameters, p);
     }
     if !sheet.connection.is_empty() {
@@ -2233,6 +2508,153 @@ fn brands_tab(ui: &mut Ui, sheet: &Sheet, p: Palette) {
 }
 
 // ---------------------------------------------------------------------------
+// Feature card mapping: every toolbar button and menu command resolves here
+// ---------------------------------------------------------------------------
+
+/// Card of each exact toolbar button (buttons that share a topic still get their own card).
+pub(super) fn feature_for_tool(tool: menubar::Tool) -> &'static str {
+    use menubar::Tool;
+    match tool {
+        Tool::New => "novo_projeto",
+        Tool::Open => "abrir_projeto",
+        Tool::Save => "salvar_projeto",
+        Tool::Undo => "desfazer",
+        Tool::Redo => "refazer",
+        Tool::Run => "executar",
+        Tool::Stop => "parar",
+        Tool::Program => "modo_program",
+        Tool::Pause => "pausar",
+        Tool::Resume => "retomar",
+        Tool::Step => "passo_scan",
+        Tool::Breakpoint => "ponto_parada",
+        Tool::Phases => "fases_scan",
+        Tool::Speed => "velocidade",
+        Tool::Clock => "tempo_virtual",
+        Tool::Theme => "tema",
+        Tool::PlantZoom => "planta_ampliada",
+    }
+}
+
+/// Card for a generic help topic (the hook used by F1 and feature help links).
+#[allow(dead_code)]
+pub(super) fn feature_for_topic(topic: &str) -> Option<&'static str> {
+    menubar::Tool::from_topic(topic).map(feature_for_tool)
+}
+
+#[allow(dead_code)]
+fn feature_for_pane(pane: Pane) -> Option<&'static str> {
+    match pane {
+        Pane::Plant => Some("painel_planta"),
+        Pane::Io => Some("painel_es"),
+        Pane::Faults => Some("painel_falhas"),
+        Pane::Tags => Some("painel_tags"),
+        Pane::Properties => Some("painel_propriedades"),
+        Pane::Xref => Some("painel_referencia_cruzada"),
+        Pane::Trend => Some("painel_tendencias"),
+        Pane::Bits => Some("painel_bits"),
+        Pane::Watch => Some("painel_observacao_forca"),
+        Pane::Events => Some("painel_eventos"),
+        Pane::Exercise => Some("painel_exercicio"),
+        Pane::Editor => None,
+    }
+}
+
+#[allow(dead_code)]
+fn feature_for_edit(cmd: palette::EditCmd) -> &'static str {
+    use palette::EditCmd;
+    match cmd {
+        EditCmd::Insert => "inserir_elemento",
+        EditCmd::EditElement => "editar_elemento",
+        EditCmd::Properties => "propriedades_elemento",
+        EditCmd::RemoveElement => "remover_elemento",
+        EditCmd::MoveLeft => "mover_esquerda",
+        EditCmd::MoveRight => "mover_direita",
+        EditCmd::SelectJunction => "selecionar_juncao",
+        EditCmd::BranchUp => "subir_ramo",
+        EditCmd::BranchDown => "descer_ramo",
+        EditCmd::RemoveBranch => "remover_ramo",
+        EditCmd::EditComment => "editar_comentario",
+        EditCmd::RungUp => "subir_rede",
+        EditCmd::RungDown => "descer_rede",
+        EditCmd::RemoveRung => "remover_rede",
+    }
+}
+
+/// Card of a menu or palette command. Instruction insertion (`InsertOp`) is documented by
+/// the instruction cards themselves and has no separate feature card here.
+#[allow(dead_code)]
+pub(super) fn feature_for_command(action: &palette::CommandAction) -> Option<&'static str> {
+    use palette::CommandAction as C;
+    match action {
+        C::Run => Some("executar"),
+        C::Pause => Some("pausar"),
+        C::Step => Some("passo_scan"),
+        C::Stop => Some("parar"),
+        C::WarmRestart => Some("partida_quente"),
+        C::ColdRestart => Some("partida_fria"),
+        C::PlayScenario => Some("reproduzir_cenario"),
+        C::ToggleExercise => Some("modo_exercicio"),
+        C::VerifyExercise => Some("verificar_solucao"),
+        C::OpenTrail => Some("trilha_aulas"),
+        C::OpenLearn(tutorial::TrailTab::Lessons) => Some("trilha_aulas"),
+        C::OpenLearn(tutorial::TrailTab::Tours) => Some("tours_guiados"),
+        C::OpenLearn(tutorial::TrailTab::MiniLessons) => Some("mini_aulas"),
+        C::StartTour(_) => Some("tours_guiados"),
+        C::StartCurrentMiniLesson => Some("mini_aula_planta"),
+        C::OpenFaultHunt => Some("caca_falhas"),
+        C::InsertOp(_) => None,
+        C::Branch => Some("ramo_paralelo"),
+        C::AddRung => Some("nova_rede"),
+        C::Undo => Some("desfazer"),
+        C::Redo => Some("refazer"),
+        C::Page(Page::Ladder) => Some("editor_ladder"),
+        C::Page(Page::Text) => Some("editor_texto"),
+        C::Panel(pane) => feature_for_pane(*pane),
+        C::RestoreLayout => Some("restaurar_layout"),
+        C::TogglePlant => Some("painel_planta"),
+        C::ToggleTheme => Some("tema"),
+        C::NewProject => Some("novo_projeto"),
+        C::Open => Some("abrir_projeto"),
+        C::Save(false) => Some("salvar_projeto"),
+        C::Save(true) => Some("salvar_como"),
+        C::Shortcuts => Some("atalhos_instrucoes"),
+        C::OpenCards => Some("colecao_cartas"),
+        C::Lesson(_) => Some("abrir_aula"),
+        C::Profile(_) => Some("trocar_perfil"),
+        C::Program => Some("modo_program"),
+        C::PauseResume => Some("pausar"),
+        C::SetSpeed(_) => Some("velocidade"),
+        C::ToggleBreakpoint => Some("ponto_parada"),
+        C::TogglePhases => Some("fases_scan"),
+        C::AdvancePhase => Some("avancar_fase"),
+        C::AutoPhases => Some("auto_fases"),
+        C::BackToPresent => Some("voltar_presente"),
+        C::ReleaseForces => Some("liberar_forcas"),
+        C::ClearFaults => Some("retirar_falhas"),
+        C::Diagnostics => Some("diagnosticos"),
+        C::PlantZoom => Some("planta_ampliada"),
+        C::Challenges => Some("desafios"),
+        C::Search => Some("buscar"),
+        C::ToggleMinimap => Some("minimapa"),
+        C::ZoomIn => Some("zoom_ampliar"),
+        C::ZoomOut => Some("zoom_reduzir"),
+        C::ZoomReset => Some("zoom_100"),
+        C::SetTheme(_) => Some("tema"),
+        C::Validate => Some("validar_compilar"),
+        C::Wiring => Some("fiacao_planta"),
+        C::Tutorial => Some("tutorial_interativo"),
+        C::ImportLadder => Some("importar_ld"),
+        C::ExportLadder => Some("exportar_ld"),
+        C::ExportXml => Some("exportar_xml"),
+        C::LoadProfile => Some("carregar_perfil_toml"),
+        C::ExportTrace => Some("exportar_trace"),
+        #[cfg(not(target_arch = "wasm32"))]
+        C::ShareGif => Some("exportar_gif"),
+        C::Edit(cmd) => Some(feature_for_edit(*cmd)),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Workbench integration
 // ---------------------------------------------------------------------------
 
@@ -2284,11 +2706,30 @@ impl Workbench {
         self.open_equipment_card(id, now)
     }
 
+    pub(super) fn open_feature_card(&mut self, id: &str, now: f64) -> bool {
+        match features::find(id) {
+            Ok(Some(card)) => {
+                self.cards
+                    .open_detail(CardRef::Feature(card.id.clone()), now);
+                true
+            }
+            Ok(None) => {
+                self.log(format!("Sem carta para o recurso {id}"), true);
+                false
+            }
+            Err(error) => {
+                self.log(error.to_string(), true);
+                false
+            }
+        }
+    }
+
     pub(super) fn cards_view_ui(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        self.feature_spotlight_ui(ctx, now);
         if self.cards.detail.is_none() && !self.cards.collection_open {
             return;
         }
-        let now = ctx.input(|i| i.time);
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             if self.cards.detail.take().is_none() {
                 self.cards.collection_open = false;
@@ -2317,7 +2758,108 @@ impl Workbench {
                 self.cards.open_detail(card, now);
             }
             CardsAction::Experiment(card) => self.experiment_card(&card),
+            CardsAction::ShowOnScreen(id) => {
+                self.cards.detail = None;
+                self.cards.collection_open = false;
+                self.cards.spotlight = Some(Spotlight {
+                    id,
+                    started_at: now,
+                });
+            }
         }
+    }
+
+    /// Draws the 2-second ring and callout over the real toolbar button or top menu.
+    fn feature_spotlight_ui(&mut self, ctx: &egui::Context, now: f64) {
+        let Some(spot) = self.cards.spotlight.clone() else {
+            return;
+        };
+        if now - spot.started_at >= 2.0 {
+            self.cards.spotlight = None;
+            return;
+        }
+        let Some(visual) = feature_visual(&spot.id) else {
+            self.cards.spotlight = None;
+            return;
+        };
+        ctx.request_repaint_after(Duration::from_millis(16));
+        let target = self.feature_rects.get(&spot.id).copied().or_else(|| {
+            let menu = match visual {
+                FeatureVisual::Menu { menu, .. } => *menu,
+                FeatureVisual::Tool { .. } => return None,
+            };
+            self.feature_rects.get(menu).copied()
+        });
+        let Some(target) = target else {
+            return;
+        };
+        let dark = ctx.theme() == egui::Theme::Dark;
+        let p = if dark { DARK } else { LIGHT };
+        let accent = category_color(CategoryKey::Feature, p, dark);
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("feature-spotlight"),
+        ));
+        let ring = target.expand(5.0);
+        painter.rect_stroke(
+            ring.expand(3.0),
+            CornerRadius::same(10),
+            Stroke::new(5.0, accent.gamma_multiply(0.25)),
+            egui::StrokeKind::Outside,
+        );
+        painter.rect_stroke(
+            ring,
+            CornerRadius::same(8),
+            Stroke::new(2.6, accent),
+            egui::StrokeKind::Outside,
+        );
+        let label = match visual {
+            FeatureVisual::Tool {
+                label,
+                name,
+                shortcut,
+                ..
+            } => {
+                if shortcut.is_empty() {
+                    format!("{name} ({label})")
+                } else {
+                    format!("{label} · {name} · {shortcut}")
+                }
+            }
+            FeatureVisual::Menu {
+                menu,
+                title,
+                shortcut,
+            } => {
+                if shortcut.is_empty() {
+                    format!("Menu {menu} · {title}")
+                } else {
+                    format!("Menu {menu} · {title} · {shortcut}")
+                }
+            }
+        };
+        let galley = painter.layout_no_wrap(label, FontId::proportional(12.5), p.ink);
+        let pad = vec2(10.0, 6.0);
+        let size = galley.size() + pad * 2.0;
+        let screen = ctx.content_rect();
+        let x = (target.center().x - size.x * 0.5).clamp(
+            screen.left() + 8.0,
+            (screen.right() - size.x - 8.0).max(screen.left() + 8.0),
+        );
+        let y = if target.bottom() + 14.0 + size.y <= screen.bottom() {
+            target.bottom() + 12.0
+        } else {
+            (target.top() - size.y - 12.0).max(screen.top() + 8.0)
+        };
+        let box_rect = Rect::from_min_size(pos2(x, y), size);
+        painter.rect_filled(box_rect, CornerRadius::same(8), p.surface);
+        painter.rect_stroke(
+            box_rect,
+            CornerRadius::same(8),
+            Stroke::new(1.6, accent),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(box_rect.min + pad, galley, p.ink);
     }
 
     fn experiment_card(&mut self, card: &CardRef) {
@@ -2385,8 +2927,18 @@ mod tests {
 
     #[test]
     fn collection_filters_and_searches_instructions_and_equipment() {
+        let total_features = features::all().map_or(0, |list| list.len());
+        assert!(total_features >= 17, "expected feature cards for ALL_TOOLS");
         let all = matching_cards("", CardFilter::All);
-        assert_eq!(all.len(), 64 + 18);
+        assert_eq!(all.len(), 64 + 18 + total_features);
+        let feature_cards = matching_cards("", CardFilter::Features);
+        assert_eq!(feature_cards.len(), total_features);
+        let feature_search = matching_cards("passo scan", CardFilter::All);
+        assert!(
+            feature_search
+                .iter()
+                .any(|card| card == &CardRef::Feature("passo_scan".into()))
+        );
         let timers = matching_cards("", CardFilter::Instruction(CardCategory::Timer));
         assert_eq!(timers.len(), 5);
         assert!(timers.iter().all(

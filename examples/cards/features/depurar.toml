@@ -1,0 +1,175 @@
+# Cartas de recursos: menu Depurar e grupo de depuração da barra.
+
+[[cards]]
+id = "passo_scan"
+name = "Passo (um scan)"
+category = "Depurar"
+summary = "Executa um único scan, que é um ciclo completo do CLP, e para de novo."
+description = "Pausa a execução contínua e executa exatamente um ciclo de varredura do CLP. Um scan inclui ler as entradas, executar todas as redes e escrever as saídas. Se o CLP estiver em PROGRAM, a bancada passa por STOP antes de dar o passo. Se o programa mudou, ele é compilado antes de executar. O resultado fica congelado para você comparar contatos, bobinas e valores."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Clique no botão Passo da barra, use Depurar > Avançar um scan ou pressione F10." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O contador de scans sobe um, o programa roda um ciclo completo e a simulação para." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "F10." },
+  { name = "Onde fica", kind = "Barra e menu", description = "Barra de ferramentas, menu Depurar e paleta Ctrl+K." },
+]
+common_errors = [
+  "Esperar que o Passo avance só uma rede: um scan completo inclui todas as redes; para uma fase use Avançar fase.",
+  "Apertar F10 com o foco num campo de texto e o passo não acontecer.",
+  "Achar que o Passo guarda um histórico de todos os scans: ele executa um scan por vez.",
+]
+
+[[cards]]
+id = "ponto_parada"
+name = "Ponto de parada"
+category = "Depurar"
+summary = "Marca a rede selecionada: a simulação pausa quando o CLP chega nela."
+description = "Liga ou desliga um ponto de parada na rede que está selecionada no Ladder. Quando o CLP em RUN chega a essa rede, a execução pausa antes de continuar e registra o ponto no painel Eventos. Você pode marcar várias redes e os pontos continuam valendo depois de recompilar o programa. A rede marcada fica indicada na grade."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Selecione a rede e clique no botão Breakpoint, use Depurar > Alternar ponto de parada ou pressione F9." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A rede selecionada ganha ou perde o ponto de parada e a simulação pausa ao atingi-la." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "F9 alterna o ponto na rede selecionada." },
+  { name = "Onde fica", kind = "Barra e menu", description = "Barra de ferramentas, menu Depurar e paleta Ctrl+K." },
+]
+common_errors = [
+  "Apertar F9 sem selecionar a rede certa e marcar a rede vizinha.",
+  "Confundir ponto de parada com Pausar: a Pausa congela na hora, o ponto para só quando o CLP alcança a rede.",
+  "Esquecer um ponto ativo e achar que o programa travou sozinho durante o RUN.",
+]
+
+[[cards]]
+id = "fases_scan"
+name = "Fases do scan"
+category = "Depurar"
+summary = "Câmera lenta que mostra uma de cada vez as três fases do scan."
+description = "Liga o modo de câmera lenta por fases: ler entradas, executar as redes e escrever saídas. No modo Fases, a simulação fica parada aguardando você avançar uma fase, a não ser que o Auto fases esteja ligado. Uma barra no topo mostra a fase atual e os botões para avançar, voltar ao normal ou ligar o automático. É a forma mais didática de ver quando a imagem interna muda e quando a saída física é publicada."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Clique no botão Fases da barra ou marque Depurar > Scan em câmera lenta (Fases)." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O modo Fases é ativado e a barra de controle das fases aparece no topo." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Barra e menu", description = "Barra de ferramentas, menu Depurar e paleta Ctrl+K." },
+  { name = "Atalho relacionado", kind = "Teclado", description = "Shift+F10 avança uma fase; o botão Próx. fase fica na barra de fases." },
+]
+common_errors = [
+  "Ativar Fases e estranhar que o programa não anda: ele espera você clicar em Próx. fase ou ligar o Auto fases.",
+  "Achar que Fases muda o programa: ele só muda a forma de executar e mostrar o scan.",
+  "Confundir Fases com o Passo: o Passo faz o scan inteiro de uma vez.",
+]
+
+[[cards]]
+id = "avancar_fase"
+name = "Avançar fase"
+category = "Depurar"
+summary = "Executa exatamente a próxima fase do scan em câmera lenta."
+description = "Liga o modo Fases, desliga o avanço automático e executa só a próxima etapa do scan. Uma etapa pode ser ler as entradas, executar uma rede ou escrever as saídas, conforme o ponto em que o ciclo está. A faixa colorida no Ladder acompanha a rede em execução e as barras laterais mostram a leitura e a escrita. Use quando quiser parar em cada passo do ciclo para explicar ou investigar."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Depurar > Avançar fase, pressione Shift+F10 ou clique em Próx. fase na barra de fases." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A fase atual do scan avança uma etapa e a simulação para de novo." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Shift+F10." },
+  { name = "Onde fica", kind = "Menu e barra de fases", description = "Menu Depurar, barra de fases e paleta Ctrl+K." },
+]
+common_errors = [
+  "Esperar que um Shift+F10 complete o scan inteiro: ele avança apenas uma fase.",
+  "Apertar Shift+F10 no modo normal achando que está no Passo: o atalho já liga o modo Fases.",
+  "Confundir a ordem das redes com a fase de escrever saídas: as saídas só são publicadas no fim do ciclo.",
+]
+
+[[cards]]
+id = "auto_fases"
+name = "Auto fases"
+category = "Depurar"
+summary = "Avança as fases do scan automaticamente em câmera lenta."
+description = "Liga o modo Fases e passa a avançar uma fase de cada vez no ritmo da câmera lenta, sem precisar clicar. Usar o comando de novo desliga o avanço automático e deixa a simulação parada numa fase. No menu, o botão da barra de fases mostra Pausar fases enquanto o automático está ativo. Use para assistir ao ciclo completo em câmera lenta."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Depurar > Auto fases ou o botão Auto fases na barra de fases; repita para pausar." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O modo Fases passa a avançar sozinho ou para de avançar, conforme o estado anterior." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu e barra de fases", description = "Menu Depurar, barra de fases e paleta Ctrl+K." },
+]
+common_errors = [
+  "Achar que Auto fases desliga o modo Fases: ele só alterna o avanço automático.",
+  "Apertar Auto fases achando que o programa volta ao RUN normal: para sair do modo Fases, desligue o botão Fases.",
+  "Querer avançar uma fase só e o automático continuar andando: use Avançar fase, que desliga o auto.",
+]
+
+[[cards]]
+id = "liberar_forcas"
+name = "Liberar todas as forças"
+category = "Depurar"
+summary = "Solta todos os forçamentos de E/S ativos de uma vez."
+description = "Remove todos os forçamentos de entradas e saídas que estiverem ativos no CLP. Cada liberação é registrada no painel Eventos e o aviso Forçamentos ativos some da barra de status. O comando fica desabilitado quando não há nenhum sinal forçado. Ele não mexe no programa nem nas falhas injetadas na planta."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Depurar > Liberar todas as forças, o botão no painel Observação e força ou a paleta Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "Todos os sinais forçados voltam a seguir o valor real do campo e o aviso da barra desaparece." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu e painel", description = "Menu Depurar, painel Observação e força e paleta Ctrl+K." },
+]
+common_errors = [
+  "Confundir liberar forças com retirar falhas: são controles separados.",
+  "Achar que liberar forças para a simulação: o programa continua no modo em que estava.",
+  "Procurar o botão de liberar no painel E/S: os forçamentos ficam no painel Observação e força.",
+]
+
+[[cards]]
+id = "voltar_presente"
+name = "Voltar ao presente"
+category = "Depurar"
+summary = "Sai da inspeção de um instante passado e volta o Ladder ao tempo ao vivo."
+description = "Encerra a viagem no tempo aberta quando você clicou num gráfico ou numa amostra antiga. O Ladder e os painéis voltam a mostrar o estado atual da simulação. A simulação continua pausada até você clicar em RUN ou pressionar Espaço. O comando só fica disponível enquanto a bancada está inspecionando um instante do passado."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Depurar > Voltar ao presente, o botão Voltar ao presente na faixa laranja ou pressione Esc." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A inspeção histórica termina e os painéis voltam a refletir o estado ao vivo." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Esc." },
+  { name = "Onde fica", kind = "Menu e faixa de inspeção", description = "Menu Depurar, faixa de viagem no tempo e paleta Ctrl+K." },
+]
+common_errors = [
+  "Apertar Voltar ao presente esperando que a execução recomece sozinha: ela só volta ao rodar com RUN ou Espaço.",
+  "Achar que sair da inspeção apaga o histórico de amostras: as amostras continuam guardadas.",
+  "Procurar o comando com o CLP ao vivo: ele fica desabilitado quando não há inspeção aberta.",
+]
+
+[[cards]]
+id = "diagnosticos"
+name = "Diagnósticos"
+category = "Depurar"
+summary = "Abre a janela com os erros e avisos do programa."
+description = "Abre ou fecha a janela de diagnósticos, que lista erros e avisos encontrados no programa e no projeto. Clicar num item com rede ou linha leva direto ao trecho correspondente no Ladder ou no texto. A barra de status mostra a contagem de erros e avisos e funciona como atalho para abrir a janela. O atalho Ctrl+8 alterna a janela sem ocupar espaço como painel acoplável."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Depurar > Diagnósticos, pressione Ctrl+8 ou clique em Erros/Avisos na barra de status." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A janela de diagnósticos aparece com a lista de problemas e permite saltar até o trecho afetado." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Ctrl+8." },
+  { name = "Onde fica", kind = "Menu e barra de status", description = "Menu Depurar, contagem de erros da barra de status e paleta Ctrl+K." },
+]
+common_errors = [
+  "Achar que abrir diagnósticos corrige o programa: a janela só mostra os problemas.",
+  "Clicar num aviso global e esperar que o Ladder salte para uma rede, pois nem todo aviso tem rede ou linha.",
+  "Confundir diagnóstico de compilação com falha injetada na planta.",
+]
