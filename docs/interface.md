@@ -21,6 +21,10 @@ O desenho parte do esquema elétrico. Os barramentos e as posições de contato 
 - **Ampliar** (barra lateral ou menu Simulação) abre a planta numa janela flutuante e **Tela cheia** ocupa a tela toda (Esc volta). Ctrl + roda do mouse dá zoom, arrastar o fundo move e duplo clique ajusta. Os rótulos `TAG · endereço` mostram, em cada sensor (azul) e atuador (laranja), como ele aparece no programa; passar o mouse num equipamento destaca as redes do Ladder que o usam, e passar o mouse num contato acende o equipamento.
 - DejaVu Sans nos títulos ajuda a distinguir as áreas. Ubuntu nos controles e Hack nos endereços separam instruções de valores. O código e os estados também usam texto e formas.
 - Os controles são nativos do egui. O painel inferior é redimensionável. A grade rola nas duas direções. Em janelas com menos de 1280 pontos de largura, os controles de execução aparecem abaixo dos menus. Para liberar espaço no editor, use **Ocultar planta**.
+- Todos os painéis laterais e inferiores são acopláveis: arraste a aba para reordenar ou soltar ao lado de outro painel, feche com o **x** da aba, minimize com o **–** (a aba vira uma etiqueta na faixa *Minimizados*) e traga de volta em **Simulação → Painéis**. Atalhos: Ctrl+1 Planta, Ctrl+3 Tags, Ctrl+4 Propriedades, Ctrl+5 Observação e força, Ctrl+6 Tendências, Ctrl+7 Diagrama de bits, Ctrl+8 Diagnósticos, Ctrl+9 Eventos. O layout é lembrado entre sessões; **Restaurar layout padrão** desfaz tudo.
+
+![Painéis no arranjo padrão (claro)](images/paineis-padrao-claro.png)
+![Painéis personalizados: Eventos ao lado dos monitores, Diagrama de bits minimizado (escuro)](images/paineis-personalizado-escuro.png)
 
 ## Investigue uma mudança de sinal
 

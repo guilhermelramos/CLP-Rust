@@ -140,7 +140,7 @@ impl Workbench {
     }
 
     pub(super) fn verify_exercise(&mut self) {
-        self.dock = Dock::Exercise;
+        self.reveal(Pane::Exercise);
         self.exercise_subtab = ExerciseTab::Verify;
         self.clear_verification();
         if !self.commit_text() {
@@ -199,7 +199,7 @@ impl Workbench {
                 revealed: None,
                 started_ms: self.sim.now_ms,
             };
-            self.dock = Dock::Exercise;
+            self.reveal(Pane::Exercise);
             self.exercise_subtab = ExerciseTab::Hunt;
             self.mode(Mode::Run);
             self.log(

@@ -19,8 +19,8 @@ pub(super) enum CommandAction {
     Undo,
     Redo,
     Page(Page),
-    Dock(Dock),
-    Sidebar(Sidebar),
+    Panel(Pane),
+    RestoreLayout,
     TogglePlant,
     ToggleTheme,
     NewProject,
@@ -214,70 +214,84 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
             "Painel lateral: Planta",
             "",
             "planta animacao",
-            CommandAction::Sidebar(Sidebar::Plant),
+            CommandAction::Panel(Pane::Plant),
         ),
         item(
             "Visão",
             "Painel lateral: Entradas e saídas (E/S)",
             "",
             "io entradas saidas forcar",
-            CommandAction::Sidebar(Sidebar::Io),
+            CommandAction::Panel(Pane::Io),
         ),
         item(
             "Visão",
             "Painel lateral: Injeção de falhas",
             "",
             "falhas defeito cabo energia",
-            CommandAction::Sidebar(Sidebar::Faults),
+            CommandAction::Panel(Pane::Faults),
         ),
         item(
             "Visão",
             "Painel lateral: Tags",
             "",
             "tags simbolos tabela variaveis endereco inicial comentario",
-            CommandAction::Sidebar(Sidebar::Tags),
+            CommandAction::Panel(Pane::Tags),
         ),
         item(
             "Visão",
             "Painel lateral: Propriedades do elemento",
             "",
             "propriedades elemento operando preset comentario editar",
-            CommandAction::Sidebar(Sidebar::Properties),
+            CommandAction::Panel(Pane::Properties),
         ),
         item(
             "Visão",
             "Monitor: Tendências",
             "",
             "grafico tendencias analogico",
-            CommandAction::Dock(Dock::Trend),
+            CommandAction::Panel(Pane::Trend),
         ),
         item(
             "Visão",
             "Monitor: Diagrama de bits",
             "",
             "bits onda digital tempo",
-            CommandAction::Dock(Dock::Bits),
+            CommandAction::Panel(Pane::Bits),
         ),
         item(
             "Visão",
             "Monitor: Observação e força",
             "",
             "watch force observacao forca",
-            CommandAction::Dock(Dock::Watch),
+            CommandAction::Panel(Pane::Watch),
         ),
         item(
             "Visão",
             "Monitor: Eventos",
             "",
             "log eventos historico",
-            CommandAction::Dock(Dock::Events),
+            CommandAction::Panel(Pane::Events),
         ),
         item(
             "Visão",
             "Monitor: Exercício",
             "",
             "exercicio verificacao",
-            CommandAction::Dock(Dock::Exercise),
+            CommandAction::Panel(Pane::Exercise),
+        ),
+        item(
+            "Visão",
+            "Painel: Referência cruzada",
+            "",
+            "referencia cruzada xref enderecos leitura escrita degrau uso",
+            CommandAction::Panel(Pane::Xref),
+        ),
+        item(
+            "Visão",
+            "Restaurar layout padrão dos painéis",
+            "",
+            "layout paineis restaurar padrao resetar docas",
+            CommandAction::RestoreLayout,
         ),
         item(
             "Visão",
@@ -565,7 +579,7 @@ impl Workbench {
                 self.show_trail = true;
             }
             CommandAction::OpenFaultHunt => {
-                self.dock = Dock::Exercise;
+                self.reveal(Pane::Exercise);
                 self.exercise_subtab = ExerciseTab::Hunt;
             }
             CommandAction::InsertOp(op) => {
@@ -615,12 +629,9 @@ impl Workbench {
                     self.wiring_edit = self.editor.project.wiring.clone();
                 }
             }
-            CommandAction::Dock(dock) => self.dock = dock,
-            CommandAction::Sidebar(sidebar) => {
-                self.show_plant = true;
-                self.sidebar = sidebar;
-            }
-            CommandAction::TogglePlant => self.show_plant = !self.show_plant,
+            CommandAction::Panel(pane) => self.reveal(pane),
+            CommandAction::TogglePlant => self.toggle_panel(Pane::Plant),
+            CommandAction::RestoreLayout => self.restore_default_layout(),
             CommandAction::ToggleTheme => {
                 let dark = ctx.theme() == egui::Theme::Dark;
                 self.theme = if dark {

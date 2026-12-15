@@ -30,14 +30,14 @@ impl Workbench {
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
-                            .button(if self.show_plant {
+                            .button(if self.is_pane_active(Pane::Plant) {
                                 "Ocultar planta"
                             } else {
                                 "Mostrar planta"
                             })
                             .clicked()
                         {
-                            self.show_plant = !self.show_plant;
+                            self.toggle_panel(Pane::Plant);
                         }
                         if width > 650.0 && self.page == Page::Ladder {
                             if ui
@@ -398,8 +398,7 @@ impl Workbench {
                     ui.close();
                 }
                 if ui.button("Propriedades do elemento").clicked() {
-                    self.show_plant = true;
-                    self.sidebar = Sidebar::Properties;
+                    self.reveal(Pane::Properties);
                     ui.close();
                 }
                 if ui.button("Remover elemento    Del").clicked() {
@@ -530,8 +529,7 @@ impl Workbench {
                 ui.label(label("Símbolos", 15.0, p.ink));
                 if ui.small_button("Abrir no painel lateral").clicked() {
                     self.page = Page::Ladder;
-                    self.show_plant = true;
-                    self.sidebar = Sidebar::Tags;
+                    self.reveal(Pane::Tags);
                 }
             });
             let addr_assist = self
