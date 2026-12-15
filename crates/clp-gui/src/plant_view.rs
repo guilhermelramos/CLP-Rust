@@ -2,8 +2,8 @@
 use crate::style::*;
 use clp_scenario::Simulation;
 use eframe::egui::{
-    Align2, Color32 as Color, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
-    vec2,
+    Align2, Color32 as Color, Context, FontId, Id, Painter, Pos2, Rect, Sense, Shape, Stroke,
+    StrokeKind, Ui, vec2,
 };
 use std::f32::consts::TAU;
 
@@ -19,6 +19,8 @@ pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) {
     let scale = w / 400.0;
     let (rect, _) = ui.allocate_exact_size(vec2(w, 246.0 * scale), Sense::hover());
     let s = Scene {
+        ctx: ui.ctx().clone(),
+        plant: id,
         p: ui.painter_at(rect),
         origin: rect.min,
         z: scale,
@@ -43,7 +45,12 @@ pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) {
     }
 }
 
+/// Seconds for a bistable part (valve, reject piston) to travel between its ends.
+const TRAVEL: f32 = 0.22;
+
 struct Scene<'a> {
+    ctx: Context,
+    plant: &'a str,
     p: Painter,
     origin: Pos2,
     z: f32,
@@ -114,6 +121,15 @@ impl Scene<'_> {
     fn on(&self, k: &str) -> bool {
         self.signal(k) != 0.0
     }
+    /// Eased value that follows `target` over `secs` of UI time; visual only, never fed back.
+    fn ease(&self, key: &str, target: f32, secs: f32) -> f32 {
+        self.ctx
+            .animate_value_with_time(Id::unique(("plant_view", self.plant, key)), target, secs)
+    }
+    /// Eased 0..1 opening for an on/off signal.
+    fn opening(&self, key: &str, on: bool) -> f32 {
+        self.ease(key, if on { 1.0 } else { 0.0 }, TRAVEL)
+    }
     fn time(&self) -> f32 {
         self.sim.now_ms as f32 * 0.001
     }
@@ -146,8 +162,10 @@ impl Scene<'_> {
             }
         }
     }
-    fn valve(&self, x: f32, y: f32, on: bool) {
-        let c = if on { LIVE } else { DEEP };
+    /// Gate valve whose stem lifts and colour fades as `open` goes from 0 to 1.
+    fn valve(&self, x: f32, y: f32, open: f32) {
+        let k = open.clamp(0.0, 1.0);
+        let c = mix(DEEP, LIVE, k);
         self.poly(
             &[(x - 13.0, y - 10.0), (x + 1.0, y), (x - 13.0, y + 10.0)],
             c,
@@ -156,9 +174,15 @@ impl Scene<'_> {
             &[(x + 13.0, y - 10.0), (x - 1.0, y), (x + 13.0, y + 10.0)],
             c,
         );
-        self.line((x, y), (x, y - 16.0), 3.0, c);
-        self.fill(x - 8.0, y - 21.0, 16.0, 8.0, 2.0, c);
+        let lift = 5.0 * k;
+        self.line((x, y), (x, y - 16.0 - lift), 3.0, c);
+        self.fill(x - 8.0, y - 21.0 - lift, 16.0, 8.0, 2.0, c);
     }
+}
+
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    let f = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+    Color::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
 }
 
 impl Scene<'_> {
@@ -248,7 +272,7 @@ impl Scene<'_> {
             11.5,
             SUB,
         );
-        self.valve(318.0, 182.0, valve);
+        self.valve(318.0, 182.0, self.opening("valve", valve));
         self.text(
             308.0,
             208.0,
@@ -325,8 +349,8 @@ impl Scene<'_> {
         );
         self.text(42.0, 16.0, "A", 13.0, BLUE);
         self.text(358.0, 16.0, "B", 13.0, AMBER);
-        self.valve(97.0, 56.0, self.on("dose_a"));
-        self.valve(303.0, 56.0, self.on("dose_b"));
+        self.valve(97.0, 56.0, self.opening("dose_a", self.on("dose_a")));
+        self.valve(303.0, 56.0, self.opening("dose_b", self.on("dose_b")));
         self.fill(97.0, 77.0, 206.0, 123.0, 14.0, WHITE);
         self.fill(
             102.0,
@@ -367,7 +391,7 @@ impl Scene<'_> {
             &[(304.0, 189.0), (366.0, 189.0), (366.0, 219.0)],
             self.on("drain"),
         );
-        self.valve(335.0, 189.0, self.on("drain"));
+        self.valve(335.0, 189.0, self.opening("drain", self.on("drain")));
         self.text(47.0, 121.0, format!("{level:.0}%"), 18.0, INK);
         self.text(
             352.0,
@@ -466,7 +490,7 @@ impl Scene<'_> {
             self.outline(x - 16.0, 89.0, 34.0, 34.0, 3.0);
             self.fill(x - 3.0, 90.0, 7.0, 12.0, 1.0, WHITE);
         }
-        let extension = if self.on("reject") { 38.0 } else { 0.0 };
+        let extension = 38.0 * self.opening("reject", self.on("reject"));
         self.fill(259.0, 56.0, 7.0, 21.0 + extension, 1.0, STEEL);
         self.fill(248.0, 73.0 + extension, 29.0, 7.0, 2.0, INK);
         self.text(
@@ -498,7 +522,7 @@ impl Scene<'_> {
 
     fn cylinders(&self) {
         for (y, name, key, drive) in [(71.0, "A", "a", "extend_a"), (174.0, "B", "b", "extend_b")] {
-            let extension = self.state(key) * 132.0;
+            let extension = self.ease(key, self.state(key), 0.12) * 132.0;
             let x = 80.0 + extension;
             self.text(29.0, y, name, 19.0, INK);
             self.fill(52.0, y - 26.0, 190.0, 52.0, 4.0, WHITE);
@@ -621,7 +645,7 @@ impl Scene<'_> {
             );
         }
         let y = 191.0 - 70.0 * (self.state("height") - 1.0);
-        let panel = 42.0 - 37.0 * self.state("door");
+        let panel = 42.0 - 37.0 * self.ease("door", self.state("door"), 0.12);
         self.line((200.0, 11.0), (200.0, y - 31.0), 3.0, INK);
         self.fill(151.0, y - 32.0, 99.0, 62.0, 3.0, INK);
         self.fill(158.0, y - 26.0, 85.0, 56.0, 0.0, WHITE);
@@ -640,5 +664,18 @@ impl Scene<'_> {
             14.0,
             INK,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mix_blends_between_the_ends() {
+        assert_eq!(mix(DEEP, LIVE, 0.0), DEEP);
+        assert_eq!(mix(DEEP, LIVE, 1.0), LIVE);
+        let half = mix(Color::from_rgb(0, 0, 0), Color::from_rgb(200, 100, 50), 0.5);
+        assert_eq!(half, Color::from_rgb(100, 50, 25));
     }
 }
