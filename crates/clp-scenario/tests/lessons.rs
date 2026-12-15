@@ -466,3 +466,62 @@ fn coldroom_never_defrosts_when_the_ice_sensor_is_dead() -> Result<(), Error> {
     assert!(sim.state.get("frost").is_some_and(|v| v.as_number() > 0.5));
     Ok(())
 }
+
+fn run_for(sim: &mut Simulation, ms: u64) -> Result<(), Error> {
+    let until = sim.now_ms + ms;
+    while sim.now_ms < until {
+        sim.tick(false)?;
+    }
+    Ok(())
+}
+
+fn on(sim: &Simulation, tag: &str) -> Result<bool, Error> {
+    let variable = sim.variable(tag)?;
+    Ok(sim.observe(&variable)? == Value::Bool(true))
+}
+
+/// Run in 100 ms steps until `done` holds, for at most 60 virtual seconds.
+fn wait_until(
+    sim: &mut Simulation,
+    done: impl Fn(&Simulation) -> Result<bool, Error>,
+) -> Result<(), Error> {
+    for _ in 0..600 {
+        if done(sim)? {
+            return Ok(());
+        }
+        run_for(sim, 100)?;
+    }
+    Err(Error::Invalid("condição não alcançada em 60 s".into()))
+}
+
+/// Stopping in the middle of the filling and starting again must go on filling: the valve
+/// only opens after HIGH and stays open until LOW (D-1).
+#[test]
+fn the_tank_keeps_filling_after_a_stop_and_start_in_the_middle() -> Result<(), Error> {
+    let mut sim = Simulation::new(&example("tank")?)?;
+    sim.mode(Mode::Run)?;
+    sim.plant.set_control("start", Value::Bool(true))?;
+    run_for(&mut sim, 200)?;
+    sim.plant.set_control("start", Value::Bool(false))?;
+    wait_until(&mut sim, |sim| {
+        Ok(sim.state.get("volume").map_or(0.0, |v| v.as_number()) >= 50.0)
+    })?;
+    assert!(on(&sim, "PUMP")? && !on(&sim, "VALVE")?);
+    sim.plant.set_control("stop", Value::Bool(true))?;
+    run_for(&mut sim, 200)?;
+    sim.plant.set_control("stop", Value::Bool(false))?;
+    assert!(!on(&sim, "PUMP")? && !on(&sim, "VALVE")?, "stopped");
+    sim.plant.set_control("start", Value::Bool(true))?;
+    run_for(&mut sim, 200)?;
+    sim.plant.set_control("start", Value::Bool(false))?;
+    run_for(&mut sim, 200)?;
+    assert!(on(&sim, "PUMP")?, "fills again");
+    assert!(!on(&sim, "VALVE")?, "the valve stays shut below HIGH");
+    // The cycle goes on: it empties after HIGH (pump off) and fills again at LOW.
+    wait_until(&mut sim, |sim| on(sim, "VALVE"))?;
+    assert!(!on(&sim, "PUMP")?, "empties without the pump");
+    wait_until(&mut sim, |sim| Ok(!on(sim, "VALVE")?))?;
+    run_for(&mut sim, 100)?;
+    assert!(on(&sim, "PUMP")?, "fills again at LOW");
+    Ok(())
+}
