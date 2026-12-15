@@ -123,11 +123,16 @@ impl<'a> Trace<'a> {
         for a in sim.profile.memory.addresses() {
             column(&sim.profile.format(a), Variable::Address(a));
         }
-        let declarations = clp_ladder::arrays(&sim.profile, &sim.tags)?;
+        let symbols = clp_ladder::symbols(&sim.profile, &sim.tags, &sim.udts)?;
         for name in sim.tags.keys() {
-            if let Some(decl) = declarations.get(name) {
+            if let Some(decl) = symbols.arrays.get(name) {
                 for index in decl.indices() {
                     let token = format!("{name}[{index}]");
+                    column(&format!("tag.{token}"), sim.variable(&token)?);
+                }
+            } else if let Some(udt) = symbols.udts.get(name) {
+                for field in udt.fields.keys() {
+                    let token = format!("{name}.{field}");
                     column(&format!("tag.{token}"), sim.variable(&token)?);
                 }
             } else {

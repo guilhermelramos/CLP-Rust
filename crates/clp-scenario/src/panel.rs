@@ -1,7 +1,7 @@
 //! Editing a free I/O panel: devices come with addresses already picked from the profile.
 use super::{Error, FREE, IoElement, IoPanel, Project, Result};
 use clp_core::{Address, Area, DataType};
-use clp_ladder::{literal, resolve};
+use clp_ladder::{literal, resolve_typed};
 use clp_plant::{Direction, PortSpec};
 use std::collections::BTreeSet;
 
@@ -39,7 +39,7 @@ impl Project {
     fn wired(&self) -> BTreeSet<Address> {
         self.wiring
             .values()
-            .filter_map(|token| resolve(&self.profile, &self.tags, token).ok())
+            .filter_map(|token| resolve_typed(&self.profile, &self.tags, &self.udts, token).ok())
             .collect()
     }
 
@@ -70,7 +70,7 @@ impl Project {
             };
             // A tag that already exists keeps its address, so the program and the wiring agree.
             let address = if let Some(existing) = tags.get(&tag) {
-                let address = resolve(&self.profile, &tags, existing)?;
+                let address = resolve_typed(&self.profile, &tags, &self.udts, existing)?;
                 if address.area != area || taken.contains(&address) {
                     return Err(Error::Invalid(format!(
                         "A etiqueta {tag} já existe e aponta para {existing}, que não serve para '{}'; escolha outro nome",
@@ -138,7 +138,7 @@ impl Project {
             .into_iter()
             .find(|p| p.name == port)
             .ok_or_else(|| Error::Invalid(format!("Sinal '{port}' não existe")))?;
-        let address = resolve(&self.profile, &self.tags, token)?;
+        let address = resolve_typed(&self.profile, &self.tags, &self.udts, token)?;
         let fits = address.area.kind() == spec.kind
             && if spec.direction == Direction::Actuator {
                 address.area.is_output()
@@ -154,7 +154,7 @@ impl Project {
             .wiring
             .iter()
             .filter(|(name, _)| name.as_str() != port)
-            .filter_map(|(_, t)| resolve(&self.profile, &self.tags, t).ok())
+            .filter_map(|(_, t)| resolve_typed(&self.profile, &self.tags, &self.udts, t).ok())
             .collect();
         if others.contains(&address) {
             return Err(Error::Invalid(format!(
@@ -166,11 +166,11 @@ impl Project {
         let previous = self
             .wiring
             .get(port)
-            .and_then(|t| resolve(&self.profile, &self.tags, t).ok());
+            .and_then(|t| resolve_typed(&self.profile, &self.tags, &self.udts, t).ok());
         let follows = self
             .tags
             .get(&tag)
-            .map(|t| resolve(&self.profile, &self.tags, t).ok())
+            .map(|t| resolve_typed(&self.profile, &self.tags, &self.udts, t).ok())
             .is_none_or(|current| current.is_some() && current == previous);
         let formatted = self.profile.format(address);
         if follows {

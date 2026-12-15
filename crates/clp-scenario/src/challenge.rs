@@ -8,7 +8,7 @@
 use crate::{
     Assertion, Error, Event, IoElement, LESSONS, Project, Result, Scenario, Wiring, verify,
 };
-use clp_ladder::{Diagram, program_metrics};
+use clp_ladder::{Diagram, program_metrics_with_udts};
 use clp_profiles::Profile;
 use serde::Deserialize;
 
@@ -204,7 +204,12 @@ impl Challenge {
                 student.plant, base.plant
             )));
         }
-        let metrics = program_metrics(&project.program, &project.profile, &project.tags);
+        let metrics = program_metrics_with_udts(
+            &project.program,
+            &project.profile,
+            &project.tags,
+            &project.udts,
+        );
         let (instructions, duplicate_coils) = metrics
             .as_ref()
             .map_or((0, 0), |m| (m.instructions, m.duplicate_coils));

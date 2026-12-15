@@ -1,6 +1,7 @@
-use crate::arrays::{ArrayDecl, arrays, indexed_parts, parse_const_index};
+use crate::arrays::{ArrayDecl, Symbols, indexed_parts, parse_const_index, symbols};
 use crate::diagnostics::{Diagnostic, semantic_diagnostics, sort};
 use crate::metrics::{ProgramMetrics, compute};
+use crate::udts::{UdtDecl, UdtDefs};
 use crate::{Access, CrossReference, Diagram, Element, Error, Tags};
 use clp_core::{
     Address, ArrayAccess, ArrayIndex, DataType, Network, Node, Operand, Operation, Program,
@@ -22,50 +23,60 @@ pub struct Compiled {
     pub diagnostics: Vec<Diagnostic>,
     /// Arrays declared in the tag map, with resolved base addresses.
     pub arrays: BTreeMap<String, ArrayDecl>,
+    /// UDT tags declared in the tag map, with resolved field addresses.
+    pub udts: BTreeMap<String, UdtDecl>,
 }
 
-fn resolve_scalar(
+fn resolve_scalar_with(
     profile: &Profile,
     tags: &Tags,
+    symbols: &Symbols,
     token: &str,
-) -> Result<Address, clp_profiles::Error> {
-    if let Some(addr) = tags.get(token) {
-        return profile.address(addr);
+) -> Result<Address, Error> {
+    if let Some(value) = tags.get(token) {
+        if symbols.arrays.contains_key(token) {
+            return Err(Error::Invalid(format!(
+                "Array {token} precisa de um índice"
+            )));
+        }
+        if symbols.udts.contains_key(token) {
+            return Err(Error::Invalid(format!(
+                "UDT {token} precisa de um campo (ex.: {token}.Campo)"
+            )));
+        }
+        return Ok(profile.address(value)?);
     }
-    if let Some((tag, field)) = token.split_once('.')
-        && let Some(base) = tags.get(tag)
-    {
-        return profile.address(&format!("{base}.{field}"));
+    if let Some((tag, field)) = token.split_once('.') {
+        if let Some(udt) = symbols.udts.get(tag) {
+            return udt.fields.get(field).copied().ok_or_else(|| {
+                Error::Invalid(format!(
+                    "Campo '{field}' não existe no UDT de {tag} ({})",
+                    udt.type_name
+                ))
+            });
+        }
+        if let Some(base) = tags.get(tag) {
+            return Ok(profile.address(&format!("{base}.{field}"))?);
+        }
     }
-    profile.address(token)
+    Ok(profile.address(token)?)
 }
 
-/// Resolve a scalar operand or an array element with a constant index.
-pub fn resolve(profile: &Profile, tags: &Tags, token: &str) -> Result<Address, Error> {
-    resolve_with_index(profile, tags, token, &|_| {
-        Err(clp_core::Error::Invalid(
-            "Índice variável precisa do estado do CLP".into(),
-        ))
-    })
-}
-
-/// Resolve an observed operand, reading a variable array index from the PLC
-/// image through `read`. Used by monitoring without changing the scan.
-pub fn resolve_with_index(
+pub(crate) fn resolve_with_symbols(
     profile: &Profile,
     tags: &Tags,
+    symbols: &Symbols,
     token: &str,
     read: &impl Fn(Address) -> Result<Value, clp_core::Error>,
 ) -> Result<Address, Error> {
     if let Some((base, inner)) = indexed_parts(token)? {
-        let declarations = arrays(profile, tags)?;
-        let Some(decl) = declarations.get(base) else {
+        let Some(decl) = symbols.arrays.get(base) else {
             return Err(Error::Invalid(format!("'{base}' não é um array declarado")));
         };
         if let Some(index) = parse_const_index(inner) {
             return Ok(decl.address(index)?);
         }
-        let register = resolve_scalar(profile, tags, inner)?;
+        let register = resolve_scalar_with(profile, tags, symbols, inner)?;
         let kind = register.area.kind();
         if !matches!(kind, DataType::Int | DataType::DInt) {
             return Err(Error::Invalid(format!(
@@ -84,7 +95,49 @@ pub fn resolve_with_index(
         };
         return Ok(decl.address(index)?);
     }
-    Ok(resolve_scalar(profile, tags, token)?)
+    resolve_scalar_with(profile, tags, symbols, token)
+}
+
+/// Resolve a scalar operand, UDT field or array element with a constant index.
+pub fn resolve(profile: &Profile, tags: &Tags, token: &str) -> Result<Address, Error> {
+    resolve_typed(profile, tags, &UdtDefs::new(), token)
+}
+
+/// Resolve an operand using the project's UDT definitions.
+pub fn resolve_typed(
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+    token: &str,
+) -> Result<Address, Error> {
+    resolve_typed_with_index(profile, tags, udts, token, &|_| {
+        Err(clp_core::Error::Invalid(
+            "Índice variável precisa do estado do CLP".into(),
+        ))
+    })
+}
+
+/// Resolve an observed operand, reading a variable array index from the PLC
+/// image through `read`. Used by monitoring without changing the scan.
+pub fn resolve_with_index(
+    profile: &Profile,
+    tags: &Tags,
+    token: &str,
+    read: &impl Fn(Address) -> Result<Value, clp_core::Error>,
+) -> Result<Address, Error> {
+    resolve_typed_with_index(profile, tags, &UdtDefs::new(), token, read)
+}
+
+/// Like [`resolve_with_index`], also resolving UDT fields from `udts`.
+pub fn resolve_typed_with_index(
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+    token: &str,
+    read: &impl Fn(Address) -> Result<Value, clp_core::Error>,
+) -> Result<Address, Error> {
+    let symbols = symbols(profile, tags, udts)?;
+    resolve_with_symbols(profile, tags, &symbols, token, read)
 }
 
 pub fn literal(token: &str) -> Option<Value> {
@@ -121,7 +174,13 @@ pub fn literal(token: &str) -> Option<Value> {
 }
 
 pub fn compile(diagram: &Diagram, profile: &Profile, tags: &Tags) -> Result<Compiled, Error> {
-    compile_with(diagram, profile, tags, &Registry::standard())
+    compile_full(
+        diagram,
+        profile,
+        tags,
+        &UdtDefs::new(),
+        &Registry::standard(),
+    )
 }
 
 pub fn compile_with(
@@ -130,12 +189,34 @@ pub fn compile_with(
     tags: &Tags,
     registry: &Registry,
 ) -> Result<Compiled, Error> {
-    let declarations = arrays(profile, tags)?;
+    compile_full(diagram, profile, tags, &UdtDefs::new(), registry)
+}
+
+/// Compile with a project's UDT definitions, using the standard registry.
+pub fn compile_with_udts(
+    diagram: &Diagram,
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+) -> Result<Compiled, Error> {
+    compile_full(diagram, profile, tags, udts, &Registry::standard())
+}
+
+fn compile_full(
+    diagram: &Diagram,
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+    registry: &Registry,
+) -> Result<Compiled, Error> {
+    let symbols = symbols(profile, tags, udts)?;
+    let metrics = compute(diagram, profile, tags, &symbols);
     let mut compiler = Compiler {
         profile,
         tags,
         registry,
-        arrays: declarations,
+        arrays: symbols.arrays.clone(),
+        udts: symbols.udts.clone(),
         warnings: vec![],
         addresses: BTreeSet::new(),
         references: CrossReference::default(),
@@ -151,12 +232,19 @@ pub fn compile_with(
         }
         if let Some(decl) = compiler.arrays.get(name) {
             compiler.addresses.extend(decl.addresses());
+        } else if let Some(udt) = compiler.udts.get(name) {
+            compiler.addresses.extend(udt.addresses());
         } else {
-            compiler.addresses.insert(
-                profile
-                    .address(text)
-                    .map_err(|e| Error::Tag(format!("{name}: {e}")))?,
-            );
+            compiler
+                .addresses
+                .insert(profile.address(text).map_err(|e| {
+                    let trimmed = text.trim();
+                    if identifier(trimmed) {
+                        Error::Tag(format!("{name}: tipo UDT '{trimmed}' não definido"))
+                    } else {
+                        Error::Tag(format!("{name}: {e}"))
+                    }
+                })?);
         }
     }
     let plan = crate::control::Plan::build(diagram, profile)?;
@@ -179,6 +267,7 @@ pub fn compile_with(
         profile,
         tags,
         &compiler.references,
+        &symbols,
     ));
     sort(&mut diagnostics);
     Ok(Compiled {
@@ -189,9 +278,10 @@ pub fn compile_with(
         warnings: compiler.warnings,
         addresses: compiler.addresses,
         references: compiler.references,
-        metrics: compute(diagram, profile, tags),
+        metrics,
         diagnostics,
         arrays: compiler.arrays,
+        udts: compiler.udts,
     })
 }
 
@@ -205,6 +295,7 @@ struct Compiler<'a> {
     tags: &'a Tags,
     registry: &'a Registry,
     arrays: BTreeMap<String, ArrayDecl>,
+    udts: BTreeMap<String, UdtDecl>,
     warnings: Vec<String>,
     addresses: BTreeSet<Address>,
     references: CrossReference,
@@ -331,6 +422,40 @@ impl Compiler<'_> {
         Ok(Operation::Block(block))
     }
 
+    fn scalar(&self, token: &str) -> Result<Address, Error> {
+        if let Some(value) = self.tags.get(token) {
+            if self.arrays.contains_key(token) {
+                return Err(self.error(format!("Array {token} precisa de um índice")));
+            }
+            if self.udts.contains_key(token) {
+                return Err(self.error(format!(
+                    "UDT {token} precisa de um campo (ex.: {token}.Campo)"
+                )));
+            }
+            return self
+                .profile
+                .address(value)
+                .map_err(|e| self.error(format!("Tag {token}: {e}")));
+        }
+        if let Some((tag, field)) = token.split_once('.') {
+            if let Some(udt) = self.udts.get(tag) {
+                return udt.fields.get(field).copied().ok_or_else(|| {
+                    self.error(format!(
+                        "Campo '{field}' não existe no UDT de {tag} ({})",
+                        udt.type_name
+                    ))
+                });
+            }
+            if let Some(base) = self.tags.get(tag) {
+                return self
+                    .profile
+                    .address(&format!("{base}.{field}"))
+                    .map_err(|e| self.error(format!("{tag}.{field}: {e}")));
+            }
+        }
+        self.profile.address(token).map_err(|e| self.error(e))
+    }
+
     fn operand(&mut self, token: &str) -> Result<Operand, Error> {
         if let Some((base, inner)) = indexed_parts(token).map_err(|e| self.error(e))? {
             let Some(decl) = self.arrays.get(base).cloned() else {
@@ -339,8 +464,7 @@ impl Compiler<'_> {
             let index = if let Some(value) = parse_const_index(inner) {
                 ArrayIndex::Const(value)
             } else {
-                let register =
-                    resolve_scalar(self.profile, self.tags, inner).map_err(|e| self.error(e))?;
+                let register = self.scalar(inner)?;
                 let kind = register.area.kind();
                 if !matches!(kind, DataType::Int | DataType::DInt) {
                     return Err(self.error(format!(
@@ -364,10 +488,7 @@ impl Compiler<'_> {
             }
             return Ok(operand);
         }
-        if self.arrays.contains_key(token) {
-            return Err(self.error(format!("Array {token} precisa de um índice")));
-        }
-        let addr = resolve_scalar(self.profile, self.tags, token).map_err(|e| self.error(e))?;
+        let addr = self.scalar(token)?;
         self.addresses.insert(addr);
         Ok(Operand::Ref(addr))
     }

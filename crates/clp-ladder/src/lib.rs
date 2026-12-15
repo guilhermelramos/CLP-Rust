@@ -27,14 +27,16 @@ mod diagnostics;
 mod metrics;
 mod mnemonics;
 mod plcopen;
-pub use metrics::{ProgramMetrics, program_metrics};
+pub use metrics::{ProgramMetrics, program_metrics, program_metrics_with_udts};
 pub use plcopen::export_xml;
 mod text;
+mod udts;
 mod xref;
-pub use arrays::{ArrayDecl, arrays};
+pub use arrays::{ArrayDecl, Symbols, arrays, symbols};
 pub use compile::*;
-pub use diagnostics::{Diagnostic, Severity, diagnose};
+pub use diagnostics::{Diagnostic, Severity, diagnose, diagnose_with_udts};
 pub use mnemonics::{canonical_op, op_mnemonic};
+pub use udts::{UdtDecl, UdtDef, UdtDefs, validate_udts};
 pub use xref::{Access, CrossReference, Reference, instance};
 
 #[derive(Debug, thiserror::Error)]

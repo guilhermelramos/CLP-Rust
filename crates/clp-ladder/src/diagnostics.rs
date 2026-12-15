@@ -1,8 +1,9 @@
 //! Program verification: a deterministic list of errors and warnings for the GUI.
-use crate::arrays::{arrays, indexed_parts, parse_const_index};
-use crate::compile::identifier;
+use crate::arrays::{Symbols, indexed_parts, parse_const_index};
+use crate::compile::{identifier, resolve_with_symbols};
+use crate::udts::UdtDefs;
 use crate::xref::{CrossReference, instance};
-use crate::{Diagram, Element, Error, Tags, compile, literal, resolve};
+use crate::{Diagram, Element, Error, Tags, compile_with_udts, literal};
 use clp_core::{Address, Area};
 use clp_profiles::Profile;
 use serde::{Deserialize, Serialize};
@@ -66,10 +67,20 @@ pub(crate) fn sort(diagnostics: &mut [Diagnostic]) {
 /// only the first compiler error. The result is in a stable order: errors
 /// first, then warnings, each by rung and message.
 pub fn diagnose(diagram: &Diagram, profile: &Profile, tags: &Tags) -> Vec<Diagnostic> {
-    match compile(diagram, profile, tags) {
+    diagnose_with_udts(diagram, profile, tags, &UdtDefs::new())
+}
+
+/// Verify a program whose project declares UDT types.
+pub fn diagnose_with_udts(
+    diagram: &Diagram,
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+) -> Vec<Diagnostic> {
+    match compile_with_udts(diagram, profile, tags, udts) {
         Ok(compiled) => compiled.diagnostics,
         Err(error) => {
-            let mut diagnostics = static_diagnostics(diagram, profile, tags);
+            let mut diagnostics = static_diagnostics(diagram, profile, tags, udts);
             if !diagnostics.iter().any(|d| d.severity == Severity::Error)
                 && let Some(fallback) = compile_error(error)
             {
@@ -81,25 +92,24 @@ pub fn diagnose(diagram: &Diagram, profile: &Profile, tags: &Tags) -> Vec<Diagno
     }
 }
 
-fn operand_valid(
-    profile: &Profile,
-    tags: &Tags,
-    declarations: &BTreeMap<String, crate::ArrayDecl>,
-    token: &str,
-) -> bool {
-    if resolve(profile, tags, token).is_ok() {
+fn constant_read() -> impl Fn(clp_core::Address) -> Result<clp_core::Value, clp_core::Error> {
+    |_| Err(clp_core::Error::Invalid("Índice variável".into()))
+}
+
+fn operand_valid(profile: &Profile, tags: &Tags, symbols: &Symbols, token: &str) -> bool {
+    if resolve_with_symbols(profile, tags, symbols, token, &constant_read()).is_ok() {
         return true;
     }
     let Ok(Some((base, inner))) = indexed_parts(token) else {
         return false;
     };
-    if !declarations.contains_key(base) {
+    if !symbols.arrays.contains_key(base) {
         return false;
     }
     if parse_const_index(inner).is_some() {
         return true;
     }
-    resolve(profile, tags, inner).is_ok_and(|register| {
+    resolve_with_symbols(profile, tags, symbols, inner, &constant_read()).is_ok_and(|register| {
         matches!(
             register.area.kind(),
             clp_core::DataType::Int | clp_core::DataType::DInt
@@ -129,6 +139,7 @@ pub(crate) fn semantic_diagnostics(
     profile: &Profile,
     tags: &Tags,
     references: &CrossReference,
+    symbols: &Symbols,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let used_tags = tag_usage(diagram, tags);
@@ -141,7 +152,7 @@ pub(crate) fn semantic_diagnostics(
         }
     }
 
-    let labels = address_labels(profile, tags);
+    let labels = address_labels(profile, tags, symbols);
     for (address, _) in references.iter() {
         let label = labels
             .get(&address)
@@ -175,7 +186,7 @@ pub(crate) fn semantic_diagnostics(
     diagnostics
 }
 
-fn address_labels(profile: &Profile, tags: &Tags) -> BTreeMap<Address, String> {
+fn address_labels(profile: &Profile, tags: &Tags, symbols: &Symbols) -> BTreeMap<Address, String> {
     let mut labels = BTreeMap::new();
     for (name, token) in tags {
         if let Ok(address) = profile.address(token) {
@@ -185,15 +196,20 @@ fn address_labels(profile: &Profile, tags: &Tags) -> BTreeMap<Address, String> {
                 .or_insert_with(|| format!("{name} ({})", profile.format(key)));
         }
     }
-    if let Ok(declarations) = arrays(profile, tags) {
-        for (name, decl) in declarations {
-            for index in decl.indices() {
-                if let Ok(address) = decl.address(i64::from(index)) {
-                    labels
-                        .entry(address)
-                        .or_insert_with(|| format!("{name}[{index}]"));
-                }
+    for (name, decl) in &symbols.arrays {
+        for index in decl.indices() {
+            if let Ok(address) = decl.address(i64::from(index)) {
+                labels
+                    .entry(address)
+                    .or_insert_with(|| format!("{name}[{index}]"));
             }
+        }
+    }
+    for (name, udt) in &symbols.udts {
+        for (field, address) in &udt.fields {
+            labels
+                .entry(*address)
+                .or_insert_with(|| format!("{name}.{field}"));
         }
     }
     labels
@@ -286,13 +302,18 @@ struct Scope {
     jumps: Vec<(usize, String)>,
 }
 
-fn static_diagnostics(diagram: &Diagram, profile: &Profile, tags: &Tags) -> Vec<Diagnostic> {
+fn static_diagnostics(
+    diagram: &Diagram,
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
-    let declarations = match arrays(profile, tags) {
-        Ok(declarations) => declarations,
+    let symbols = match crate::symbols(profile, tags, udts) {
+        Ok(symbols) => symbols,
         Err(error) => {
             diagnostics.push(Diagnostic::error(None, error.to_string()));
-            BTreeMap::new()
+            Symbols::default()
         }
     };
     for (name, text) in tags {
@@ -301,8 +322,8 @@ fn static_diagnostics(diagram: &Diagram, profile: &Profile, tags: &Tags) -> Vec<
                 None,
                 format!("Tag '{name}': nome reservado ou inválido"),
             ));
-        } else if text.to_ascii_uppercase().contains("ARRAY") {
-            // Array declarations are validated together by `arrays` above.
+        } else if udts.contains_key(text.trim()) || text.to_ascii_uppercase().contains("ARRAY") {
+            // Array and UDT declarations are validated together by `symbols`.
         } else if let Err(error) = profile.address(text) {
             diagnostics.push(Diagnostic::error(None, format!("Tag '{name}': {error}")));
         }
@@ -409,7 +430,8 @@ fn static_diagnostics(diagram: &Diagram, profile: &Profile, tags: &Tags) -> Vec<
                 }
                 "COIL" | "NOT_COIL" => {
                     if let Some(token) = args.first()
-                        && let Ok(address) = resolve(profile, tags, token)
+                        && let Ok(address) =
+                            resolve_with_symbols(profile, tags, &symbols, token, &constant_read())
                         && let Some(other) = coils.insert(address, source)
                     {
                         diagnostics.push(Diagnostic::warning(
@@ -433,13 +455,24 @@ fn static_diagnostics(diagram: &Diagram, profile: &Profile, tags: &Tags) -> Vec<
                 if pins.contains(base) {
                     continue;
                 }
-                if operand_valid(profile, tags, &declarations, token) {
+                if op == "USE"
+                    && !token.contains(['.', '['])
+                    && tags
+                        .get(token)
+                        .is_some_and(|value| udts.contains_key(value.trim()))
+                {
+                    // A USE actual can be a whole UDT tag: the FB body appends the field.
                     continue;
                 }
-                if let Err(error) = resolve(profile, tags, token) {
-                    let invalid_tag = tags
-                        .get(base)
-                        .is_some_and(|value| profile.address(value).is_err());
+                if operand_valid(profile, tags, &symbols, token) {
+                    continue;
+                }
+                if let Err(error) =
+                    resolve_with_symbols(profile, tags, &symbols, token, &constant_read())
+                {
+                    let invalid_tag = tags.get(base).is_some_and(|value| {
+                        profile.address(value).is_err() && !symbols.udts.contains_key(base)
+                    });
                     if !invalid_tag {
                         diagnostics.push(Diagnostic::error(Some(source), error.to_string()));
                     }
