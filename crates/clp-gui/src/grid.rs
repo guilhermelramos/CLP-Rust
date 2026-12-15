@@ -112,12 +112,19 @@ struct BlockProgress {
     active: bool,
 }
 
+pub struct GridOutput {
+    pub gesture: Option<Gesture>,
+    pub hovered: Option<Address>,
+}
+
 struct Grid<'a> {
     ui: &'a mut Ui,
     editor: &'a Editor,
     sim: &'a Simulation,
     references: &'a CrossReference,
     event: Option<Gesture>,
+    hovered: Option<Address>,
+    linked_hover: Option<Address>,
     zoom: f32,
     online: bool,
     any_live_wire: Cell<bool>,
@@ -285,9 +292,27 @@ impl Grid<'_> {
             let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(width, 75.0 * z * h));
             match element {
                 Element::Block { op, args } => {
-                    let response = self.target(&c, cell.shrink2(vec2(4.0, 3.0) * z), false);
+                    let hit = cell.shrink2(vec2(4.0, 3.0) * z);
+                    let response = self.target(&c, hit, false);
+                    let block_addr = primary_address(args, &self.sim.profile, &self.sim.tags);
+                    if let (Some(target), Some(addr)) = (self.linked_hover, block_addr)
+                        && same_instance(target, addr)
+                    {
+                        let p = self.palette;
+                        let painter = self.ui.painter();
+                        painter.rect_filled(hit, 5, p.blue.gamma_multiply(0.16));
+                        painter.rect_stroke(
+                            hit,
+                            5,
+                            Stroke::new(2.0 * z, p.blue),
+                            StrokeKind::Inside,
+                        );
+                    }
                     self.block(cell, op, args, power, on);
                     if response.hovered() {
+                        if let Some(addr) = block_addr {
+                            self.hovered = Some(addr);
+                        }
                         let tip = build_tooltip(op, args, self.sim, self.references, self.online);
                         let pal = self.palette;
                         response.on_hover_ui(|ui| render_tooltip(ui, &tip, pal));
@@ -803,6 +828,7 @@ pub struct View<'a> {
     pub online: bool,
     pub zoom: f32,
     pub highlighted: &'a [Cursor],
+    pub linked_hover: Option<Address>,
     pub scroll_to_rung: Option<usize>,
 }
 
@@ -813,14 +839,18 @@ pub fn show(
     references: &CrossReference,
     view: View<'_>,
     pulses: &mut PulseTracker,
-) -> Option<Gesture> {
+) -> GridOutput {
     let View {
         online,
         zoom,
         highlighted,
+        linked_hover,
         scroll_to_rung,
     } = view;
-    let mut event = None;
+    let mut output = GridOutput {
+        gesture: None,
+        hovered: None,
+    };
     let available = ui.available_width();
     let width = editor
         .project
@@ -841,6 +871,8 @@ pub fn show(
                 sim,
                 references,
                 event: None,
+                hovered: None,
+                linked_hover,
                 zoom,
                 online,
                 any_live_wire: Cell::new(false),
@@ -885,9 +917,76 @@ pub fn show(
                         .size(13.0),
                 );
             });
-            event = grid.event;
+            output.gesture = grid.event;
+            output.hovered = grid.hovered;
         });
-    event
+    output
+}
+
+pub fn same_instance(a: Address, b: Address) -> bool {
+    clp_ladder::instance(a) == clp_ladder::instance(b)
+}
+
+fn primary_address(
+    args: &[String],
+    profile: &clp_profiles::Profile,
+    tags: &std::collections::BTreeMap<String, String>,
+) -> Option<Address> {
+    let first = args.first().map(String::as_str).unwrap_or("");
+    resolve(profile, tags, first).ok().or_else(|| {
+        args.iter()
+            .rev()
+            .find_map(|tok| resolve(profile, tags, tok).ok())
+    })
+}
+
+pub fn find_in_rung(
+    diagram: &clp_ladder::Diagram,
+    rung: usize,
+    profile: &clp_profiles::Profile,
+    tags: &std::collections::BTreeMap<String, String>,
+    target: Address,
+) -> Option<Cursor> {
+    let series = &diagram.rungs.get(rung)?.elements;
+    find_in_series(series, Cursor::root(rung, 0), profile, tags, target)
+}
+
+fn find_in_series(
+    series: &[Element],
+    mut cursor: Cursor,
+    profile: &clp_profiles::Profile,
+    tags: &std::collections::BTreeMap<String, String>,
+    target: Address,
+) -> Option<Cursor> {
+    let mut fallback = None;
+    for (i, element) in series.iter().enumerate() {
+        cursor.index = i;
+        match element {
+            Element::Block { op, args } => {
+                let uses_target = args.iter().any(|tok| {
+                    resolve(profile, tags, tok)
+                        .ok()
+                        .is_some_and(|a| same_instance(a, target))
+                });
+                if uses_target {
+                    if coil(op) || !simple(op) {
+                        return Some(cursor);
+                    }
+                    fallback.get_or_insert_with(|| cursor.clone());
+                }
+            }
+            Element::Parallel(paths) => {
+                for (branch, path) in paths.iter().enumerate() {
+                    if let Some(found) =
+                        find_in_series(path, cursor.child(branch), profile, tags, target)
+                    {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+    }
+    fallback
 }
 
 struct BlockTooltip {
@@ -1437,6 +1536,7 @@ mod tests {
                             online,
                             zoom: 1.0,
                             highlighted: &[],
+                            linked_hover: None,
                             scroll_to_rung: None,
                         },
                         pulses,

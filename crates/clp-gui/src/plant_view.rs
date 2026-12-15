@@ -16,7 +16,7 @@ use eframe::egui::{
     StrokeKind, Ui, vec2,
 };
 use std::{cell::RefCell, f32::consts::TAU};
-pub use touch::Touch;
+pub use touch::{DrawReport, Touch};
 
 pub use command::{Contact, command_button};
 
@@ -28,13 +28,23 @@ const WARM: Color = Color::from_rgb(246, 155, 54);
 const DEEP: Color = Color::from_rgb(32, 80, 113);
 
 /// Draw the plant and return what the student touched on it.
+#[allow(dead_code)]
 pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) -> Vec<Touch> {
+    draw_linked(ui, id, sim, None).touches
+}
+
+/// Draw the plant with optional cross-highlighting from Ladder or charts,
+/// reporting touches, hovered port, and clicked inspection port.
+pub fn draw_linked(ui: &mut Ui, id: &str, sim: &Simulation, highlight: Option<&str>) -> DrawReport {
     let w = ui.available_width();
     let scale = w / 400.0;
     let (rect, _) = ui.allocate_exact_size(vec2(w, 246.0 * scale), Sense::hover());
     let s = Scene {
         ui,
         touches: RefCell::default(),
+        hovered: RefCell::default(),
+        inspected: RefCell::default(),
+        highlight,
         ctx: ui.ctx().clone(),
         plant: id,
         p: ui.painter_at(rect),
@@ -68,7 +78,12 @@ pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) -> Vec<Touch> {
     }
     s.faults();
     s.zones();
-    s.touches.into_inner()
+    s.inspect_zones();
+    DrawReport {
+        touches: s.touches.into_inner(),
+        hovered: s.hovered.into_inner(),
+        inspected: s.inspected.into_inner(),
+    }
 }
 
 /// Seconds for a bistable part (valve, reject piston) to travel between its ends.
@@ -77,6 +92,9 @@ const TRAVEL: f32 = 0.22;
 struct Scene<'a> {
     ui: &'a Ui,
     touches: RefCell<Vec<Touch>>,
+    hovered: RefCell<Option<&'static str>>,
+    inspected: RefCell<Option<&'static str>>,
+    highlight: Option<&'a str>,
     ctx: Context,
     plant: &'a str,
     p: Painter,
