@@ -23,6 +23,7 @@ pub(super) enum CommandAction {
     Sidebar(Sidebar),
     TogglePlant,
     ToggleTheme,
+    NewProject,
     Open,
     Save(bool),
     Shortcuts,
@@ -294,6 +295,13 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
         ),
         item(
             "Arquivo",
+            "Novo projeto…",
+            "Ctrl+N",
+            "criar programa vazio painel livre planta",
+            CommandAction::NewProject,
+        ),
+        item(
+            "Arquivo",
             "Abrir projeto ou cenário…",
             "Ctrl+O",
             "abrir arquivo ron toml",
@@ -393,7 +401,17 @@ impl Workbench {
         if !self.command_palette {
             return;
         }
-        let items = all_commands();
+        let mut items = all_commands();
+        if self.is_free_project() {
+            items.retain(|item| {
+                !matches!(
+                    item.action,
+                    CommandAction::PlayScenario
+                        | CommandAction::ToggleExercise
+                        | CommandAction::VerifyExercise
+                )
+            });
+        }
         let mut chosen: Option<CommandAction> = None;
         let mut close = false;
         let modal = egui::Modal::new(egui::Id::unique("command-palette")).show(ctx, |ui| {
@@ -597,6 +615,7 @@ impl Workbench {
                 };
                 ctx.set_theme(self.theme);
             }
+            CommandAction::NewProject => self.new_project(),
             CommandAction::Open => {
                 self.selection = Some(platform::select(platform::Kind::Project, ctx));
             }

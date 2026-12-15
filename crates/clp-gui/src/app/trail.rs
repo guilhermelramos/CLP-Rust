@@ -92,6 +92,10 @@ impl Workbench {
 
     pub(super) fn active_lesson_id(&self) -> Option<&'static str> {
         let current = self.editor.project.scenario().ok()?;
+        // A personal project can have the exact name and plant of a lesson.
+        if current.assertions.is_empty() {
+            return None;
+        }
         LESSONS
             .iter()
             .find(|lesson| {
@@ -271,6 +275,10 @@ impl Workbench {
     }
 
     fn verify_tab_ui(&mut self, ui: &mut Ui, p: Palette) {
+        if self.is_free_project() {
+            ui.label("Este projeto é livre. Abra a Trilha de aulas para praticar com exercícios e dicas.");
+            return;
+        }
         ScrollArea::vertical()
             .id_salt("exercise")
             .auto_shrink([false; 2])

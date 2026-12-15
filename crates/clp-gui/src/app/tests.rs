@@ -161,6 +161,11 @@ fn click(app: &mut Workbench, ctx: &Context, title: &str) -> TestResult {
             }
         })
         .ok_or_else(|| format!("Missing widget {title}"))?;
+    click_at(app, ctx, pos);
+    Ok(())
+}
+
+fn click_at(app: &mut Workbench, ctx: &Context, pos: egui::Pos2) {
     for pressed in [true, false] {
         frame(
             app,
@@ -176,7 +181,6 @@ fn click(app: &mut Workbench, ctx: &Context, title: &str) -> TestResult {
             ],
         );
     }
-    Ok(())
 }
 
 #[test]
@@ -2383,5 +2387,113 @@ fn drag_palette_and_rung_with_history() -> TestResult {
     let changed = app.editor.project.clone();
     apply(&mut app)?;
     assert_eq!(app.editor.project, changed);
+    Ok(())
+}
+
+#[test]
+fn new_project_shortcut_respects_cancel_and_unsaved_edits() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let key = |key, modifiers| {
+        [true, false]
+            .map(|pressed| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            })
+            .to_vec()
+    };
+    let open = |app: &mut Workbench| {
+        frame(app, &ctx, key(Key::N, egui::Modifiers::COMMAND));
+        frame(app, &ctx, vec![]);
+        assert!(app.wizard.is_some() && app.block.is_none());
+    };
+    frame(&mut app, &ctx, vec![]);
+    open(&mut app);
+    frame(&mut app, &ctx, vec![egui::Event::Text("   ".into())]);
+    click(&mut app, &ctx, "Criar projeto")?;
+    assert!(app.wizard.is_some());
+    frame(&mut app, &ctx, key(Key::Escape, egui::Modifiers::NONE));
+    assert!(app.wizard.is_none());
+    app.editor.add_rung();
+    let old = app.editor.project.clone();
+    for choice in ["Voltar", "Descartar"] {
+        frame(&mut app, &ctx, vec![]);
+        open(&mut app);
+        frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Text("  Bancada  ".into())],
+        );
+        click(&mut app, &ctx, "Criar projeto")?;
+        assert!(matches!(
+            app.pending,
+            Some(Pending::Open(_, None, AfterOpen::NewProject))
+        ));
+        assert_eq!(old, app.editor.project);
+        for _ in 0..2 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        click(&mut app, &ctx, choice)?;
+        if choice == "Voltar" {
+            assert_eq!(old, app.editor.project);
+        }
+    }
+    assert_eq!(app.editor.project.scenario()?.name, "Bancada");
+    assert!(app.editor.project.panel.is_some());
+    assert!(app.editor.project.program.rungs.is_empty());
+    assert!(app.open_path.is_none() && app.dirty());
+    assert_eq!(app.sim.plc.mode(), Mode::Program);
+    assert!(!app.playing);
+    Ok(())
+}
+
+#[test]
+fn new_project_selects_plant_and_profile_without_lesson() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.new_project();
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Text("Minha linha".into())],
+    );
+    for title in [
+        "Siemens S7-1200 (didático)",
+        "Allen-Bradley SLC 500 (didático)",
+        "Painel de E/S livre",
+        "Estrela-triângulo",
+        "Criar projeto",
+    ] {
+        for _ in 0..2 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        // The status bar also displays the current profile. Target the topmost label.
+        let pos = frame(&mut app, &ctx, vec![])
+            .iter()
+            .rev()
+            .find_map(|item| match &item.shape {
+                egui::Shape::Text(t) if t.galley.text() == title => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| format!("Missing {title}"))?;
+        click_at(&mut app, &ctx, pos);
+    }
+    assert!(app.is_free_project());
+    assert_eq!(app.editor.project.scenario()?.profile, "slc");
+    assert_eq!(app.editor.project.scenario()?.plant, "star_delta");
+    assert!(app.editor.project.program.rungs.is_empty());
+    assert!(app.editor.project.panel.is_none());
+    assert!(!app.editor.project.wiring.is_empty());
+    assert!(app.active_lesson_id().is_none());
     Ok(())
 }

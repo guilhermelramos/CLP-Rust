@@ -108,6 +108,11 @@ impl Workbench {
             .scenario()
             .map_or("Projeto", |s| s.name.as_str())
             .to_owned();
+        let title = if self.is_free_project() {
+            format!("Projeto · {title}")
+        } else {
+            title
+        };
         let title = if self.dirty() {
             format!("{title} *")
         } else {
@@ -154,11 +159,11 @@ impl Workbench {
                     ui.close();
                 }
             }
-            if ui.button("Reproduzir cenário").clicked() {
+            if !self.is_free_project() && ui.button("Reproduzir cenário").clicked() {
                 self.play_lesson();
                 ui.close();
             }
-            if ui.button("Modo exercício").clicked() {
+            if !self.is_free_project() && ui.button("Modo exercício").clicked() {
                 self.exercise_toggle();
                 ui.close();
             }
@@ -530,6 +535,11 @@ impl Workbench {
     pub(super) fn apply_after_open(&mut self, after: AfterOpen) {
         match after {
             AfterOpen::None => {}
+            AfterOpen::NewProject => {
+                self.saved = u64::MAX;
+                self.tutorial = None;
+                self.mode(Mode::Program);
+            }
             AfterOpen::Practice => {
                 self.dock = Dock::Exercise;
                 self.exercise_subtab = ExerciseTab::Verify;
@@ -619,6 +629,13 @@ impl Workbench {
     }
 
     fn file_menu(&mut self, ui: &mut Ui) {
+        if ui
+            .add(egui::Button::new("Novo projeto…").shortcut_text("Ctrl+N"))
+            .clicked()
+        {
+            self.new_project();
+            ui.close();
+        }
         if ui.button(platform::OPEN_LABEL).clicked() {
             self.selection = Some(platform::select(platform::Kind::Project, ui.ctx()));
             ui.close();
@@ -851,6 +868,9 @@ impl Workbench {
     }
 
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
+        if self.wizard.is_some() {
+            return;
+        }
         let mods = ctx.input(|i| i.modifiers);
         let pressed = |key| ctx.input(|i| i.key_pressed(key));
         if pressed(Key::Escape) {
@@ -900,6 +920,15 @@ impl Workbench {
             }
             self.search_open = true;
             self.search_focus = true;
+            return;
+        }
+        if ctx.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                Key::N,
+            ))
+        }) {
+            self.new_project();
             return;
         }
         if mods.command && pressed(Key::S) {
