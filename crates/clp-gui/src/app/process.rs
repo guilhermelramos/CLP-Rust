@@ -115,7 +115,7 @@ impl Workbench {
                 let mut on = self.sim.plant.controls().get(name) == Some(&Value::Bool(true));
                 if matches!(
                     name,
-                    "permit" | "automatic" | "estop" | "sel_manual" | "sel_auto"
+                    "permit" | "automatic" | "estop" | "sel_manual" | "sel_auto" | "car"
                 ) {
                     if ui.checkbox(&mut on, caption(name)).changed() {
                         self.control(name, Value::Bool(on));
@@ -296,6 +296,13 @@ fn caption(key: &str) -> &str {
         "lamp_fault" => "Sinaleiro vermelho",
         "lamp_manual" => "Sinaleiro âmbar",
         "horn" => "Buzina",
+        "remote" => "Controle remoto",
+        "car" => "Carro no feixe",
+        "closed" => "Fim de curso fechado",
+        "opened" => "Fim de curso aberto",
+        "opening" => "Motor abrindo",
+        "closing" => "Motor fechando",
+        "lamp" => "Sinaleira",
         "power" => "Energia",
         "running" => "Em movimento",
         "thermal" => "Relé térmico",

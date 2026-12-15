@@ -1,0 +1,102 @@
+name = "Portão automático"
+description = "Abra o portão pelo controle, feche-o sozinho depois de 3 s e reverta se o carro cortar o feixe da fotocélula. Nunca ligue os dois motores juntos nem empurre o portão contra o fim de curso."
+profile = "siemens"
+plant = "gate"
+program = "../programs/gate.ld"
+seed = 42
+duration_ms = 23000
+scan_ms = 10
+step_ms = 5
+
+[variation]
+spread = 0.03
+
+[wiring]
+remote = "I0.0"
+car = "I0.1"
+closed = "I0.2"
+opened = "I0.3"
+opening = "Q0.0"
+closing = "Q0.1"
+lamp = "Q0.2"
+
+[tags]
+REMOTE = "I0.0"
+CAR = "I0.1"
+CLOSED = "I0.2"
+OPENED = "I0.3"
+OPENING = "Q0.0"
+CLOSING = "Q0.1"
+LAMP = "Q0.2"
+GO_OPEN = "M0.0"
+GO_CLOSE = "M0.1"
+
+[[events]]
+at_ms = 500
+action = "set"
+target = "remote"
+value = true
+
+[[events]]
+at_ms = 700
+action = "set"
+target = "remote"
+value = false
+
+[[events]]
+at_ms = 11000
+action = "set"
+target = "car"
+value = true
+
+[[events]]
+at_ms = 12000
+action = "set"
+target = "car"
+value = false
+
+[[assertions]]
+kind = "at"
+at_ms = 7500
+expr = "OPENED && !CLOSING && !OPENING"
+message = "O controle deve abrir o portão até o fim de curso e parar o motor."
+
+[[assertions]]
+kind = "at"
+at_ms = 8500
+expr = "OPENED && !LAMP"
+message = "Com o portão aberto a sinaleira deve apagar."
+
+[[assertions]]
+kind = "at"
+at_ms = 10000
+expr = "CLOSING && LAMP && !OPENING"
+message = "Depois de 3 s aberto o portão deve fechar sozinho com a sinaleira acesa."
+
+[[assertions]]
+kind = "at"
+at_ms = 11800
+expr = "OPENING && !CLOSING && !CLOSED"
+message = "Se o carro corta o feixe durante o fechamento, reverta para abrir."
+
+[[assertions]]
+kind = "at"
+at_ms = 14000
+expr = "OPENED"
+message = "Depois da reversão o portão deve abrir por completo."
+
+[[assertions]]
+kind = "at"
+at_ms = 22500
+expr = "CLOSED && !LAMP && !OPENING && !CLOSING"
+message = "Com o feixe livre o portão deve fechar de novo e parar no fim de curso."
+
+[[assertions]]
+kind = "always"
+expr = "!(OPENING && CLOSING) && !state.conflict"
+message = "Os dois motores nunca podem ligar juntos."
+
+[[assertions]]
+kind = "always"
+expr = "state.strain < 0.3"
+message = "Pare o motor assim que o fim de curso atuar; não force o portão contra o batente."
