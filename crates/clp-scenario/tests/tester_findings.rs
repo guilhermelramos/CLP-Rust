@@ -48,7 +48,6 @@ fn readme_test_count_is_current() -> Result<()> {
 }
 
 #[test]
-#[ignore = "T-6: esquema elétrico desenha lâmpadas como contatores e entradas analógicas como botoeiras"]
 fn schematic_symbols_match_lamps_and_analog_controls() -> Result<()> {
     let output_symbol = |lesson_id: &str, port: &str| -> Result<Option<DeviceSymbol>> {
         let model = electrical(&lesson(lesson_id)?)?;
@@ -126,7 +125,6 @@ fn restart_resets_virtual_clock_and_plant() -> Result<()> {
 }
 
 #[test]
-#[ignore = "T-10: add_io escolhe endereço já usado por tag existente sem fiação"]
 fn add_io_avoids_addresses_used_by_existing_unwired_tags() -> Result<()> {
     let mut project = Project::free("Alias", "siemens")?;
     project.tags.insert("SPARE".into(), "I0.0".into());
