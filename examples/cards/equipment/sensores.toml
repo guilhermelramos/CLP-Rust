@@ -1,0 +1,321 @@
+# Cartas U4c: sensores e instrumentos que informam o estado da máquina ao CLP.
+
+[[equipment]]
+id = "sensor_indutivo"
+name = "Sensor indutivo (de proximidade)"
+category = "sensor"
+summary = "Detecta metal próximo sem encostar e liga uma entrada digital."
+description = "O sensor indutivo cria um pequeno campo magnético na ponta e percebe quando uma peça de metal chega perto. Ele não tem partes que se movem, então dura muito e funciona em ambientes sujos. Ele tem três fios: marrom para +24 V, azul para 0 V e preto para o sinal, que vai à entrada do CLP. A distância de detecção é curta, em geral poucos milímetros."
+symbol = "B1 ou BG1; losango com linha de contato; fios marrom, preto, azul"
+industry = "Contam peças metálicas em esteiras, detectam posição de eixos e confirmam a presença de uma tampa. São escolhidos onde o fim de curso mecânico desgastaria."
+common_errors = [
+  "Trocar o tipo PNP pelo NPN: a entrada do CLP precisa combinar com o tipo do sensor.",
+  "Esperar que ele detecte plástico ou madeira; o indutivo só vê metal.",
+  "Montar longe demais da peça: a distância nominal é medida com aço comum.",
+]
+instructions = ["NO", "TON", "COIL"]
+plants = ["conveyor", "gate", "parking", "filling"]
+
+[[equipment.connection]]
+name = "Marrom"
+kind = "+24 V"
+description = "Alimentação positiva do sensor."
+
+[[equipment.connection]]
+name = "Azul"
+kind = "0 V"
+description = "Referência da alimentação."
+
+[[equipment.connection]]
+name = "Preto"
+kind = "BOOL (%IX)"
+description = "Sinal de saída; vale 1 quando há metal no alcance (tipo PNP)."
+
+[equipment.example]
+program = "NO(Metal) TON(T1, T#200ms) COIL(Present)"
+tags = { Metal = "%IX0.0", Present = "%QX0.0" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Metal = false }
+outputs = { Present = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Metal = true }
+outputs = { Present = false }
+
+[[equipment.timing]]
+at_ms = 300
+inputs = { Metal = true }
+outputs = { Present = true }
+
+[[equipment.timing]]
+at_ms = 400
+inputs = { Metal = false }
+outputs = { Present = false }
+
+[[equipment]]
+id = "sensor_fotoeletrico"
+name = "Sensor fotoelétrico (barreira de luz)"
+category = "sensor"
+summary = "Percebe objetos pela interrupção de um feixe de luz."
+description = "O sensor fotoelétrico tem um emissor que manda luz e um receptor que a recebe. Quando um objeto passa no meio, o feixe é cortado e a saída muda de estado. Diferente do indutivo, ele detecta qualquer material, como caixa, garrafa ou pessoa. A distância é de centenas de milímetros até vários metros, e lentes sujas atrapalham."
+symbol = "B2 ou BP1; emissor e receptor com seta de luz; fios marrom, preto, azul"
+industry = "Contam caixas em esteiras, detectam garrafas no envase e protegem portões, impedindo o fechamento com um carro no caminho."
+common_errors = [
+  "Usar contato NO esperando 1 com objeto: em barreira o sinal costuma ser 1 com o feixe livre, e o objeto o leva a 0.",
+  "Alinhar mal emissor e receptor, causando falhas intermitentes.",
+  "Não tratar o ruído: um objeto passando rápido pode gerar um único pulso curto.",
+]
+instructions = ["NC", "NO", "COIL"]
+plants = ["conveyor", "filling", "gate", "parking"]
+
+[[equipment.connection]]
+name = "Marrom e azul"
+kind = "+24 V e 0 V"
+description = "Alimentam emissor e receptor."
+
+[[equipment.connection]]
+name = "Preto"
+kind = "BOOL (%IX)"
+description = "Vale 1 com o feixe livre e 0 quando um objeto o bloqueia (luz presente)."
+
+[equipment.example]
+program = "NC(Beam) COIL(Blocked)"
+tags = { Beam = "%IX0.0", Blocked = "%QX0.0" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Beam = true }
+outputs = { Blocked = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Beam = false }
+outputs = { Blocked = true }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { Beam = true }
+outputs = { Blocked = false }
+
+[[equipment]]
+id = "fim_de_curso"
+name = "Fim de curso"
+category = "sensor"
+summary = "Chave mecânica que avisa quando uma parte móvel chegou ao limite."
+description = "O fim de curso é uma chave com uma alavanca ou rolete que é empurrada quando algo chega ao ponto final do movimento. Ele fecha ou abre um contato e o CLP sabe que o cilindro, o portão ou a cabine chegou lá. É simples e barato, mas tem desgaste mecânico. Normalmente se usa um para cada extremo do curso."
+symbol = "S3 ou B3; contato com rolete ou alavanca"
+industry = "Elevadores, portões e cilindros usam fins de curso para saber os limites de movimento e parar o motor. Também servem de proteção, desligando o motor se o limite for ultrapassado."
+common_errors = [
+  "Esquecer de desligar a saída do movimento quando o fim de curso aciona; o motor continua e quebra algo.",
+  "Ligar o fim de curso de segurança como NA, sem falha segura.",
+  "Confundir fim de curso aberto com cilindro recuado: veja qual lado fecha o contato.",
+]
+instructions = ["NO", "NC", "COIL"]
+plants = ["pneumatic", "elevator", "gate", "conveyor"]
+
+[[equipment.connection]]
+name = "Contato"
+kind = "Contato seco NA ou NF"
+description = "Fecha ou abre quando a alavanca é empurrada."
+
+[[equipment.connection]]
+name = "Entrada do CLP"
+kind = "BOOL (%IX)"
+description = "Vale 1 quando a parte móvel está no ponto do fim de curso (tipo NA)."
+
+[equipment.example]
+program = "{ NO(Go) | NO(Out) } NC(Limit) COIL(Out)"
+tags = { Go = "%IX0.0", Limit = "%IX0.1", Out = "%QX0.0" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Go = false, Limit = false }
+outputs = { Out = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Go = true, Limit = false }
+outputs = { Out = true }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { Go = false, Limit = false }
+outputs = { Out = true }
+
+[[equipment.timing]]
+at_ms = 300
+inputs = { Go = false, Limit = true }
+outputs = { Out = false }
+
+[[equipment]]
+id = "boia_nivel"
+name = "Boia de nível"
+category = "sensor"
+summary = "Chave que flutua e liga ou desliga conforme o nível do líquido."
+description = "A boia de nível flutua na superfície do líquido e fecha um contato quando chega a uma altura definida. Em um tanque costumam existir duas: uma de nível baixo e outra de nível alto. O CLP usa as duas para ligar a bomba quando o nível cai e desligá-la quando enche. É um sensor digital simples, sem leitura do valor exato do nível."
+symbol = "B4 ou S4; chave com flutuador; contatos marcados L (baixo) e H (alto)"
+industry = "Caixas d'água, tanques de produto e cubas de lavagem usam boias para encher e proteger bombas contra funcionamento a seco."
+common_errors = [
+  "Ligar a bomba com o nível baixo e não ter nenhum sensor de nível alto, deixando o tanque transbordar.",
+  "Ignorar a histerese: sem selo, a bomba liga e desliga rápido perto do limite.",
+  "Confundir o contato da boia: algumas fecham com o nível alto, outras com o baixo.",
+]
+instructions = ["NO", "NC", "COIL"]
+plants = ["tank", "pumps", "mixer"]
+
+[[equipment.connection]]
+name = "Contato da boia"
+kind = "Contato seco"
+description = "Muda de estado quando a boia sobe ou desce até a altura ajustada."
+
+[[equipment.connection]]
+name = "Entradas do CLP"
+kind = "BOOL (%IX), uma por boia"
+description = "Cada boia usa uma entrada, como nível baixo e nível alto."
+
+[equipment.example]
+program = "{ NC(LowOk) | NO(Pump) } NC(High) COIL(Pump)"
+tags = { LowOk = "%IX0.0", High = "%IX0.1", Pump = "%QX0.0" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { LowOk = true, High = false }
+outputs = { Pump = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { LowOk = false, High = false }
+outputs = { Pump = true }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { LowOk = true, High = false }
+outputs = { Pump = true }
+
+[[equipment.timing]]
+at_ms = 300
+inputs = { LowOk = true, High = true }
+outputs = { Pump = false }
+
+[[equipment]]
+id = "transmissor_analogico"
+name = "Transmissor analógico (4 a 20 mA)"
+category = "sensor"
+summary = "Mede uma grandeza contínua, como nível ou temperatura, e envia um valor proporcional."
+description = "O transmissor analógico mede uma grandeza, como temperatura, pressão ou nível, e a converte em uma corrente de 4 a 20 mA. O valor 4 mA significa o mínimo da faixa e 20 mA significa o máximo. O módulo de entrada analógica do CLP transforma essa corrente em um número inteiro. O programa usa NORM_X e SCALE_X para converter esse número na unidade real, como graus ou litros."
+symbol = "TT para temperatura, LT para nível, PT para pressão; círculo com letras de instrumento"
+industry = "A corrente de 4 a 20 mA é o padrão da indústria porque resiste a ruído e detecta fio rompido: se a corrente cai a 0 mA, o instrumento está desconectado e não apenas marcando zero."
+common_errors = [
+  "Esquecer de escalar o valor bruto do módulo e comparar litros com números de 0 a 27648.",
+  "Não tratar a falha: corrente abaixo de 4 mA indica fio rompido, mas o programa vê apenas um valor baixo.",
+  "Misturar tipos INT e REAL em NORM_X e SCALE_X.",
+]
+instructions = ["NORM_X", "SCALE_X", "PID"]
+plants = ["tank", "oven", "coldroom"]
+
+[[equipment.connection]]
+name = "Alimentação"
+kind = "24 V em laço de corrente"
+description = "Em muitos transmissores de 2 fios o mesmo par de fios alimenta e leva o sinal."
+
+[[equipment.connection]]
+name = "Entrada analógica"
+kind = "INT (%IW)"
+description = "O módulo converte 4 a 20 mA em um número, em geral de 0 a 27648."
+
+[equipment.example]
+program = "NORM_X(0, Raw, 27648, Norm)\nSCALE_X(0, Norm, 100, Level)"
+tags = { Raw = "%MW0", Norm = "%MR0", Level = "%MW1" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Raw = 0 }
+outputs = { Level = 0 }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Raw = 6912 }
+outputs = { Level = 25 }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { Raw = 13824 }
+outputs = { Level = 50 }
+
+[[equipment.timing]]
+at_ms = 300
+inputs = { Raw = 27648 }
+outputs = { Level = 100 }
+
+[[equipment]]
+id = "encoder"
+name = "Encoder incremental"
+category = "sensor"
+summary = "Gera pulsos conforme o eixo gira, para contar voltas ou posição."
+description = "O encoder incremental é um disco com marcas que gira junto com o eixo e produz um pulso a cada marca. O CLP conta esses pulsos e sabe quanto o eixo girou. Dois canais defasados, A e B, indicam também o sentido da rotação. Os pulsos podem ser muito rápidos, por isso muitos CLPs têm entradas especiais de contagem rápida."
+symbol = "B5 ou BR1; círculo com marcas no eixo; canais A, B e Z"
+industry = "Medem posição de elevadores, comprimento de material em esteira e velocidade de motores. Servem para saber onde algo está sem usar muitos fins de curso."
+common_errors = [
+  "Contar pulsos em entrada comum de varredura lenta e perder pulsos em alta velocidade.",
+  "Não zerar a contagem em uma posição de referência e acumular erro.",
+  "Usar só o canal A e não saber o sentido da rotação.",
+]
+instructions = ["P", "CTU", "CTUD", "COIL"]
+plants = ["elevator", "conveyor"]
+
+[[equipment.connection]]
+name = "Canais A e B"
+kind = "BOOL (%IX), pulsos"
+description = "Pulsos defasados; a ordem em que mudam indica o sentido."
+
+[[equipment.connection]]
+name = "Alimentação"
+kind = "+24 V e 0 V"
+description = "O encoder precisa de alimentação própria."
+
+[equipment.example]
+program = "NO(ChannelA) CTU(C0, 4, Reset) COIL(Turn)"
+tags = { ChannelA = "%IX0.0", Reset = "%IX0.1", Turn = "%QX0.0", Count = "C0.CV" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { ChannelA = false, Reset = false }
+outputs = { Turn = false, Count = 0 }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { ChannelA = true, Reset = false }
+outputs = { Turn = false, Count = 1 }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { ChannelA = false, Reset = false }
+outputs = { Turn = false, Count = 1 }
+
+[[equipment.timing]]
+at_ms = 300
+inputs = { ChannelA = true, Reset = false }
+outputs = { Turn = false, Count = 2 }
+
+[[equipment.timing]]
+at_ms = 400
+inputs = { ChannelA = false, Reset = false }
+outputs = { Turn = false, Count = 2 }
+
+[[equipment.timing]]
+at_ms = 500
+inputs = { ChannelA = true, Reset = false }
+outputs = { Turn = false, Count = 3 }
+
+[[equipment.timing]]
+at_ms = 600
+inputs = { ChannelA = false, Reset = false }
+outputs = { Turn = false, Count = 3 }
+
+[[equipment.timing]]
+at_ms = 700
+inputs = { ChannelA = true, Reset = false }
+outputs = { Turn = true, Count = 4 }

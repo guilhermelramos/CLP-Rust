@@ -1,0 +1,206 @@
+# Cartas U4c: dispositivos de comando que o operador aciona (botoeiras, emergência, chave seletora).
+
+[[equipment]]
+id = "botoeira_na"
+name = "Botoeira NA (botão de partida)"
+category = "comando"
+summary = "Botão que fecha o circuito só enquanto você aperta; usado para ligar."
+description = "A botoeira NA (normalmente aberta) deixa a corrente passar apenas enquanto o botão está pressionado. Ao soltar, uma mola abre o contato e o sinal volta a 0. Por isso ela costuma ser ligada a uma entrada do CLP e o programa usa um selo para manter a máquina ligada depois que você solta. Por convenção, o botão de partida é verde."
+symbol = "S1 ou B1; contato com traço aberto; cor verde"
+industry = "Painéis de comando de motores, esteiras e bombas usam botoeiras verdes de partida. Em máquinas grandes, ela fica na porta do painel e o CLP lê o sinal em 24 V."
+common_errors = [
+  "Esquecer o selo no Ladder e ver o motor desligar assim que o botão é solto.",
+  "Ligar o botão direto na bobina do contator sem passar pelo CLP, perdendo os intertravamentos do programa.",
+  "Confundir a entrada física com o contato do Ladder: o botão aberto manda 0, e o contato NA do programa só conduz com 1.",
+]
+instructions = ["NO", "COIL"]
+plants = ["motor", "star_delta", "panel", "elevator", "mixer"]
+
+[[equipment.connection]]
+name = "Terminais"
+kind = "Contato seco"
+description = "Um terminal recebe +24 V e o outro vai à entrada digital do CLP."
+
+[[equipment.connection]]
+name = "Entrada do CLP"
+kind = "BOOL (%IX)"
+description = "Vale 1 enquanto o botão está apertado e 0 quando solto."
+
+[equipment.example]
+program = "{ NO(Start) | NO(Motor) } NC(Stop) COIL(Motor)"
+tags = { Start = "%IX0.0", Stop = "%IX0.1", Motor = "%QX0.0" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Start = false, Stop = false }
+outputs = { Motor = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Start = true, Stop = false }
+outputs = { Motor = true }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { Start = false, Stop = false }
+outputs = { Motor = true }
+
+[[equipment.timing]]
+at_ms = 300
+inputs = { Start = false, Stop = true }
+outputs = { Motor = false }
+
+[[equipment]]
+id = "botoeira_nf"
+name = "Botoeira NF (botão de parada)"
+category = "comando"
+summary = "Botão que abre o circuito quando apertado; usado para desligar com segurança."
+description = "A botoeira NF (normalmente fechada) conduz em repouso e corta o sinal quando é apertada. Se um fio se soltar ou romper, o CLP enxerga a mesma coisa que um aperto e para a máquina. Esse é o princípio de falha segura: o defeito leva ao estado seguro. Por convenção, o botão de parada é vermelho."
+symbol = "S0 ou B0; contato com traço fechado; cor vermelha"
+industry = "Todo painel de motor tem um botão vermelho de parada ligado como NF. Assim, um cabo rompido por vibração ou corte desliga a máquina em vez de deixá-la sem controle."
+common_errors = [
+  "Usar contato NC no Ladder com uma botoeira NF: como a entrada vale 1 em repouso, o NC bloquearia a máquina o tempo todo.",
+  "Ligar a parada como NA, perdendo a falha segura: fio rompido deixa de parar a máquina.",
+  "Esquecer o valor inicial 1 da entrada ao simular sem a planta e achar que o programa travou.",
+]
+instructions = ["NO", "NC", "COIL"]
+plants = ["motor", "star_delta", "panel", "pumps", "mixer"]
+
+[[equipment.connection]]
+name = "Terminais"
+kind = "Contato seco NF"
+description = "Em série com a alimentação de 24 V; passa corrente em repouso."
+
+[[equipment.connection]]
+name = "Entrada do CLP"
+kind = "BOOL (%IX)"
+description = "Vale 1 em repouso e 0 quando apertado ou quando o fio rompe."
+
+[equipment.example]
+program = "{ NO(Start) | NO(Motor) } NO(StopOk) COIL(Motor)"
+tags = { Start = "%IX0.0", StopOk = "%IX0.1", Motor = "%QX0.0" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Start = false, StopOk = true }
+outputs = { Motor = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Start = true, StopOk = true }
+outputs = { Motor = true }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { Start = false, StopOk = true }
+outputs = { Motor = true }
+
+[[equipment.timing]]
+at_ms = 300
+inputs = { Start = false, StopOk = false }
+outputs = { Motor = false }
+
+[[equipment.timing]]
+at_ms = 400
+inputs = { Start = false, StopOk = true }
+outputs = { Motor = false }
+
+[[equipment]]
+id = "botao_emergencia"
+name = "Botão de emergência"
+category = "comando"
+summary = "Botão cogumelo vermelho que trava apertado e corta tudo até ser liberado."
+description = "O botão de emergência tem cabeça de cogumelo vermelha sobre fundo amarelo e trava mecanicamente quando é apertado. Ele usa contato NF, então qualquer defeito de fio também derruba a máquina. Para voltar a operar, alguém precisa girar ou puxar o botão para destravá-lo e depois dar uma nova partida. Soltar a emergência nunca deve religar a máquina sozinha."
+symbol = "S0 ou -S1 (emergência); cabeça cogumelo vermelha em fundo amarelo"
+industry = "Norma de segurança de máquinas exige botões de emergência ao alcance do operador. Em máquinas reais a parada de emergência corta a energia por um circuito de segurança próprio, além de avisar o CLP."
+common_errors = [
+  "Ligar a emergência apenas como entrada do CLP e depender só do programa: o corte de energia de verdade deve ser em hardware.",
+  "Deixar a máquina religar sozinha ao soltar a emergência em vez de exigir nova partida.",
+  "Ligar a emergência como contato NA, perdendo a falha segura.",
+]
+instructions = ["NO", "COIL"]
+plants = ["motor", "star_delta", "panel", "elevator", "conveyor", "gate"]
+
+[[equipment.connection]]
+name = "Terminais"
+kind = "Contato seco NF com trava"
+description = "Em série com a alimentação; abre quando o botão é apertado e fica aberto até destravar."
+
+[[equipment.connection]]
+name = "Entrada do CLP"
+kind = "BOOL (%IX)"
+description = "Vale 1 com a emergência liberada e 0 quando apertada ou com fio rompido."
+
+[equipment.example]
+program = "NO(EStopOk) { NO(Start) | NO(Run) } COIL(Run)"
+tags = { EStopOk = "%IX0.0", Start = "%IX0.1", Run = "%QX0.0" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { EStopOk = true, Start = false }
+outputs = { Run = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { EStopOk = true, Start = true }
+outputs = { Run = true }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { EStopOk = true, Start = false }
+outputs = { Run = true }
+
+[[equipment.timing]]
+at_ms = 300
+inputs = { EStopOk = false, Start = false }
+outputs = { Run = false }
+
+[[equipment.timing]]
+at_ms = 400
+inputs = { EStopOk = true, Start = false }
+outputs = { Run = false }
+
+[[equipment]]
+id = "chave_seletora"
+name = "Chave seletora (Manual/Automático)"
+category = "comando"
+summary = "Chave giratória que fica na posição escolhida, como Manual ou Automático."
+description = "A chave seletora tem duas ou três posições fixas, como Manual, Desligado e Automático. Cada posição fecha um contato diferente, então o CLP recebe um sinal por posição. Ela escolhe quem manda na máquina: o operador no modo manual ou o programa no automático. Diferente da botoeira, a chave não volta sozinha: ela fica onde você a deixou."
+symbol = "S2 ou -S2; contato com alavanca giratória; posições H/0/A"
+industry = "Máquinas de produção usam seletora Manual/Automático para manutenção e ajustes. No manual o operador testa cada atuador, e no automático o ciclo roda sozinho."
+common_errors = [
+  "Deixar Manual e Automático ligados ao mesmo tempo no programa; em uma chave de verdade nunca os dois fecham.",
+  "Esquecer de zerar o ciclo ao trocar de posição e deixar uma saída ligada.",
+  "Usar apenas uma entrada para três posições, sem saber distinguir a posição central.",
+]
+instructions = ["NO", "COIL"]
+plants = ["panel", "motor", "pumps", "elevator", "conveyor"]
+
+[[equipment.connection]]
+name = "Terminais"
+kind = "Contatos secos"
+description = "Cada posição fecha um contato ligado à sua própria entrada do CLP."
+
+[[equipment.connection]]
+name = "Entradas do CLP"
+kind = "BOOL (%IX), uma por posição"
+description = "Só uma posição vale 1 por vez; as outras ficam em 0."
+
+[equipment.example]
+program = "NO(Auto) NO(Cycle) COIL(AutoRun)\nNO(Manual) NO(Jog) COIL(ManualRun)"
+tags = { Auto = "%IX0.0", Manual = "%IX0.1", Cycle = "%IX0.2", Jog = "%IX0.3", AutoRun = "%QX0.0", ManualRun = "%QX0.1" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Auto = true, Manual = false, Cycle = true, Jog = true }
+outputs = { AutoRun = true, ManualRun = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Auto = false, Manual = true, Cycle = true, Jog = true }
+outputs = { AutoRun = false, ManualRun = true }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { Auto = false, Manual = true, Cycle = true, Jog = false }
+outputs = { AutoRun = false, ManualRun = false }
