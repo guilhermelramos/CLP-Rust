@@ -1031,3 +1031,100 @@ fn lesson_trail_stars_tiered_hints_and_fault_hunt_work() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn session_recovery_banner_and_recent_files_work() -> TestResult {
+    let dir = std::env::temp_dir().join(format!("clpsim-gui-session-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir)?;
+
+    // 1. Unapplied broken text in Text tab autosaves at exactly 5.0 s even while paused in PROGRAM.
+    let mut writer = Workbench::from_lesson("tank")?;
+    writer.storage = Storage::Dir(dir.clone());
+    writer.open_path = Some(PathBuf::from("meu-projeto.ron"));
+    writer.mode(Mode::Program);
+    writer.page = Page::Text;
+    writer.source = "BROKEN((((".into();
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let run_at = |app: &mut Workbench, t: f64, close: bool| {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1400.0, 880.0),
+            )),
+            time: Some(t),
+            ..Default::default()
+        };
+        let vp = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        if close {
+            vp.events.push(egui::ViewportEvent::Close);
+        }
+        let mut out = ctx.run_ui(input, |ui| {
+            app.advance(ui.ctx());
+            app.show(ui);
+        });
+        out.textures_delta.clear();
+    };
+    run_at(&mut writer, 10.0, false);
+    assert!(
+        platform::load_autosave_in(&dir).is_none(),
+        "must not write autosave before 5 s"
+    );
+    run_at(&mut writer, 15.05, false);
+    let disk = platform::load_autosave_in(&dir).ok_or("expected autosave after 5 s")?;
+    assert_eq!(disk.pending_text.as_deref(), Some("BROKEN(((("));
+    assert!(writer.autosaved_notice);
+
+    // 2. Reopening loads the pending draft; closing or switching lessons before deciding preserves it.
+    let mut app = Workbench::from_lesson("motor")?;
+    app.storage = Storage::Dir(dir.clone());
+    app.load_pending_recovery();
+    assert!(app.recovery.is_some());
+    run_at(&mut app, 20.0, true);
+    assert!(
+        platform::load_autosave_in(&dir).is_some(),
+        "closing without deciding must keep pending draft on disk"
+    );
+    app.load(LESSONS[0].project()?, None);
+    assert!(app.recovery.is_some());
+    assert!(
+        platform::load_autosave_in(&dir).is_some(),
+        "switching lesson before deciding must keep pending draft on disk"
+    );
+
+    // 3. Restoring recovers the unapplied text directly in the Text tab and marks dirty.
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "Recuperar sessão")?;
+    assert!(app.recovery.is_none());
+    assert!(app.dirty());
+    assert_eq!(app.open_path, Some(PathBuf::from("meu-projeto.ron")));
+    assert!(app.page == Page::Text);
+    assert_eq!(app.source, "BROKEN((((");
+
+    // 4. Discarding removes the pending draft from disk cleanly.
+    app.load_pending_recovery();
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "Descartar")?;
+    assert!(app.recovery.is_none());
+    assert!(platform::load_autosave_in(&dir).is_none());
+
+    // 5. Corrupt autosave is logged and cleared cleanly.
+    platform::save_autosave_in(&dir, "NOT VALID RON", None, None)?;
+    app.load_pending_recovery();
+    assert!(app.recovery.is_none());
+    assert!(platform::load_autosave_in(&dir).is_none());
+
+    // 6. Recent files track opened paths.
+    let saved = dir.join("salvo.ron");
+    LESSONS[0].project()?.save(&saved)?;
+    app.record_recent(&saved);
+    assert_eq!(app.recent_files.first(), Some(&saved));
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

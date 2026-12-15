@@ -73,6 +73,23 @@ enum Pending {
     Close,
 }
 
+struct RecoveryDraft {
+    project: Project,
+    origin: Option<PathBuf>,
+    pending_text: Option<String>,
+    label: String,
+}
+
+#[derive(Clone)]
+enum Storage {
+    Disabled,
+    Platform,
+    #[cfg(test)]
+    Dir(PathBuf),
+}
+
+const AUTOSAVE_SECONDS: f64 = 5.0;
+
 pub struct Workbench {
     editor: Editor,
     sim: Simulation,
@@ -131,6 +148,13 @@ pub struct Workbench {
     verified_revision: Option<u64>,
     exercise_subtab: ExerciseTab,
     hunt: HuntSession,
+    storage: Storage,
+    recent_files: Vec<PathBuf>,
+    recovery: Option<RecoveryDraft>,
+    autosaved_revision: Option<u64>,
+    autosaved_source: Option<String>,
+    autosave_dirty_since: Option<f64>,
+    autosaved_notice: bool,
 }
 
 impl Workbench {
@@ -209,6 +233,13 @@ impl Workbench {
             verified_revision: None,
             exercise_subtab: ExerciseTab::Verify,
             hunt: HuntSession::default(),
+            storage: Storage::Disabled,
+            recent_files: Vec::new(),
+            recovery: None,
+            autosaved_revision: None,
+            autosaved_source: None,
+            autosave_dirty_since: None,
+            autosaved_notice: false,
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -228,8 +259,177 @@ impl Workbench {
         Ok(app)
     }
 
+    /// Enable disk-backed autosave, recent files, theme preference, and crash recovery.
+    pub fn enable_session_persistence(&mut self, ctx: &egui::Context, check_recovery: bool) {
+        self.storage = Storage::Platform;
+        if let Some(pref) = platform::load_theme() {
+            self.theme = pref;
+            ctx.set_theme(pref);
+        }
+        self.recent_files = platform::recent_files();
+        if let Some(open) = self.open_path.clone() {
+            platform::remember(&open);
+            self.recent_files = platform::recent_files();
+        }
+        if check_recovery {
+            self.load_pending_recovery();
+        }
+    }
+
+    pub(super) fn load_pending_recovery(&mut self) {
+        let Some(draft) = self.read_autosave() else {
+            return;
+        };
+        match Project::parse_ron(&draft.ron) {
+            Ok(project) => self.offer_recovery(project, draft.origin, draft.pending_text),
+            Err(_) => {
+                self.remove_autosave();
+                self.log("Rascunho automático corrompido ignorado", true);
+            }
+        }
+    }
+
+    pub(super) fn offer_recovery(
+        &mut self,
+        project: Project,
+        origin: Option<PathBuf>,
+        pending_text: Option<String>,
+    ) {
+        let label = origin
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .map(ToOwned::to_owned)
+            .or_else(|| project.scenario().ok().map(|s| s.name.clone()))
+            .unwrap_or_else(|| "Projeto sem título".to_owned());
+        self.recovery = Some(RecoveryDraft {
+            project,
+            origin,
+            pending_text,
+            label,
+        });
+    }
+
+    pub(super) fn is_platform_storage(&self) -> bool {
+        matches!(self.storage, Storage::Platform)
+    }
+
+    fn write_autosave(
+        &self,
+        ron: &str,
+        origin: Option<&std::path::Path>,
+        pending_text: Option<&str>,
+    ) -> bool {
+        match &self.storage {
+            Storage::Disabled => false,
+            Storage::Platform => platform::save_autosave(ron, origin, pending_text)
+                .ok()
+                .unwrap_or(false),
+            #[cfg(test)]
+            Storage::Dir(dir) => platform::save_autosave_in(dir, ron, origin, pending_text).is_ok(),
+        }
+    }
+
+    fn read_autosave(&self) -> Option<platform::SessionDraft> {
+        match &self.storage {
+            Storage::Disabled => None,
+            Storage::Platform => platform::load_autosave(),
+            #[cfg(test)]
+            Storage::Dir(dir) => platform::load_autosave_in(dir),
+        }
+    }
+
+    fn remove_autosave(&self) {
+        match &self.storage {
+            Storage::Disabled => {}
+            Storage::Platform => platform::clear_autosave(),
+            #[cfg(test)]
+            Storage::Dir(dir) => platform::clear_autosave_in(dir),
+        }
+    }
+
+    pub(super) fn record_recent(&mut self, path: &std::path::Path) {
+        if self.is_platform_storage() {
+            platform::remember(path);
+            self.recent_files = platform::recent_files();
+            return;
+        }
+        let owned = path.to_path_buf();
+        self.recent_files.retain(|p| p != &owned);
+        self.recent_files.insert(0, owned);
+        self.recent_files.truncate(8);
+    }
+
+    /// Clear autosave state for the active document. Never deletes an unreviewed crash draft.
+    pub(super) fn clear_autosave_state(&mut self) {
+        self.autosaved_revision = None;
+        self.autosaved_source = None;
+        self.autosave_dirty_since = None;
+        self.autosaved_notice = false;
+        if self.recovery.is_none() {
+            self.remove_autosave();
+        }
+    }
+
+    pub(super) fn discard_recovery(&mut self) {
+        self.recovery = None;
+        self.clear_autosave_state();
+        self.log("Rascunho anterior descartado", false);
+    }
+
+    pub(super) fn serialize_draft(&self) -> Option<(String, Option<String>)> {
+        let mut draft = self.editor.project.clone();
+        let mut pending_text = None;
+        if self.page == Page::Text && self.source != draft.program.to_string() {
+            if let Ok(parsed) = self.source.parse::<Diagram>() {
+                draft.program = parsed;
+            } else {
+                pending_text = Some(self.source.clone());
+            }
+        }
+        Some((draft.to_ron().ok()?, pending_text))
+    }
+
+    fn tick_autosave(&mut self, ctx: &egui::Context) {
+        if matches!(self.storage, Storage::Disabled) || self.recovery.is_some() {
+            return;
+        }
+        if !self.dirty() {
+            if self.autosaved_revision.is_some()
+                || self.autosaved_notice
+                || self.autosave_dirty_since.is_some()
+            {
+                self.clear_autosave_state();
+            }
+            return;
+        }
+        let text_dirty =
+            self.page == Page::Text && self.source != self.editor.project.program.to_string();
+        let up_to_date = self.autosaved_revision == Some(self.editor.revision)
+            && (!text_dirty || self.autosaved_source.as_deref() == Some(self.source.as_str()));
+        if up_to_date {
+            self.autosave_dirty_since = None;
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let since = *self.autosave_dirty_since.get_or_insert(now);
+        let remaining = AUTOSAVE_SECONDS - (now - since);
+        if remaining <= 0.0 {
+            if let Some((ron, pending_text)) = self.serialize_draft()
+                && self.write_autosave(&ron, self.open_path.as_deref(), pending_text.as_deref())
+            {
+                self.autosaved_revision = Some(self.editor.revision);
+                self.autosaved_source = text_dirty.then(|| self.source.clone());
+                self.autosaved_notice = true;
+            }
+            self.autosave_dirty_since = None;
+        } else {
+            ctx.request_repaint_after(Duration::from_secs_f64(remaining.max(0.05)));
+        }
+    }
+
     fn set_path(&mut self, path: PathBuf) {
-        platform::remember(&path);
+        self.record_recent(&path);
         if path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("ron"))
@@ -453,6 +653,7 @@ impl Workbench {
         }
     }
     fn advance(&mut self, ctx: &egui::Context) {
+        self.tick_autosave(ctx);
         if !self.playing || self.speed == Speed::Paused {
             return;
         }
@@ -487,10 +688,14 @@ impl Workbench {
         if ui.ctx().options(|o| o.theme_preference) != self.theme {
             ui.ctx().set_theme(self.theme);
         }
-        if !self.closing && self.dirty() && ui.ctx().input(|i| i.viewport().close_requested()) {
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.pending = Some(Pending::Close);
+        if !self.closing && ui.ctx().input(|i| i.viewport().close_requested()) {
+            if self.dirty() {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.pending = Some(Pending::Close);
+            } else {
+                self.clear_autosave_state();
+            }
         }
         self.shortcuts(ui.ctx());
         self.edited();
@@ -505,6 +710,15 @@ impl Workbench {
                     .inner_margin(Margin::symmetric(14, 9)),
             )
             .show(ui, |ui| self.header(ui));
+        if self.recovery.is_some() {
+            Panel::top("recovery")
+                .frame(
+                    Frame::NONE
+                        .fill(p.rung_selected)
+                        .inner_margin(Margin::symmetric(14, 6)),
+                )
+                .show(ui, |ui| self.recovery_banner(ui));
+        }
         Panel::bottom("status")
             .frame(
                 Frame::NONE
