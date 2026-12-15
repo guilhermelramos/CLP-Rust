@@ -66,7 +66,7 @@ A planta `panel` é nova porque toda porta precisa de ligação, e acrescentar p
 
 ## Botões de comando realistas
 
-Nas plantas existentes, os comandos momentâneos (Partida, Parada, Pedir travessia, chamadas do elevador) aparecem como botões pulsadores redondos: verde com contato NA e vermelho com contato NF (só `stop`). É mudança apenas de desenho: as portas, os cenários, os projetos salvos e o mapa Modbus continuam iguais, e o comando segue como pulso de 180 ms. O botão afunda e escurece enquanto está acionado, seja pelo clique ou pelo valor mantido na aba E/S. A etiqueta NA/NF indica o contato físico do botão; o programa Ladder continua decidindo se lê o contato como NA ou NF. O desenho vive em `plant_view/command.rs` e a barra lateral só chama `command_button`.
+Nas plantas existentes, os comandos momentâneos (Partida, Parada, Pedir travessia, chamadas do elevador) aparecem como botões pulsadores redondos: verde com contato NA e vermelho com contato NF (só `stop`). É mudança apenas de desenho: as portas, os cenários, os projetos salvos e o mapa Modbus continuam iguais, e o comando segue como pulso de 180 ms. O botão afunda e escurece enquanto está acionado, seja pelo clique ou pelo valor mantido na aba E/S. A etiqueta NA/NF indica o contato físico do botão; o programa Ladder continua decidindo se lê o contato como NA ou NF. O desenho vive em `plant_view/command.rs` e a barra lateral só chama `command_button`. Os botões desenhados dentro das plantas e do painel usam o mesmo `paint_cap`, então clique no desenho e na barra lateral têm a mesma aparência e o mesmo pulso.
 
 ## Caça-falhas
 

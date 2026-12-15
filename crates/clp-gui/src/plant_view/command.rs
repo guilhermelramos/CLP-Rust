@@ -77,6 +77,13 @@ pub fn paint_cap(
     }
 }
 
+impl Scene<'_> {
+    /// Pushbutton cap in scene units; `r` is the bezel radius before scaling.
+    pub(super) fn cap(&self, x: f32, y: f32, r: f32, contact: Contact, pressed: bool, hot: bool) {
+        paint_cap(&self.p, self.xy(x, y), r * self.z, contact, pressed, hot);
+    }
+}
+
 /// Pushbutton with its caption and contact tag below. `pressed` shows a held command.
 pub fn command_button(ui: &mut Ui, caption: &str, contact: Contact, pressed: bool) -> Response {
     let ink = palette(ui).ink;

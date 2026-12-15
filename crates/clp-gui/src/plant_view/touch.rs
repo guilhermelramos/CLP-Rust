@@ -33,46 +33,38 @@ impl Scene<'_> {
         self.touches.borrow_mut().push(touch);
     }
 
-    /// Rectangular key with a caption. Click sends a momentary press.
-    fn key(&self, name: &'static str, rect: Area, text: &str, base: Color) {
+    /// Round pushbutton with its caption beside it. Click sends a momentary press.
+    fn key(&self, name: &'static str, rect: Area, text: &str) {
         let (x, y, w, h) = rect;
         let r = self.zone(name, self.rect(x, y, w, h), Sense::click(), text);
         let down = self.held(name) || r.is_pointer_button_down_on();
-        let face = if down {
-            mix(base, INK, 0.35)
-        } else if r.hovered() {
-            mix(base, WHITE, 0.2)
-        } else {
-            base
-        };
-        let drop = if down { 0.0 } else { 2.0 };
-        self.fill(x, y + 2.0, w, h, 5.0, INK);
-        self.fill(x, y + 2.0 - drop, w, h, 5.0, face);
-        self.text(x + w * 0.5, y + h * 0.5 + 2.0 - drop, text, 11.0, WHITE);
+        let center = (x + 11.0, y + h * 0.5);
+        self.cap(
+            center.0,
+            center.1,
+            10.0,
+            Contact::of(name),
+            down,
+            r.hovered(),
+        );
+        let half = 2.9 * text.chars().count() as f32;
+        self.text(x + 25.0 + half, center.1 + 1.0, text, 11.0, INK);
         if r.clicked() {
             self.push(Touch::Press(name));
         }
     }
 
-    /// Round call button with a label inside.
+    /// Round call button with a label on its cap.
     fn call(&self, name: &'static str, x: f32, y: f32, text: &str) {
         let r = self.zone(
             name,
-            Rect::from_center_size(self.xy(x, y), vec2(26.0, 26.0) * self.z),
+            Rect::from_center_size(self.xy(x, y), vec2(28.0, 28.0) * self.z),
             Sense::click(),
             "Chamar o elevador",
         );
-        let lit = self.held(name) || r.is_pointer_button_down_on();
-        self.dot(x, y, 13.5, INK);
-        self.dot(x, y, 11.5, if lit { WARM } else { WHITE });
-        self.text(x, y, text, 12.0, INK);
-        if r.hovered() {
-            self.p.circle_stroke(
-                self.xy(x, y),
-                15.5 * self.z,
-                Stroke::new(1.6 * self.z, COOL),
-            );
-        }
+        let down = self.held(name) || r.is_pointer_button_down_on();
+        self.cap(x, y, 13.5, Contact::Open, down, r.hovered());
+        self.text(x, y - if down { 0.0 } else { 1.5 }, text, 12.0, WHITE);
         if r.clicked() {
             self.push(Touch::Press(name));
         }
@@ -136,19 +128,19 @@ impl Scene<'_> {
 
     /// Place the touch zones that belong to the current plant.
     pub(super) fn zones(&self) {
-        let top: (Area, Area) = ((14.0, 8.0, 44.0, 20.0), (64.0, 8.0, 58.0, 20.0));
-        let bottom: (Area, Area) = ((14.0, 222.0, 44.0, 20.0), (64.0, 222.0, 58.0, 20.0));
+        let top: (Area, Area) = ((14.0, 8.0, 54.0, 20.0), (82.0, 8.0, 64.0, 20.0));
+        let bottom: (Area, Area) = ((14.0, 222.0, 54.0, 20.0), (82.0, 222.0, 64.0, 20.0));
         match self.plant {
             "motor" | "star_delta" => {
-                self.key("start", top.0, "Liga", LIVE);
-                self.key("stop", top.1, "Desliga", RED);
+                self.key("start", top.0, "Liga");
+                self.key("stop", top.1, "Desliga");
             }
             "conveyor" | "tank" => {
-                self.key("start", bottom.0, "Liga", LIVE);
-                self.key("stop", bottom.1, "Desliga", RED);
+                self.key("start", bottom.0, "Liga");
+                self.key("stop", bottom.1, "Desliga");
             }
-            "mixer" | "pneumatic" => self.key("start", bottom.0, "Iniciar", LIVE),
-            "traffic" => self.key("request", (14.0, 222.0, 66.0, 20.0), "Pedestre", BLUE),
+            "mixer" | "pneumatic" => self.key("start", bottom.0, "Iniciar"),
+            "traffic" => self.key("request", (14.0, 222.0, 74.0, 20.0), "Pedestre"),
             "elevator" => {
                 for (i, name) in ["call1", "call2", "call3"].into_iter().enumerate() {
                     self.call(name, 75.0, 191.0 - 70.0 * i as f32, &format!("{}º", i + 1));
