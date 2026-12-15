@@ -4,6 +4,13 @@ use egui_plot::{Line, Plot, VLine};
 
 impl Workbench {
     pub(super) fn prepare_monitor(&mut self) {
+        self.structured.watch =
+            clp_ladder::symbols(&self.sim.profile, &self.sim.tags, &self.sim.udts)
+                .map(|s| structured::groups(&s))
+                .unwrap_or_default();
+        self.structured
+            .collapsed
+            .retain(|name| self.structured.watch.contains_key(name));
         let mut watch = self.sim.monitored();
         self.additional_watch
             .retain(|a| self.sim.profile.memory.contains(*a));
@@ -384,10 +391,59 @@ impl Workbench {
         }
     }
 
+    pub(super) fn observe_tag(&mut self, token: &str) -> Result<(), String> {
+        let group = structured::base(token);
+        if !self.structured.watch.contains_key(token) {
+            let a = clp_ladder::resolve_typed_with_index(
+                &self.sim.profile,
+                &self.sim.tags,
+                &self.sim.udts,
+                token,
+                &|a| self.sim.plc.memory.read(a),
+            )
+            .map_err(|e| e.to_string())?;
+            self.history.entry(a).or_default();
+            self.additional_watch.insert(a);
+        }
+        self.structured.collapsed.remove(group);
+        Ok(())
+    }
+
+    fn release_forces(&mut self) {
+        let active: Vec<_> = self
+            .sim
+            .profile
+            .memory
+            .addresses()
+            .filter(|&a| self.sim.plc.memory.forced(a).is_some())
+            .collect();
+        for address in active {
+            self.force(address, None);
+        }
+    }
+
     fn watch(&mut self, ui: &mut Ui) {
+        if self.sim.tags != self.editor.project.tags
+            || self.sim.udts != self.editor.project.udts
+            || self.sim.profile != self.editor.project.profile
+        {
+            ui.label("As tags mudaram. Compile o programa para atualizar a observação.");
+            if ui.button("Liberar todas as forças").clicked() {
+                self.release_forces();
+            }
+            if ui.button("Validar e compilar").clicked() {
+                self.recompile();
+            }
+            return;
+        }
         let p = palette(ui);
-        let watch_assist =
-            edit::assist_operands("NO", &self.watch_input, &self.sim.profile, &self.sim.tags);
+        let watch_assist = edit::assist_operands(
+            "NO",
+            &self.watch_input,
+            &self.sim.profile,
+            &self.sim.tags,
+            &self.sim.udts,
+        );
         ui.horizontal(|ui| {
             let mut input = TextEdit::singleline(&mut self.watch_input)
                 .hint_text("Endereço ou símbolo")
@@ -414,24 +470,14 @@ impl Workbench {
             if ui.button("Observar").clicked()
                 || (field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
             {
-                let result = resolve(&self.sim.profile, &self.sim.tags, self.watch_input.trim());
-                if let Some(a) = self.record_result(result) {
-                    self.history.entry(a).or_default();
-                    self.additional_watch.insert(a);
+                let token = self.watch_input.trim().to_owned();
+                let result = self.observe_tag(&token);
+                if self.record_result(result).is_some() {
                     self.watch_input.clear();
                 }
             }
             if ui.button("Liberar todas as forças").clicked() {
-                let active: Vec<_> = self
-                    .sim
-                    .profile
-                    .memory
-                    .addresses()
-                    .filter(|&a| self.sim.plc.memory.forced(a).is_some())
-                    .collect();
-                for address in active {
-                    self.force(address, None);
-                }
+                self.release_forces();
             }
         });
         if !self.watch_input.trim().is_empty() {
@@ -442,7 +488,7 @@ impl Workbench {
                         .color(p.red),
                 );
             } else if !watch_assist.suggestions.is_empty()
-                && resolve(&self.sim.profile, &self.sim.tags, self.watch_input.trim()).is_err()
+                && self.sim.variable(self.watch_input.trim()).is_err()
             {
                 ui.horizontal_wrapped(|ui| {
                     for (insert, caption) in watch_assist.suggestions.iter().take(6) {
@@ -453,7 +499,7 @@ impl Workbench {
                 });
             }
         }
-        ScrollArea::vertical().id_salt("watch").show(ui, |ui| {
+        ScrollArea::both().id_salt("watch").show(ui, |ui| {
             egui::Grid::new("watch-grid")
                 .num_columns(6)
                 .min_col_width(90.0)
@@ -471,9 +517,51 @@ impl Workbench {
                         ui.label(label(title, 12.0, p.sub));
                     }
                     ui.end_row();
-                    let list: Vec<_> = self.history.keys().copied().collect();
+                    let mut list = Vec::new();
+                    let mut grouped = BTreeSet::new();
+                    let scalars: BTreeSet<_> = self
+                        .sim
+                        .tags
+                        .values()
+                        .filter_map(|v| self.sim.profile.address(v).ok())
+                        .collect();
+                    for (name, items) in &self.structured.watch {
+                        grouped.extend(items.iter().map(|(_, a)| *a));
+                        list.push((name.clone(), None));
+                        if !self.structured.collapsed.contains(name) {
+                            list.extend(items.iter().map(|(member, a)| {
+                                (
+                                    format!("  {member}  {}", self.sim.profile.format(*a)),
+                                    Some(*a),
+                                )
+                            }));
+                        }
+                    }
+                    list.extend(
+                        self.history
+                            .keys()
+                            .filter(|a| !grouped.contains(a) || scalars.contains(a))
+                            .map(|a| (self.address_label(*a), Some(*a))),
+                    );
                     let mut jump = None;
-                    for a in list {
+                    for (name, address) in list {
+                        let Some(a) = address else {
+                            let collapsed = self.structured.collapsed.contains(&name);
+                            let arrow = if collapsed { "+" } else { "−" };
+                            if ui.small_button(format!("{arrow} {name}")).clicked() {
+                                if collapsed {
+                                    self.structured.collapsed.remove(&name);
+                                } else {
+                                    self.structured.collapsed.insert(name.clone());
+                                }
+                            }
+                            ui.label(self.sim.tags.get(&name).map_or("", String::as_str));
+                            for _ in 0..4 {
+                                ui.label("");
+                            }
+                            ui.end_row();
+                            continue;
+                        };
                         let Ok(value) = self.sim.plc.memory.read(a) else {
                             continue;
                         };
@@ -483,7 +571,7 @@ impl Workbench {
                         let linked = self
                             .hovered_address
                             .is_some_and(|h| grid::same_instance(a, h));
-                        let mut text = RichText::new(self.address_label(a)).monospace();
+                        let mut text = RichText::new(name).monospace();
                         if linked {
                             text = text.color(p.blue).strong();
                         }

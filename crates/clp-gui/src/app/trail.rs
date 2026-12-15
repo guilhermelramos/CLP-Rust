@@ -1,5 +1,5 @@
 use super::*;
-use clp_ladder::{ProgramMetrics, program_metrics};
+use clp_ladder::{ProgramMetrics, program_metrics_with_udts};
 use clp_scenario::hunt::{Hunt, Verdict};
 
 /// Evaluation summary for a passing exercise submission using N6 metrics.
@@ -41,7 +41,13 @@ pub(super) fn evaluate_stars(
     project: &Project,
     reference_instructions: Option<usize>,
 ) -> Option<StarAward> {
-    let metrics = program_metrics(&project.program, &project.profile, &project.tags).ok()?;
+    let metrics = program_metrics_with_udts(
+        &project.program,
+        &project.profile,
+        &project.tags,
+        &project.udts,
+    )
+    .ok()?;
     let target = reference_instructions
         .unwrap_or(metrics.instructions)
         .saturating_add(2);
@@ -109,9 +115,14 @@ impl Workbench {
         let id = self.active_lesson_id()?;
         let lesson = LESSONS.iter().find(|l| l.id == id)?;
         let reference = lesson.project().ok()?;
-        program_metrics(&reference.program, &reference.profile, &reference.tags)
-            .ok()
-            .map(|m| m.instructions)
+        program_metrics_with_udts(
+            &reference.program,
+            &reference.profile,
+            &reference.tags,
+            &reference.udts,
+        )
+        .ok()
+        .map(|m| m.instructions)
     }
 
     fn passes_official_lesson(&self, lesson_id: &str) -> bool {

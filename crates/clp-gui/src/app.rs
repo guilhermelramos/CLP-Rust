@@ -26,6 +26,7 @@ mod palette;
 mod process;
 #[cfg(not(target_arch = "wasm32"))]
 mod share;
+mod structured;
 mod toolbar;
 mod trail;
 mod tutorial;
@@ -194,6 +195,7 @@ pub struct Workbench {
     next_timeline_id: u64,
     scrub_id: Option<u64>,
     scrub_clamped: bool,
+    structured: structured::Form,
     inspector: InspectorState,
 }
 
@@ -302,6 +304,7 @@ impl Workbench {
             next_timeline_id: 1,
             scrub_id: None,
             scrub_clamped: false,
+            structured: structured::Form::default(),
             inspector: InspectorState::default(),
         };
         app.prepare_monitor();
@@ -1167,14 +1170,8 @@ impl Workbench {
             self.source = self.editor.project.program.to_string();
             self.wiring_edit = self.editor.project.wiring.clone();
         }
-        let cursor = grid::find_in_rung(
-            &self.editor.project.program,
-            rung,
-            &self.sim.profile,
-            &self.sim.tags,
-            addr,
-        )
-        .unwrap_or_else(|| Cursor::root(rung, 0));
+        let cursor = grid::find_in_rung(&self.editor.project.program, rung, &self.sim, addr)
+            .unwrap_or_else(|| Cursor::root(rung, 0));
         self.editor.selected = cursor;
         self.scroll_to_rung = Some(rung);
     }
@@ -1190,9 +1187,14 @@ impl eframe::App for Workbench {
 }
 
 fn build_references(project: &Project) -> clp_ladder::CrossReference {
-    clp_ladder::compile(&project.program, &project.profile, &project.tags)
-        .map(|compiled| compiled.references)
-        .unwrap_or_default()
+    clp_ladder::compile_with_udts(
+        &project.program,
+        &project.profile,
+        &project.tags,
+        &project.udts,
+    )
+    .map(|compiled| compiled.references)
+    .unwrap_or_default()
 }
 
 fn mode_name(mode: Mode) -> &'static str {
