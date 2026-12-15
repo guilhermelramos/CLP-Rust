@@ -1,0 +1,175 @@
+name = "Painel de comando"
+description = "Monte o comando de um motor com seletora Manual-0-Auto, parada de emergência com trava, sinaleiros e buzina. Em Automático a partida usa selo. Em Manual o motor gira só com o botão pressionado. A emergência desliga tudo e o motor não volta sozinho ao soltar o cogumelo."
+profile = "siemens"
+plant = "panel"
+program = "../programs/panel.ld"
+seed = 42
+duration_ms = 9000
+scan_ms = 10
+step_ms = 5
+
+[wiring]
+start = "I0.0"
+stop = "I0.1"
+sel_manual = "I0.2"
+sel_auto = "I0.3"
+estop = "I0.4"
+thermal = "I0.5"
+running = "I0.6"
+main = "Q0.0"
+lamp_run = "Q0.1"
+lamp_fault = "Q0.2"
+lamp_manual = "Q0.3"
+horn = "Q0.4"
+
+[tags]
+START = "I0.0"
+STOP = "I0.1"
+SEL_MANUAL = "I0.2"
+SEL_AUTO = "I0.3"
+ESTOP = "I0.4"
+THERMAL = "I0.5"
+RUNNING = "I0.6"
+KM = "Q0.0"
+LAMP_RUN = "Q0.1"
+LAMP_FAULT = "Q0.2"
+LAMP_MANUAL = "Q0.3"
+HORN = "Q0.4"
+SAFE = "M0.0"
+AUTO_RUN = "M0.1"
+JOG = "M0.2"
+
+# Seletora em Manual: o motor gira só enquanto START está pressionado.
+[[events]]
+at_ms = 100
+action = "set"
+target = "sel_manual"
+value = true
+
+[[events]]
+at_ms = 200
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 600
+action = "set"
+target = "start"
+value = false
+
+# Seletora em Automático: um pulso em START mantém o motor ligado.
+[[events]]
+at_ms = 1000
+action = "set"
+target = "sel_manual"
+value = false
+
+[[events]]
+at_ms = 1000
+action = "set"
+target = "sel_auto"
+value = true
+
+[[events]]
+at_ms = 1200
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 1400
+action = "set"
+target = "start"
+value = false
+
+# Emergência: o cogumelo trava em baixo e abre o contato NF.
+[[events]]
+at_ms = 3000
+action = "set"
+target = "estop"
+value = false
+
+# Soltar o cogumelo não religa o motor.
+[[events]]
+at_ms = 5000
+action = "set"
+target = "estop"
+value = true
+
+# Nova partida em Automático.
+[[events]]
+at_ms = 5500
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 5700
+action = "set"
+target = "start"
+value = false
+
+# Sobrecarga no relé térmico.
+[[events]]
+at_ms = 7000
+action = "fault"
+target = "thermal"
+fault = "overload"
+
+[[events]]
+at_ms = 8000
+action = "clear"
+target = "thermal"
+
+[[assertions]]
+kind = "at"
+at_ms = 450
+expr = "KM && LAMP_MANUAL"
+message = "Em Manual o motor deve girar com START pressionado e o sinaleiro âmbar deve acender."
+
+[[assertions]]
+kind = "at"
+at_ms = 900
+expr = "!KM"
+message = "Em Manual não use selo. O motor deve parar ao soltar START."
+
+[[assertions]]
+kind = "at"
+at_ms = 2000
+expr = "KM && LAMP_RUN"
+message = "Em Automático o selo deve manter o motor e o sinaleiro verde."
+
+[[assertions]]
+kind = "at"
+at_ms = 3500
+expr = "!KM && LAMP_FAULT"
+message = "A emergência deve desligar o motor e acender o sinaleiro vermelho."
+
+[[assertions]]
+kind = "at"
+at_ms = 5300
+expr = "!KM && !LAMP_FAULT"
+message = "Soltar a emergência não pode religar o motor. Perca o selo ao abrir ESTOP."
+
+[[assertions]]
+kind = "at"
+at_ms = 6500
+expr = "KM"
+message = "Depois de soltar a emergência uma nova partida deve funcionar."
+
+[[assertions]]
+kind = "always"
+expr = "!(KM && (!ESTOP || THERMAL))"
+message = "Revise a cadeia de segurança de KM."
+
+[[assertions]]
+kind = "always"
+expr = "!(HORN && ESTOP)"
+message = "A buzina só deve soar com a emergência acionada."
+
+[[assertions]]
+kind = "at"
+at_ms = 7500
+expr = "!KM && LAMP_FAULT"
+message = "A sobrecarga deve desligar o motor e acender o sinaleiro vermelho."

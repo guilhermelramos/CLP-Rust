@@ -116,9 +116,10 @@ impl Fault {
     ];
 }
 
-pub const PLANTS: [(&str, &str); 9] = [
+pub const PLANTS: [(&str, &str); 10] = [
     ("motor", "Partida direta"),
     ("star_delta", "Estrela-triângulo"),
+    ("panel", "Painel de comando"),
     ("conveyor", "Esteira de seleção"),
     ("traffic", "Semáforo de cruzamento"),
     ("tank", "Tanque de nível"),

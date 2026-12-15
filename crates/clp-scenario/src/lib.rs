@@ -293,6 +293,7 @@ macro_rules! lesson {
 pub const LESSONS: &[Lesson] = &[
     lesson!("motor"),
     lesson!("star_delta"),
+    lesson!("panel"),
     lesson!("conveyor"),
     lesson!("traffic"),
     lesson!("tank"),

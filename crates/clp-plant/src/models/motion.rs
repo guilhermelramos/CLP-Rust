@@ -77,6 +77,58 @@ impl Plant for Motor {
     }
 }
 
+/// Motor behind a control panel: emergency mushroom, Manual-0-Auto selector, lamps and horn.
+pub(super) struct Panel {
+    rate: f64,
+    rpm: f64,
+    turns: f64,
+}
+
+impl Panel {
+    pub fn new(rate: f64) -> Self {
+        Self {
+            rate,
+            rpm: 0.0,
+            turns: 0.0,
+        }
+    }
+}
+impl Plant for Panel {
+    fn ports(&self) -> Vec<Port> {
+        vec![
+            control("start"),
+            control("stop"),
+            control("sel_manual"),
+            control("sel_auto"),
+            // Normally closed contact of the mushroom: true while released, false once latched down.
+            Port::new("estop", Direction::Control, Bool(true)),
+            sensor("thermal"),
+            sensor("running"),
+            output("main"),
+            output("lamp_run"),
+            output("lamp_fault"),
+            output("lamp_manual"),
+            output("horn"),
+        ]
+    }
+    fn advance(&mut self, dt_ms: u64, a: &Signals) {
+        let target = if active(a, "main") { 1750.0 } else { 0.0 };
+        let dt = seconds(dt_ms);
+        let tau = if target > 0.0 { 0.32 } else { 0.6 };
+        self.rpm = approach(self.rpm, target, tau / self.rate, dt);
+        self.turns = (self.turns + self.rpm * dt / 60.0).fract();
+    }
+    fn sensors(&self) -> Signals {
+        signals([
+            ("thermal", Bool(false)),
+            ("running", Bool(self.rpm > 120.0)),
+        ])
+    }
+    fn state(&self) -> Signals {
+        signals([("rpm", real(self.rpm)), ("turns", real(self.turns))])
+    }
+}
+
 struct Piece {
     pos: f64,
     bad: bool,

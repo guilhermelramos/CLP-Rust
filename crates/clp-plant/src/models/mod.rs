@@ -43,6 +43,7 @@ use process::*;
 pub(super) fn create(id: &str, rate: f64) -> Result<Box<dyn Plant>, Error> {
     Ok(match id {
         "motor" | "star_delta" => Box::new(Motor::new(id == "star_delta", rate)),
+        "panel" => Box::new(Panel::new(rate)),
         "conveyor" => Box::new(Conveyor::new(rate)),
         "traffic" => Box::new(Traffic::new(rate)),
         "tank" => Box::new(Tank::new(rate)),
