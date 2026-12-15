@@ -143,3 +143,19 @@ A planta `filling` é nova porque as portas precisam de ligação e nenhuma plan
 Erros: endereço fora do perfil ou inválido (todos os das redes são listados, não só o primeiro), tag com nome/endereço inválido, instrução indisponível no perfil, salto JMP sem rótulo no mesmo corpo (o rótulo de uma sub-rotina ou FB não vale no programa principal), chamada CALL a sub-rotina inexistente e demais regras do compilador quando não há erro mais específico. Avisos: tag declarada e não usada pelo nome no Ladder (`Tag` e `Tag.campo` contam), leitura sem escrita, escrita sem leitura e bobina dupla. Entradas, entradas analógicas e bits de sistema não geram aviso de leitura sem escrita (são somente leitura por natureza); saídas físicas não geram aviso de escrita sem leitura (são o produto do programa); instâncias de timer e contador também não geram escrita sem leitura, porque seu estado é atualizado pelo bloco e pode ser usado como continuidade ou observado no monitor e nas asserções.
 
 A tag é considerada usada pelo nome no programa; o uso em fiação, cenário ou asserção não entra na verificação do Ladder. `ROUND` e `CONV` exportam para PLCopen XML com o pino `IN`, como `TRUNC`.
+
+## Mnemônicos por perfil (L3)
+
+O diagrama continua guardando sempre os nomes internos canônicos (`NO`, `NC`, `COIL`, `MOVE`, `EQ`...), então compilador, referência cruzada, métricas, PLCopen e projetos RON não mudam. O texto Ladder ganhou API com perfil: `Diagram::parse_for_profile` e `Diagram::format_for_profile`, mais `clp_ladder::canonical_op` e `op_mnemonic` para a paleta e o editor da GUI. `Project::load`, aulas, `clp-cli check`/`export` de `.ld` e a correção de turma usam o parser do perfil.
+
+| Interno | SLC (Allen-Bradley) | Mitsubishi FX | IEC/Siemens/Clic |
+| --- | --- | --- | --- |
+| NO / NC | XIC / XIO | LD / LDI | NO / NC |
+| COIL | OTE | OUT | COIL |
+| SET / RESET | OTL / OTU | SET / RST | SET / RESET |
+| P / N | ONS / OSF | LDP / LDF | P / N |
+| MOVE | MOV | MOV | MOVE |
+| EQ, NE, GT, GE, LT, LE | EQU, NEQ, GRT, GEQ, LES, LEQ | canônico | canônico |
+| LABEL / SUBROUTINE / CALL | LBL / SBR / JSR | canônico | canônico |
+
+A tabela é a mesma nas duas direções e não distingue maiúsculas. Nomes canônicos e os apelidos antigos `NA`/`NF` continuam aceitos em todos os perfis, para que projetos e aulas da fase 1 abram sem conversão. Um mnemônico de outro dialeto não é traduzido fora do seu perfil e é recusado pelo validador do perfil como instrução indisponível. `ONS`/`OSF` e `LDP`/`LDF` usam os contatos de borda `P`/`N` já existentes; os comparadores do FX continuam com os nomes canônicos porque o fabricante usa contatos comparadores (`LD=`, `AND=`), que não têm equivalente direto no formato de bloco do simulador.

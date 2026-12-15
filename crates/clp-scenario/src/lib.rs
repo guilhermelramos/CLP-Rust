@@ -308,7 +308,8 @@ impl Project {
         } else {
             Profile::builtin(&scenario.profile)?
         };
-        let program = read(&dir.join(&scenario.program))?.parse()?;
+        let source = read(&dir.join(&scenario.program))?;
+        let program = Diagram::parse_for_profile(&source, &profile)?;
         Ok(Self::from_scenario(scenario, profile, program))
     }
     pub fn parse_ron(source: &str) -> Result<Self> {
@@ -343,11 +344,8 @@ impl Lesson {
     pub fn project(&self) -> Result<Project> {
         let scenario = Scenario::parse(self.scenario)?;
         let profile = Profile::builtin(&scenario.profile)?;
-        Ok(Project::from_scenario(
-            scenario,
-            profile,
-            self.ladder.parse()?,
-        ))
+        let program = Diagram::parse_for_profile(self.ladder, &profile)?;
+        Ok(Project::from_scenario(scenario, profile, program))
     }
 }
 

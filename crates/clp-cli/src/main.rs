@@ -6,7 +6,7 @@ use anyhow::Result;
 use clap::Parser;
 use clp_cli::{Cli, Command};
 use clp_core::{Address, Area, Mode, Plc, Value};
-use clp_ladder::{Tags, compile};
+use clp_ladder::{Diagram, Tags, compile};
 use clp_profiles::Profile;
 use std::{fs, path::Path};
 
@@ -35,8 +35,9 @@ fn main() -> Result<()> {
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("ld"))
             {
-                let diagram = fs::read_to_string(&input)?.parse()?;
-                clp_ladder::export_xml(&diagram, &load_profile(&profile)?, &Tags::new())?
+                let profile = load_profile(&profile)?;
+                let diagram = Diagram::parse_for_profile(&fs::read_to_string(&input)?, &profile)?;
+                clp_ladder::export_xml(&diagram, &profile, &Tags::new())?
             } else {
                 let p = clp_scenario::Project::load(&input)?;
                 clp_ladder::export_xml(&p.program, &p.profile, &p.tags)?
@@ -178,7 +179,7 @@ fn main() -> Result<()> {
         Command::Demo { profile } => demo(&profile),
         Command::Check { program, profile } => {
             let profile = load_profile(&profile)?;
-            let diagram = fs::read_to_string(program)?.parse()?;
+            let diagram = Diagram::parse_for_profile(&fs::read_to_string(program)?, &profile)?;
             let compiled = compile(&diagram, &profile, &Tags::new())?;
             for warning in compiled.warnings {
                 eprintln!("Aviso: {warning}");
@@ -278,7 +279,8 @@ fn challenge_command(
         clp_scenario::Project::load(&program)?
     } else {
         let mut project = starter;
-        project.program = fs::read_to_string(&program)?.parse()?;
+        let source = fs::read_to_string(&program)?;
+        project.program = Diagram::parse_for_profile(&source, &project.profile)?;
         project
     };
     let outcome = challenge.grade(&project, hint)?;

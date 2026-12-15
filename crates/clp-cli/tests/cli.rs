@@ -347,3 +347,42 @@ fn challenge_lists_creates_the_starter_and_grades_a_program() -> Result {
     assert!(text.contains("FALHA") && text.contains("Dica 1"), "{text}");
     Ok(())
 }
+
+#[test]
+fn challenge_accepts_profile_mnemonics_in_ld_programs() -> Result {
+    let tmp = tempfile::tempdir()?;
+    for (profile, source) in [
+        (
+            "slc",
+            "{ XIC(START) | XIC(KM) } XIO(STOP) XIC(PERMIT) XIO(THERMAL) OTE(KM)",
+        ),
+        (
+            "mitsubishi",
+            "{ LD(START) | LD(KM) } LDI(STOP) LD(PERMIT) LDI(THERMAL) OUT(KM)",
+        ),
+    ] {
+        let program = tmp.path().join(format!("{profile}.ld"));
+        fs::write(&program, source)?;
+        let result = cli()
+            .args([
+                "challenge",
+                "partida_direta",
+                "--profile",
+                profile,
+                "--program",
+            ])
+            .arg(&program)
+            .output()?;
+        assert!(
+            result.status.success(),
+            "{profile}: {result:?}\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(
+            String::from_utf8(result.stdout)?.contains("3/3 estrelas"),
+            "{profile}"
+        );
+    }
+    Ok(())
+}

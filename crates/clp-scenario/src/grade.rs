@@ -52,7 +52,9 @@ fn grade_one(base: &Project, total: usize, path: &Path) -> Grade {
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let outcome = fs::read_to_string(path)
         .map_err(|e| e.to_string())
-        .and_then(|text| text.parse::<Diagram>().map_err(|e| e.to_string()))
+        .and_then(|text| {
+            Diagram::parse_for_profile(&text, &base.profile).map_err(|e| e.to_string())
+        })
         .and_then(|program| {
             let mut project = base.clone();
             project.program = program;
