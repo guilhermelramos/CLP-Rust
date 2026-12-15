@@ -11,6 +11,8 @@ pub(super) enum CommandAction {
     PlayScenario,
     ToggleExercise,
     VerifyExercise,
+    OpenTrail,
+    OpenFaultHunt,
     InsertOp(&'static str),
     Branch,
     AddRung,
@@ -100,6 +102,20 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
             "",
             "verify verificar testar notas",
             CommandAction::VerifyExercise,
+        ),
+        item(
+            "Aulas",
+            "Abrir trilha de aulas e estrelas",
+            "",
+            "trilha estrelas progresso aulas",
+            CommandAction::OpenTrail,
+        ),
+        item(
+            "Aulas",
+            "Abrir modo caça-falhas",
+            "",
+            "caca falhas diagnostico desafio",
+            CommandAction::OpenFaultHunt,
         ),
         item(
             "Edição",
@@ -501,11 +517,14 @@ impl Workbench {
             CommandAction::PlayScenario => self.play_lesson(),
             CommandAction::ToggleExercise => self.exercise_toggle(),
             CommandAction::VerifyExercise => {
+                self.verify_exercise();
+            }
+            CommandAction::OpenTrail => {
+                self.show_trail = true;
+            }
+            CommandAction::OpenFaultHunt => {
                 self.dock = Dock::Exercise;
-                if self.commit_text() {
-                    let result = clp_scenario::verify(&self.editor.project);
-                    self.report = self.record_result(result);
-                }
+                self.exercise_subtab = ExerciseTab::Hunt;
             }
             CommandAction::InsertOp(op) => {
                 if !self.commit_text() {

@@ -198,7 +198,7 @@ impl Workbench {
                         if self.playing || self.sim.plc.mode() != Mode::Program {
                             self.mode(Mode::Program);
                         }
-                        self.report = None;
+                        self.clear_verification();
                     }
                 });
             }
@@ -741,7 +741,11 @@ impl Workbench {
                         && let Some(next) = self.pending.take()
                     {
                         match next {
-                            Pending::Open(project, path) => self.load(*project, path),
+                            Pending::Open(project, path, after) => {
+                                if self.load(*project, path) {
+                                    self.apply_after_open(after);
+                                }
+                            }
                             Pending::Close => {
                                 self.closing = true;
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);

@@ -801,3 +801,233 @@ fn cross_highlight_links_ladder_plant_and_jumps_on_click() -> TestResult {
     assert_eq!(panel_report.inspected, Some("horn"));
     Ok(())
 }
+
+#[test]
+fn lesson_trail_stars_tiered_hints_and_fault_hunt_work() -> TestResult {
+    // 1. Star evaluation rewards compact coil-clean programs and penalizes duplicate coils / bloat.
+    let motor_ref = LESSONS
+        .iter()
+        .find(|l| l.id == "motor")
+        .ok_or("missing motor lesson")?
+        .project()?;
+    let ref_count =
+        clp_ladder::program_metrics(&motor_ref.program, &motor_ref.profile, &motor_ref.tags)?
+            .instructions;
+    assert_eq!(
+        trail::evaluate_stars(&motor_ref, Some(ref_count))
+            .ok_or("star eval failed")?
+            .stars,
+        3
+    );
+
+    let mut dup = motor_ref.clone();
+    dup.program = "NO(START) COIL(KM)\nNO(START) COIL(KM)".parse()?;
+    assert_eq!(
+        trail::evaluate_stars(&dup, Some(ref_count))
+            .ok_or("dup star eval failed")?
+            .stars,
+        1
+    );
+
+    let mut bloated = motor_ref.clone();
+    bloated.program =
+        "{ NO(START) | NO(KM) } NC(STOP) NC(THERMAL) NO(THERMAL) NC(THERMAL) NC(START) NO(START) COIL(KM)"
+            .parse()?;
+    assert_eq!(
+        trail::evaluate_stars(&bloated, Some(ref_count))
+            .ok_or("bloated star eval failed")?
+            .stars,
+        2
+    );
+
+    // 2. Tiered hints reveal progressively on failed exercise verification, and passing earns stars.
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.dock = Dock::Exercise;
+    app.exercise_toggle();
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "Verificar")?;
+    assert!(app.report.as_ref().is_some_and(|r| !r.passed()));
+    assert_eq!(app.hint_level, 0);
+
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, "Pedir dica (1/3)")?;
+    assert_eq!(app.hint_level, 1);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let texts: Vec<&str> = shapes
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(t) => Some(t.galley.text()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.contains("Dica (nível 1):")),
+        "missing level 1 hint in {texts:?}"
+    );
+    click(&mut app, &ctx, "Pedir dica (2/3)")?;
+    assert_eq!(app.hint_level, 2);
+
+    // Restoring the reference solution and verifying earns 3 stars and displays them in the Trail window.
+    click(&mut app, &ctx, "Restaurar programa original")?;
+    click(&mut app, &ctx, "Verificar")?;
+    assert!(app.report.as_ref().is_some_and(Report::passed));
+    assert_eq!(app.progress.stars.get("motor"), Some(&3));
+    click(&mut app, &ctx, "Trilha ★3")?;
+    assert!(app.show_trail);
+    let trail_shapes = frame(&mut app, &ctx, vec![]);
+    assert!(trail_shapes.iter().any(|item| matches!(
+        &item.shape,
+        egui::Shape::Text(t) if t.galley.text().contains("Trilha de aulas")
+    )));
+    app.show_trail = false;
+
+    // 3. Fault-hunt hides the fault in Sidebar::Faults and plant drawing, counts forcings, and scores the diagnosis.
+    app.start_fault_hunt(7);
+    assert!(app.hunt.active.is_some());
+    // Plant drawing hides fault overlays while the hunt is active.
+    let mut hidden_shapes = 0usize;
+    let mut visible_shapes = 0usize;
+    for (show_faults, out_count) in [(false, &mut hidden_shapes), (true, &mut visible_shapes)] {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = crate::plant_view::draw_linked_with_faults(
+                    ui,
+                    "motor",
+                    &app.sim,
+                    None,
+                    show_faults,
+                );
+            });
+        });
+        out.textures_delta.clear();
+        *out_count = out.shapes.len();
+    }
+    assert!(
+        visible_shapes > hidden_shapes,
+        "expected fault overlay to be hidden during hunt (hidden={hidden_shapes}, visible={visible_shapes})"
+    );
+    app.sidebar = Sidebar::Faults;
+    let hunt_shapes = frame(&mut app, &ctx, vec![]);
+    assert!(hunt_shapes.iter().any(|item| matches!(
+        &item.shape,
+        egui::Shape::Text(t) if t.galley.text().contains("Modo caça-falhas ativo")
+    )));
+    let start_addr = *app.sim.links.get("start").ok_or("missing start link")?;
+    app.force(start_addr, Some(Value::Bool(true)));
+    assert_eq!(app.hunt.active.as_ref().map(|h| h.forcings()), Some(1));
+    let (secret_port, secret_fault) = app
+        .hunt
+        .active
+        .as_ref()
+        .ok_or("missing active hunt")?
+        .reveal();
+    app.hunt.guess_port = secret_port.to_owned();
+    app.hunt.guess_fault = secret_fault;
+    app.submit_hunt_answer();
+    assert!(app.hunt.active.is_none());
+    let verdict = app.hunt.last_verdict.as_ref().ok_or("missing verdict")?;
+    assert!(verdict.correct());
+    assert!(verdict.score > 0);
+    assert_eq!(app.progress.hunt_best, verdict.score);
+
+    // 4. Edited incorrect solution in Text tab keeps report & hints across frames without recompiling,
+    //    and a later edit invalidates report, hints, and star_award together.
+    let mut edited_app = Workbench::from_lesson("motor")?;
+    edited_app.dock = Dock::Exercise;
+    edited_app.page = Page::Text;
+    edited_app.source = format!("NO(START) COIL(KM)\n{}", edited_app.source);
+    edited_app.verify_exercise();
+    for _ in 0..2 {
+        frame(&mut edited_app, &ctx, vec![]);
+    }
+    let edited_report = edited_app
+        .report
+        .as_ref()
+        .ok_or("report vanished after frame on uncompiled edit")?;
+    assert!(!edited_report.passed());
+    assert_eq!(edited_report.checks.len(), 6);
+    click(&mut edited_app, &ctx, "Pedir dica (1/3)")?;
+    assert_eq!(edited_app.hint_level, 1);
+
+    // Fix program -> verify earns stars -> edit again -> report, hints, and star_award clear together.
+    edited_app.source = motor_ref.program.to_string();
+    edited_app.verify_exercise();
+    frame(&mut edited_app, &ctx, vec![]);
+    assert!(edited_app.star_award.is_some());
+    edited_app.source = format!("NO(START) COIL(KM)\n{}", edited_app.source);
+    frame(&mut edited_app, &ctx, vec![]);
+    assert!(edited_app.report.is_none());
+    assert_eq!(edited_app.hint_level, 0);
+    assert!(edited_app.star_award.is_none());
+
+    // 5. Empty assertions or a custom scenario with the same name and a single trivial assertion
+    //    must NOT earn stars on the official lesson trail.
+    let mut empty_checks = motor_ref.clone();
+    empty_checks.program = Diagram::default();
+    empty_checks.scenarios[0].assertions.clear();
+    let mut empty_app = Workbench::new(empty_checks)?;
+    empty_app.verify_exercise();
+    assert!(empty_app.star_award.is_none());
+    assert!(empty_app.progress.stars.is_empty());
+
+    let mut trivial_checks = motor_ref.clone();
+    trivial_checks.program = Diagram::default();
+    trivial_checks.scenarios[0].assertions = vec![clp_scenario::Assertion {
+        kind: clp_scenario::AssertionKind::At,
+        at_ms: Some(0),
+        expr: "!KM".into(),
+        message: String::new(),
+        hints: Vec::new(),
+    }];
+    let mut trivial_app = Workbench::new(trivial_checks)?;
+    trivial_app.verify_exercise();
+    assert!(trivial_app.report.as_ref().is_some_and(Report::passed));
+    assert!(
+        trivial_app.star_award.is_none(),
+        "trivial custom scenario with official lesson name must not award stars"
+    );
+    assert!(trivial_app.progress.stars.is_empty());
+
+    // 6. Pending unsaved confirmation preserves Praticar / Caça-falhas after Descartar and cancels on Voltar.
+    let mut dirty_app = Workbench::from_lesson("tank")?;
+    dirty_app.editor.add_rung();
+    assert!(dirty_app.dirty());
+    let motor_proj = LESSONS
+        .iter()
+        .find(|l| l.id == "motor")
+        .ok_or("missing motor lesson")?
+        .project()?;
+    dirty_app.request_open_then(motor_proj.clone(), None, AfterOpen::Practice);
+    assert!(dirty_app.pending.is_some());
+    frame(&mut dirty_app, &ctx, vec![]);
+    click(&mut dirty_app, &ctx, "Voltar")?;
+    assert!(dirty_app.pending.is_none());
+    assert_eq!(dirty_app.active_lesson_id(), Some("tank"));
+    assert!(dirty_app.exercise.is_none());
+
+    dirty_app.request_open_then(motor_proj.clone(), None, AfterOpen::Practice);
+    frame(&mut dirty_app, &ctx, vec![]);
+    click(&mut dirty_app, &ctx, "Descartar")?;
+    assert_eq!(dirty_app.active_lesson_id(), Some("motor"));
+    assert!(
+        dirty_app.exercise.is_some(),
+        "Praticar must enter exercise blank mode after Descartar"
+    );
+    assert!(dirty_app.editor.project.program.rungs.is_empty());
+
+    dirty_app.editor.add_rung();
+    assert!(dirty_app.dirty());
+    dirty_app.request_open_then(motor_proj, None, AfterOpen::StartHunt(5));
+    frame(&mut dirty_app, &ctx, vec![]);
+    click(&mut dirty_app, &ctx, "Descartar")?;
+    assert_eq!(dirty_app.active_lesson_id(), Some("motor"));
+    assert!(
+        dirty_app.hunt.active.is_some(),
+        "Caça-falhas must start after Descartar"
+    );
+    Ok(())
+}

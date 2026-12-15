@@ -13,11 +13,12 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             Workbench::configure(&cc.egui_ctx);
-            let app = if let Some(file) = path {
+            let mut app = if let Some(file) = path {
                 Workbench::from_path(file.into())?
             } else {
                 Workbench::from_lesson("tank")?
             };
+            app.enable_progress_persistence();
             Ok(Box::new(app))
         }),
     )

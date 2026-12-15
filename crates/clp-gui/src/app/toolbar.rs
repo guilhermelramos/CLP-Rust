@@ -55,9 +55,15 @@ impl Workbench {
                 .show_ui(ui, |ui| {
                     ui.label(label("Aulas e processos", 13.0, p.sub));
                     for lesson in LESSONS {
-                        let name = clp_scenario::Scenario::parse(lesson.scenario)
+                        let base_name = clp_scenario::Scenario::parse(lesson.scenario)
                             .map_or_else(|_| lesson.id.to_string(), |s| s.name);
-                        if ui.button(name).clicked() {
+                        let stars = self.progress.stars.get(lesson.id).copied().unwrap_or(0);
+                        let label_name = if stars > 0 {
+                            format!("{base_name}  {}", trail::star_glyphs(stars))
+                        } else {
+                            base_name
+                        };
+                        if ui.button(label_name).clicked() {
                             if let Some(project) = self.record_result(lesson.project()) {
                                 self.request_open(project, None);
                             }
@@ -96,6 +102,15 @@ impl Workbench {
                     self.exercise_toggle();
                     ui.close();
                 }
+                if ui.button("Trilha de aulas").clicked() {
+                    self.show_trail = true;
+                    ui.close();
+                }
+                if ui.button("Caça-falhas").clicked() {
+                    self.dock = Dock::Exercise;
+                    self.exercise_subtab = ExerciseTab::Hunt;
+                    ui.close();
+                }
                 ui.checkbox(&mut self.show_plant, "Mostrar planta");
                 ui.separator();
                 ui.label(label("Tema", 12.0, p.sub));
@@ -130,6 +145,18 @@ impl Workbench {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("?").on_hover_text("Teclas de atalho").clicked() {
                     self.show_shortcuts = true;
+                }
+                let trail_label = if self.progress.total_stars() > 0 {
+                    format!("Trilha ★{}", self.progress.total_stars())
+                } else {
+                    "Trilha".into()
+                };
+                if ui
+                    .button(trail_label)
+                    .on_hover_text("Trilha de aulas, estrelas e caça-falhas")
+                    .clicked()
+                {
+                    self.show_trail = !self.show_trail;
                 }
                 let next_theme = if dark {
                     egui::ThemePreference::Light
@@ -200,24 +227,51 @@ impl Workbench {
             || self.page == Page::Text && self.source != self.editor.project.program.to_string()
     }
     pub(super) fn request_open(&mut self, project: Project, path: Option<PathBuf>) {
+        self.request_open_then(project, path, AfterOpen::None);
+    }
+    pub(super) fn request_open_then(
+        &mut self,
+        project: Project,
+        path: Option<PathBuf>,
+        after: AfterOpen,
+    ) {
         if self.dirty() {
-            self.pending = Some(Pending::Open(Box::new(project), path));
-        } else {
-            self.load(project, path);
+            self.pending = Some(Pending::Open(Box::new(project), path, after));
+        } else if self.load(project, path) {
+            self.apply_after_open(after);
         }
     }
-    pub(super) fn load(&mut self, project: Project, path: Option<PathBuf>) {
+    pub(super) fn apply_after_open(&mut self, after: AfterOpen) {
+        match after {
+            AfterOpen::None => {}
+            AfterOpen::Practice => {
+                self.dock = Dock::Exercise;
+                self.exercise_subtab = ExerciseTab::Verify;
+                if self.exercise.is_none() {
+                    self.exercise_toggle();
+                }
+            }
+            AfterOpen::StartHunt(seed) => {
+                self.start_fault_hunt(seed);
+            }
+        }
+    }
+    pub(super) fn load(&mut self, project: Project, path: Option<PathBuf>) -> bool {
         let share = self.share.take();
         if let Some(mut app) = self.record_result(Self::new(project)) {
             app.theme = self.theme;
             app.show_minimap = self.show_minimap;
             app.share = share;
+            app.progress = self.progress.clone();
+            app.progress_persist = self.progress_persist;
             if let Some(file) = path {
                 app.set_path(file);
             }
             *self = app;
+            true
         } else {
             self.share = share;
+            false
         }
     }
     fn file_menu(&mut self, ui: &mut Ui) {
@@ -414,6 +468,7 @@ impl Workbench {
         let pressed = |key| ctx.input(|i| i.key_pressed(key));
         if pressed(Key::Escape) {
             self.show_shortcuts = false;
+            self.show_trail = false;
             self.block = None;
             self.comment = None;
             self.pending = None;

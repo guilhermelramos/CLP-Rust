@@ -21,6 +21,8 @@ mod palette;
 mod process;
 mod share;
 mod toolbar;
+mod trail;
+use trail::{HuntSession, StarAward};
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Page {
@@ -42,6 +44,11 @@ enum Sidebar {
     Io,
     Faults,
 }
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum ExerciseTab {
+    Verify,
+    Hunt,
+}
 
 struct BlockDialog {
     op: String,
@@ -54,8 +61,15 @@ struct Entry {
     warning: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AfterOpen {
+    None,
+    Practice,
+    StartHunt(u64),
+}
+
 enum Pending {
-    Open(Box<Project>, Option<PathBuf>),
+    Open(Box<Project>, Option<PathBuf>, AfterOpen),
     Close,
 }
 
@@ -109,6 +123,14 @@ pub struct Workbench {
     hovered_address: Option<Address>,
     next_hovered_address: Option<Address>,
     share: Option<share::ShareJob>,
+    progress: platform::Progress,
+    progress_persist: bool,
+    show_trail: bool,
+    hint_level: usize,
+    star_award: Option<StarAward>,
+    verified_revision: Option<u64>,
+    exercise_subtab: ExerciseTab,
+    hunt: HuntSession,
 }
 
 impl Workbench {
@@ -179,6 +201,14 @@ impl Workbench {
             hovered_address: None,
             next_hovered_address: None,
             share: None,
+            progress: platform::Progress::default(),
+            progress_persist: false,
+            show_trail: false,
+            hint_level: 0,
+            star_award: None,
+            verified_revision: None,
+            exercise_subtab: ExerciseTab::Verify,
+            hunt: HuntSession::default(),
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -242,13 +272,22 @@ impl Workbench {
         self.logs.truncate(300);
     }
 
+    pub(super) fn clear_verification(&mut self) {
+        self.report = None;
+        self.hint_level = 0;
+        self.star_award = None;
+        self.verified_revision = None;
+    }
+
     fn reset_monitor(&mut self) {
         self.history.clear();
         self.math_faults = [false; 2];
         self.release_at.clear();
         self.budget_ms = 0.0;
         self.demonstration = None;
-        self.report = None;
+        if self.verified_revision != Some(self.editor.revision) {
+            self.clear_verification();
+        }
         self.last_notice = None;
         self.pulses.clear();
     }
@@ -264,6 +303,7 @@ impl Workbench {
         };
         sim.plc.breakpoints = self.sim.plc.breakpoints.clone();
         self.sim = sim;
+        self.hunt.active = None;
         self.references = build_references(&self.editor.project);
         self.compiled = Some(self.editor.revision);
         self.reset_monitor();
@@ -275,10 +315,16 @@ impl Workbench {
         true
     }
     fn edited(&mut self) {
+        if self.verified_revision.is_some_and(|rev| {
+            rev != self.editor.revision
+                || (self.page == Page::Text
+                    && self.source != self.editor.project.program.to_string())
+        }) {
+            self.clear_verification();
+        }
         if self.compiled != Some(self.editor.revision) {
             self.playing = false;
             self.demonstration = None;
-            self.report = None;
             if self.sim.plc.mode() != Mode::Program {
                 let result = self.sim.mode(Mode::Program);
                 self.record_result(result);
@@ -493,6 +539,7 @@ impl Workbench {
             .show(ui, |ui| self.editor_ui(ui));
         self.dialogs(ui.ctx());
         self.command_palette_ui(ui.ctx());
+        self.trail_window(ui.ctx());
         self.edited();
         if self.hovered_address != self.next_hovered_address {
             self.hovered_address = self.next_hovered_address;

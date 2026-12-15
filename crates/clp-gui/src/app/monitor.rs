@@ -99,7 +99,7 @@ impl Workbench {
                     }
                 });
             }
-            Dock::Exercise => self.exercise_ui(ui),
+            Dock::Exercise => self.exercise_and_hunt_ui(ui),
         }
     }
 
@@ -506,8 +506,17 @@ impl Workbench {
         });
     }
 
-    fn force(&mut self, a: Address, value: Option<Value>) {
-        let result = self.sim.plc.memory.force(a, value);
+    pub(super) fn force(&mut self, a: Address, value: Option<Value>) {
+        let result = if let Some(hunt) = self.hunt.active.as_mut() {
+            hunt.force(&mut self.sim, a, value)
+                .map_err(|e| e.to_string())
+        } else {
+            self.sim
+                .plc
+                .memory
+                .force(a, value)
+                .map_err(|e| e.to_string())
+        };
         if self.record_result(result).is_some() {
             self.log(
                 format!(
@@ -541,46 +550,9 @@ impl Workbench {
             });
         }
         self.page = Page::Ladder;
+        self.clear_verification();
         self.recompile();
         self.mode(Mode::Program);
         self.dock = Dock::Exercise;
-    }
-
-    fn exercise_ui(&mut self, ui: &mut Ui) {
-        let p = palette(ui);
-        ScrollArea::vertical().id_salt("exercise").show(ui, |ui| {
-            if let Ok(s) = self.editor.project.scenario() {
-                ui.label(&s.description);
-            }
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .button(if self.exercise.is_some() {
-                        "Restaurar programa original"
-                    } else {
-                        "Começar com programa em branco"
-                    })
-                    .clicked()
-                {
-                    self.exercise_toggle();
-                }
-                if ui.add(button("Verificar", LIVE)).clicked() && self.commit_text() {
-                    let result = clp_scenario::verify(&self.editor.project);
-                    self.report = self.record_result(result);
-                }
-                if let Some(report) = &self.report {
-                    let good = report.checks.iter().filter(|c| c.passed).count();
-                    ui.label(label(
-                        format!("{good} de {} verificações passaram", report.checks.len()),
-                        13.0,
-                        if report.passed() { p.live } else { p.red },
-                    ));
-                }
-            });
-            if let Some(report) = &self.report {
-                for c in &report.checks {
-                    ui.colored_label(if c.passed { p.live } else { p.red }, c.to_string());
-                }
-            }
-        });
     }
 }
