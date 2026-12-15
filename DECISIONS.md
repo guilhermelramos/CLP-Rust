@@ -68,6 +68,10 @@ O motor integra a planta em passos fixos e usa fluxos de ChaCha8 derivados da se
 
 A CLI verifica também instantes de evento, passos da planta, prazos e fim do roteiro entre scans. O CSV tem uma linha por instante de scan, começando em zero, com LF, ordenação estável, ponto decimal e colunas de imagem, símbolos, portas e estado físico. O [teste do forno](crates/clp-scenario/tests/lessons.rs) compara o arquivo completo por hash fixo nos dois jobs de CI, verifica a repetição da seed e a mudança com outra seed.
 
+## Estacionamento com vagas
+
+A planta `parking` é nova porque todas as portas precisam de ligação e nenhuma planta existente tem cancelas. Os carros chegam e saem num cronograma fixo no tempo virtual (um a cada 2 s na entrada, um a cada 14 s na saída), então a variação entre execuções vem só da seed e o aluno só precisa reagir aos sensores. O modelo lê apenas as saídas `entry_arm`, `exit_arm` e `full_sign`: um carro só passa pela cancela depois que ela sobe, e se a cancela de entrada abrir com o estacionamento cheio o estado `overflow` trava em verdadeiro, que é o erro que o cenário aponta. O contador do aluno é um CTUD com `PV = 4`: a entrada conta pela borda de subida do laço de entrada e a saída desconta, e `Q` (CV >= PV) vira a placa LOTADO. A ocupação real (`cars`, `free`) fica no estado físico para as asserções e para o desenho; a placa e as cancelas vêm só das saídas do programa.
+
 ## Painel de comando
 
 A planta `panel` é nova porque toda porta precisa de ligação, e acrescentar portas à `motor` quebraria cenários, projetos salvos e o mapa Modbus existentes. O botão cogumelo de emergência é o contato NF `estop`, que vale verdadeiro quando solto. Pressioná-lo o trava em falso e só um novo clique o destrava, pois o controle é mantido, como `permit`. A seletora Manual-0-Auto usa dois controles mantidos, `sel_manual` e `sel_auto`, e a posição 0 deixa ambos falsos. O modelo físico não lê os controles. Intertravamento, selo, jog, sinaleiros e buzina ficam no programa Ladder do aluno. A buzina pisca com `$CLK2`, e as ondas do desenho usam só o tempo virtual.

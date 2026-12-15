@@ -58,6 +58,13 @@ fn anchor(plant: &str, port: &str) -> Option<(f32, f32)> {
         ("gate", "lamp") => (340.0, 82.0),
         ("oven", "heat") => (154.0, 75.0),
         ("oven", "temperature") => (154.0, 117.0),
+        ("parking", "entry_wait") => (26.0, 210.0),
+        ("parking", "entry_loop") => (88.0, 210.0),
+        ("parking", "exit_wait") => (272.0, 210.0),
+        ("parking", "exit_loop") => (318.0, 210.0),
+        ("parking", "entry_arm") => (100.0, 158.0),
+        ("parking", "exit_arm") => (330.0, 158.0),
+        ("parking", "full_sign") => (200.0, 53.0),
         _ => return None,
     })
 }

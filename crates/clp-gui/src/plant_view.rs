@@ -3,6 +3,7 @@ mod command;
 mod faults;
 mod gate;
 mod panel;
+mod parking;
 mod particles;
 mod touch;
 use crate::style::*;
@@ -51,6 +52,7 @@ pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) -> Vec<Touch> {
         "oven" => s.oven(),
         "motor" | "star_delta" => s.motor(id == "star_delta"),
         "panel" => s.panel(),
+        "parking" => s.parking(),
         "conveyor" => s.conveyor(),
         "traffic" => s.traffic(),
         "pneumatic" => s.cylinders(),
