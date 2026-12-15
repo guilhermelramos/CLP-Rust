@@ -62,9 +62,6 @@ impl Workbench {
                         }
                     });
                 });
-                if self.page == Page::Ladder {
-                    self.tools(ui);
-                }
             });
         match self.page {
             Page::Ladder => {
@@ -340,6 +337,19 @@ impl Workbench {
         matches
     }
 
+    pub(super) fn instruction_panel(&mut self, ui: &mut Ui) {
+        if self.page != Page::Ladder {
+            if ui.button("Voltar ao Ladder").clicked() && self.commit_text() {
+                self.page = Page::Ladder;
+                self.reveal(Pane::Editor);
+            }
+            return;
+        }
+        ScrollArea::vertical()
+            .id_salt("instruction_palette")
+            .show(ui, |ui| self.tools(ui));
+    }
+
     fn tools(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -396,6 +406,7 @@ impl Workbench {
                 .on_hover_text("Envolver seleção ou expandir junção  B")
                 .clicked()
             {
+                self.reveal(Pane::Editor);
                 self.editor.branch();
             }
         });
@@ -490,6 +501,7 @@ impl Workbench {
     }
 
     pub(super) fn new_block(&mut self, op: &str) {
+        self.reveal(Pane::Editor);
         self.block = Some(BlockDialog {
             placement: None,
             op: op.into(),

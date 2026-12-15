@@ -347,6 +347,13 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
         ),
         item(
             "Visão",
+            "Paleta de instruções",
+            "Ctrl+2",
+            "paleta contatos bobinas bloco ramo",
+            CommandAction::Panel(Pane::Instructions),
+        ),
+        item(
+            "Visão",
             "Painel lateral: Planta",
             "",
             "planta animacao",
@@ -600,7 +607,7 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
         item(
             "Depurar",
             "Abrir diagnósticos (erros e avisos)",
-            "",
+            "Ctrl+8",
             "diagnosticos erros avisos problemas",
             CommandAction::Diagnostics,
         ),

@@ -594,7 +594,13 @@ impl Workbench {
             CommandAction::BackToPresent,
         );
         ui.separator();
-        self.command(ui, true, "Diagnósticos", "", CommandAction::Diagnostics);
+        self.command(
+            ui,
+            true,
+            "Diagnósticos",
+            "Ctrl+8",
+            CommandAction::Diagnostics,
+        );
         self.command(
             ui,
             true,

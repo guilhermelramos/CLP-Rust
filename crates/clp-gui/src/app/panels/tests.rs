@@ -257,7 +257,11 @@ fn control_digits_toggle_the_main_panels() -> TestResult {
     assert!(!app.is_pane_visible(Pane::Tags));
     frame(&mut app, &ctx, ctrl(Key::Num3));
     assert!(app.is_pane_active(Pane::Tags));
-    // Ctrl+8 opens and closes the diagnostics window, which is not docked.
+    assert!(app.is_pane_active(Pane::Instructions));
+    frame(&mut app, &ctx, ctrl(Key::Num2));
+    assert!(!app.is_pane_visible(Pane::Instructions));
+    frame(&mut app, &ctx, ctrl(Key::Num2));
+    assert!(app.is_pane_active(Pane::Instructions));
     assert!(!app.diagnostics_open());
     frame(&mut app, &ctx, ctrl(Key::Num8));
     assert!(app.diagnostics_open());
@@ -341,6 +345,9 @@ fn render_panel_screenshots() -> TestResult {
     let folder = std::path::PathBuf::from(folder);
     std::fs::create_dir_all(&folder)?;
     for (name, dark, w, h) in [
+        ("paineis-instrucoes-claro", false, 1400, 880),
+        ("paineis-instrucoes-escuro", true, 1400, 880),
+        ("paineis-instrucoes-industrial", true, 1400, 880),
         ("paineis-padrao-claro", false, 1400, 880),
         ("paineis-padrao-escuro", true, 1400, 880),
         ("paineis-personalizado-claro", false, 1400, 880),
@@ -349,6 +356,13 @@ fn render_panel_screenshots() -> TestResult {
     ] {
         let mut app = app()?;
         app.play_lesson();
+        if name.contains("instrucoes") {
+            if name.ends_with("industrial") {
+                app.set_experience(experience::Experience::Industrial);
+            }
+            app.reveal(Pane::Diagnostics);
+            app.minimize_panel(Pane::Events);
+        }
         let custom = name.contains("personalizado");
         if custom {
             app.hide_panel(Pane::Exercise);
@@ -437,5 +451,47 @@ fn the_editor_group_stays_without_a_tab_strip_when_mates_are_hidden() -> TestRes
     }
     assert!(app.is_pane_visible(Pane::Editor));
     assert_eq!(panes_of(&app).len(), Pane::OPTIONAL.len() + 1);
+    Ok(())
+}
+
+#[test]
+fn instruction_and_diagnostic_tabs_survive_minimize_reload_and_reset() -> TestResult {
+    let mut first = app()?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    frame(&mut first, &ctx, vec![]);
+    first.minimize_panel(Pane::Instructions);
+    first.reveal(Pane::Diagnostics);
+    frame(&mut first, &ctx, vec![]);
+    let mut storage = MemoryStorage::default();
+    first.save_layout(&mut storage);
+    let mut next = app()?;
+    next.restore_layout(Some(&storage));
+    assert!(next.panels.minimized.contains(&Pane::Instructions));
+    assert!(next.diagnostics_open());
+    frame(&mut next, &ctx, ctrl(Key::Num2));
+    assert!(next.is_pane_active(Pane::Instructions));
+    assert!(next.diagnostics_open());
+    assert!(!next.has_minimized_panels());
+    next.restore_default_layout();
+    assert!(!next.is_pane_visible(Pane::Diagnostics));
+    assert!(next.is_pane_active(Pane::Instructions));
+    Ok(())
+}
+
+#[test]
+fn older_tabbed_layout_keeps_its_active_panel_when_new_tools_are_added() -> TestResult {
+    let mut tree = Tree::new_tabs(
+        egui::Id::NULL.with("legacy"),
+        vec![Pane::Editor, Pane::Tags],
+    );
+    let tags = tree.tiles.find_pane(&Pane::Tags).ok_or("tags")?;
+    activate(&mut tree, tags);
+    assert!(repair(&mut tree));
+    assert!(PanelLayout::tree_is_active(&tree, Pane::Tags));
+    for pane in [Pane::Instructions, Pane::Diagnostics] {
+        let id = tree.tiles.find_pane(&pane).ok_or("missing panel")?;
+        assert!(!tree.is_visible(id));
+    }
     Ok(())
 }

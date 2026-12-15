@@ -4670,3 +4670,37 @@ fn render_card_screenshots() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn f1_on_docked_tabs_opens_the_corresponding_card() -> TestResult {
+    for mode in experience::Experience::ALL {
+        for (pane, id) in [
+            (Pane::Diagnostics, "diagnosticos"),
+            (Pane::Instructions, "painel_instrucoes"),
+        ] {
+            let ctx = Context::default();
+            Workbench::configure(&ctx);
+            let mut app = Workbench::from_lesson("tank")?;
+            app.set_experience(mode);
+            app.reveal(pane);
+            let mut shapes = vec![];
+            for _ in 0..3 {
+                shapes = frame(&mut app, &ctx, vec![]);
+            }
+            let tab = text_center(&shapes, pane.title()).ok_or(pane.title())?;
+            frame(&mut app, &ctx, vec![egui::Event::PointerMoved(tab)]);
+            frame(
+                &mut app,
+                &ctx,
+                vec![key_event(Key::F1, true), key_event(Key::F1, false)],
+            );
+            assert_eq!(
+                app.cards.detail.as_ref().map(|detail| detail.card.clone()),
+                Some(cards_view::CardRef::Feature(id.into())),
+                "{mode:?} {pane:?}"
+            );
+            assert!(!app.show_shortcuts);
+        }
+    }
+    Ok(())
+}

@@ -2544,7 +2544,7 @@ pub(super) fn feature_for_topic(topic: &str) -> Option<&'static str> {
 }
 
 #[allow(dead_code)]
-fn feature_for_pane(pane: Pane) -> Option<&'static str> {
+pub(super) fn feature_for_pane(pane: Pane) -> Option<&'static str> {
     match pane {
         Pane::Plant => Some("painel_planta"),
         Pane::Io => Some("painel_es"),
@@ -2558,6 +2558,8 @@ fn feature_for_pane(pane: Pane) -> Option<&'static str> {
         Pane::Events => Some("painel_eventos"),
         Pane::Exercise => Some("painel_exercicio"),
         Pane::Electrical => Some("painel_visao_eletrica"),
+        Pane::Diagnostics => Some("diagnosticos"),
+        Pane::Instructions => Some("painel_instrucoes"),
         Pane::Editor => None,
     }
 }

@@ -23,7 +23,7 @@ hint = "Experimente apertar os botões Liga e Desliga desenhados na planta."
 title = "Abas e painéis de apoio"
 body = "As abas ao redor trazem Tags, Propriedades, E/S, Falhas, Tendências, Diagrama de bits, Observação e força, Eventos e Exercício. Você pode alternar, arrastar ou esconder qualquer uma."
 target = "panel_tabs"
-hint = "Use Ctrl+1, Ctrl+3 a Ctrl+7 e Ctrl+9 para abrir ou fechar os painéis principais; Ctrl+8 abre os diagnósticos; Ctrl+2 fica reservado."
+hint = "Use Ctrl+1 a Ctrl+9 para mostrar ou ocultar os painéis principais. Ctrl+2 alterna a Paleta de instruções e Ctrl+8 alterna Diagnósticos."
 
 [[tour.steps]]
 title = "Barra de status"
@@ -153,7 +153,7 @@ hint = "Tente colocar Eventos ao lado de Tendências para ver gráficos e mensag
 
 [[tour.steps]]
 title = "Atalhos rápidos dos painéis"
-body = "Você pode alternar os principais painéis pelo teclado: Ctrl+1 Planta, Ctrl+3 Tags, Ctrl+4 Propriedades, Ctrl+5 Observação, Ctrl+6 Tendências, Ctrl+7 Bits e Ctrl+9 Eventos. Ctrl+8 abre os diagnósticos e Ctrl+2 fica reservado."
+body = "Use Ctrl+1 para Planta, Ctrl+2 para Paleta de instruções, Ctrl+3 para Tags, Ctrl+4 para Propriedades, Ctrl+5 para Observação e força, Ctrl+6 para Tendências, Ctrl+7 para Diagrama de bits, Ctrl+8 para Diagnósticos e Ctrl+9 para Eventos. Repita o atalho para ocultar o painel."
 target = "tags_panel"
 hint = "Pressionar o atalho de uma aba já visível oculta o painel para dar mais espaço ao Ladder."
 
