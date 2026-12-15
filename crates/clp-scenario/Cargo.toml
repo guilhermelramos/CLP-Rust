@@ -17,3 +17,6 @@ clp-plant.workspace = true
 ron.workspace = true
 toml.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+roxmltree = "0.21"

@@ -524,6 +524,7 @@ dependencies = [
  "clp-plant",
  "clp-profiles",
  "ron",
+ "roxmltree",
  "serde",
  "tempfile",
  "thiserror 2.0.21",

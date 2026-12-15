@@ -4,6 +4,7 @@ mod conversion;
 pub mod grade;
 pub mod hunt;
 mod runner;
+mod schematic;
 mod simulation;
 mod storage;
 use clp_core::{DataType, Value};
@@ -11,6 +12,7 @@ use clp_ladder::{Diagram, Tags};
 use clp_plant::{Fault, Variation};
 use clp_profiles::Profile;
 pub use runner::*;
+pub use schematic::schematic;
 use serde::{Deserialize, Serialize};
 pub use simulation::*;
 use std::{

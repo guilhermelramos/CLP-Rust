@@ -1,0 +1,77 @@
+use clp_scenario::{Error, LESSONS, schematic};
+
+fn svg(id: &str) -> Result<String, Error> {
+    let lesson = LESSONS
+        .iter()
+        .find(|lesson| lesson.id == id)
+        .ok_or_else(|| Error::Invalid(format!("Aula {id} não empacotada")))?;
+    schematic(&lesson.project()?)
+}
+
+#[test]
+fn every_lesson_gives_a_well_formed_svg_with_all_wired_addresses()
+-> Result<(), Box<dyn std::error::Error>> {
+    for lesson in LESSONS.iter() {
+        let project = lesson.project()?;
+        let text = schematic(&project)?;
+        let document = roxmltree::Document::parse(&text)?;
+        assert_eq!(
+            document.root_element().tag_name().name(),
+            "svg",
+            "{}",
+            lesson.id
+        );
+        for address in project.wiring.values() {
+            assert!(
+                text.contains(&format!(">{address}<")),
+                "{}: {address}",
+                lesson.id
+            );
+        }
+        assert_eq!(text, schematic(&lesson.project()?)?, "{}", lesson.id);
+    }
+    Ok(())
+}
+
+#[test]
+fn star_delta_shows_the_three_contactors_and_the_power_circuit() -> Result<(), Error> {
+    let text = svg("star_delta")?;
+    for part in [
+        "Circuito de força",
+        "Circuito de comando",
+        "K1",
+        "K2",
+        "K3",
+        "F1",
+        "U1",
+        "W2",
+    ] {
+        assert!(text.contains(&format!(">{part}")), "{part}");
+    }
+    assert!(text.contains("contator triângulo"));
+    Ok(())
+}
+
+#[test]
+fn plants_without_a_main_contactor_have_only_the_control_circuit() -> Result<(), Error> {
+    let text = svg("tank")?;
+    assert!(text.contains("Circuito de comando"));
+    assert!(!text.contains("Circuito de força"));
+    assert!(text.contains(">K1 · PUMP<"));
+    assert!(text.contains(">Y1 · VALVE<"));
+    Ok(())
+}
+
+#[test]
+fn text_from_the_scenario_is_escaped() -> Result<(), Box<dyn std::error::Error>> {
+    let lesson = LESSONS
+        .iter()
+        .find(|lesson| lesson.id == "motor")
+        .ok_or("motor")?;
+    let mut project = lesson.project()?;
+    project.scenarios[0].name = "A & B <x>".into();
+    let text = schematic(&project)?;
+    roxmltree::Document::parse(&text)?;
+    assert!(text.contains("A &amp; B &lt;x&gt;"));
+    Ok(())
+}

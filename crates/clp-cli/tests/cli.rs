@@ -229,3 +229,32 @@ fn telemetry_is_off_without_the_mqtt_feature() -> Result {
     assert!(String::from_utf8(result.stderr)?.contains("--features mqtt"));
     Ok(())
 }
+
+#[test]
+fn schematic_writes_an_svg_without_overwriting_the_scenario() -> Result {
+    let tmp = tempfile::tempdir()?;
+    let scenario = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("scenarios")
+        .join("star_delta.toml");
+    let svg = tmp.path().join("esquema.svg");
+    let result = cli()
+        .arg("schematic")
+        .arg(&scenario)
+        .arg("-o")
+        .arg(&svg)
+        .output()?;
+    assert!(result.status.success());
+    let text = fs::read_to_string(&svg)?;
+    assert!(text.starts_with("<svg") && text.contains("Circuito de força"));
+    let same = cli()
+        .arg("schematic")
+        .arg(&scenario)
+        .arg("-o")
+        .arg(&scenario)
+        .output()?;
+    assert!(!same.status.success());
+    Ok(())
+}
