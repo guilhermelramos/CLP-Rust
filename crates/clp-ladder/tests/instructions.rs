@@ -511,6 +511,19 @@ fn normalize_scale_and_pid_saturation_and_manual_tracking() -> Result {
 }
 
 #[test]
+fn pid_power_loss_keeps_auto_integral() -> Result {
+    let mut rig = Rig::new("NO(I0.0) PID(MR0,0.0,0.0,100.0,0.0,TRUE,0.0,AQ0)")?;
+    rig.write("MR0", Value::Real(10.0))?;
+    rig.tick(&[true])?;
+    assert_eq!(rig.read("AQ0")?, Value::Real(10.0));
+    rig.tick(&[false])?;
+    assert_eq!(rig.read("AQ0")?, Value::Real(0.0));
+    rig.tick(&[true])?;
+    assert_eq!(rig.read("AQ0")?, Value::Real(20.0));
+    Ok(())
+}
+
+#[test]
 fn off_delay_requires_another_falling_edge_after_expiry() -> Result {
     let mut rig = Rig::new("NO(I0.0) TOF(T0, MT0)")?;
     rig.write("MT0", Value::Time(20))?;

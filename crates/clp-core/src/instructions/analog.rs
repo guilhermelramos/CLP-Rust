@@ -154,6 +154,12 @@ impl Instruction for Pid {
         let output = self.output.resolve_address(ctx)?;
         if !power {
             self.last = None;
+            if self.was_manual {
+                // The manual output is gone (now forced to zero), so its tracking
+                // integral must not be used for bumpless transfer on re-enable.
+                self.was_manual = false;
+                self.integral = 0.0;
+            }
             ctx.memory.write(output, Value::Real(0.0))?;
             return Ok(false);
         }
