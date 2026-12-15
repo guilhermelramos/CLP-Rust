@@ -423,6 +423,13 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
         ),
         item(
             "Visão",
+            "Painel: Visão elétrica",
+            "",
+            "visao eletrica esquema painel comando forca botoeira contator sinaleiro diagrama rele",
+            CommandAction::Panel(Pane::Electrical),
+        ),
+        item(
+            "Visão",
             "Restaurar layout padrão dos painéis",
             "",
             "layout paineis restaurar padrao resetar docas",

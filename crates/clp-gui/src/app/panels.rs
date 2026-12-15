@@ -25,6 +25,7 @@ pub(super) enum Pane {
     Tags,
     Properties,
     Xref,
+    Electrical,
     Trend,
     Bits,
     Watch,
@@ -34,13 +35,14 @@ pub(super) enum Pane {
 
 impl Pane {
     /// Every panel that can be hidden, in the order of the menu.
-    pub(super) const OPTIONAL: [Self; 11] = [
+    pub(super) const OPTIONAL: [Self; 12] = [
         Self::Plant,
         Self::Io,
         Self::Faults,
         Self::Tags,
         Self::Properties,
         Self::Xref,
+        Self::Electrical,
         Self::Trend,
         Self::Bits,
         Self::Watch,
@@ -57,6 +59,7 @@ impl Pane {
             Self::Tags => "Tags",
             Self::Properties => "Propriedades",
             Self::Xref => "Referência cruzada",
+            Self::Electrical => "Visão elétrica",
             Self::Trend => "Tendências",
             Self::Bits => "Diagrama de bits",
             Self::Watch => "Observação e força",
@@ -149,12 +152,13 @@ fn default_tree() -> Tree<Pane> {
         Pane::Tags,
         Pane::Properties,
         Pane::Xref,
+        Pane::Electrical,
     ]
     .into_iter()
     .map(|pane| {
         let id = tiles.insert_pane(pane);
-        // The cross reference starts hidden; it is one click away in the panels menu.
-        tiles.set_visible(id, pane != Pane::Xref);
+        // The cross reference and the electrical view start hidden; it is one click away in the panels menu.
+        tiles.set_visible(id, !matches!(pane, Pane::Xref | Pane::Electrical));
         id
     })
     .collect();
@@ -563,9 +567,13 @@ impl Workbench {
         let rect = ui.max_rect();
         let (fill, margin) = match pane {
             Pane::Editor => (p.paper, vec2(0.0, 0.0)),
-            Pane::Plant | Pane::Io | Pane::Faults | Pane::Tags | Pane::Properties | Pane::Xref => {
-                (p.surface, vec2(14.0, 9.0))
-            }
+            Pane::Plant
+            | Pane::Io
+            | Pane::Faults
+            | Pane::Tags
+            | Pane::Properties
+            | Pane::Xref
+            | Pane::Electrical => (p.surface, vec2(14.0, 9.0)),
             _ => (p.surface, vec2(13.0, 6.0)),
         };
         ui.painter().rect_filled(rect, 0.0, fill);
@@ -588,6 +596,7 @@ impl Workbench {
                 Pane::Events => self.events_panel(ui),
                 Pane::Exercise => self.exercise_and_hunt_ui(ui),
                 Pane::Xref => self.xref_panel(ui),
+                Pane::Electrical => self.electrical_panel(ui),
                 Pane::Plant | Pane::Io | Pane::Faults | Pane::Tags | Pane::Properties => {
                     self.sidebar_panel(ui, pane);
                 }

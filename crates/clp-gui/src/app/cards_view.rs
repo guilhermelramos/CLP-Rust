@@ -2555,6 +2555,7 @@ fn feature_for_pane(pane: Pane) -> Option<&'static str> {
         Pane::Watch => Some("painel_observacao_forca"),
         Pane::Events => Some("painel_eventos"),
         Pane::Exercise => Some("painel_exercicio"),
+        Pane::Electrical => Some("painel_visao_eletrica"),
         Pane::Editor => None,
     }
 }

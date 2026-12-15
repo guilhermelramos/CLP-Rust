@@ -25,6 +25,15 @@ impl Workbench {
                                 if expand_resp.clicked() {
                                     self.plant_zoom_toggle();
                                 }
+                                if ui
+                                    .button("Visão elétrica")
+                                    .on_hover_text(
+                                        "Mostra a mesma planta como esquema de painel: botoeiras, contatores e sinaleiros",
+                                    )
+                                    .clicked()
+                                {
+                                    self.reveal(Pane::Electrical);
+                                }
                                 if !self.sim.plant.powered() {
                                     ui.label(label("Sem energia", 12.0, p.red));
                                 }

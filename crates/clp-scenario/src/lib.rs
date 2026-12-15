@@ -19,7 +19,9 @@ pub use clp_plant::{ContactForm, FREE, IoElement, IoKind, IoPanel};
 use clp_plant::{Engine, Fault, Variation};
 use clp_profiles::Profile;
 pub use runner::*;
-pub use schematic::schematic;
+pub use schematic::{
+    Device as ElectricalDevice, Electrical, Motor, Symbol as DeviceSymbol, electrical, schematic,
+};
 use serde::{Deserialize, Serialize};
 pub use simulation::*;
 use std::{

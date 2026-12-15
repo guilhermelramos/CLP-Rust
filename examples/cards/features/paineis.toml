@@ -261,3 +261,25 @@ common_errors = [
   "Procurar o comando no menu Simulação, de onde ele saiu na barra nova.",
   "Esperar que o layout restaurado seja salvo só no próximo fechamento: ele fica guardado como o layout atual.",
 ]
+
+[[cards]]
+id = "painel_visao_eletrica"
+name = "Painel Visão elétrica"
+category = "Exibir"
+summary = "Mostra o esquema elétrico da planta com contatos, bobinas e força."
+description = "A Visão elétrica desenha o que um eletricista veria no painel, com as mesmas tags da planta e do Ladder. Ela tem as abas Painel de comando, Diagrama de comando e, quando a planta tem motor, Força com o circuito trifásico e a partida estrela-triângulo. Os fios acendem quando há corrente e cada contato aparece fechado exatamente quando o sinal vale 1, então você acompanha a simulação no esquema. O painel nasce oculto: abra pelo botão do painel Planta, por Exibir > Painéis ou pelo Ctrl+K."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Clique em Visão elétrica no painel Planta, escolha Exibir > Painéis > Visão elétrica ou procure o comando no Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O esquema elétrico do projeto aparece acoplável e acompanha a simulação, com fios acesos, contatos abertos ou fechados e o motor girando." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Painel acoplável", description = "Botão no painel Planta, menu Exibir > Painéis e paleta Ctrl+K." },
+  { name = "Abas", kind = "Seleção", description = "Painel de comando mostra botoeiras, sensores, entradas e saídas e cargas, Diagrama de comando mostra o Ladder como diagrama de relés e Força mostra o circuito do motor." },
+]
+common_errors = [
+  "Achar que o esquema é um segundo programa: ele só reflete as tags e o Ladder do projeto.",
+  "Esperar que o botão de parada apareça com a barra de contato fechado: só o contato que repousa em 1, como a emergência, leva a barra.",
+  "Procurar a aba Força numa planta sem motor: ela só existe quando o circuito tem um motor.",
+]
