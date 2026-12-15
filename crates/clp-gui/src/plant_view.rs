@@ -3,6 +3,8 @@ mod coldroom;
 mod command;
 mod faults;
 mod filling;
+mod free;
+mod free_editor;
 mod gate;
 mod panel;
 mod parking;
@@ -19,6 +21,7 @@ use std::{cell::RefCell, f32::consts::TAU};
 pub use touch::{DrawReport, Touch};
 
 pub use command::{Contact, command_button};
+pub use free_editor::free_panel_editor;
 
 const STEEL: Color = Color::from_rgb(128, 156, 174);
 const LIGHT: Color = Color::from_rgb(214, 228, 235);
@@ -85,6 +88,7 @@ pub fn draw_linked_with_faults(
         "elevator" => s.elevator(),
         "gate" => s.gate(),
         "coldroom" => s.coldroom(),
+        clp_plant::FREE => s.free(),
         _ => s.text(200.0, 120.0, "Processo externo", 15.0, SUB),
     }
     if show_faults {

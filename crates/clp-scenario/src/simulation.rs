@@ -1,7 +1,7 @@
 use super::{Action, Error, Event, Project, Result, parse_initial_value};
 use clp_core::{Address, Area, Mode, Outcome, Plc, ProcessImage, Value};
 use clp_ladder::{Tags, compile_with_udts, resolve_typed, resolve_typed_with_index};
-use clp_plant::{Direction, Engine, Fault, Signals};
+use clp_plant::{Direction, Engine, Fault, IoPanel, Signals};
 use clp_profiles::Profile;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +25,8 @@ pub struct Simulation {
     pub next_scan_ms: u64,
     pub state: Signals,
     pub links: BTreeMap<String, Address>,
+    /// Field devices of a free I/O panel, for drawing them; `None` for the ready-made plants.
+    pub panel: Option<IoPanel>,
     inputs: Vec<(String, Address)>,
     initials: Vec<(Address, Value)>,
     retained: BTreeSet<Address>,
@@ -124,6 +126,7 @@ impl Simulation {
             plant,
             used,
             links,
+            panel: project.panel.clone(),
             inputs,
             initials,
             retained,

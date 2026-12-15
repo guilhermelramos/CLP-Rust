@@ -77,6 +77,12 @@ impl Workbench {
                         }
                     }
                     self.controls(ui);
+                    if self.editor.project.panel.is_some()
+                        && let Some(project) =
+                            plant_view::free_panel_editor(ui, &self.editor.project)
+                    {
+                        self.editor.change(|p, _| *p = project);
+                    }
                     ui.add_space(4.0);
                     ui.separator();
                     ui.label(label("Sinais de campo", 13.0, p.sub));
@@ -136,6 +142,9 @@ impl Workbench {
     }
 
     fn controls(&mut self, ui: &mut Ui) {
+        if self.editor.project.panel.is_some() {
+            return; // the free panel operates its own devices, with their contact form and latching
+        }
         let ports = self.sim.plant.ports().to_vec();
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {

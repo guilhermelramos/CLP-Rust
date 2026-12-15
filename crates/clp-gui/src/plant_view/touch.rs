@@ -24,7 +24,7 @@ pub struct DrawReport {
 type Area = (f32, f32, f32, f32);
 
 impl Scene<'_> {
-    fn zone(&self, key: &'static str, rect: Rect, sense: Sense, tip: &str) -> Response {
+    pub(super) fn zone(&self, key: &'static str, rect: Rect, sense: Sense, tip: &str) -> Response {
         let id = Id::unique(("plant_touch", self.plant, key));
         let response = self.ui.interact(rect, id, sense).on_hover_text(tip);
         if response.hovered() {
@@ -44,11 +44,11 @@ impl Scene<'_> {
         response
     }
 
-    fn held(&self, key: &str) -> bool {
+    pub(super) fn held(&self, key: &str) -> bool {
         self.sim.plant.controls().get(key) == Some(&Value::Bool(true))
     }
 
-    fn push(&self, touch: Touch) {
+    pub(super) fn push(&self, touch: Touch) {
         self.touches.borrow_mut().push(touch);
     }
 
@@ -90,7 +90,7 @@ impl Scene<'_> {
     }
 
     /// Horizontal slider: drag the knob or click the track.
-    fn slider(&self, name: &'static str, track: (f32, f32, f32), max: f32, tip: &str) {
+    pub(super) fn slider(&self, name: &'static str, track: (f32, f32, f32), max: f32, tip: &str) {
         let (x, y, w) = track;
         let value = self
             .sim
@@ -182,7 +182,7 @@ impl Scene<'_> {
         }
     }
 
-    fn inspect(&self, port: &'static str, area: Area, label: &str) {
+    pub(super) fn inspect(&self, port: &'static str, area: Area, label: &str) {
         if !self.sim.links.contains_key(port) {
             return;
         }
