@@ -1,5 +1,5 @@
 use super::*;
-use crate::plant_view;
+use crate::plant_view::{self, Touch};
 
 impl Workbench {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
@@ -25,6 +25,7 @@ impl Workbench {
             .id_salt("process")
             .show(ui, |ui| match self.sidebar {
                 Sidebar::Plant => {
+                    let mut touches = Vec::new();
                     if let Ok(s) = self.editor.project.scenario() {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(label(&s.name, 16.0, p.ink));
@@ -34,7 +35,16 @@ impl Workbench {
                                 }
                             });
                         });
-                        plant_view::draw(ui, &s.plant, &self.sim);
+                        touches = plant_view::draw(ui, &s.plant, &self.sim);
+                    }
+                    for touch in touches {
+                        match touch {
+                            Touch::Press(name) => self.press(name),
+                            Touch::Set(name, value) => {
+                                self.release_at.remove(name);
+                                self.control(name, value);
+                            }
+                        }
                     }
                     self.controls(ui);
                     ui.add_space(4.0);
@@ -86,6 +96,13 @@ impl Workbench {
         }
     }
 
+    /// Momentary pushbutton: on now, released 180 ms of virtual time later.
+    fn press(&mut self, name: &str) {
+        self.control(name, Value::Bool(true));
+        self.release_at
+            .insert(name.into(), self.sim.next_scan_ms.saturating_add(180));
+    }
+
     fn controls(&mut self, ui: &mut Ui) {
         let ports = self.sim.plant.ports().to_vec();
         ui.add_space(4.0);
@@ -115,9 +132,7 @@ impl Workbench {
                         "Comando momentâneo de 180 ms. Use a aba E/S para manter acionado.",
                     );
                     if r.clicked() {
-                        self.control(name, Value::Bool(true));
-                        self.release_at
-                            .insert(name.into(), self.sim.next_scan_ms.saturating_add(180));
+                        self.press(name);
                     }
                 }
             }

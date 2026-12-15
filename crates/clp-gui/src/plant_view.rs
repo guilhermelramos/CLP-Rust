@@ -2,13 +2,15 @@
 mod faults;
 mod panel;
 mod particles;
+mod touch;
 use crate::style::*;
 use clp_scenario::Simulation;
 use eframe::egui::{
     Align2, Color32 as Color, Context, FontId, Id, Painter, Pos2, Rect, Sense, Shape, Stroke,
     StrokeKind, Ui, vec2,
 };
-use std::f32::consts::TAU;
+use std::{cell::RefCell, f32::consts::TAU};
+pub use touch::Touch;
 
 const STEEL: Color = Color::from_rgb(128, 156, 174);
 const LIGHT: Color = Color::from_rgb(214, 228, 235);
@@ -17,11 +19,14 @@ const TEAL: Color = Color::from_rgb(16, 177, 148);
 const WARM: Color = Color::from_rgb(246, 155, 54);
 const DEEP: Color = Color::from_rgb(32, 80, 113);
 
-pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) {
+/// Draw the plant and return what the student touched on it.
+pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) -> Vec<Touch> {
     let w = ui.available_width();
     let scale = w / 400.0;
     let (rect, _) = ui.allocate_exact_size(vec2(w, 246.0 * scale), Sense::hover());
     let s = Scene {
+        ui,
+        touches: RefCell::default(),
         ctx: ui.ctx().clone(),
         plant: id,
         p: ui.painter_at(rect),
@@ -49,12 +54,16 @@ pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) {
         _ => s.text(200.0, 120.0, "Processo externo", 15.0, SUB),
     }
     s.faults();
+    s.zones();
+    s.touches.into_inner()
 }
 
 /// Seconds for a bistable part (valve, reject piston) to travel between its ends.
 const TRAVEL: f32 = 0.22;
 
 struct Scene<'a> {
+    ui: &'a Ui,
+    touches: RefCell<Vec<Touch>>,
     ctx: Context,
     plant: &'a str,
     p: Painter,
@@ -701,7 +710,9 @@ mod tests {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(420.0, 300.0))),
             ..Default::default()
         };
-        let mut frame = ctx.run_ui(input, |ui| draw(ui, id, sim));
+        let mut frame = ctx.run_ui(input, |ui| {
+            draw(ui, id, sim);
+        });
         frame.textures_delta.clear();
         frame.shapes.len()
     }
@@ -748,6 +759,87 @@ mod tests {
         let busy = render(&sim, "tank");
         assert!(busy > idle + 20, "{busy} vs {idle}");
         assert_eq!(render(&sim, "tank"), busy);
+        Ok(())
+    }
+
+    /// Run one frame of `draw` with the given pointer events and collect the touches.
+    fn frame(
+        ctx: &Context,
+        sim: &Simulation,
+        id: &str,
+        time: f64,
+        events: Vec<eframe::egui::Event>,
+    ) -> Vec<Touch> {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut touches = Vec::new();
+        let mut out = ctx.run_ui(input, |ui| touches = draw(ui, id, sim));
+        out.textures_delta.clear();
+        touches
+    }
+
+    fn click(ctx: &Context, sim: &Simulation, id: &str, at: Pos2) -> Vec<Touch> {
+        use eframe::egui::{Event, Modifiers, PointerButton};
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(ctx, sim, id, 0.0, vec![Event::PointerMoved(at)]);
+        frame(ctx, sim, id, 0.05, vec![button(true)]);
+        frame(ctx, sim, id, 0.10, vec![button(false)])
+    }
+
+    #[test]
+    fn clicking_a_drawn_button_presses_the_control() -> Result<(), Box<dyn std::error::Error>> {
+        for (plant, at, expected) in [
+            ("motor", Pos2::new(36.0, 18.0), Touch::Press("start")),
+            ("motor", Pos2::new(90.0, 18.0), Touch::Press("stop")),
+            ("elevator", Pos2::new(75.0, 121.0), Touch::Press("call2")),
+            ("traffic", Pos2::new(40.0, 232.0), Touch::Press("request")),
+        ] {
+            let lesson = LESSONS
+                .iter()
+                .find(|l| l.id == plant)
+                .ok_or("lesson missing")?;
+            let sim = Simulation::new(&lesson.project()?)?;
+            let ctx = Context::default();
+            assert_eq!(click(&ctx, &sim, plant, at), vec![expected], "{plant}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dragging_the_oven_slider_sets_the_reference() -> Result<(), Box<dyn std::error::Error>> {
+        use eframe::egui::{Event, Modifiers, PointerButton};
+        let ctx = Context::default();
+        let lesson = LESSONS
+            .iter()
+            .find(|l| l.id == "oven")
+            .ok_or("oven lesson missing")?;
+        let sim = Simulation::new(&lesson.project()?)?;
+        let start = Pos2::new(293.0, 102.0);
+        let end = Pos2::new(323.0, 102.0);
+        frame(&ctx, &sim, "oven", 0.0, vec![Event::PointerMoved(start)]);
+        let press = Event::PointerButton {
+            pos: start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&ctx, &sim, "oven", 0.05, vec![press]);
+        let touches = frame(&ctx, &sim, "oven", 0.10, vec![Event::PointerMoved(end)]);
+        assert!(
+            touches.iter().any(
+                |t| matches!(t, Touch::Set("setpoint", clp_core::Value::Real(v)) if *v >= 235.0)
+            ),
+            "{touches:?}"
+        );
         Ok(())
     }
 }
