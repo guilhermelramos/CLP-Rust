@@ -1,4 +1,4 @@
-use crate::{Cursor, Editor, style::*};
+use crate::{Cursor, Editor, editor::Placement, style::*};
 use clp_core::{Address, Area, Clock, Node, Operation, ProcessImage, ScanPhase, Value};
 use clp_ladder::{CrossReference, Element, literal, resolve};
 use clp_scenario::Simulation;
@@ -192,7 +192,15 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(mix(ar, br), mix(ag, bg), mix(ab, bb), mix(aa, ba))
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Drag {
+    Instruction(&'static str),
+    Rung(usize),
+}
+
 pub enum Gesture {
+    Place(&'static str, Placement),
+    MoveRung(usize, usize),
     Select(Cursor),
     Edit(Cursor),
     Insert(Cursor),
@@ -377,6 +385,7 @@ struct Grid<'a> {
     zoom: f32,
     online: bool,
     active_phase: Option<ScanPhase>,
+    instruction: Option<(&'static str, Pos2)>,
     any_live_wire: Cell<bool>,
     any_pulse: Cell<bool>,
     any_smooth: Cell<bool>,
@@ -438,7 +447,13 @@ impl Grid<'_> {
             Stroke::new(lerp(1.6, 2.9, level), lerp_color(p.sub, p.live, level)),
         );
         if level > 0.08 {
-            if powered && self.online {
+            if powered
+                && self.online
+                && (b - a).length() > 0.5
+                && self
+                    .ui
+                    .is_rect_visible(Rect::from_two_pos(a, b).expand(2.0))
+            {
                 self.any_live_wire.set(true);
             }
             if (b - a).length() > 0.5 {
@@ -471,7 +486,8 @@ impl Grid<'_> {
         let dropping = response
             .dnd_hover_payload::<Cursor>()
             .is_some_and(|source| source.as_ref() != c);
-        if let Some(source) = response.dnd_release_payload::<Cursor>() {
+        // egui takes the payload before downcasting, even if its type differs.
+        if dropping && let Some(source) = response.dnd_release_payload::<Cursor>() {
             self.event = Some(Gesture::Move((*source).clone(), c.clone()));
         } else if response.double_clicked() {
             self.event = Some(if empty {
@@ -533,6 +549,84 @@ impl Grid<'_> {
         response
     }
 
+    fn preview(&mut self, start: Pos2, end: Pos2, label: &str, gesture: Gesture) {
+        let painter = self
+            .ui
+            .ctx()
+            .layer_painter(egui::LayerId::new(
+                egui::Order::Tooltip,
+                self.ui.scope_id().with("drop-preview"),
+            ))
+            .with_clip_rect(self.ui.clip_rect());
+        let p = self.palette;
+        painter.line_segment([start, end], Stroke::new(3.0, p.blue));
+        for point in [start, end] {
+            painter.circle_filled(point, 3.5, p.blue);
+        }
+        let galley = painter.layout_no_wrap(label.to_owned(), bold(12.0), p.ink);
+        let bounds = self.ui.clip_rect();
+        let size = galley.size() + vec2(14.0, 6.0);
+        let pos = (start + vec2(6.0, -size.y))
+            .min(bounds.max - size)
+            .max(bounds.min);
+        painter.rect(
+            Rect::from_min_size(pos, size),
+            4,
+            p.surface,
+            Stroke::new(1.0, p.blue),
+            StrokeKind::Inside,
+        );
+        painter.galley(pos + vec2(7.0, 3.0), galley, p.ink);
+        if self.ui.input(|i| i.pointer.primary_released()) {
+            egui::DragAndDrop::clear_payload(self.ui.ctx());
+            self.event = Some(gesture);
+        }
+    }
+
+    /// Use the same cell geometry as drawing, including stretched wires before coils.
+    fn insertion(&mut self, c: &Cursor, rect: Rect, block: bool) {
+        let Some((op, pos)) = self.instruction else {
+            return;
+        };
+        if !rect.contains(pos) || pos.x >= rect.right() || pos.y >= rect.bottom() {
+            return;
+        }
+        let parallel = block
+            && c.path.len() < 32
+            && matches!(
+                c.element(&self.editor.project.program),
+                Some(Element::Block { .. })
+            )
+            && pos.y > rect.bottom() - rect.height() * 0.25;
+        let mut at = c.clone();
+        let (start, end, label) = if parallel {
+            let line = rect.shrink(5.0);
+            (line.left_bottom(), line.right_bottom(), "Novo ramo")
+        } else {
+            let after = block && pos.x >= rect.center().x;
+            at.index += usize::from(after);
+            let x = if after { rect.right() } else { rect.left() };
+            let label = if !block {
+                "Inserir"
+            } else if after {
+                "Depois"
+            } else {
+                "Antes"
+            };
+            (
+                pos2(x, rect.top() + 6.0),
+                pos2(x, rect.bottom() - 6.0),
+                label,
+            )
+        };
+        self.preview(
+            start,
+            end,
+            label,
+            Gesture::Place(op, Placement { at, parallel }),
+        );
+    }
+
     fn series(
         &mut self,
         series: &[Element],
@@ -565,6 +659,7 @@ impl Grid<'_> {
                 bold(12.0 * z),
                 p.blue,
             );
+            self.insertion(&c, rect, false);
             return;
         }
         for (i, element) in series.iter().enumerate() {
@@ -576,6 +671,11 @@ impl Grid<'_> {
             if i + 1 == series.len() && matches!(element,Element::Block{op,..} if coil(op)) {
                 let next = (rect.right() - width).max(x);
                 self.wire(anim_key(&c, 3, 0), pos2(x, y), pos2(next, y), power);
+                self.insertion(
+                    &c,
+                    Rect::from_min_max(pos2(x, rect.top()), pos2(next, rect.top() + 75.0 * z)),
+                    false,
+                );
                 x = next;
             }
             let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(width, 75.0 * z * h));
@@ -598,6 +698,7 @@ impl Grid<'_> {
                         );
                     }
                     self.block(&c, cell, op, args, power, on);
+                    self.insertion(&c, cell, true);
                     if response.hovered() {
                         if let Some(addr) = block_addr {
                             self.hovered = Some(addr);
@@ -623,6 +724,12 @@ impl Grid<'_> {
                     let l = cell.left() + 12.0 * z;
                     let r = cell.right() - 12.0 * z;
                     let mut top = cell.top();
+                    if let Some((_, pos)) = self.instruction
+                        && cell.contains(pos)
+                        && (pos.x < l || pos.x >= r)
+                    {
+                        self.insertion(&c, cell, true);
+                    }
                     self.wire(anim_key(&c, 4, 0), pos2(cell.left(), y), pos2(l, y), power);
                     self.wire(anim_key(&c, 5, 0), pos2(r, y), pos2(cell.right(), y), on);
                     let branch_on: Vec<bool> = paths
@@ -689,6 +796,15 @@ impl Grid<'_> {
                 pos2(x, y),
                 pos2(rect.right(), y),
                 power,
+            );
+            c.index = series.len();
+            self.insertion(
+                &c,
+                Rect::from_min_max(
+                    pos2(x, rect.top()),
+                    pos2(rect.right(), rect.top() + 75.0 * z),
+                ),
+                false,
             );
         }
     }
@@ -1394,9 +1510,11 @@ impl Grid<'_> {
             .interact(
                 title,
                 self.ui.make_persistent_id(("rung", number)),
-                Sense::click(),
+                Sense::click_and_drag(),
             )
-            .on_hover_text("Clique duplo para editar o comentário");
+            .on_hover_cursor(egui::CursorIcon::Grab)
+            .on_hover_text("Arraste para mover a rede. Clique duplo para editar o comentário.");
+        response.dnd_set_drag_payload(Drag::Rung(number));
         if response.double_clicked() {
             self.event = Some(Gesture::Comment(number));
         } else if response.clicked() {
@@ -1530,7 +1648,34 @@ pub fn show(
             } else {
                 pulses.begin_frame();
             }
+            let drag = egui::DragAndDrop::payload::<Drag>(ui.ctx());
+            let clip = ui.clip_rect();
+            if drag.is_some()
+                && ui.rect_contains_pointer(clip)
+                && let Some(pos) = ui.input(|i| {
+                    i.pointer
+                        .interact_pos()
+                        .filter(|_| i.pointer.primary_down())
+                })
+            {
+                let inner = clip.shrink(20.0_f32.min(clip.width().min(clip.height()) * 0.25));
+                let delta = inner.clamp(pos) - pos;
+                if delta != egui::Vec2::ZERO {
+                    ui.scroll_with_delta(delta);
+                    ui.ctx().request_repaint();
+                }
+            }
+            let instruction = drag.as_deref().and_then(|drag| {
+                if let Drag::Instruction(op) = *drag
+                    && ui.rect_contains_pointer(ui.clip_rect())
+                {
+                    ui.input(|i| i.pointer.interact_pos()).map(|pos| (op, pos))
+                } else {
+                    None
+                }
+            });
             let mut grid = Grid {
+                instruction,
                 ui,
                 editor,
                 sim,
@@ -1556,6 +1701,28 @@ pub fn show(
                 }
                 if grid.ui.is_rect_visible(rect) {
                     grid.rung(i, rect);
+                    if let Some(Drag::Rung(from)) = drag.as_deref().copied()
+                        && grid.ui.rect_contains_pointer(rect)
+                        && let Some(pos) = grid.ui.input(|i| i.pointer.interact_pos())
+                    {
+                        let after = pos.y >= rect.center().y;
+                        let gap = i + usize::from(after);
+                        let to = gap - usize::from(from < gap);
+                        if from != to {
+                            let y = if after {
+                                rect.bottom() - 3.0
+                            } else {
+                                rect.top() + 3.0
+                            };
+                            let visible = rect.intersect(grid.ui.clip_rect());
+                            grid.preview(
+                                pos2(visible.left() + 5.0, y),
+                                pos2(visible.right() - 5.0, y),
+                                &format!("Rede {} → {}", from + 1, to + 1),
+                                Gesture::MoveRung(from, to),
+                            );
+                        }
+                    }
                 }
             }
             if online {
@@ -1568,9 +1735,9 @@ pub fn show(
                         && !sim.plc.paused()
                         && sim.plc.breakpoint().is_none()))
             {
-                grid.ui
-                    .ctx()
-                    .request_repaint_after(Duration::from_millis(16));
+                grid.ui.ctx().request_repaint_after(Duration::from_millis(
+                    if cfg!(target_arch = "wasm32") { 33 } else { 16 },
+                ));
             }
             grid.ui.add_space(10.0);
             grid.ui.horizontal(|ui| {

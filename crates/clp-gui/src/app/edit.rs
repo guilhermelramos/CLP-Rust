@@ -181,6 +181,17 @@ impl Workbench {
                             self.editor.branch();
                         }
                         Gesture::Move(from, to) => self.editor.drag(from, to),
+                        Gesture::Place(op, placement) => {
+                            let original =
+                                self.editor.project.program.rungs[placement.at.rung].clone();
+                            self.block = Some(BlockDialog {
+                                op: op.into(),
+                                args: String::new(),
+                                replace: false,
+                                placement: Some((placement, original)),
+                            });
+                        }
+                        Gesture::MoveRung(from, to) => self.editor.move_rung(from, to),
                         Gesture::Breakpoint(i) => self.toggle_breakpoint(i),
                         Gesture::Comment(i) => self.comment_dialog(i),
                         Gesture::AddRung => self.editor.add_rung(),
@@ -338,11 +349,11 @@ impl Workbench {
                 }
             }
             ui.separator();
-            if ui
-                .button("+ Bloco")
-                .on_hover_text("Escolher uma instrução")
-                .clicked()
-            {
+            let block = ui
+                .add(egui::Button::new("+ Bloco").sense(egui::Sense::click_and_drag()))
+                .on_hover_text("Clique ou arraste para a rede e escolha uma instrução");
+            block.dnd_set_drag_payload(grid::Drag::Instruction("TON"));
+            if block.clicked() {
                 self.new_block("TON");
             }
             if ui
@@ -607,6 +618,7 @@ impl Workbench {
 
     pub(super) fn new_block(&mut self, op: &str) {
         self.block = Some(BlockDialog {
+            placement: None,
             op: op.into(),
             args: String::new(),
             replace: false,
@@ -616,6 +628,7 @@ impl Workbench {
         match self.editor.selected.element(&self.editor.project.program) {
             Some(Element::Block { op, args }) => {
                 self.block = Some(BlockDialog {
+                    placement: None,
                     op: op.clone(),
                     args: args.join(", "),
                     replace: true,
@@ -732,7 +745,17 @@ impl Workbench {
                 )) && let [r] = d.rungs.as_slice()
                     && let [el] = r.elements.as_slice()
                 {
-                    self.editor.insert(el.clone(), block.replace);
+                    if let Some((placement, original)) = block.placement.take() {
+                        if self.editor.project.program.rungs.get(placement.at.rung)
+                            == Some(&original)
+                        {
+                            self.editor.place(placement, el.clone());
+                        } else {
+                            self.log("A rede mudou. Arraste a peça novamente.", true);
+                        }
+                    } else {
+                        self.editor.insert(el.clone(), block.replace);
+                    }
                     keep = false;
                 }
             }
@@ -850,8 +873,14 @@ impl Workbench {
     }
 }
 
-fn palette_icon_button(ui: &mut Ui, op: &str, accessible: &str, hint: &str) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(42.0, 27.0), egui::Sense::click());
+fn palette_icon_button(
+    ui: &mut Ui,
+    op: &'static str,
+    accessible: &str,
+    hint: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(42.0, 27.0), egui::Sense::click_and_drag());
+    response.dnd_set_drag_payload(grid::Drag::Instruction(op));
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), accessible));
     if ui.is_rect_visible(rect) {
@@ -875,7 +904,9 @@ fn palette_icon_button(ui: &mut Ui, op: &str, accessible: &str, hint: &str) -> e
         draw_palette_symbol(painter, rect.center(), op, visuals.fg_stroke.color);
     }
     response
-        .on_hover_text(hint)
+        .on_hover_text(format!(
+            "{hint}\nArraste para inserir. Solte na base da peça para criar um ramo."
+        ))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
