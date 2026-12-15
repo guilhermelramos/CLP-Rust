@@ -77,7 +77,6 @@ fn tp_reset_does_not_create_a_false_rising_edge() -> Result<()> {
 }
 
 #[test]
-#[ignore = "T-3: SCALE_X liga $OVERFLOW antes de arredondar para o destino inteiro"]
 fn scale_x_overflow_checks_the_rounded_destination() -> Result<()> {
     let (profile, mut plc) = rig("SCALE_X(0, MR0, 32767, MW0)")?;
     plc.memory

@@ -234,6 +234,30 @@ fn scaling_and_pid_units() -> Result<(), Error> {
 }
 
 #[test]
+fn scale_x_checks_overflow_after_rounding() -> Result<(), Error> {
+    for (input, want, overflow) in [
+        (1.00001, 32767, false),
+        (1.00002, 32767, true),
+        (-1.00006, -32768, true),
+    ] {
+        let args = [
+            Literal(Int(0)),
+            Literal(Real(input)),
+            Literal(Int(32767)),
+            Ref(WORD),
+        ];
+        let (_, image) = evaluate("SCALE_X", &args, true)?;
+        assert_eq!(image.read(WORD)?, Int(want), "input {input}");
+        assert_eq!(
+            image.read(crate::OVERFLOW)?,
+            Bool(overflow),
+            "overflow for {input}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn control_instructions_only_branch_with_continuity() -> Result<(), Error> {
     for (op, args, flow) in [
         ("JMP", vec![Target(9)], Flow::Jump(9)),

@@ -82,7 +82,7 @@ instruction = "SCALE_X"
 name = "Escala (SCALE_X)"
 category = "analog"
 summary = "Transforma uma fração de 0,0 a 1,0 em um valor de faixa."
-description = "SCALE_X recebe mínimo, fração, máximo e destino. Ela multiplica a fração REAL pela largura da faixa e soma o mínimo, gravando o valor no destino com o mesmo tipo dos limites. A entrada precisa ser REAL, enquanto limites e destino podem ser INT, DINT ou REAL. O resultado é arredondado quando o destino é inteiro. Se a fração estiver fora de 0,0 a 1,0, o valor pode sair da faixa e ligar $OVERFLOW quando não couber no destino."
+description = "SCALE_X recebe mínimo, fração, máximo e destino. Ela multiplica a fração REAL pela largura da faixa e soma o mínimo, gravando o valor no destino com o mesmo tipo dos limites. A entrada precisa ser REAL, enquanto limites e destino podem ser INT, DINT ou REAL. O resultado é arredondado quando o destino é inteiro, e só depois disso é verificado se cabe: a fração pode sair de 0,0 a 1,0 e o valor bruto passar da faixa sem ligar $OVERFLOW se o arredondamento couber no destino."
 common_errors = [
   "Passar entrada INT; a fração do SCALE_X precisa ser REAL.",
   "Usar limites de tipos diferentes.",
