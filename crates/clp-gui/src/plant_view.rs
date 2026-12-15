@@ -1,5 +1,6 @@
 //! Vector equipment drawings, scaled uniformly in a 400 × 246 workspace.
 mod faults;
+mod particles;
 use crate::style::*;
 use clp_scenario::Simulation;
 use eframe::egui::{
@@ -284,6 +285,7 @@ impl Scene<'_> {
             12.0,
             if valve { LIVE } else { SUB },
         );
+        self.tank_particles(y, pump, valve);
         self.tag(198.0, 227.0, "LT-01");
     }
 
@@ -310,6 +312,9 @@ impl Scene<'_> {
         self.dot(261.0, 119.0, 49.0, LIGHT);
         self.rotor(261.0, 119.0, 38.0, self.state("turns") * TAU);
         self.text(271.0, 30.0, format!("{rpm:.0} rpm"), 17.0, INK);
+        if self.on("thermal") {
+            self.smoke(166.0, 40.0);
+        }
         let indicators = if star_delta {
             vec![
                 ("main", "Geral"),
@@ -404,6 +409,7 @@ impl Scene<'_> {
             14.0,
             INK,
         );
+        self.mixer_particles(y);
         self.tag(198.0, 222.0, format!("Lotes  {:.0}", self.state("cycles")));
     }
 
@@ -447,6 +453,7 @@ impl Scene<'_> {
         self.text(293.0, 143.0, format!("{heat:.0}%"), 15.0, INK);
         self.fill(265.0, 164.0, 56.0, 8.0, 3.0, LINE);
         self.fill(265.0, 164.0, 0.56 * heat.clamp(0.0, 100.0), 8.0, 3.0, WARM);
+        self.oven_particles(heat);
         for x in [80.0, 284.0] {
             self.fill(x, 212.0, 36.0, 9.0, 2.0, INK);
         }
@@ -717,6 +724,28 @@ mod tests {
             sim.inject("power", Some(Fault::PowerLoss))?;
             assert!(render(&sim, &id) > clean, "{id} blackout");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn particles_depend_only_on_virtual_time() -> Result<(), Box<dyn std::error::Error>> {
+        let lesson = LESSONS
+            .iter()
+            .find(|l| l.id == "tank")
+            .ok_or("tank lesson missing")?;
+        let project = lesson.project()?;
+        let mut sim = Simulation::new(&project)?;
+        let idle = render(&sim, "tank");
+        sim.mode(clp_core::Mode::Run)?;
+        sim.plant
+            .set_control("start", clp_core::Value::Bool(true))?;
+        for _ in 0..100 {
+            sim.tick(false)?;
+        }
+        assert!(sim.plant.signal("pump").is_ok_and(|v| v.as_number() > 0.0));
+        let busy = render(&sim, "tank");
+        assert!(busy > idle + 20, "{busy} vs {idle}");
+        assert_eq!(render(&sim, "tank"), busy);
         Ok(())
     }
 }
