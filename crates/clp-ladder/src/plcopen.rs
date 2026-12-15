@@ -254,6 +254,26 @@ impl Writer<'_> {
                 };
                 ("EN", data, vec!["ENO", "OUT"], "ENO")
             }
+            "LIMIT" | "SEL" | "MIN" | "MAX" | "SQRT" | "EXPT" | "TRUNC" => {
+                const NUMBERED: [&str; 8] =
+                    ["IN1", "IN2", "IN3", "IN4", "IN5", "IN6", "IN7", "IN8"];
+                let (dest, sources) = args.split_last().ok_or_else(|| self.error(op))?;
+                sink = Some(self.operand(dest)?);
+                let names: &[&'static str] = match op {
+                    "LIMIT" => &["MN", "IN", "MX"],
+                    "SEL" => &["G", "IN0", "IN1"],
+                    "SQRT" | "TRUNC" => &["IN"],
+                    _ => &NUMBERED[..sources.len().min(NUMBERED.len())],
+                };
+                if names.len() != sources.len() {
+                    return Err(self.error(op));
+                }
+                let mut data = Vec::new();
+                for (&name, source) in names.iter().zip(sources) {
+                    data.push((name, self.operand(source)?));
+                }
+                ("EN", data, vec!["ENO", "OUT"], "ENO")
+            }
             _ => return Err(self.error(op)),
         };
         self.body.push_str(&format!(r#"<block localId="{id}" typeName="{op}"{instance} width="124" height="96">{position}<inputVariables><variable formalParameter="{power}">{input}</variable>"#));

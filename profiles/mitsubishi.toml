@@ -9,6 +9,8 @@ instructions = [
   "DIV", "MOD", "NEG", "ABS", "MOVE", "AND", "OR", "XOR", "NOT",
   "SHL", "SHR", "ROL", "ROR", "NORM_X", "SCALE_X", "PID", "LABEL", "JMP",
   "SUBROUTINE", "CALL", "RET", "END", "FB", "USE",
+  "CONV", "ROUND", "TRUNC", "LIMIT", "MIN", "MAX", "SEL", "SQRT", "EXPT",
+  "TEST_BIT", "SET_BIT", "RESET_BIT", "OUT_BIT",
 ]
 
 [memory]
