@@ -683,7 +683,7 @@ impl Grid<'_> {
                 Element::Block { op, args } => {
                     let hit = cell.shrink2(vec2(4.0, 3.0) * z);
                     let response = self.target(&c, hit, false);
-                    let block_addr = primary_address(args, &self.sim.profile, &self.sim.tags);
+                    let block_addr = primary_address(args, self.sim);
                     if let (Some(target), Some(addr)) = (self.linked_hover, block_addr)
                         && same_instance(target, addr)
                     {
@@ -828,7 +828,7 @@ impl Grid<'_> {
         let color = lerp_color(p.ink, p.live, on_level);
         let stroke = Stroke::new(lerp(2.2, 2.8, on_level) * z, color);
         let name = args.first().map(String::as_str).unwrap_or("");
-        let addr = resolve(&self.sim.profile, &self.sim.tags, name).ok();
+        let addr = live_address(self.sim, name).ok();
         let invalid_operand = !name.is_empty() && addr.is_none() && literal(name).is_none();
         let force = addr.and_then(|a| self.sim.plc.memory.forced(a)).is_some();
         let title = if invalid_operand && simple(op) {
@@ -1123,9 +1123,7 @@ impl Grid<'_> {
             return false;
         }
         args.iter().any(|tok| {
-            !tok.is_empty()
-                && resolve(&self.sim.profile, &self.sim.tags, tok).is_err()
-                && literal(tok).is_none()
+            !tok.is_empty() && live_address(self.sim, tok).is_err() && literal(tok).is_none()
         })
     }
 
@@ -1159,9 +1157,7 @@ impl Grid<'_> {
 
         match op {
             "TON" | "TOF" | "TP" | "RTO" | "TONR" => {
-                if let Some(instance) = args
-                    .first()
-                    .and_then(|t| resolve(&self.sim.profile, &self.sim.tags, t).ok())
+                if let Some(instance) = args.first().and_then(|t| live_address(self.sim, t).ok())
                     && let Ok(Value::Time(et)) = self
                         .sim
                         .plc
@@ -1203,9 +1199,7 @@ impl Grid<'_> {
                 }
             }
             "CTU" | "CTD" | "CTUD" => {
-                if let Some(instance) = args
-                    .first()
-                    .and_then(|t| resolve(&self.sim.profile, &self.sim.tags, t).ok())
+                if let Some(instance) = args.first().and_then(|t| live_address(self.sim, t).ok())
                     && let Ok(Value::Int(cv)) = self
                         .sim
                         .plc
@@ -1412,7 +1406,7 @@ impl Grid<'_> {
 
         // Fallback for any custom/future block: show the first resolved operand value.
         for token in args {
-            if let Ok(a) = resolve(&self.sim.profile, &self.sim.tags, token) {
+            if let Ok(a) = live_address(self.sim, token) {
                 let mut actual = a;
                 let key = match a.area {
                     Area::TimerQ => {
@@ -1765,35 +1759,36 @@ pub fn same_instance(a: Address, b: Address) -> bool {
     clp_ladder::instance(a) == clp_ladder::instance(b)
 }
 
-fn primary_address(
-    args: &[String],
-    profile: &clp_profiles::Profile,
-    tags: &std::collections::BTreeMap<String, String>,
-) -> Option<Address> {
-    let first = args.first().map(String::as_str).unwrap_or("");
-    resolve(profile, tags, first).ok().or_else(|| {
-        args.iter()
-            .rev()
-            .find_map(|tok| resolve(profile, tags, tok).ok())
+fn live_address(sim: &Simulation, token: &str) -> Result<Address, clp_ladder::Error> {
+    clp_ladder::resolve_typed_with_index(&sim.profile, &sim.tags, &sim.udts, token, &|a| {
+        sim.plc.memory.read(a)
     })
+}
+
+fn primary_address(args: &[String], sim: &Simulation) -> Option<Address> {
+    args.first()
+        .and_then(|first| live_address(sim, first).ok())
+        .or_else(|| {
+            args.iter()
+                .rev()
+                .find_map(|token| live_address(sim, token).ok())
+        })
 }
 
 pub fn find_in_rung(
     diagram: &clp_ladder::Diagram,
     rung: usize,
-    profile: &clp_profiles::Profile,
-    tags: &std::collections::BTreeMap<String, String>,
+    sim: &Simulation,
     target: Address,
 ) -> Option<Cursor> {
     let series = &diagram.rungs.get(rung)?.elements;
-    find_in_series(series, Cursor::root(rung, 0), profile, tags, target)
+    find_in_series(series, Cursor::root(rung, 0), sim, target)
 }
 
 fn find_in_series(
     series: &[Element],
     mut cursor: Cursor,
-    profile: &clp_profiles::Profile,
-    tags: &std::collections::BTreeMap<String, String>,
+    sim: &Simulation,
     target: Address,
 ) -> Option<Cursor> {
     let mut fallback = None;
@@ -1802,7 +1797,7 @@ fn find_in_series(
         match element {
             Element::Block { op, args } => {
                 let uses_target = args.iter().any(|tok| {
-                    resolve(profile, tags, tok)
+                    live_address(sim, tok)
                         .ok()
                         .is_some_and(|a| same_instance(a, target))
                 });
@@ -1815,9 +1810,7 @@ fn find_in_series(
             }
             Element::Parallel(paths) => {
                 for (branch, path) in paths.iter().enumerate() {
-                    if let Some(found) =
-                        find_in_series(path, cursor.child(branch), profile, tags, target)
-                    {
+                    if let Some(found) = find_in_series(path, cursor.child(branch), sim, target) {
                         return Some(found);
                     }
                 }
@@ -1881,7 +1874,7 @@ fn format_block_expr(op: &str, args: &[String]) -> String {
 }
 
 fn operand_value(sim: &Simulation, token: &str) -> Option<Value> {
-    if let Ok(addr) = resolve(&sim.profile, &sim.tags, token) {
+    if let Ok(addr) = live_address(sim, token) {
         sim.plc.memory.read(addr).ok()
     } else {
         literal(token)
@@ -1914,13 +1907,7 @@ fn build_tooltip(
     let mut readers = None;
 
     let first_arg = args.first().map(String::as_str).unwrap_or("");
-    let primary = resolve(&sim.profile, &sim.tags, first_arg)
-        .ok()
-        .or_else(|| {
-            args.iter()
-                .rev()
-                .find_map(|tok| resolve(&sim.profile, &sim.tags, tok).ok())
-        });
+    let primary = primary_address(args, sim);
 
     let push_arg = |lines: &mut Vec<(String, String)>, label: &str, idx: usize| {
         if let Some(tok) = args.get(idx)
@@ -1934,7 +1921,7 @@ fn build_tooltip(
         let canonical = sim.profile.format(addr);
         let tag_label = if !first_arg.is_empty()
             && !first_arg.eq_ignore_ascii_case(&canonical)
-            && resolve(&sim.profile, &sim.tags, first_arg).ok() == Some(addr)
+            && live_address(sim, first_arg).ok() == Some(addr)
         {
             format!("{first_arg} · {canonical}")
         } else {

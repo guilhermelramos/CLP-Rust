@@ -414,22 +414,34 @@ fn operand_autocomplete_suggests_tags_addresses_and_flags_invalid() -> TestResul
         .project()?;
 
     // Symbol prefix suggests matching tags without flagging invalid.
-    let st = edit::assist_operands("NO", "st", &project.profile, &project.tags);
+    let st = edit::assist_operands("NO", "st", &project.profile, &project.tags, &project.udts);
     assert_eq!(st.invalid, None);
     assert!(st.suggestions.iter().any(|(v, _)| v == "START"));
     assert!(st.suggestions.iter().any(|(v, _)| v == "STOP"));
 
     // Address prefix suggests profile addresses without flagging invalid.
-    let addr = edit::assist_operands("NO", "I0.", &project.profile, &project.tags);
+    let addr = edit::assist_operands("NO", "I0.", &project.profile, &project.tags, &project.udts);
     assert_eq!(addr.invalid, None);
     assert!(addr.suggestions.iter().any(|(v, _)| v == "I0.0"));
 
     // Incomplete TIME literal prefix is accepted while typing.
-    let timer = edit::assist_operands("TON", "T0, T#2", &project.profile, &project.tags);
+    let timer = edit::assist_operands(
+        "TON",
+        "T0, T#2",
+        &project.profile,
+        &project.tags,
+        &project.udts,
+    );
     assert_eq!(timer.invalid, None);
 
     // Invalid address or unknown tag is flagged red.
-    let bad = edit::assist_operands("NO", "Q99.9", &project.profile, &project.tags);
+    let bad = edit::assist_operands(
+        "NO",
+        "Q99.9",
+        &project.profile,
+        &project.tags,
+        &project.udts,
+    );
     assert_eq!(bad.invalid.as_deref(), Some("Q99.9"));
 
     // Replacing the last operand preserves earlier comma-separated operands.
@@ -2495,5 +2507,117 @@ fn new_project_selects_plant_and_profile_without_lesson() -> TestResult {
     assert!(app.editor.project.panel.is_none());
     assert!(!app.editor.project.wiring.is_empty());
     assert!(app.active_lesson_id().is_none());
+    Ok(())
+}
+
+#[test]
+fn structured_tags_expand_and_link_to_properties() -> TestResult {
+    let mut project = Project::free("Esteira", "siemens")?;
+    project.udts.insert(
+        "Motor".into(),
+        clp_ladder::UdtDef {
+            fields: [
+                ("Ativo".into(), DataType::Bool),
+                ("Vel".into(), DataType::Int),
+            ]
+            .into(),
+        },
+    );
+    project.tags.insert("Bomba".into(), "Motor".into());
+    project
+        .tags
+        .insert("Sensores".into(), "ARRAY[1..2] OF BOOL AT I0.0".into());
+    project.program = "NO(Bomba.Ativo) COIL(Q0.0)".parse()?;
+    let mut app = Workbench::new(project)?;
+    app.dock = Dock::Watch;
+    app.sidebar = Sidebar::Tags;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let has = |app: &mut Workbench, needle: &str| {
+        frame(app, &ctx, vec![])
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains(needle)))
+    };
+    assert!(has(&mut app, "Bomba.Ativo  M"));
+    click(&mut app, &ctx, "− Bomba")?;
+    assert!(!has(&mut app, "Bomba.Ativo  M"));
+    click(&mut app, &ctx, "+ Bomba")?;
+    assert!(has(&mut app, "Bomba.Ativo  M"));
+    click(&mut app, &ctx, "Sensores")?;
+    assert!(has(&mut app, "Selecione um membro"));
+    click(&mut app, &ctx, "Sensores[2]")?;
+    assert!(has(&mut app, "Editar tag"));
+    app.sidebar = Sidebar::Properties;
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert!(has(&mut app, "Tag Bomba.Ativo"));
+    assert!(!has(&mut app, "Operando inválido"));
+    app.inspector_set_selected_tag_meta_for_test("TRUE", "Selo");
+    click(&mut app, &ctx, "Salvar metadados da tag")?;
+    assert_eq!(app.editor.project.tag_meta["Bomba.Ativo"].comment, "Selo");
+    assert!(!app.editor.project.tags.contains_key("Bomba.Ativo"));
+    Ok(())
+}
+
+#[test]
+fn structured_editor_creates_type_and_array_from_sidebar() -> TestResult {
+    let mut app = Workbench::new(Project::free("Tipos", "iec")?)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.sidebar = Sidebar::Tags;
+    let select = |app: &mut Workbench, title: &str| -> TestResult {
+        for _ in 0..3 {
+            frame(app, &ctx, vec![]);
+        }
+        click(app, &ctx, title)
+    };
+    select(&mut app, "Tipos personalizados (UDT)")?;
+    for _ in 0..12 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    for (hint, value) in [
+        ("Nome do tipo, ex. Motor", "Motor"),
+        ("Nome do campo", "Ativo"),
+    ] {
+        select(&mut app, hint)?;
+        frame(&mut app, &ctx, vec![egui::Event::Text(value.into())]);
+    }
+    select(&mut app, "Criar tipo")?;
+    assert_eq!(
+        app.editor.project.udts["Motor"].fields["Ativo"],
+        DataType::Bool
+    );
+    select(&mut app, "Tipos personalizados (UDT)")?;
+    for _ in 0..12 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    for (name, choice, decl) in [
+        ("Bomba", "UDT · Motor", "Motor"),
+        ("Pecas", "ARRAY de INT", "ARRAY[0..3] OF INT"),
+    ] {
+        select(&mut app, "Ex.: BOMBA_AUX")?;
+        frame(&mut app, &ctx, vec![egui::Event::Text(name.into())]);
+        select(&mut app, "Escolher tipo")?;
+        select(&mut app, choice)?;
+        let button = frame(&mut app, &ctx, vec![])
+            .iter()
+            .rev()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Adicionar tag" => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .ok_or("missing button")?;
+        click_at(&mut app, &ctx, button);
+        assert_eq!(
+            app.editor.project.tags.get(name).map(String::as_str),
+            Some(decl)
+        );
+    }
     Ok(())
 }

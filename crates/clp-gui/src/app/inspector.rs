@@ -385,22 +385,27 @@ impl Workbench {
         if name.is_empty() {
             return Err("Informe o nome da tag.".into());
         }
-        if !is_valid_tag_name(name) {
-            return Err(
-                "Nome de tag inválido (use letras, números e _, começando por letra).".into(),
-            );
+        let project = &self.editor.project;
+        let mut tags = project.tags.clone();
+        let member = structured::base(name) != name;
+        if member {
+            let addr = clp_ladder::resolve_typed(&project.profile, &tags, &project.udts, name)
+                .map_err(|e| e.to_string())?;
+            if !tags.contains_key(structured::base(name)) || project.profile.format(addr) != token {
+                return Err("O endereço do membro é definido pela tag.".into());
+            }
+        } else {
+            if !is_valid_tag_name(name) {
+                return Err(
+                    "Nome de tag inválido (use letras, números e _, começando por letra).".into(),
+                );
+            }
+            tags.insert(name.to_owned(), token.to_owned());
+            structured::validate_members(project, &tags, &project.udts)?;
         }
-        let addr = self
-            .editor
-            .project
-            .profile
-            .address(token)
-            .map_err(|e| e.to_string())?;
-        let mut tags = self.editor.project.tags.clone();
-        tags.insert(name.to_owned(), token.to_owned());
-        clp_ladder::compile(&Diagram::default(), &self.editor.project.profile, &tags)
-            .map_err(|e| e.to_string())?;
         if !initial_trimmed.is_empty() {
+            let addr = clp_ladder::resolve_typed(&project.profile, &tags, &project.udts, name)
+                .map_err(|e| e.to_string())?;
             if addr.area == Area::System {
                 return Err("Bits de sistema não aceitam valor inicial.".into());
             }
@@ -427,9 +432,19 @@ impl Workbench {
         let key = name.to_owned();
         self.editor.change(|p, _| {
             p.tags.remove(&key);
-            p.tag_meta.remove(&key);
+            p.tag_meta.retain(|name, _| structured::base(name) != key);
         });
         self.references = build_references(&self.editor.project);
+    }
+
+    fn occupied_addresses(&self) -> BTreeSet<Address> {
+        let project = &self.editor.project;
+        let mut used = self.sim.used.clone();
+        if let Ok(symbols) = clp_ladder::symbols(&project.profile, &project.tags, &project.udts) {
+            used.extend(symbols.arrays.values().flat_map(|decl| decl.addresses()));
+            used.extend(symbols.udts.values().flat_map(|decl| decl.addresses()));
+        }
+        used
     }
 
     pub(super) fn inline_tag_creator_ui(
@@ -455,7 +470,7 @@ impl Workbench {
                     Some(arg_index),
                     &self.editor.project.profile,
                     &self.editor.project.tags,
-                    &self.sim.used,
+                    &self.occupied_addresses(),
                 );
                 self.inspector.quick_tag_initial.clear();
                 self.inspector.quick_tag_comment.clear();
@@ -592,7 +607,7 @@ impl Workbench {
                         "NO",
                         &self.editor.project.profile,
                         &self.editor.project.tags,
-                        &self.sim.used,
+                        &self.occupied_addresses(),
                     );
                     self.inspector.tag_initial.clear();
                     self.inspector.tag_comment.clear();
@@ -607,6 +622,10 @@ impl Workbench {
         );
         ui.add_space(4.0);
 
+        let project = &self.editor.project;
+        let groups = clp_ladder::symbols(&project.profile, &project.tags, &project.udts)
+            .map(|s| structured::groups(&s))
+            .unwrap_or_default();
         let filter = self.inspector.tag_filter.trim().to_ascii_lowercase();
         let rows: Vec<(String, String, Option<Address>, TagMeta)> = self
             .editor
@@ -626,7 +645,18 @@ impl Workbench {
                     let kind = addr.map_or("inválido", tag_type_label);
                     let hay =
                         format!("{name} {addr_str} {kind} {}", meta.comment).to_ascii_lowercase();
-                    if !hay.contains(&filter) {
+                    if !hay.contains(&filter)
+                        && !groups.get(name).is_some_and(|items| {
+                            items.iter().any(|(key, a)| {
+                                key.to_ascii_lowercase().contains(&filter)
+                                    || project
+                                        .profile
+                                        .format(*a)
+                                        .to_ascii_lowercase()
+                                        .contains(&filter)
+                            })
+                        })
+                    {
                         return None;
                     }
                 }
@@ -649,7 +679,7 @@ impl Workbench {
                         for heading in [
                             "Nome",
                             "Tipo",
-                            "Endereço",
+                            "Endereço / declaração",
                             "Inicial",
                             "Ao vivo",
                             "Comentário",
@@ -659,7 +689,7 @@ impl Workbench {
                         }
                         ui.end_row();
                         for (name, addr_str, addr, meta) in &rows {
-                            let is_selected = self.inspector.tag_name == *name;
+                            let is_selected = structured::base(&self.inspector.tag_name) == name;
                             let name_resp = ui.selectable_label(is_selected, name);
                             if let Some(a) = *addr {
                                 if name_resp.hovered() {
@@ -679,6 +709,13 @@ impl Workbench {
                                         .size(11.5)
                                         .color(p.blue),
                                 );
+                            } else if let Some(items) = groups.get(name) {
+                                let kind = if self.editor.project.udts.contains_key(addr_str) {
+                                    "UDT"
+                                } else {
+                                    "ARRAY"
+                                };
+                                ui.label(label(format!("{kind} ({})", items.len()), 11.5, p.blue));
                             } else {
                                 ui.label(RichText::new("Inválido").size(11.5).color(p.red));
                             }
@@ -758,7 +795,7 @@ impl Workbench {
             self.jump_to_address(addr);
         }
         if let Some(name) = remove_name {
-            if self.inspector.tag_name == name {
+            if structured::base(&self.inspector.tag_name) == name {
                 self.inspector.tag_name.clear();
                 self.inspector.tag_address.clear();
                 self.inspector.tag_initial.clear();
@@ -767,13 +804,64 @@ impl Workbench {
             self.remove_tag(&name);
         }
 
+        if let Some(members) = groups.get(structured::base(&self.inspector.tag_name)) {
+            ui.label("Selecione um membro para editar seu valor inicial e comentário.");
+            ScrollArea::both()
+                .id_salt("tag-members")
+                .max_height(145.0)
+                .show(ui, |ui| {
+                    egui::Grid::new("tag-members-grid")
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for (name, a) in members {
+                                let addr = self.editor.project.profile.format(*a);
+                                if ui
+                                    .selectable_label(self.inspector.tag_name == *name, name)
+                                    .clicked()
+                                {
+                                    let meta = self
+                                        .editor
+                                        .project
+                                        .tag_meta
+                                        .get(name)
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    self.inspector.tag_name.clone_from(name);
+                                    self.inspector.tag_address.clone_from(&addr);
+                                    self.inspector.tag_initial = meta.initial.unwrap_or_default();
+                                    self.inspector.tag_comment = meta.comment;
+                                    self.inspector.tag_form_error = None;
+                                }
+                                ui.monospace(addr);
+                                ui.label(tag_type_label(*a));
+                                if self.compiled == Some(self.editor.revision) {
+                                    let (text, color) = self.format_live_tag_value(*a, p);
+                                    ui.colored_label(color, text);
+                                } else {
+                                    ui.label("—");
+                                }
+                                ui.end_row();
+                            }
+                        });
+                });
+        }
+        self.tag_form(ui);
+    }
+
+    fn tag_form(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
+        self.udt_editor(ui);
+        let name = self.inspector.tag_name.trim();
+        let member = structured::base(name) != name;
+        let aggregate = structured::declaration(&self.editor.project, &self.inspector.tag_address);
         ui.add_space(6.0);
         ui.separator();
-        let editing_existing = self
-            .editor
-            .project
-            .tags
-            .contains_key(self.inspector.tag_name.trim());
+        let editing_existing = member
+            || self
+                .editor
+                .project
+                .tags
+                .contains_key(self.inspector.tag_name.trim());
         ui.label(label(
             if editing_existing {
                 "Editar tag"
@@ -783,6 +871,39 @@ impl Workbench {
             13.5,
             p.ink,
         ));
+        if !member {
+            ui.horizontal_wrapped(|ui| {
+                ui.menu_button("Escolher tipo", |ui| {
+                    if ui.button("Endereço simples").clicked() {
+                        self.inspector.tag_address.clear();
+                        ui.close();
+                    }
+                    for kind in ["BOOL", "INT", "DINT", "REAL", "TIME"] {
+                        if ui.button(format!("ARRAY de {kind}")).clicked() {
+                            self.inspector.tag_address = format!("ARRAY[0..3] OF {kind}");
+                            self.inspector.tag_initial.clear();
+                            ui.close();
+                        }
+                    }
+                    for name in self.editor.project.udts.keys() {
+                        if ui.button(format!("UDT · {name}")).clicked() {
+                            self.inspector.tag_address.clone_from(name);
+                            self.inspector.tag_initial.clear();
+                            ui.close();
+                        }
+                    }
+                });
+                if aggregate
+                    && !self
+                        .editor
+                        .project
+                        .udts
+                        .contains_key(self.inspector.tag_address.trim())
+                {
+                    ui.label("Para arrays, edite os limites e use AT para fixar o endereço base.");
+                }
+            });
+        }
         let addr_assist = self
             .editor
             .project
@@ -808,12 +929,17 @@ impl Workbench {
                 }
                 ui.end_row();
 
-                ui.label(label("Endereço", 12.0, p.sub));
+                ui.label(label(
+                    if aggregate { "Tipo" } else { "Endereço" },
+                    12.0,
+                    p.sub,
+                ));
                 ui.horizontal(|ui| {
                     let mut edit = TextEdit::singleline(&mut self.inspector.tag_address)
-                        .desired_width(110.0)
+                        .interactive(!member)
+                        .desired_width(if aggregate { 180.0 } else { 110.0 })
                         .hint_text("Ex.: M0.0");
-                    if addr_assist.status == AddressStatus::Invalid {
+                    if !aggregate && addr_assist.status == AddressStatus::Invalid {
                         edit = edit.text_color(p.red);
                     }
                     let f = ui.add(edit);
@@ -832,10 +958,16 @@ impl Workbench {
                 ui.end_row();
 
                 ui.label(label("Inicial", 12.0, p.sub));
+                let editable = !aggregate || !self.inspector.tag_initial.is_empty();
                 let f = ui.add(
                     TextEdit::singleline(&mut self.inspector.tag_initial)
+                        .interactive(editable)
                         .desired_width(175.0)
-                        .hint_text("Opcional (ex.: TRUE, 10, T#2s)"),
+                        .hint_text(if aggregate {
+                            "Por membro"
+                        } else {
+                            "Opcional (ex.: TRUE, 10, T#2s)"
+                        }),
                 );
                 if f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     submit = true;
@@ -854,13 +986,14 @@ impl Workbench {
                 ui.end_row();
             });
 
-        if addr_assist.status == AddressStatus::Invalid {
+        if !aggregate && addr_assist.status == AddressStatus::Invalid {
             ui.label(
                 RichText::new("Endereço inválido para o perfil atual.")
                     .size(12.0)
                     .color(p.red),
             );
-        } else if !self.inspector.tag_address.trim().is_empty()
+        } else if !aggregate
+            && !self.inspector.tag_address.trim().is_empty()
             && !addr_assist.suggestions.is_empty()
             && detected_addr.is_none()
         {
@@ -915,6 +1048,15 @@ impl Workbench {
         }
     }
 
+    fn tag_token(&self, name: &str) -> Option<String> {
+        let project = &self.editor.project;
+        project.tags.get(name).cloned().or_else(|| {
+            clp_ladder::resolve_typed(&project.profile, &project.tags, &project.udts, name)
+                .ok()
+                .map(|a| project.profile.format(a))
+        })
+    }
+
     fn sync_properties(&mut self) {
         let cursor_changed = !self.inspector.synced_initialized
             || self.inspector.synced_cursor != self.editor.selected;
@@ -966,7 +1108,13 @@ impl Workbench {
         self.inspector.synced_element = project_element;
 
         let primary_trimmed = self.inspector.primary_operand.trim().to_owned();
-        if self.editor.project.tags.contains_key(&primary_trimmed) {
+        if self
+            .editor
+            .project
+            .tags
+            .contains_key(structured::base(&primary_trimmed))
+            && self.tag_token(&primary_trimmed).is_some()
+        {
             let meta = self
                 .editor
                 .project
@@ -1049,10 +1197,13 @@ impl Workbench {
                 // Live value preview for the primary operand if it resolves to an address.
                 let primary_tok = self.inspector.primary_operand.trim().to_owned();
                 if !primary_tok.is_empty()
-                    && let Ok(addr) = resolve(
+                    && self.compiled == Some(self.editor.revision)
+                    && let Ok(addr) = clp_ladder::resolve_typed_with_index(
                         &self.editor.project.profile,
                         &self.editor.project.tags,
+                        &self.editor.project.udts,
                         &primary_tok,
+                        &|a| self.sim.plc.memory.read(a),
                     )
                 {
                     let (live_text, live_color) = self.format_live_tag_value(addr, p);
@@ -1136,6 +1287,7 @@ impl Workbench {
                     &combined_before,
                     &self.editor.project.profile,
                     &self.editor.project.tags,
+                    &self.editor.project.udts,
                 );
                 let has_invalid = assist.invalid.is_some();
 
@@ -1257,6 +1409,7 @@ impl Workbench {
                     &combined,
                     &self.editor.project.profile,
                     &self.editor.project.tags,
+                    &self.editor.project.udts,
                 );
                 if let Some(bad) = &assist_now.invalid {
                     ui.label(
@@ -1367,6 +1520,9 @@ impl Workbench {
             }
         }
 
+        ui.collapsing("Tags, arrays e tipos personalizados", |ui| {
+            self.tag_form(ui)
+        });
         // Rung comment editor (always available when a rung exists).
         if rung_index < self.editor.project.program.rungs.len() {
             ui.add_space(6.0);
@@ -1399,7 +1555,7 @@ impl Workbench {
 
         // Linked tag metadata editor when the primary operand is a defined tag.
         if let Some(tag_name) = self.inspector.selected_tag_name.clone()
-            && let Some(addr_str) = self.editor.project.tags.get(&tag_name).cloned()
+            && let Some(addr_str) = self.tag_token(&tag_name)
         {
             ui.add_space(6.0);
             ui.separator();

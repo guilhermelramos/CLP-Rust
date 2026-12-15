@@ -519,7 +519,8 @@ impl Workbench {
                 .project
                 .profile
                 .assist_address(self.symbol_address.trim(), 6);
-            let addr_invalid = addr_assist.status == AddressStatus::Invalid;
+            let addr_invalid = !structured::declaration(&self.editor.project, &self.symbol_address)
+                && addr_assist.status == AddressStatus::Invalid;
             ui.horizontal_wrapped(|ui| {
                 ui.add(
                     TextEdit::singleline(&mut self.symbol_name)
@@ -536,24 +537,22 @@ impl Workbench {
                 if ui.button("Adicionar ou atualizar").clicked() {
                     let name = self.symbol_name.trim().to_string();
                     let token = self.symbol_address.trim().to_string();
-                    if self
-                        .record_result(self.editor.project.profile.address(&token))
-                        .is_some()
-                    {
-                        let mut tags = self.editor.project.tags.clone();
-                        tags.insert(name, token);
-                        if self
-                            .record_result(clp_ladder::compile(
-                                &Diagram::default(),
-                                &self.editor.project.profile,
-                                &tags,
-                            ))
-                            .is_some()
-                        {
-                            self.editor.change(|p, _| p.tags = tags);
-                            self.symbol_name.clear();
-                            self.symbol_address.clear();
-                        }
+                    let meta = self
+                        .editor
+                        .project
+                        .tag_meta
+                        .get(&name)
+                        .cloned()
+                        .unwrap_or_default();
+                    let result = self.upsert_tag(
+                        &name,
+                        &token,
+                        meta.initial.as_deref().unwrap_or_default(),
+                        &meta.comment,
+                    );
+                    if self.record_result(result).is_some() {
+                        self.symbol_name.clear();
+                        self.symbol_address.clear();
                     }
                 }
             });
@@ -682,6 +681,7 @@ impl Workbench {
                     &block.args,
                     &self.editor.project.profile,
                     &self.editor.project.tags,
+                    &self.editor.project.udts,
                 );
                 let mut edit = TextEdit::singleline(&mut block.args)
                     .desired_width(370.0)
@@ -1008,6 +1008,7 @@ pub(super) fn assist_operands(
     args_text: &str,
     profile: &Profile,
     tags: &BTreeMap<String, String>,
+    defs: &clp_ladder::UdtDefs,
 ) -> OperandAssist {
     let op = clp_ladder::canonical_op(profile, op);
     if matches!(op.as_str(), "RET" | "END") {
@@ -1034,6 +1035,23 @@ pub(super) fn assist_operands(
         (&[][..], "")
     };
 
+    let member = |tok: &str| {
+        tok.contains(['[', '.'])
+            && tags.contains_key(structured::base(tok))
+            && clp_ladder::resolve_typed_with_index(profile, tags, defs, tok, &|_| {
+                // A dynamic index is type-checked by the resolver. Its runtime
+                // value is unknown while editing, so use the first legal index.
+                clp_ladder::symbols(profile, tags, defs)
+                    .ok()
+                    .and_then(|s| {
+                        s.arrays
+                            .get(structured::base(tok))
+                            .map(|a| Value::DInt(a.low))
+                    })
+                    .ok_or_else(|| clp_core::Error::Invalid("Índice inválido".into()))
+            })
+            .is_ok()
+    };
     let mut invalid = None;
     for raw in completed {
         let tok = raw.trim();
@@ -1042,6 +1060,7 @@ pub(super) fn assist_operands(
             break;
         }
         let valid = tags.contains_key(tok)
+            || member(tok)
             || clp_ladder::literal(tok).is_some()
             || matches!(profile.check_address(tok), AddressStatus::Valid(_));
         if !valid {
@@ -1072,10 +1091,24 @@ pub(super) fn assist_operands(
         }
     }
 
+    if current.contains(['[', '.'])
+        && let Ok(symbols) = clp_ladder::symbols(profile, tags, defs)
+    {
+        for (name, addr) in structured::groups(&symbols)
+            .into_values()
+            .flatten()
+            .filter(|(name, _)| name.to_ascii_uppercase().starts_with(&upper))
+            .take(10)
+        {
+            matched_tag_prefix = true;
+            suggestions.push((name.clone(), format!("{name} · {}", profile.format(addr))));
+        }
+    }
     let addr_assist = profile.assist_address(current, 8);
     if invalid.is_none()
         && !current.is_empty()
         && !tags.contains_key(current)
+        && !member(current)
         && !matched_tag_prefix
         && clp_ladder::literal(current).is_none()
         && !is_literal_prefix(current)
