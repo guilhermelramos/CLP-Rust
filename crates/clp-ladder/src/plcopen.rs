@@ -254,7 +254,7 @@ impl Writer<'_> {
                 };
                 ("EN", data, vec!["ENO", "OUT"], "ENO")
             }
-            "LIMIT" | "SEL" | "MIN" | "MAX" | "SQRT" | "EXPT" | "TRUNC" => {
+            "LIMIT" | "SEL" | "MIN" | "MAX" | "SQRT" | "EXPT" | "TRUNC" | "CONV" | "ROUND" => {
                 const NUMBERED: [&str; 8] =
                     ["IN1", "IN2", "IN3", "IN4", "IN5", "IN6", "IN7", "IN8"];
                 let (dest, sources) = args.split_last().ok_or_else(|| self.error(op))?;
@@ -262,7 +262,7 @@ impl Writer<'_> {
                 let names: &[&'static str] = match op {
                     "LIMIT" => &["MN", "IN", "MX"],
                     "SEL" => &["G", "IN0", "IN1"],
-                    "SQRT" | "TRUNC" => &["IN"],
+                    "SQRT" | "TRUNC" | "CONV" | "ROUND" => &["IN"],
                     _ => &NUMBERED[..sources.len().min(NUMBERED.len())],
                 };
                 if names.len() != sources.len() {
