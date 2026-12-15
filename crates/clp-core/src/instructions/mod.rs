@@ -2,7 +2,9 @@ mod analog;
 mod control;
 mod numeric;
 mod sequential;
+mod state;
 use crate::{Address, Context, DataType, Error, Instruction, Value};
+use state::{Reader, Writer, invalid_state};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -113,6 +115,18 @@ impl Instruction for Read {
     }
     fn restart(&mut self, _cold: bool) {
         self.previous = false;
+    }
+    fn snapshot(&self) -> Option<Vec<u8>> {
+        let mut writer = Writer::new();
+        writer.bool(self.previous);
+        Some(writer.finish())
+    }
+    fn restore(&mut self, state: Option<&[u8]>) -> Result<(), Error> {
+        let mut reader = Reader::new(state.ok_or_else(invalid_state)?);
+        let previous = reader.bool()?;
+        reader.finish()?;
+        self.previous = previous;
+        Ok(())
     }
 }
 

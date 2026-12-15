@@ -1,6 +1,7 @@
+use crate::snapshot::{apply_program, capture_network, validate_program};
 use crate::{
     Address, Area, Clock, Context, Error, Flow, Instruction, Layout, Memory, Mode, ProcessImage,
-    Value,
+    Snapshot, Value,
 };
 use std::collections::BTreeSet;
 
@@ -168,6 +169,44 @@ impl Plc {
         }
         self.mode = mode;
         self.paused = false;
+        Ok(())
+    }
+
+    /// Captures the complete execution state: memory, instruction state,
+    /// network power, clock, mode, suspension and fault.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            memory: self.memory.clone(),
+            networks: self.program.networks.iter().map(capture_network).collect(),
+            clock: self.clock,
+            mode: self.mode,
+            fault: self.fault.clone(),
+            paused: self.paused,
+            first: self.first,
+            pc: self.pc,
+            suspended: self.suspended,
+            stack: self.stack.clone(),
+            cost: self.cost,
+            last_cost_us: self.last_cost_us,
+        }
+    }
+
+    /// Restores a snapshot captured from a PLC with the same compiled
+    /// program. Breakpoints and timing configuration stay unchanged.
+    pub fn restore(&mut self, snapshot: &Snapshot) -> Result<(), Error> {
+        validate_program(&self.program, &snapshot.networks)?;
+        apply_program(&mut self.program, &snapshot.networks)?;
+        self.memory = snapshot.memory.clone();
+        self.clock = snapshot.clock;
+        self.mode = snapshot.mode;
+        self.fault = snapshot.fault.clone();
+        self.paused = snapshot.paused;
+        self.first = snapshot.first;
+        self.pc = snapshot.pc;
+        self.suspended = snapshot.suspended;
+        self.stack = snapshot.stack.clone();
+        self.cost = snapshot.cost;
+        self.last_cost_us = snapshot.last_cost_us;
         Ok(())
     }
 
