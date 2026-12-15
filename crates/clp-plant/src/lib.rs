@@ -135,7 +135,7 @@ impl Fault {
             }
             Self::BrokenWire => true,
             Self::Unresponsive => port.direction == Direction::Actuator,
-            Self::Overload => port.name == "thermal",
+            Self::Overload => port.name == "thermal" && port.direction != Direction::Actuator,
             Self::ValveStuck => matches!(port.name, "valve" | "dose_a" | "dose_b" | "drain"),
             Self::PowerLoss => false,
         }
