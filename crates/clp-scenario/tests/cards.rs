@@ -317,6 +317,12 @@ fn form_diagram(
             prefix.rungs.append(&mut diagram.rungs);
             diagram = prefix;
         }
+        "RET" => {
+            let mut prefix = context("SUBROUTINE(Work)")?;
+            prefix.rungs.append(&mut diagram.rungs);
+            diagram = prefix;
+            diagram.rungs.append(&mut context("END()")?.rungs);
+        }
         "USE" => diagram
             .rungs
             .append(&mut context("FB(Edge, In, Out)\nEND()")?.rungs),

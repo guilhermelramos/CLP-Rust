@@ -113,6 +113,15 @@ impl Plan {
         let mut open: Option<(String, bool, Body, usize)> = None;
         for (source, rung) in diagram.rungs.iter().enumerate() {
             validate(source, &rung.elements, profile, 0)?;
+            if open.is_none()
+                && let Some(Element::Block { op, .. }) = rung.elements.last()
+                && op == "RET"
+            {
+                return Err(error(
+                    source,
+                    "RET só pode ser usado dentro de FB ou SUBROUTINE",
+                ));
+            }
             if let [Element::Block { op, args }] = rung.elements.as_slice() {
                 match op.as_str() {
                     "FB" | "SUBROUTINE" => {

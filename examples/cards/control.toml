@@ -273,7 +273,7 @@ instruction = "RET"
 name = "Retorno (RET)"
 category = "control"
 summary = "Encerra a sub-rotina atual e volta ao chamador."
-description = "RET devolve a execução para a rede seguinte ao CALL que chamou a sub-rotina. Ele pode aparecer no fim do corpo ou no meio de um caminho condicional, por exemplo depois de um contato. Sem RET, o fluxo ainda retorna ao encontrar END, mas usar RET deixa a saída explícita. RET não recebe operandos e precisa encerrar a rede."
+description = "RET devolve a execução para a rede seguinte ao CALL que chamou a sub-rotina. Ele pode aparecer no fim do corpo ou no meio de um caminho condicional, por exemplo depois de um contato. Sem RET, o fluxo ainda retorna ao encontrar END, mas usar RET deixa a saída explícita. RET não recebe operandos e precisa encerrar a rede. RET só pode ser usado dentro de um FB ou sub-rotina; no programa principal é erro de compilação."
 common_errors = [
   "Usar RET fora de sub-rotina ou passar argumentos para ele.",
   "Colocar RET no meio de uma rede em vez de encerrá-lo como último elemento.",

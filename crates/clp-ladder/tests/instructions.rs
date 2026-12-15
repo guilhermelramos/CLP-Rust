@@ -394,6 +394,22 @@ fn fb_pin_substitutes_array_element_access() -> Result {
 }
 
 #[test]
+fn ret_in_main_is_rejected() -> Result {
+    for program in ["RET()", "NO(I0.0) RET()\nNO(TRUE) COIL(Q0.0)"] {
+        let error = Rig::new(program)
+            .err()
+            .ok_or_else(|| format!("RET in main must be rejected: {program}"))?;
+        assert!(
+            error
+                .to_string()
+                .contains("RET só pode ser usado dentro de FB ou SUBROUTINE"),
+            "{program}: {error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn watchdog_is_latched_until_restart() -> Result {
     let mut rig = Rig::new("LABEL(back)\nNO(I0.0) JMP(back)\nCOIL(Q0.0)")?;
     rig.plc.timing.watchdog_us = 50;
