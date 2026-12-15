@@ -15,6 +15,15 @@ fn area_of(port: &PortSpec) -> Area {
     }
 }
 
+fn area_label(area: Area) -> &'static str {
+    match area {
+        Area::Input => "entradas digitais",
+        Area::Output => "saídas digitais",
+        Area::AnalogInput => "entradas analógicas",
+        _ => "saídas analógicas",
+    }
+}
+
 impl Project {
     fn panel_mut(&mut self) -> Result<&mut IoPanel> {
         let free = self.scenario()?.plant == FREE;
@@ -59,15 +68,36 @@ impl Project {
                 Area::AnalogInput => self.profile.memory.analog_inputs,
                 _ => self.profile.memory.analog_outputs,
             };
-            let address = (0..capacity)
-                .map(|index| Address::new(area, index))
-                .find(|a| !taken.contains(a))
-                .ok_or_else(|| {
-                    Error::Invalid(format!(
-                        "O perfil não tem mais endereços livres para '{}'",
+            // A tag that already exists keeps its address, so the program and the wiring agree.
+            let address = if let Some(existing) = tags.get(&tag) {
+                let address = resolve(&self.profile, &tags, existing)?;
+                if address.area != area || taken.contains(&address) {
+                    return Err(Error::Invalid(format!(
+                        "A etiqueta {tag} já existe e aponta para {existing}, que não serve para '{}'; escolha outro nome",
                         port.name
-                    ))
-                })?;
+                    )));
+                }
+                address
+            } else if capacity == 0 {
+                return Err(Error::Invalid(format!(
+                    "O perfil {} não tem {} para '{}'",
+                    self.profile.name,
+                    area_label(area),
+                    port.name
+                )));
+            } else {
+                (0..capacity)
+                    .map(|index| Address::new(area, index))
+                    .find(|a| !taken.contains(a))
+                    .ok_or_else(|| {
+                        Error::Invalid(format!(
+                            "O perfil {} não tem mais endereços livres ({}) para '{}'",
+                            self.profile.name,
+                            area_label(area),
+                            port.name
+                        ))
+                    })?
+            };
             let token = self.profile.format(address);
             taken.insert(address);
             tags.entry(tag).or_insert_with(|| token.clone());
@@ -131,7 +161,22 @@ impl Project {
                 "{token} já está ligado a outro sinal"
             )));
         }
-        self.wiring.insert(port.into(), token.into());
+        // The signal's own tag follows the wiring, so the program keeps reading the same device.
+        let tag = port.to_ascii_uppercase();
+        let previous = self
+            .wiring
+            .get(port)
+            .and_then(|t| resolve(&self.profile, &self.tags, t).ok());
+        let follows = self
+            .tags
+            .get(&tag)
+            .map(|t| resolve(&self.profile, &self.tags, t).ok())
+            .is_none_or(|current| current.is_some() && current == previous);
+        let formatted = self.profile.format(address);
+        if follows {
+            self.tags.insert(tag, formatted.clone());
+        }
+        self.wiring.insert(port.into(), formatted);
         Ok(())
     }
 }

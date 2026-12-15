@@ -199,6 +199,7 @@ fn rewire_checks_area_direction_and_use() -> Result<(), Error> {
     let mut p = station("iec")?;
     p.rewire("start", "%IX0.7")?;
     assert_eq!(p.wiring["start"], "%IX0.7");
+    assert_eq!(p.tags["START"], "%IX0.7", "the tag follows the wiring");
     assert!(
         p.rewire("start", "%QX0.5").is_err(),
         "an input cannot take an output"
@@ -265,5 +266,66 @@ fn free_project_without_a_panel_is_rejected() -> Result<(), Error> {
     p.panel = None;
     assert!(Simulation::new(&p).is_err());
     assert!(IoPanel::default().validate().is_ok());
+    Ok(())
+}
+
+#[test]
+fn a_rewired_signal_still_drives_the_program_through_its_tag() -> Result<(), Error> {
+    for (id, _) in BUILTINS {
+        let mut p = station(id)?;
+        let address = p.wiring["start"].clone();
+        let free = (0..8)
+            .map(|n| {
+                p.profile
+                    .format(clp_core::Address::new(clp_core::Area::Input, n))
+            })
+            .find(|t| p.wiring.values().all(|w| w != t) && *t != address)
+            .ok_or_else(|| Error::Invalid("sem entrada livre".into()))?;
+        p.rewire("start", &free)?;
+        assert_eq!(p.tags["START"], p.wiring["start"], "{id}");
+        let mut sim = Simulation::new(&p)?;
+        sim.mode(Mode::Run)?;
+        sim.plant.set_control("start", Value::Bool(true))?;
+        run_ticks(&mut sim, 200)?;
+        sim.plant.set_control("start", Value::Bool(false))?;
+        run_ticks(&mut sim, 4000)?;
+        assert!(speed(&sim) > 95.0, "{id}: START still starts the motor");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_user_tag_with_the_signal_name_keeps_its_address_and_the_wiring_follows_it() -> Result<(), Error>
+{
+    let mut p = Project::free("Etiqueta", "iec")?;
+    p.tags.insert("START".into(), "%IX0.5".into());
+    let assigned = p.add_io(IoElement::new("start", START))?;
+    assert_eq!(assigned, [("start".to_string(), "%IX0.5".to_string())]);
+    assert_eq!(p.wiring["start"], p.tags["START"]);
+    // The tag points at an output: it cannot serve a button, and nothing changes.
+    let mut p = Project::free("Etiqueta", "iec")?;
+    p.tags.insert("STOP".into(), "%QX0.5".into());
+    let before = p.clone();
+    assert!(p.add_io(IoElement::new("stop", STOP)).is_err());
+    assert_eq!(p, before);
+    // The tag points at an address already wired to another signal.
+    let mut p = Project::free("Etiqueta", "iec")?;
+    p.add_io(IoElement::new("one", START))?;
+    p.tags.insert("TWO".into(), p.wiring["one"].clone());
+    let before = p.clone();
+    assert!(p.add_io(IoElement::new("two", START)).is_err());
+    assert_eq!(p, before);
+    Ok(())
+}
+
+#[test]
+fn the_clic_explains_that_it_has_no_analog_output() -> Result<(), Error> {
+    let mut p = Project::free("CLIC", "clic")?;
+    let error = p
+        .add_io(IoElement::new("lcd", IoKind::Display))
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(error.contains("saídas analógicas"), "{error}");
     Ok(())
 }
