@@ -93,6 +93,33 @@ pub enum Outcome {
     Complete,
 }
 
+/// Observable phase of one scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanPhase {
+    /// Inputs latched into the image and system bits updated.
+    ReadInputs,
+    /// Network for the 0-based source rung finished executing.
+    ExecuteRung(usize),
+    /// Outputs published, clock advanced and change stamps observed.
+    WriteOutputs,
+}
+
+/// Result of [`Plc::step_phase`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhaseOutcome {
+    /// PLC is not in RUN; nothing changed.
+    Idle,
+    /// A scan phase finished; call again to continue.
+    Phase(ScanPhase),
+    /// A breakpoint stopped the scan before the 0-based source rung.
+    Breakpoint(usize),
+}
+
+enum NetworkStep {
+    Executed(usize),
+    Breakpoint(usize),
+}
+
 /// Execution is resumable at network boundaries. No input resampling or time
 /// advancement occurs while a scan is suspended.
 pub struct Plc {
@@ -108,6 +135,8 @@ pub struct Plc {
     first: bool,
     pc: usize,
     suspended: bool,
+    phase_active: bool,
+    last_phase: Option<ScanPhase>,
     stack: Vec<usize>,
     cost: u64,
 }
@@ -127,6 +156,8 @@ impl Plc {
             first: true,
             pc: 0,
             suspended: false,
+            phase_active: false,
+            last_phase: None,
             stack: Vec::new(),
             cost: 0,
             last_cost_us: 0,
@@ -151,6 +182,16 @@ impl Plc {
         }
         self.program.networks.get(self.pc).map(|n| n.source)
     }
+    /// Last phase completed by [`Plc::step_phase`], or `None` after a normal
+    /// scan, restart or mode change.
+    pub fn phase(&self) -> Option<ScanPhase> {
+        self.last_phase
+    }
+    /// Whether a phase-stepped scan has read inputs and still awaits more
+    /// phases before writing outputs.
+    pub fn phase_active(&self) -> bool {
+        self.phase_active
+    }
 
     pub fn set_mode(&mut self, mode: Mode) -> Result<(), Error> {
         if mode == Mode::Run
@@ -162,6 +203,8 @@ impl Plc {
         }
         if mode != Mode::Run {
             self.suspended = false;
+            self.phase_active = false;
+            self.last_phase = None;
             self.stack.clear();
             self.memory.publish(false);
         } else if self.mode != Mode::Run {
@@ -214,6 +257,8 @@ impl Plc {
         self.mode = Mode::Stop;
         self.paused = false;
         self.suspended = false;
+        self.phase_active = false;
+        self.last_phase = None;
         self.first = true;
         self.fault = None;
         self.clock = Clock::default();
@@ -248,6 +293,55 @@ impl Plc {
         result
     }
 
+    /// Advances one observable phase of a scan. The first call reads inputs,
+    /// each following call executes one network, and the last call writes
+    /// outputs and advances the clock. Between phases the PLC stays paused;
+    /// an explicit step or mode change may also resume the same scan.
+    pub fn step_phase(&mut self) -> Result<PhaseOutcome, Error> {
+        let result = self.advance_phase();
+        if let Err(error) = &result {
+            self.last_cost_us = self.cost;
+            self.fault = Some(error.to_string());
+            self.mode = Mode::Stop;
+            self.suspended = false;
+            self.phase_active = false;
+            self.last_phase = None;
+            self.memory.publish(false);
+        }
+        result
+    }
+
+    fn advance_phase(&mut self) -> Result<PhaseOutcome, Error> {
+        if self.mode != Mode::Run {
+            return Ok(PhaseOutcome::Idle);
+        }
+        self.timing.validate()?;
+        if !self.phase_active {
+            self.paused = true;
+            self.suspended = false;
+            self.begin()?;
+            self.phase_active = true;
+            self.last_phase = Some(ScanPhase::ReadInputs);
+            return Ok(PhaseOutcome::Phase(ScanPhase::ReadInputs));
+        }
+        self.paused = true;
+        if !self.has_pending_networks() {
+            self.finish_scan();
+            self.phase_active = false;
+            self.suspended = false;
+            self.last_phase = Some(ScanPhase::WriteOutputs);
+            return Ok(PhaseOutcome::Phase(ScanPhase::WriteOutputs));
+        }
+        match self.execute_network(false)? {
+            NetworkStep::Breakpoint(source) => Ok(PhaseOutcome::Breakpoint(source)),
+            NetworkStep::Executed(source) => {
+                let phase = ScanPhase::ExecuteRung(source);
+                self.last_phase = Some(phase);
+                Ok(PhaseOutcome::Phase(phase))
+            }
+        }
+    }
+
     fn execute(&mut self, stepping: bool) -> Result<Outcome, Error> {
         let result = self.run(stepping);
         if let Err(error) = &result {
@@ -255,6 +349,8 @@ impl Plc {
             self.fault = Some(error.to_string());
             self.mode = Mode::Stop;
             self.suspended = false;
+            self.phase_active = false;
+            self.last_phase = None;
             self.memory.publish(false);
         }
         result
@@ -288,53 +384,11 @@ impl Plc {
         Ok(())
     }
 
-    fn run(&mut self, stepping: bool) -> Result<Outcome, Error> {
-        self.timing.validate()?;
-        if !self.suspended {
-            self.begin()?;
-        }
-        while !self.stack.is_empty() || self.pc < self.program.main_len {
-            let n = self
-                .program
-                .networks
-                .get_mut(self.pc)
-                .ok_or_else(|| Error::Invalid("Desvio fora do programa".into()))?;
-            if !stepping && !self.suspended && self.breakpoints.contains(&n.source) {
-                self.suspended = true;
-                self.paused = true;
-                return Ok(Outcome::Breakpoint(n.source));
-            }
-            self.suspended = false;
-            // One microsecond per dispatch (including a network header).
-            self.cost = self.cost.saturating_add(1);
-            let mut ctx = Context {
-                memory: &mut self.memory,
-                clock: self.clock,
-                flow: Flow::Next,
-                period_ms: self.timing.period_ms,
-                resolution_ms: self.timing.resolution_ms,
-            };
-            n.powered = series(&mut n.nodes, &mut ctx, true, &mut self.cost)?;
-            n.visited = true;
-            if self.cost > self.timing.watchdog_us {
-                return Err(Error::Watchdog {
-                    rung: n.source + 1,
-                    limit_us: self.timing.watchdog_us,
-                });
-            }
-            self.pc = match ctx.flow {
-                Flow::Next => self.pc + 1,
-                Flow::Jump(target) => target,
-                Flow::Call(target) => {
-                    if self.stack.len() >= 128 {
-                        return Err(Error::Invalid("Pilha de chamadas excedida".into()));
-                    }
-                    self.stack.push(self.pc + 1);
-                    target
-                }
-                Flow::Return => self.stack.pop().unwrap_or(self.program.main_len),
-            };
-        }
+    fn has_pending_networks(&self) -> bool {
+        !self.stack.is_empty() || self.pc < self.program.main_len
+    }
+
+    fn finish_scan(&mut self) {
         self.memory.publish(true);
         self.first = false;
         self.last_cost_us = self.cost;
@@ -343,6 +397,68 @@ impl Plc {
         // Stamped with the clock at the end of the scan: the instant the
         // change becomes visible to the outside world.
         self.memory.observe(self.clock);
+    }
+
+    fn execute_network(&mut self, stepping: bool) -> Result<NetworkStep, Error> {
+        let n = self
+            .program
+            .networks
+            .get_mut(self.pc)
+            .ok_or_else(|| Error::Invalid("Desvio fora do programa".into()))?;
+        if !stepping && !self.suspended && self.breakpoints.contains(&n.source) {
+            self.suspended = true;
+            self.paused = true;
+            return Ok(NetworkStep::Breakpoint(n.source));
+        }
+        self.suspended = false;
+        // One microsecond per dispatch (including a network header).
+        self.cost = self.cost.saturating_add(1);
+        let mut ctx = Context {
+            memory: &mut self.memory,
+            clock: self.clock,
+            flow: Flow::Next,
+            period_ms: self.timing.period_ms,
+            resolution_ms: self.timing.resolution_ms,
+        };
+        n.powered = series(&mut n.nodes, &mut ctx, true, &mut self.cost)?;
+        n.visited = true;
+        if self.cost > self.timing.watchdog_us {
+            return Err(Error::Watchdog {
+                rung: n.source + 1,
+                limit_us: self.timing.watchdog_us,
+            });
+        }
+        let source = n.source;
+        self.pc = match ctx.flow {
+            Flow::Next => self.pc + 1,
+            Flow::Jump(target) => target,
+            Flow::Call(target) => {
+                if self.stack.len() >= 128 {
+                    return Err(Error::Invalid("Pilha de chamadas excedida".into()));
+                }
+                self.stack.push(self.pc + 1);
+                target
+            }
+            Flow::Return => self.stack.pop().unwrap_or(self.program.main_len),
+        };
+        Ok(NetworkStep::Executed(source))
+    }
+
+    fn run(&mut self, stepping: bool) -> Result<Outcome, Error> {
+        self.timing.validate()?;
+        let resuming = self.suspended || self.phase_active;
+        self.phase_active = false;
+        self.last_phase = None;
+        if !resuming {
+            self.begin()?;
+        }
+        while self.has_pending_networks() {
+            match self.execute_network(stepping)? {
+                NetworkStep::Breakpoint(source) => return Ok(Outcome::Breakpoint(source)),
+                NetworkStep::Executed(_) => {}
+            }
+        }
+        self.finish_scan();
         Ok(Outcome::Complete)
     }
 }
