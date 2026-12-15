@@ -166,7 +166,7 @@ outputs = [
 ]
 parameters = [
   { name = "Atalho", kind = "Teclado", description = "Ctrl+8." },
-  { name = "Onde fica", kind = "Menu e barra de status", description = "Menu Depurar, contagem de erros da barra de status e paleta Ctrl+K." },
+  { name = "Onde fica", kind = "Menu e barra de status", description = "Menus Depurar e Exibir → Painéis, contagem de erros da barra de status e paleta Ctrl+K." },
 ]
 common_errors = [
   "Achar que abrir diagnósticos corrige o programa. O painel apenas indica os problemas.",

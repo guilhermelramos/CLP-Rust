@@ -108,7 +108,7 @@ A barra de status exibe continuamente o indicador clicável **`Erros N · Avisos
 
 Clicar em um item associado a uma rede ou linha leva diretamente à rede correspondente na aba **Ladder** ou posiciona o cursor na linha exata da aba **Texto**; avisos globais sem rede ou linha definida (como uma tag sem uso) apenas ficam destacados no painel.
 
-![Janela de Diagnósticos aberta com erros, avisos e salto para a rede](images/diagnosticos.png)
+![Diagnósticos com erros, avisos e salto para a rede](images/diagnosticos.png)
 
 ---
 
