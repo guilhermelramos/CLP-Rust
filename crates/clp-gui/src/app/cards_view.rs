@@ -2641,6 +2641,7 @@ pub(super) fn feature_for_command(action: &palette::CommandAction) -> Option<&'s
         C::ZoomOut => Some("zoom_reduzir"),
         C::ZoomReset => Some("zoom_100"),
         C::SetTheme(_) => Some("tema"),
+        C::SetExperience(_) => Some("modo_interface"),
         C::Validate => Some("validar_compilar"),
         C::Wiring => Some("fiacao_planta"),
         C::Tutorial => Some("tutorial_interativo"),

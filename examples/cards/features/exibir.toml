@@ -149,6 +149,28 @@ common_errors = [
 ]
 
 [[cards]]
+id = "modo_interface"
+name = "Modo da interface"
+category = "Exibir"
+summary = "Alterna entre o modo Educativo, com ajudas, e o Industrial, enxuto."
+description = "O modo Educativo mantém os rótulos da barra, as dicas longas, os botões de ajuda e os textos explicativos dos painéis. O modo Industrial deixa a barra só com ícones e dica curta, tira os balões e os textos de explicação e mostra valores ao vivo apenas com a simulação ligada. Nada some: menus, a paleta Ctrl+K e a tecla F1 continuam levando a todos os comandos e cartas. A escolha é perguntada na primeira abertura e fica guardada entre sessões."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Exibir > Modo da interface ou procure Modo Educativo e Modo Industrial em Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A barra, as dicas e os textos dos painéis passam a seguir o modo escolhido, sem alterar o programa nem o projeto." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Exibir > Modo da interface, paleta Ctrl+K e pergunta da primeira abertura." },
+  { name = "Persistência", kind = "Preferência", description = "A escolha fica salva entre sessões; projetos antigos abrem normalmente em qualquer modo." },
+]
+common_errors = [
+  "Achar que o modo Industrial remove comandos: eles continuam no menu, na paleta e no F1.",
+  "Esperar que o modo mude o programa Ladder ou o comportamento da simulação: só a interface muda.",
+  "Procurar um botão de salvar a escolha: ela é guardada automaticamente.",
+]
+
+[[cards]]
 id = "planta_ampliada"
 name = "Planta ampliada"
 category = "Exibir"

@@ -168,7 +168,7 @@ fn both_modes_reach_every_panel_and_the_help_cards() -> TestResult {
         }
         // F1 and the context menu still open the card of a button, with or without "?".
         app.open_tool_card(menubar::Tool::Run);
-        assert!(app.help_card.is_some(), "{mode:?}: help card");
+        assert!(app.cards.detail.is_some(), "{mode:?}: help card");
         // The view menu offers the switch in both modes.
         click(&mut app, &ctx, "Exibir")?;
         let shapes = frame(&mut app, &ctx, vec![]);
