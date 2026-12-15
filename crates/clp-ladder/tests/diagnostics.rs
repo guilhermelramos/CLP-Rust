@@ -284,6 +284,35 @@ fn double_coil_warning_covers_only_normal_and_negated_coils() -> Result {
 }
 
 #[test]
+fn ret_in_main_is_reported_alongside_other_static_errors() -> Result {
+    let d = run(
+        "siemens",
+        "NO(I0.0) RET()\nJMP(Missing)\nNO(TRUE) COIL(Q0.0)",
+        &[],
+    )?;
+    let e = errors(&d);
+    assert_eq!(e.len(), 2, "{d:#?}");
+    assert!(
+        e.iter().any(|d| d
+            .message
+            .contains("RET só pode ser usado dentro de FB ou SUBROUTINE")),
+        "{d:#?}"
+    );
+    assert!(
+        e.iter()
+            .any(|d| d.message.contains("Salto JMP sem rótulo: Missing")),
+        "{d:#?}"
+    );
+    let valid = run(
+        "siemens",
+        "CALL(run)\nSUBROUTINE(run)\nNO(I0.0) RET()\nNO(TRUE) COIL(Q0.0)\nEND()",
+        &[],
+    )?;
+    assert!(errors(&valid).is_empty(), "{valid:#?}");
+    Ok(())
+}
+
+#[test]
 fn invalid_program_still_lists_static_problems_and_duplicate_coils() -> Result {
     let d = run(
         "siemens",

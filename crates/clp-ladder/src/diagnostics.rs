@@ -428,6 +428,14 @@ fn static_diagnostics(
                         calls.push((source, target.clone()));
                     }
                 }
+                "RET" => {
+                    if current == 0 {
+                        diagnostics.push(Diagnostic::error(
+                            Some(source),
+                            "RET só pode ser usado dentro de FB ou SUBROUTINE",
+                        ));
+                    }
+                }
                 "COIL" | "NOT_COIL" => {
                     if let Some(token) = args.first()
                         && let Ok(address) =
