@@ -148,6 +148,8 @@ impl Workbench {
         if let Some(port) = report.inspected
             && let Some(&addr) = self.sim.links.get(port)
         {
+            // The Ladder is behind the full-screen overlay: go back to the window to show it.
+            self.plant_zoom.leave_full();
             self.jump_to_address(addr);
         }
         for touch in report.touches {
@@ -218,11 +220,15 @@ impl Workbench {
         let full = self.plant_zoom.mode == Mode::Full;
         let mut zoom_step = 1.0_f32;
         ui.horizontal_wrapped(|ui| {
-            ui.label(label(&name, 15.0, p.ink));
+            if !name.is_empty() {
+                ui.label(label(&name, 15.0, p.ink));
+            }
             if !self.sim.plant.powered() {
                 ui.label(label("Sem energia", 12.0, p.red));
             }
-            ui.separator();
+            if !name.is_empty() || !self.sim.plant.powered() {
+                ui.separator();
+            }
             if ui
                 .button("−")
                 .on_hover_text("Diminuir (Ctrl + roda do mouse)")
@@ -304,10 +310,13 @@ impl Workbench {
                 ));
             });
         }
-        egui::CollapsingHeader::new(label("Comandos da planta", 12.0, p.sub))
-            .id_salt("plant_zoom_controls")
-            .default_open(false)
-            .show(ui, |ui| self.controls(ui));
+        // The free panel operates its own devices on the drawing: nothing to list here.
+        if self.editor.project.panel.is_none() {
+            egui::CollapsingHeader::new(label("Comandos da planta", 12.0, p.sub))
+                .id_salt("plant_zoom_controls")
+                .default_open(false)
+                .show(ui, |ui| self.controls(ui));
+        }
         ui.add_space(4.0);
         let size = ui.available_size().max(vec2(160.0, 100.0));
         let (viewport, background) = ui.allocate_exact_size(size, Sense::click_and_drag());
@@ -316,7 +325,8 @@ impl Workbench {
         let scale = fit * self.plant_zoom.zoom;
         let mut origin = viewport.center() - board(scale) * 0.5 + self.plant_zoom.pan;
         let mut next = self.plant_zoom.zoom * zoom_step;
-        if background.hovered() {
+        // Not `background.hovered()`: equipment and labels sit on top and would swallow the wheel.
+        if ui.rect_contains_pointer(viewport) {
             let wheel = ui.input(|i| i.zoom_delta());
             if (wheel - 1.0).abs() > f32::EPSILON {
                 next = self.plant_zoom.zoom * wheel;

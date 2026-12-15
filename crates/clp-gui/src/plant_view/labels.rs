@@ -93,9 +93,10 @@ impl Scene<'_> {
             dims.x += size * 1.9;
             dims.y += size * 0.55;
             if self.labels == LabelMode::Full {
-                dims.x = dims
-                    .x
-                    .max(part.name.chars().count() as f32 * size * 0.6 + size);
+                let name = self
+                    .p
+                    .layout_no_wrap(part.name.to_string(), bold(size * 0.92), INK);
+                dims.x = dims.x.max(name.size().x + size * 1.9);
                 dims.y += size * 1.05;
             }
             let rect = self.rect(part.area.0, part.area.1, part.area.2, part.area.3);
@@ -133,7 +134,24 @@ impl Scene<'_> {
     fn place(&self, pill: &Pill, board: Rect, placed: &[Rect]) -> Rect {
         if let Some((x, y)) = pill.part.place {
             let centre = self.origin + vec2(x, y) * self.z;
-            return clamp_into(Rect::from_center_size(centre, pill.size), board.shrink(2.0));
+            let first = clamp_into(Rect::from_center_size(centre, pill.size), board.shrink(2.0));
+            let free = |r: Rect| placed.iter().all(|o| !o.expand(2.0).intersects(r));
+            if free(first) {
+                return first;
+            }
+            // Hand-picked spot taken by another label: step up and down from it.
+            let step = pill.size.y + 2.0;
+            for n in 1..=6 {
+                for sign in [1.0, -1.0] {
+                    let r = clamp_into(
+                        first.translate(vec2(0.0, sign * step * n as f32)),
+                        board.shrink(2.0),
+                    );
+                    if free(r) {
+                        return r;
+                    }
+                }
+            }
         }
         let gap = 7.0 * self.z.clamp(0.6, 2.0);
         let sides = [
