@@ -228,6 +228,8 @@ impl Plc {
             first: self.first,
             pc: self.pc,
             suspended: self.suspended,
+            phase_active: self.phase_active,
+            last_phase: self.last_phase,
             stack: self.stack.clone(),
             cost: self.cost,
             last_cost_us: self.last_cost_us,
@@ -247,6 +249,8 @@ impl Plc {
         self.first = snapshot.first;
         self.pc = snapshot.pc;
         self.suspended = snapshot.suspended;
+        self.phase_active = snapshot.phase_active;
+        self.last_phase = snapshot.last_phase;
         self.stack = snapshot.stack.clone();
         self.cost = snapshot.cost;
         self.last_cost_us = snapshot.last_cost_us;

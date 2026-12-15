@@ -330,6 +330,81 @@ fn phase_step_is_idle_outside_run_and_faults_like_scan() -> Result {
 }
 
 #[test]
+fn snapshot_restores_phase_progress() -> Result {
+    let (_profile, mut plc) = loaded("NO(I0.0) COIL(Q0.0)\nNO(I0.0) COIL(Q0.1)")?;
+    plc.set_mode(Mode::Run)?;
+    plc.memory
+        .set_input(at(Area::Input, 0), Value::Bool(true))?;
+    assert_eq!(
+        plc.step_phase()?,
+        PhaseOutcome::Phase(ScanPhase::ReadInputs)
+    );
+    assert_eq!(
+        plc.step_phase()?,
+        PhaseOutcome::Phase(ScanPhase::ExecuteRung(0))
+    );
+    let mid = plc.snapshot();
+    assert_eq!(mid.phase(), Some(ScanPhase::ExecuteRung(0)));
+    assert!(mid.phase_active());
+
+    assert_eq!(
+        plc.step_phase()?,
+        PhaseOutcome::Phase(ScanPhase::ExecuteRung(1))
+    );
+    assert_eq!(
+        plc.step_phase()?,
+        PhaseOutcome::Phase(ScanPhase::WriteOutputs)
+    );
+    let done = plc.snapshot();
+    assert_eq!(done.phase(), Some(ScanPhase::WriteOutputs));
+    assert!(!done.phase_active());
+    assert_eq!(
+        plc.clock,
+        Clock {
+            now_ms: 10,
+            scans: 1
+        }
+    );
+
+    plc.restore(&mid)?;
+    assert_eq!(plc.snapshot(), mid);
+    assert_eq!(plc.phase(), Some(ScanPhase::ExecuteRung(0)));
+    assert!(plc.phase_active());
+    assert_eq!(plc.clock, Clock::default());
+    assert_eq!(plc.memory.field(at(Area::Output, 1))?, Value::Bool(false));
+    assert_eq!(
+        plc.step_phase()?,
+        PhaseOutcome::Phase(ScanPhase::ExecuteRung(1))
+    );
+    assert_eq!(
+        plc.step_phase()?,
+        PhaseOutcome::Phase(ScanPhase::WriteOutputs)
+    );
+    assert_eq!(
+        plc.clock,
+        Clock {
+            now_ms: 10,
+            scans: 1
+        }
+    );
+    assert_eq!(plc.memory.field(at(Area::Output, 1))?, Value::Bool(true));
+
+    plc.restart(true);
+    assert_eq!(plc.phase(), None);
+    plc.restore(&done)?;
+    assert_eq!(plc.phase(), Some(ScanPhase::WriteOutputs));
+    assert!(!plc.phase_active());
+    assert_eq!(
+        plc.clock,
+        Clock {
+            now_ms: 10,
+            scans: 1
+        }
+    );
+    Ok(())
+}
+
+#[test]
 fn stepped_scans_match_normal_scans_exactly() -> Result {
     const TIMED: &str = "\
 NO(I0.0) TON(T0, T#50ms)
