@@ -18,8 +18,8 @@ impl Scene<'_> {
         self.fill(x + 4.0, y + 4.0, w - 8.0, h - 8.0, 8.0, PALE);
         self.mushroom(258.0, 70.0);
         self.selector(346.0, 70.0);
-        self.push_button(258.0, 152.0, "start", LIVE);
-        self.push_button(302.0, 152.0, "stop", RED);
+        self.push_button(258.0, 152.0, "start");
+        self.push_button(302.0, 152.0, "stop");
         self.horn(360.0, 152.0);
         for (i, (key, color)) in [
             ("lamp_run", LIVE),
@@ -121,13 +121,8 @@ impl Scene<'_> {
         self.dot(x, y, 4.5, WHITE);
     }
 
-    fn push_button(&self, x: f32, y: f32, key: &str, color: Color) {
-        let down = self.held_control(key);
-        self.dot(x, y, 17.0, INK);
-        self.dot(x, y, 14.0, if down { mix(color, INK, 0.4) } else { color });
-        if !down {
-            self.dot(x - 4.0, y - 5.0, 3.5, mix(color, WHITE, 0.5));
-        }
+    fn push_button(&self, x: f32, y: f32, key: &str) {
+        self.cap(x, y, 17.0, Contact::of(key), self.held_control(key), false);
     }
 
     fn lamp(&self, x: f32, y: f32, color: Color, lit: bool) {
