@@ -55,7 +55,7 @@ No modo Industrial, a tela acompanha o perfil do CLP escolhido: os painéis, o c
 | Perfil | Rede | Painel de tags | Endereço de exemplo | Pastas da caixa de instruções |
 | --- | --- | --- | --- | --- |
 | Siemens (TIA) | Network 1 | Tag table | I0.0 | Bit logic, Timer operations, Counter operations… |
-| Allen-Bradley SLC (Studio 5000) | Rung 0000 | Controller Tags | I:0/0 | Bit, Timer/Counter, Compare, Compute/Math… |
+| Allen-Bradley SLC 500 (RSLogix 500) | Rung 0000 | Data table | I:0/0 | Bit, Timer/Counter, Compare, Compute/Math… |
 | Mitsubishi (GX Works) | Ladder block 1 | Device table | X0 / M0 | Contatos e bobinas, Temporizadores, Contadores… |
 | WEG Clic02 | Rede 01 | Tabela de variáveis | I1 / Q1 | Contatos e saídas, Temporizadores, Contadores… |
 | IEC 61131-3 | Network 1 | Variable table | %IX0.0 | Bit logic, Timers, Counters, Comparators… |
