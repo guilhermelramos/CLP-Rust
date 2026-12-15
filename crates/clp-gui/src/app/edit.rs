@@ -744,13 +744,28 @@ impl Workbench {
         if self.pending.is_some() {
             egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
                 ui.heading("Alterações não salvas");
-                ui.label("Deseja salvar o projeto antes de continuar?");
+                if platform::DOWNLOADS {
+                    ui.label(
+                        "Baixe o projeto e confira o arquivo antes de descartar as alterações.",
+                    );
+                } else {
+                    ui.label("Deseja salvar o projeto antes de continuar?");
+                }
                 ui.horizontal(|ui| {
                     if ui.button("Voltar").clicked() {
                         self.pending = None;
                     }
                     let discard = ui.button("Descartar").clicked();
-                    let save = ui.add(button("Salvar", BLUE)).clicked();
+                    let save = ui
+                        .add(button(
+                            if platform::DOWNLOADS {
+                                "Baixar .ron"
+                            } else {
+                                "Salvar"
+                            },
+                            BLUE,
+                        ))
+                        .clicked();
                     if save {
                         self.save(false);
                     }

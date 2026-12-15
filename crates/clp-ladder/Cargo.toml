@@ -8,7 +8,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-time = { version = "0.3", features = ["formatting"] }
+time = { version = "0.3", features = ["formatting", "wasm-bindgen"] }
 serde.workspace = true
 thiserror.workspace = true
 clp-core.workspace = true

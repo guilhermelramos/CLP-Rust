@@ -583,7 +583,9 @@ impl Workbench {
                 };
                 ctx.set_theme(self.theme);
             }
-            CommandAction::Open => self.open(),
+            CommandAction::Open => {
+                self.selection = Some(platform::select(platform::Kind::Project, ctx));
+            }
             CommandAction::Save(choose_path) => self.save(choose_path),
             CommandAction::Shortcuts => self.show_shortcuts = true,
             CommandAction::Lesson(id) => {

@@ -13,7 +13,6 @@ use eframe::egui::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    fs,
     path::PathBuf,
     time::Duration,
 };
@@ -22,6 +21,7 @@ mod edit;
 mod monitor;
 mod palette;
 mod process;
+#[cfg(not(target_arch = "wasm32"))]
 mod share;
 mod toolbar;
 mod trail;
@@ -137,6 +137,7 @@ pub struct Workbench {
     demonstration: Option<VecDeque<Event>>,
     exercise: Option<(Project, Option<PathBuf>)>,
     report: Option<Report>,
+    selection: Option<platform::Selection>,
     open_path: Option<PathBuf>,
     pending: Option<Pending>,
     closing: bool,
@@ -156,6 +157,7 @@ pub struct Workbench {
     command_focus: bool,
     hovered_address: Option<Address>,
     next_hovered_address: Option<Address>,
+    #[cfg(not(target_arch = "wasm32"))]
     share: Option<share::ShareJob>,
     progress: platform::Progress,
     progress_persist: bool,
@@ -240,6 +242,7 @@ impl Workbench {
             demonstration: None,
             exercise: None,
             report: None,
+            selection: None,
             open_path: None,
             pending: None,
             closing: false,
@@ -259,6 +262,7 @@ impl Workbench {
             command_focus: false,
             hovered_address: None,
             next_hovered_address: None,
+            #[cfg(not(target_arch = "wasm32"))]
             share: None,
             progress: platform::Progress::default(),
             progress_persist: false,
@@ -1023,7 +1027,9 @@ impl Workbench {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        #[cfg(not(target_arch = "wasm32"))]
         self.poll_share();
+        #[cfg(not(target_arch = "wasm32"))]
         if self.share.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
@@ -1039,6 +1045,7 @@ impl Workbench {
                 self.clear_autosave_state();
             }
         }
+        self.receive_file();
         self.shortcuts(ui.ctx());
         self.edited();
         self.next_hovered_address = None;

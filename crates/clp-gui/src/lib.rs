@@ -2,6 +2,7 @@
 mod editor;
 pub use editor::{Cursor, Editor};
 mod app;
+#[cfg(not(target_arch = "wasm32"))]
 mod capture;
 mod grid;
 mod platform;
