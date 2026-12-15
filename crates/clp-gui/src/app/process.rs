@@ -48,7 +48,7 @@ impl Workbench {
                 }
                 Pane::Io => {
                     ui.label(label("Entradas e saídas", 16.0, p.ink));
-                    self.controls(ui);
+                    // The pulse buttons live in the Planta panel; here only the held controls stay.
                     self.io_rows(ui, true);
                     ui.collapsing("Outras entradas", |ui| {
                         let p = &self.sim.profile;
@@ -270,6 +270,12 @@ impl Workbench {
         }
     }
 
+    pub(super) fn clear_faults(&mut self) {
+        for name in self.sim.plant.faults().keys().cloned().collect::<Vec<_>>() {
+            self.fault(&name, None);
+        }
+    }
+
     fn fault(&mut self, name: &str, fault: Option<Fault>) {
         let result = self.sim.inject(name, fault);
         if self.record_result(result).is_some() {
@@ -332,9 +338,7 @@ impl Workbench {
             }
         }
         if ui.button("Retirar todas as falhas").clicked() {
-            for name in self.sim.plant.faults().keys().cloned().collect::<Vec<_>>() {
-                self.fault(&name, None);
-            }
+            self.clear_faults();
         }
     }
 }

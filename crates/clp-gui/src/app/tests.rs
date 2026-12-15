@@ -27,7 +27,7 @@ fn all_views_render_without_a_display() -> TestResult {
         }
         for (page, side, dock) in [
             (Page::Ladder, Pane::Plant, Pane::Trend),
-            (Page::Symbols, Pane::Io, Pane::Watch),
+            (Page::Ladder, Pane::Io, Pane::Watch),
             (Page::Text, Pane::Faults, Pane::Events),
             (Page::Ladder, Pane::Tags, Pane::Bits),
             (Page::Ladder, Pane::Properties, Pane::Exercise),
@@ -97,6 +97,32 @@ fn breakpoints_recompile_and_exercise_mode() -> TestResult {
 }
 
 #[test]
+fn render_header_screenshots() -> TestResult {
+    let Some(folder) = std::env::var_os("CLPSIM_HEADER_SHOTS") else {
+        return Ok(());
+    };
+    fs::create_dir_all(&folder)?;
+    for (dark, w, h) in [
+        (false, 1400, 880),
+        (true, 1400, 880),
+        (false, 920, 620),
+        (true, 920, 620),
+    ] {
+        let mut app = Workbench::from_lesson("tank")?;
+        app.play_lesson();
+        while app.playing && app.sim.now_ms < 6000 {
+            app.scan(false);
+        }
+        if dark {
+            app.theme = egui::ThemePreference::Dark;
+        }
+        let name = format!("barra-{}-{w}.png", if dark { "escuro" } else { "claro" });
+        snapshot_themed(&mut app, w, h, dark, &Path::new(&folder).join(name))?;
+    }
+    Ok(())
+}
+
+#[test]
 fn render_documentation() -> TestResult {
     let Some(folder) = std::env::var_os("CLPSIM_SCREENSHOTS") else {
         return Ok(());
@@ -126,7 +152,11 @@ fn render_documentation() -> TestResult {
 
 // Reuses the CPU renderer shared with the GIF export; works in CI without a display.
 fn snapshot(app: &mut Workbench, w: usize, h: usize, path: &Path) -> TestResult {
-    let mut renderer = crate::capture::Renderer::new(w, h, false)?;
+    snapshot_themed(app, w, h, false, path)
+}
+
+fn snapshot_themed(app: &mut Workbench, w: usize, h: usize, dark: bool, path: &Path) -> TestResult {
+    let mut renderer = crate::capture::Renderer::new(w, h, dark)?;
     let pixels = renderer.render(app, 4)?;
     let mut encoder =
         png::Encoder::new(BufWriter::new(fs::File::create(path)?), w as u32, h as u32);
@@ -194,11 +224,11 @@ fn pointer_and_keyboard_interact_with_real_widgets() -> TestResult {
     click(&mut app, &ctx, "Partida")?;
     app.scan(false);
     assert_eq!(app.sim.plant.signal("pump")?, Value::Bool(true));
-    click(&mut app, &ctx, "Pausa")?;
+    click(&mut app, &ctx, "Pausar")?;
     assert!(app.sim.plc.paused());
     click(&mut app, &ctx, "Passo")?;
     assert_eq!(app.sim.plc.clock.scans, 2);
-    click(&mut app, &ctx, "Executar")?;
+    click(&mut app, &ctx, "RUN")?;
     assert!(app.playing);
     click(&mut app, &ctx, "+ Ramo")?;
     assert_eq!(app.sim.plc.mode(), Mode::Program);
@@ -280,7 +310,7 @@ fn dark_theme_toggles_visuals_and_persists_across_lessons() -> TestResult {
     }
     assert_eq!(ctx.theme(), egui::Theme::Light);
 
-    click(&mut app, &ctx, "Escuro")?;
+    click(&mut app, &ctx, "Tema")?;
     for _ in 0..2 {
         frame(&mut app, &ctx, vec![]);
     }
@@ -291,7 +321,7 @@ fn dark_theme_toggles_visuals_and_persists_across_lessons() -> TestResult {
     app.load(LESSONS[0].project()?, None);
     for (page, side, dock) in [
         (Page::Ladder, Pane::Plant, Pane::Trend),
-        (Page::Symbols, Pane::Io, Pane::Watch),
+        (Page::Ladder, Pane::Io, Pane::Watch),
         (Page::Text, Pane::Faults, Pane::Events),
         (Page::Ladder, Pane::Plant, Pane::Bits),
         (Page::Ladder, Pane::Plant, Pane::Exercise),
@@ -305,7 +335,7 @@ fn dark_theme_toggles_visuals_and_persists_across_lessons() -> TestResult {
     assert_eq!(ctx.theme(), egui::Theme::Dark);
 
     // Switching back to light restores the light theme.
-    click(&mut app, &ctx, "Claro")?;
+    click(&mut app, &ctx, "Tema")?;
     for _ in 0..2 {
         frame(&mut app, &ctx, vec![]);
     }
@@ -548,8 +578,10 @@ fn ctrl_f_search_and_minimap_navigate_rungs() -> TestResult {
     // Minimap renders and clicking rung 03 jumps selection to rung index 2.
     app.editor.selected = Cursor::root(0, 0);
     let shapes = frame(&mut app, &ctx, vec![]);
+    // The toolbar of the editor has a "Mapa" toggle too; the minimap header is the last one drawn.
     let map_header = shapes
         .iter()
+        .rev()
         .find_map(|item| match &item.shape {
             egui::Shape::Text(t) if t.galley.text() == "Mapa" => {
                 Some(t.visual_bounding_rect().left())
@@ -894,7 +926,7 @@ fn lesson_trail_stars_tiered_hints_and_fault_hunt_work() -> TestResult {
     click(&mut app, &ctx, "Verificar")?;
     assert!(app.report.as_ref().is_some_and(Report::passed));
     assert_eq!(app.progress.stars.get("motor"), Some(&3));
-    click(&mut app, &ctx, "Trilha ★3")?;
+    app.execute_command(&ctx, palette::CommandAction::OpenTrail);
     assert!(app.show_trail);
     let trail_shapes = frame(&mut app, &ctx, vec![]);
     assert!(trail_shapes.iter().any(|item| matches!(
@@ -1188,8 +1220,8 @@ fn interactive_tutorial_guides_run_force_and_verify() -> TestResult {
         egui::Shape::Text(t) if t.galley.text().contains("1. Executar o programa")
     )));
 
-    // Clicking Executar advances automatically to step 2 (Forçar) and opens Observação e força.
-    click(&mut app, &ctx, "Executar")?;
+    // Clicking RUN advances automatically to step 2 (Forçar) and opens Observação e força.
+    click(&mut app, &ctx, "RUN")?;
     for _ in 0..2 {
         frame(&mut app, &ctx, vec![]);
     }
@@ -1555,6 +1587,7 @@ fn time_travel_scrub_renders_historical_ladder_without_mutating_live_plc() -> Te
 
 #[test]
 fn header_layout_does_not_overlap_on_narrow_or_wide_viewports() -> TestResult {
+    // Returns the header texts (menu row plus toolbar row) and the RUN segment of the switch.
     let inspect_header =
         |app: &mut Workbench, w: usize, h: usize| -> Result<(Vec<(String, Rect)>, Rect), String> {
             let ctx = Context::default();
@@ -1568,7 +1601,7 @@ fn header_layout_does_not_overlap_on_narrow_or_wide_viewports() -> TestResult {
             let run_rect = app
                 .tutorial_anchors
                 .run
-                .ok_or_else(|| "missing Executar button rect".to_owned())?;
+                .ok_or_else(|| "missing RUN switch rect".to_owned())?;
             let header_bottom = run_rect.bottom() + 12.0;
             let mut texts = Vec::new();
             for item in &shapes {
@@ -1591,17 +1624,17 @@ fn header_layout_does_not_overlap_on_narrow_or_wide_viewports() -> TestResult {
                               run_rect: Rect| {
         assert!(
             run_rect.left() >= 0.0 && run_rect.right() <= w as f32,
-            "{label_ctx}: Executar button out of viewport: {run_rect:?}"
+            "{label_ctx}: RUN switch out of viewport: {run_rect:?}"
         );
         for (i, (name_a, rect_a)) in texts.iter().enumerate() {
             assert!(
                 rect_a.left() >= 0.0 && rect_a.right() <= w as f32 + 1.0,
                 "{label_ctx}: header label '{name_a}' clips viewport ({w}): {rect_a:?}"
             );
-            if name_a != "Executar" {
+            if name_a != "RUN" {
                 assert!(
                     !run_rect.intersects(*rect_a),
-                    "{label_ctx}: Executar button {run_rect:?} overlaps '{name_a}' {rect_a:?}"
+                    "{label_ctx}: RUN switch {run_rect:?} overlaps '{name_a}' {rect_a:?}"
                 );
             }
             for (name_b, rect_b) in &texts[i + 1..] {
@@ -1620,68 +1653,73 @@ fn header_layout_does_not_overlap_on_narrow_or_wide_viewports() -> TestResult {
             .map(|(_, rect)| *rect)
             .ok_or_else(|| format!("missing header label '{needle}' in {texts:?}"))
     };
+    let assert_order = |label_ctx: &str, texts: &[(String, Rect)], names: &[&str]| -> TestResult {
+        for pair in names.windows(2) {
+            let left = find(texts, pair[0])?;
+            let right = find(texts, pair[1])?;
+            assert!(
+                left.right() < right.left(),
+                "{label_ctx}: order broken between '{}' {left:?} and '{}' {right:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+        Ok(())
+    };
+    let menus = [
+        "Arquivo",
+        "Editar",
+        "Exibir",
+        "Projeto",
+        "Simulação",
+        "Depurar",
+        "Aprender",
+        "Ajuda",
+    ];
 
-    // 1. Narrow viewport (920 x 620, conveyor lesson from docs capture): clean two-row header.
-    let mut narrow = Workbench::from_lesson("conveyor")?;
-    let (narrow_texts, narrow_run) = inspect_header(&mut narrow, 920, 620)?;
-    assert_no_overlaps("conveyor 920x620", 920, &narrow_texts, narrow_run);
-    let narrow_sim = find(&narrow_texts, "Simulação")?;
-    let narrow_exec = find(&narrow_texts, "Executar")?;
-    let narrow_help = find(&narrow_texts, "?")?;
-    assert!(
-        narrow_run.top() > narrow_sim.bottom(),
-        "920x620 must place transport/action controls cleanly below menu row: run={narrow_run:?}, sim={narrow_sim:?}"
-    );
-    assert!(
-        (narrow_exec.center().y - narrow_help.center().y).abs() < 8.0,
-        "920x620 controls should share the second row cleanly: exec={narrow_exec:?}, help={narrow_help:?}"
-    );
-    for (left_name, right_name) in [
-        ("clpsim", "Arquivo"),
-        ("Arquivo", "Simulação"),
-        ("Executar", "Pausa"),
-        ("Pausa", "Passo"),
-        ("Passo", "Parar"),
-        ("Parar", "1×"),
-        ("1×", "Fases"),
-        ("Fases", "Escuro"),
-        ("Escuro", "Trilha"),
-        ("Trilha", "?"),
-    ] {
-        let left = find(&narrow_texts, left_name)?;
-        let right = find(&narrow_texts, right_name)?;
-        assert!(
-            left.right() < right.left(),
-            "920x620 order broken between '{left_name}' {left:?} and '{right_name}' {right:?}"
-        );
-    }
-
-    // 2. Wide viewport (1280 x 800): identical single-row header with zero overlap.
+    // 1. Wide viewport (1400 x 880): menus on the first row, labelled toolbar on the second.
     let mut wide = Workbench::from_lesson("conveyor")?;
-    let (wide_texts, wide_run) = inspect_header(&mut wide, 1280, 800)?;
-    assert_no_overlaps("conveyor 1280x800", 1280, &wide_texts, wide_run);
-    let wide_logo = find(&wide_texts, "clpsim")?;
-    let wide_sim = find(&wide_texts, "Simulação")?;
-    let wide_clock = find(&wide_texts, "00:00.00")?;
-    let wide_help = find(&wide_texts, "?")?;
+    let (wide_texts, wide_run) = inspect_header(&mut wide, 1400, 880)?;
+    assert_no_overlaps("conveyor 1400x880", 1400, &wide_texts, wide_run);
+    let mut order = vec!["clpsim"];
+    order.extend(menus);
+    assert_order("1400x880 menus", &wide_texts, &order)?;
+    assert_order(
+        "1400x880 toolbar",
+        &wide_texts,
+        &[
+            "Novo",
+            "Abrir",
+            "Salvar",
+            "Desfazer",
+            "Refazer",
+            "RUN",
+            "Pausar",
+            "Passo",
+            "Breakpoint",
+            "Fases",
+            "Tema",
+            "Planta",
+        ],
+    )?;
+    let menu_row = find(&wide_texts, "Arquivo")?;
+    let tool_row = find(&wide_texts, "Novo")?;
     assert!(
-        (wide_logo.center().y - wide_run.center().y).abs() < 8.0
-            && (wide_run.center().y - wide_help.center().y).abs() < 8.0,
-        "1280x800 must stay on a single row: logo={wide_logo:?}, run={wide_run:?}, help={wide_help:?}"
+        tool_row.top() > menu_row.bottom(),
+        "toolbar must sit below the menu row: menu={menu_row:?}, tool={tool_row:?}"
     );
     assert!(
-        wide_sim.right() < wide_clock.left() && wide_clock.right() < wide_run.left(),
-        "1280x800 left menus/clock must stay clear of Executar: sim={wide_sim:?}, clock={wide_clock:?}, run={wide_run:?}"
+        (tool_row.center().y - wide_run.center().y).abs() < 8.0,
+        "RUN switch must share the toolbar row: tool={tool_row:?}, run={wide_run:?}"
     );
 
-    // 3. Stress case with stars (Trilha ★36), slow scan (Fases ✓) and widest speed label ("Pausa")
-    // across narrow, breakpoint, and wide viewports.
+    // 2. Stress case: stars, slow scan, widest speed label, across narrow and wide viewports.
     let mut stressed = Workbench::from_lesson("conveyor")?;
     for lesson in LESSONS.iter().take(12) {
         stressed.progress.record_stars(lesson.id, 3);
     }
     stressed.slow_scan = true;
-    stressed.speed = Speed::Paused;
+    stressed.speed = Speed::Normal;
     for (w, h) in [
         (640, 480),
         (920, 620),
@@ -1692,17 +1730,12 @@ fn header_layout_does_not_overlap_on_narrow_or_wide_viewports() -> TestResult {
     ] {
         let (texts, run_rect) = inspect_header(&mut stressed, w, h)?;
         assert_no_overlaps(&format!("stressed {w}x{h}"), w, &texts, run_rect);
-        let _ = find(&texts, "Fases ✓")?;
-        let _ = find(&texts, "Trilha ★36")?;
-        if w >= 1280 {
-            let logo = find(&texts, "clpsim")?;
-            let help = find(&texts, "?")?;
-            assert!(
-                (logo.center().y - run_rect.center().y).abs() < 8.0
-                    && (run_rect.center().y - help.center().y).abs() < 8.0,
-                "stressed {w}x{h} must remain single-row: logo={logo:?}, run={run_rect:?}, help={help:?}"
-            );
+        for menu in menus {
+            find(&texts, menu).map_err(|e| format!("stressed {w}x{h}: {e}"))?;
         }
+        // Labels vanish in compact mode but every icon button stays reachable.
+        let labelled = find(&texts, "Desfazer").is_ok();
+        assert_eq!(labelled, w >= 1330, "stressed {w}x{h}: label visibility");
     }
 
     Ok(())
@@ -2720,5 +2753,251 @@ fn structured_editor_creates_type_and_array_from_sidebar() -> TestResult {
             Some(decl)
         );
     }
+    Ok(())
+}
+
+fn text_center(shapes: &[egui::epaint::ClippedShape], title: &str) -> Option<egui::Pos2> {
+    shapes.iter().find_map(|item| match &item.shape {
+        egui::Shape::Text(t) if t.galley.text() == title => Some(t.visual_bounding_rect().center()),
+        _ => None,
+    })
+}
+
+fn has_text(shapes: &[egui::epaint::ClippedShape], needle: &str) -> bool {
+    shapes
+        .iter()
+        .any(|item| matches!(&item.shape, egui::Shape::Text(t) if t.galley.text().contains(needle)))
+}
+
+fn key_event(key: Key, pressed: bool) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+#[test]
+fn run_stop_switch_changes_mode_and_exposes_tutorial_anchor() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    assert!(app.tutorial_anchors.run.is_some());
+    click(&mut app, &ctx, "STOP")?;
+    assert_eq!(app.sim.plc.mode(), Mode::Stop);
+    click(&mut app, &ctx, "RUN")?;
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    click(&mut app, &ctx, "PROG")?;
+    assert_eq!(app.sim.plc.mode(), Mode::Program);
+    Ok(())
+}
+
+#[test]
+fn pause_resume_button_and_speed_list_follow_the_simulation() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "Pausar")?;
+    assert!(app.sim.plc.paused());
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(text_center(&shapes, "Retomar").is_some());
+    assert!(text_center(&shapes, "Pausar").is_none());
+    click(&mut app, &ctx, "Retomar")?;
+    assert!(!app.sim.plc.paused());
+    // Pause is a button, not an entry of the speed list.
+    app.execute_command(&ctx, palette::CommandAction::SetSpeed(Speed::Fast));
+    assert_eq!(app.speed, Speed::Fast);
+    assert_eq!(super::toolbar::speed_name(Speed::Fast), "10×");
+    Ok(())
+}
+
+#[test]
+fn toolbar_labels_vanish_when_compact_but_icons_stay_clickable() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let mut raw = viewport(900, 700);
+    raw.events = vec![];
+    let mut shapes = vec![];
+    for _ in 0..3 {
+        let mut output = ctx.run_ui(raw.clone(), |ui| app.show(ui));
+        output.textures_delta.clear();
+        shapes = output.shapes;
+    }
+    assert!(
+        text_center(&shapes, "Passo").is_none(),
+        "label must be hidden"
+    );
+    assert!(text_center(&shapes, "Arquivo").is_some(), "menus stay");
+    // The icon button still works: Pausar sits right after the RUN segment of the switch.
+    let run = app.tutorial_anchors.run.ok_or("missing RUN anchor")?;
+    let pause = egui::pos2(run.right() + 25.0, run.center().y);
+    for pressed in [true, false] {
+        let mut raw = viewport(900, 700);
+        raw.events = vec![
+            egui::Event::PointerMoved(pause),
+            egui::Event::PointerButton {
+                pos: pause,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        let mut output = ctx.run_ui(raw, |ui| app.show(ui));
+        output.textures_delta.clear();
+    }
+    assert!(app.sim.plc.paused());
+    Ok(())
+}
+
+#[test]
+fn f1_over_a_toolbar_button_opens_its_help_card_and_elsewhere_the_shortcuts() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let mut shapes = vec![];
+    for _ in 0..3 {
+        shapes = frame(&mut app, &ctx, vec![]);
+    }
+    // Hovering "Passo" and pressing F1 opens the card of the "scan" topic.
+    let step = text_center(&shapes, "Passo").ok_or("missing Passo")?;
+    frame(&mut app, &ctx, vec![egui::Event::PointerMoved(step)]);
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::PointerMoved(step),
+            key_event(Key::F1, true),
+            key_event(Key::F1, false),
+        ],
+    );
+    assert_eq!(app.help_card, Some("scan"));
+    assert!(!app.show_shortcuts);
+    let shapes = frame(&mut app, &ctx, vec![egui::Event::PointerMoved(step)]);
+    assert!(has_text(&shapes, "Executa um único scan"));
+    // Esc closes the card.
+    frame(
+        &mut app,
+        &ctx,
+        vec![key_event(Key::Escape, true), key_event(Key::Escape, false)],
+    );
+    assert_eq!(app.help_card, None);
+    // Away from the toolbar, F1 keeps opening the shortcut list.
+    let away = egui::pos2(300.0, 400.0);
+    frame(&mut app, &ctx, vec![egui::Event::PointerMoved(away)]);
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::PointerMoved(away),
+            key_event(Key::F1, true),
+            key_event(Key::F1, false),
+        ],
+    );
+    assert!(app.show_shortcuts);
+    assert_eq!(app.help_card, None);
+    Ok(())
+}
+
+#[test]
+fn every_toolbar_tool_has_help_text_and_a_unique_topic_per_feature() {
+    for tool in menubar::ALL_TOOLS {
+        let help = tool.help();
+        assert!(!help.label.is_empty() && !help.name.is_empty() && !help.what.is_empty());
+        assert!(!help.topic.is_empty());
+        assert!(menubar::Tool::from_topic(help.topic).is_some());
+    }
+}
+
+#[test]
+fn status_bar_warns_about_active_forces() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(app.forced_count(), 0);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(!has_text(&shapes, "Forçamentos ativos"));
+    let start = *app.sim.links.get("start").ok_or("missing start link")?;
+    app.force(start, Some(Value::Bool(true)));
+    assert_eq!(app.forced_count(), 1);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Forçamentos ativos (1)"));
+    // A click on the warning opens the force panel.
+    let pos = text_center(&shapes, "Forçamentos ativos (1)").ok_or("missing warning")?;
+    app.hide_panel(Pane::Watch);
+    click_at(&mut app, &ctx, pos);
+    assert!(app.is_pane_active(Pane::Watch));
+    Ok(())
+}
+
+#[test]
+fn palette_runs_the_new_menu_commands() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let all = palette::all_commands();
+    // Every command of the menus is also reachable from Ctrl+K.
+    for needle in [
+        "Tema",
+        "Passo",
+        "Breakpoint",
+        "Fases",
+        "Fiação",
+        "Validar",
+        "Nova rede",
+    ] {
+        assert!(
+            !palette::filter_commands(&all, needle).is_empty(),
+            "palette lost '{needle}'"
+        );
+    }
+    assert!(
+        palette::filter_commands(&all, "aba Símbolos").is_empty(),
+        "the Símbolos tab no longer exists"
+    );
+    app.execute_command(&ctx, palette::CommandAction::Wiring);
+    assert!(app.wiring_open);
+    app.execute_command(&ctx, palette::CommandAction::TogglePhases);
+    assert!(app.slow_scan);
+    app.execute_command(&ctx, palette::CommandAction::TogglePhases);
+    assert!(!app.slow_scan);
+    app.execute_command(
+        &ctx,
+        palette::CommandAction::SetTheme(egui::ThemePreference::Dark),
+    );
+    assert_eq!(app.theme, egui::ThemePreference::Dark);
+    Ok(())
+}
+
+#[test]
+fn wiring_window_opens_and_closes_with_escape() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.execute_command(&ctx, palette::CommandAction::Wiring);
+    frame(&mut app, &ctx, vec![]);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Fiação da planta"));
+    frame(
+        &mut app,
+        &ctx,
+        vec![key_event(Key::Escape, true), key_event(Key::Escape, false)],
+    );
+    assert!(!app.wiring_open);
     Ok(())
 }

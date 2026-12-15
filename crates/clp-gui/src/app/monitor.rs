@@ -369,7 +369,7 @@ impl Workbench {
         Ok(())
     }
 
-    fn release_forces(&mut self) {
+    pub(super) fn release_forces(&mut self) {
         let active: Vec<_> = self
             .sim
             .profile

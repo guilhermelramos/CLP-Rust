@@ -29,7 +29,7 @@ impl TutorialStep {
     pub(super) fn body(self) -> &'static str {
         match self {
             Self::Run => {
-                "Use Executar (ou F5) para colocar ou retomar o CLP em RUN e acompanhar a corrente no Ladder e a planta ao vivo."
+                "Use o seletor RUN (ou F5) para colocar ou retomar o CLP em RUN e acompanhar a corrente no Ladder e a planta ao vivo."
             }
             Self::Force => {
                 "Em Observação e força, clique em 0 ou 1 (ou Forçar) na coluna Forçamento para simular falhas de sensor e testar proteções sem mexer na planta."

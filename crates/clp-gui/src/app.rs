@@ -20,7 +20,9 @@ use std::{
 mod challenge;
 mod diagnostics;
 mod edit;
+mod icons;
 mod inspector;
+mod menubar;
 mod monitor;
 mod new_project;
 mod palette;
@@ -42,7 +44,6 @@ use tutorial::{TutorialAnchors, TutorialStep};
 enum Page {
     Ladder,
     Text,
-    Symbols,
 }
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum ExerciseTab {
@@ -126,9 +127,10 @@ pub struct Workbench {
     comment: Option<(usize, String)>,
     block: Option<BlockDialog>,
     source: String,
-    symbol_name: String,
-    symbol_address: String,
     wiring_edit: BTreeMap<String, String>,
+    wiring_open: bool,
+    hover_tool: Option<menubar::Tool>,
+    help_card: Option<&'static str>,
     additional_watch: BTreeSet<Address>,
     watch_input: String,
     plotted: BTreeSet<Address>,
@@ -233,9 +235,10 @@ impl Workbench {
             comment: None,
             block: None,
             source,
-            symbol_name: String::new(),
-            symbol_address: String::new(),
             wiring_edit,
+            wiring_open: false,
+            hover_tool: None,
+            help_card: None,
             watch_input: String::new(),
             additional_watch: BTreeSet::new(),
             plotted: BTreeSet::new(),
@@ -1123,6 +1126,8 @@ impl Workbench {
         self.plant_zoom_ui(ui.ctx());
         self.tutorial_overlay(ui.ctx());
         self.diagnostics_window(ui.ctx());
+        self.help_card_window(ui.ctx());
+        self.wiring_window(ui.ctx());
         self.edited();
         if self.hovered_address != self.next_hovered_address {
             self.hovered_address = self.next_hovered_address;
@@ -1149,7 +1154,6 @@ impl Workbench {
         if self.page != Page::Ladder {
             self.page = Page::Ladder;
             self.source = formatted_program(&self.editor.project);
-            self.wiring_edit = self.editor.project.wiring.clone();
         }
         let cursor = grid::find_in_rung(&self.editor.project.program, rung, &self.sim, addr)
             .unwrap_or_else(|| Cursor::root(rung, 0));

@@ -10,7 +10,7 @@ NO(Q0.0) TON(T0, T#2s)
 NO(T0.Q) COIL(Q0.1)
 ```
 
-O exemplo usa Siemens. As tags são identificadores que diferenciam maiúsculas de minúsculas. Cadastre-as em **Símbolos** ou na tabela `[tags]` do cenário. Endereços e mnemônicos ignoram caixa. A seção de [perfis](../DECISIONS.md) mostra os equivalentes em cada sintaxe.
+O exemplo usa Siemens. As tags são identificadores que diferenciam maiúsculas de minúsculas. Cadastre-as no painel **Tags** ou na tabela `[tags]` do cenário. Endereços e mnemônicos ignoram caixa. A seção de [perfis](../DECISIONS.md) mostra os equivalentes em cada sintaxe.
 
 | Tipo | Literais | Exemplo de memória |
 | --- | --- | --- |
