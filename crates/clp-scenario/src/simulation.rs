@@ -100,7 +100,10 @@ impl Simulation {
             else {
                 continue;
             };
-            let address = if project.tags.contains_key(name) || name.contains(['.', '[']) {
+            let base = name
+                .split_once(['.', '['])
+                .map_or(name.as_str(), |(base, _)| base);
+            let address = if project.tags.contains_key(base) {
                 resolve_typed(profile, &project.tags, &project.udts, name)?
             } else {
                 continue;

@@ -166,3 +166,34 @@ fn profile_conversion_preserves_udts_and_reallocates_fields() -> Result {
     );
     Ok(())
 }
+
+#[test]
+fn orphan_tag_meta_is_ignored_and_missing_field_still_errors() -> Result {
+    let mut p = Project::free("Órfãos", "siemens")?;
+    p.udts = motor_defs();
+    p.tags.insert("Motor2".into(), "Motor".into());
+    p.tag_meta.insert(
+        "Motor1.Speed".into(),
+        TagMeta {
+            initial: Some("12".into()),
+            comment: "tag removida".into(),
+        },
+    );
+    let sim = Simulation::new(&p)?;
+    assert!(sim.variable("Motor2.Run").is_ok());
+
+    let mut bad = p.clone();
+    bad.tag_meta.insert(
+        "Motor2.Nope".into(),
+        TagMeta {
+            initial: Some("1".into()),
+            comment: String::new(),
+        },
+    );
+    let error = Simulation::new(&bad).err().ok_or("expected error")?;
+    assert!(
+        error.to_string().contains("Campo 'Nope' não existe"),
+        "{error}"
+    );
+    Ok(())
+}

@@ -1,3 +1,5 @@
+use clp_core::DataType;
+use clp_ladder::UdtDef;
 use clp_profiles::{BUILTINS, Profile};
 use clp_scenario::{
     Error,
@@ -312,5 +314,23 @@ fn a_panel_challenge_reports_missing_wiring_instead_of_passing() -> Result<(), E
     project.wiring.remove("km_rev");
     let outcome = c.grade(&project, 0)?;
     assert!(outcome.error.is_some() && !outcome.solved(), "{outcome:#?}");
+    Ok(())
+}
+
+#[test]
+fn grading_accepts_solutions_with_udt_definitions() -> Result<(), Error> {
+    let c = challenge("partida_direta")?;
+    let mut project = c.solution("iec")?;
+    project.udts.insert(
+        "Motor".into(),
+        UdtDef {
+            fields: [("Run".into(), DataType::Bool)].into(),
+        },
+    );
+    project.tags.insert("Motor1".into(), "Motor".into());
+    let outcome = c.grade(&project, 0)?;
+    assert!(outcome.error.is_none(), "{outcome:#?}");
+    assert!(outcome.solved(), "{outcome:#?}");
+    assert_eq!(outcome.stars, 3);
     Ok(())
 }

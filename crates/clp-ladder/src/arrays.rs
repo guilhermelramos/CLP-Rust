@@ -355,7 +355,9 @@ pub fn symbols(profile: &Profile, tags: &Tags, definitions: &UdtDefs) -> Result<
     let mut arrays = BTreeMap::new();
     let mut occupied: BTreeSet<Address> = BTreeSet::new();
     for (name, text) in tags {
-        if is_array(text) {
+        if definitions.contains_key(text.trim()) {
+            pending_udts.insert(name.clone());
+        } else if is_array(text) {
             let parsed = parse(name, text)?;
             let decl = resolved_decl(name, &parsed, profile)?;
             if decl.base.index != usize::MAX {
@@ -366,8 +368,6 @@ pub fn symbols(profile: &Profile, tags: &Tags, definitions: &UdtDefs) -> Result<
             } else {
                 pending_arrays.insert(name.clone(), decl);
             }
-        } else if definitions.contains_key(text.trim()) {
-            pending_udts.insert(name.clone());
         } else if let Ok(address) = profile.address(text) {
             occupied.insert(address);
         }

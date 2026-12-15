@@ -322,7 +322,7 @@ fn static_diagnostics(
                 None,
                 format!("Tag '{name}': nome reservado ou inválido"),
             ));
-        } else if text.to_ascii_uppercase().contains("ARRAY") || symbols.udts.contains_key(name) {
+        } else if udts.contains_key(text.trim()) || text.to_ascii_uppercase().contains("ARRAY") {
             // Array and UDT declarations are validated together by `symbols`.
         } else if let Err(error) = profile.address(text) {
             diagnostics.push(Diagnostic::error(None, format!("Tag '{name}': {error}")));
@@ -453,6 +453,15 @@ fn static_diagnostics(
                 }
                 let base = token_base(token);
                 if pins.contains(base) {
+                    continue;
+                }
+                if op == "USE"
+                    && !token.contains(['.', '['])
+                    && tags
+                        .get(token)
+                        .is_some_and(|value| udts.contains_key(value.trim()))
+                {
+                    // A USE actual can be a whole UDT tag: the FB body appends the field.
                     continue;
                 }
                 if operand_valid(profile, tags, &symbols, token) {

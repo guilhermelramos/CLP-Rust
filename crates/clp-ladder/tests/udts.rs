@@ -292,3 +292,77 @@ fn resolve_typed_requires_definitions_and_field_names() -> Result {
     assert!(compile(&"NO(Start) COIL(Out)".parse()?, &p, &scalar).is_ok());
     Ok(())
 }
+
+#[test]
+fn udt_names_containing_array_are_not_parsed_as_arrays() -> Result {
+    let p = Profile::builtin("siemens")?;
+    let motor_array: UdtDefs = [(
+        "MotorArray".into(),
+        UdtDef {
+            fields: [
+                ("Run".into(), DataType::Bool),
+                ("Speed".into(), DataType::Int),
+            ]
+            .into(),
+        },
+    )]
+    .into();
+    let t = tags(&[("M1", "MotorArray"), ("Start", "I0.0")]);
+    let s = symbols(&p, &t, &motor_array)?;
+    assert_eq!(s.udts["M1"].type_name, "MotorArray");
+    let diagram = "NO(Start) COIL(M1.Run)\nMOVE(7, M1.Speed)".parse()?;
+    let compiled = compile_with_udts(&diagram, &p, &t, &motor_array)?;
+    assert_eq!(
+        compiled.udts["M1"].address("Run"),
+        s.udts["M1"].address("Run")
+    );
+    assert_eq!(
+        resolve_typed(&p, &t, &motor_array, "M1.Speed")?,
+        s.udts["M1"].address("Speed").ok_or("missing Speed")?
+    );
+    let diagnostics = diagnose_with_udts(&diagram, &p, &t, &motor_array);
+    assert!(
+        diagnostics.iter().all(|d| d.severity == Severity::Warning),
+        "{diagnostics:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn static_diagnostics_keeps_valid_udt_tags_when_another_type_is_broken() -> Result {
+    let p = Profile::builtin("siemens")?;
+    let mut udts = defs(&[("Run", DataType::Bool)]);
+    udts.insert("Broken".into(), UdtDef::default());
+    let t = tags(&[("Motor1", "Motor"), ("Start", "I0.0")]);
+    let diagram = "NO(Start) COIL(Motor1.Run)".parse()?;
+    let errors: Vec<_> = diagnose_with_udts(&diagram, &p, &t, &udts)
+        .into_iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert!(errors[0].message.contains("sem campos"), "{errors:#?}");
+    assert!(!errors.iter().any(|d| d.message.contains("Tag 'Motor1'")));
+    Ok(())
+}
+
+#[test]
+fn use_with_whole_udt_tag_does_not_report_false_error_in_static_diagnostics() -> Result {
+    let p = Profile::builtin("siemens")?;
+    let motor = defs(&[("Run", DataType::Bool), ("Fault", DataType::Bool)]);
+    let t = tags(&[("Motor1", "Motor"), ("Start", "I0.0"), ("Out", "Q0.0")]);
+    let diagram = "\
+USE(Inst, F, Motor1)
+FB(F, In)
+NO(In.Run) COIL(Out)
+END()
+NO(Q0.9) COIL(Motor1.Fault)"
+        .parse()?;
+    assert!(compile_with_udts(&diagram, &p, &t, &motor).is_err());
+    let errors: Vec<_> = diagnose_with_udts(&diagram, &p, &t, &motor)
+        .into_iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert!(errors[0].message.contains("Q0.9"), "{errors:#?}");
+    Ok(())
+}
