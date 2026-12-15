@@ -271,6 +271,19 @@ impl Scene<'_> {
                 self.inspect("floor2", (94.0, 110.0, 22.0, 22.0), "Sensor 2º andar");
                 self.inspect("floor3", (94.0, 40.0, 22.0, 22.0), "Sensor 3º andar");
             }
+            "panel" => {
+                self.inspect("main", (20.0, 68.0, 128.0, 88.0), "Motor principal");
+                self.inspect("running", (156.0, 82.0, 62.0, 58.0), "Sensor de rotação");
+                self.inspect("estop", (229.0, 41.0, 58.0, 58.0), "Botão de emergência");
+                self.inspect("sel_manual", (316.0, 42.0, 30.0, 58.0), "Seletora manual");
+                self.inspect("sel_auto", (346.0, 42.0, 30.0, 58.0), "Seletora automático");
+                self.inspect("start", (240.0, 134.0, 36.0, 36.0), "Botão Liga");
+                self.inspect("stop", (284.0, 134.0, 36.0, 36.0), "Botão Desliga");
+                self.inspect("horn", (344.0, 134.0, 36.0, 36.0), "Buzina");
+                self.inspect("lamp_run", (244.0, 190.0, 28.0, 28.0), "Lâmpada ligado");
+                self.inspect("lamp_manual", (288.0, 190.0, 28.0, 28.0), "Lâmpada manual");
+                self.inspect("lamp_fault", (332.0, 190.0, 28.0, 28.0), "Lâmpada falha");
+            }
             _ => {}
         }
     }

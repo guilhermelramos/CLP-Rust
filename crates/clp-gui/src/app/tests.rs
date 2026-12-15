@@ -831,5 +831,62 @@ fn cross_highlight_links_ladder_plant_and_jumps_on_click() -> TestResult {
     assert!(report.touches.is_empty());
     assert_eq!(report.hovered, Some("pump"));
     assert_eq!(report.inspected, Some("pump"));
+
+    // Panel lesson also exposes inspectable equipment zones (e.g. horn and motor).
+    let panel_lesson = LESSONS
+        .iter()
+        .find(|l| l.id == "panel")
+        .ok_or("missing panel lesson")?;
+    let panel_sim = Simulation::new(&panel_lesson.project()?)?;
+    let panel_ctx = Context::default();
+    let horn_at = egui::pos2(360.0, 152.0);
+    let mut panel_report = crate::plant_view::DrawReport {
+        touches: vec![],
+        hovered: None,
+        inspected: None,
+    };
+    for (time, events) in [
+        (0.0, vec![egui::Event::PointerMoved(horn_at)]),
+        (
+            0.05,
+            vec![egui::Event::PointerButton {
+                pos: horn_at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        ),
+        (
+            0.10,
+            vec![egui::Event::PointerButton {
+                pos: horn_at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        ),
+    ] {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(400.0, 246.0),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        let mut out = panel_ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    panel_report = crate::plant_view::draw_linked(ui, "panel", &panel_sim, None);
+                });
+        });
+        out.textures_delta.clear();
+    }
+    assert!(panel_report.touches.is_empty());
+    assert_eq!(panel_report.hovered, Some("horn"));
+    assert_eq!(panel_report.inspected, Some("horn"));
     Ok(())
 }
