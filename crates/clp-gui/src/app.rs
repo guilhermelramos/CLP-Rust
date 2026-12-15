@@ -17,6 +17,7 @@ use std::{
 
 mod edit;
 mod monitor;
+mod palette;
 mod process;
 mod toolbar;
 
@@ -100,6 +101,10 @@ pub struct Workbench {
     search_index: usize,
     show_minimap: bool,
     scroll_to_rung: Option<usize>,
+    command_palette: bool,
+    command_query: String,
+    command_index: usize,
+    command_focus: bool,
 }
 
 impl Workbench {
@@ -163,6 +168,10 @@ impl Workbench {
             search_index: 0,
             show_minimap: true,
             scroll_to_rung: None,
+            command_palette: false,
+            command_query: String::new(),
+            command_index: 0,
+            command_focus: false,
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -471,6 +480,7 @@ impl Workbench {
             .frame(Frame::NONE.fill(p.paper))
             .show(ui, |ui| self.editor_ui(ui));
         self.dialogs(ui.ctx());
+        self.command_palette_ui(ui.ctx());
         self.edited();
     }
 }

@@ -751,7 +751,7 @@ impl Workbench {
                     ("I / N / O / T","Contato NA, NF, bobina ou TON"),("B / Shift+Del","Criar ou remover ramo"),
                     ("Enter / Del / F2","Editar, remover ou comentar"),("Ctrl+Enter / Ctrl+Del","Nova rede ou remover rede"),
                     ("Alt + setas","Mover elemento ou rede"),("Alt+Shift + cima/baixo","Reordenar ramo"),
-                    ("Ctrl+Z / Ctrl+Y","Desfazer ou refazer"),("Ctrl+F","Buscar tag ou endereço"),("Ctrl+O / Ctrl+S","Abrir ou salvar"),
+                    ("Ctrl+Z / Ctrl+Y","Desfazer ou refazer"),("Ctrl+F","Buscar tag ou endereço"),("Ctrl+K","Paleta de comandos"),("Ctrl+O / Ctrl+S","Abrir ou salvar"),
                     ("Esc","Fechar diálogo"),
                 ]{ui.monospace(keys);ui.label(action);ui.end_row();}
             });

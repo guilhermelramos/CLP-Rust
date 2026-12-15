@@ -199,7 +199,7 @@ impl Workbench {
         self.saved != self.editor.revision
             || self.page == Page::Text && self.source != self.editor.project.program.to_string()
     }
-    fn request_open(&mut self, project: Project, path: Option<PathBuf>) {
+    pub(super) fn request_open(&mut self, project: Project, path: Option<PathBuf>) {
         if self.dirty() {
             self.pending = Some(Pending::Open(Box::new(project), path));
         } else {
@@ -289,12 +289,16 @@ impl Workbench {
             ui.close();
         }
         ui.separator();
+        if ui.button("Paleta de comandos    Ctrl+K").clicked() {
+            self.open_command_palette();
+            ui.close();
+        }
         if ui.button("Atalhos e instruções").clicked() {
             self.show_shortcuts = true;
             ui.close();
         }
     }
-    fn open(&mut self) {
+    pub(super) fn open(&mut self) {
         if let Some(path) = platform::open()
             && let Some(p) = self.record_result(Project::load(&path))
         {
@@ -394,9 +398,27 @@ impl Workbench {
             self.comment = None;
             self.pending = None;
             self.search_open = false;
+            self.command_palette = false;
             return;
         }
-        if self.block.is_some() || self.comment.is_some() || self.pending.is_some() {
+        if ctx.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                Key::K,
+            ))
+        }) {
+            if self.command_palette {
+                self.command_palette = false;
+            } else {
+                self.open_command_palette();
+            }
+            return;
+        }
+        if self.command_palette
+            || self.block.is_some()
+            || self.comment.is_some()
+            || self.pending.is_some()
+        {
             return;
         }
         if ctx.input_mut(|i| {

@@ -658,3 +658,70 @@ fn ctrl_f_search_and_minimap_navigate_rungs() -> TestResult {
     assert_eq!(app.editor.selected.rung, 2);
     Ok(())
 }
+
+#[test]
+fn ctrl_k_command_palette_filters_and_executes_actions() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+
+    // Ctrl+K opens the command palette modal.
+    let key = |k, modifiers, pressed| egui::Event::Key {
+        key: k,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            key(Key::K, egui::Modifiers::COMMAND, true),
+            key(Key::K, egui::Modifiers::COMMAND, false),
+        ],
+    );
+    assert!(app.command_palette);
+
+    // First frame focuses the search input; typing and pressing Enter executes dark theme in one pass.
+    frame(&mut app, &ctx, vec![]);
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::Text("tema escuro".into()),
+            key(Key::Enter, egui::Modifiers::NONE, true),
+            key(Key::Enter, egui::Modifiers::NONE, false),
+        ],
+    );
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert!(!app.command_palette);
+    assert_eq!(ctx.theme(), egui::Theme::Dark);
+
+    // Edit commands from the Text tab commit or abort cleanly without discarding unparsed edits.
+    app.page = Page::Text;
+    app.source = "BROKEN((((".into();
+    app.execute_command(&ctx, palette::CommandAction::AddRung);
+    assert!(app.page == Page::Text);
+    assert_eq!(app.source, "BROKEN((((");
+
+    // Verify filtering matches lessons and profiles.
+    let all = palette::all_commands();
+    let oven = palette::filter_commands(&all, "forno");
+    assert!(
+        oven.iter()
+            .any(|c| matches!(c.action, palette::CommandAction::Lesson("oven")))
+    );
+    let siemens = palette::filter_commands(&all, "siemens");
+    assert!(
+        siemens
+            .iter()
+            .any(|c| matches!(c.action, palette::CommandAction::Profile("siemens")))
+    );
+    Ok(())
+}
