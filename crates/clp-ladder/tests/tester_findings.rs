@@ -29,7 +29,6 @@ fn tick(plc: &mut Plc, inputs: &[bool]) -> Result<()> {
 }
 
 #[test]
-#[ignore = "T-1 (dúvida): confirmar contra CODESYS se TP aceita subida no scan de vencimento"]
 fn tp_accepts_rising_edge_on_expiry_scan() -> Result<()> {
     let (profile, mut plc) = rig("NO(I0.0) TP(T0, T#25ms)")?;
     let mut trace = Vec::new();
@@ -60,7 +59,6 @@ fn tp_accepts_rising_edge_on_expiry_scan() -> Result<()> {
 }
 
 #[test]
-#[ignore = "T-2: TP redispara ao soltar Reset com IN ainda em 1"]
 fn tp_reset_does_not_create_a_false_rising_edge() -> Result<()> {
     let (profile, mut plc) = rig("NO(I0.0) TP(T0, T#30ms, I0.1)")?;
     tick(&mut plc, &[true, false])?;

@@ -177,7 +177,7 @@ instruction = "TP"
 name = "Temporizador de pulso (TP)"
 category = "timer"
 summary = "Gera um pulso de duração fixa PT na subida da entrada."
-description = "O TP dispara quando a entrada IN passa de 0 para 1. A saída Q fica em 1 durante exatamente o tempo PT, mesmo que IN caia antes. Durante o pulso, novos acionamentos de IN são ignorados. Depois que o tempo termina, é preciso esperar IN cair e subir novamente para um novo pulso."
+description = "O TP dispara quando a entrada IN passa de 0 para 1. A saída Q fica em 1 durante exatamente o tempo PT, mesmo que IN caia antes. Durante o pulso, novos acionamentos de IN são ignorados. Quando o tempo termina, Q vai para 0; se IN ainda estiver em 1, o ET permanece em PT até IN cair, e então zera. Depois que o tempo termina, é preciso esperar IN cair e subir novamente para um novo pulso."
 common_errors = [
   "Achar que soltar a entrada desliga o pulso antes do tempo.",
   "Tentar redisparar o TP durante o pulso sem esperar a entrada cair.",
@@ -202,7 +202,7 @@ description = "Liga durante PT a partir da subida de IN."
 [[cards.outputs]]
 name = "ET"
 kind = "TIME"
-description = "Tempo decorrido do pulso em andamento."
+description = "Tempo decorrido do pulso; ao vencer PT, fica em PT enquanto IN estiver em 1 e zera quando IN cai."
 
 [[cards.parameters]]
 name = "Instância"
