@@ -377,7 +377,7 @@ fn render_contact_legend_screenshot() -> TestResult {
         1400,
         880,
         false,
-        &Path::new(&folder).join("legenda-na-nf.png"),
+        &Path::new(&folder).join("painel-legenda-na-nf.png"),
     )
 }
 

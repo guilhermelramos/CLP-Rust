@@ -129,7 +129,7 @@ Ponto de extensão para o U5b (visual e termos por marca): `app/experience.rs` g
 
 ## Legenda NA/NF única (U6c)
 
-A legenda dos botões do painel da planta vem da mesma regra da Visão elétrica: `clp_scenario::control_rests_closed` (só um porto que repousa em 1, a emergência, é NF). `Contact::of` consulta essa função; a parada (`stop`) é NA com tampa vermelha (`Contact::Stop`), porque a planta manda 1 ao apertar e o Ladder usa `NC(STOP)`. O teste `the_plant_panel_legend_and_the_electrical_view_agree_on_na_and_nf` percorre todas as aulas e falha se a legenda e o símbolo do esquema divergirem. A dica da parada na Visão elétrica avisa que na indústria ela costuma ser ligada NF por segurança.
+A legenda dos botões do painel da planta vem da mesma regra da Visão elétrica: `clp_scenario::control_rests_closed` (só uma porta que repousa em 1, a emergência, é NF). `Contact::of` consulta essa função; a parada (`stop`) é NA com tampa vermelha (`Contact::Stop`), porque a planta manda 1 ao apertar e o Ladder usa `NC(STOP)`. O teste `the_plant_panel_legend_and_the_electrical_view_agree_on_na_and_nf` percorre todas as aulas e falha se a legenda e o símbolo do esquema divergirem. A dica da parada na Visão elétrica avisa que na indústria ela costuma ser ligada NF por segurança.
 
 ## Planta ampliada e rótulos
 
