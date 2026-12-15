@@ -138,7 +138,7 @@ fn order(a: Value, b: Value) -> Result<Ordering, Error> {
 
 struct Convert {
     source: Operand,
-    dest: Address,
+    dest: Operand,
     mode: Rounding,
     integral: bool,
 }
@@ -157,7 +157,7 @@ fn convert(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> 
     }
     Ok(Box::new(Convert {
         source,
-        dest: dest.destination(to)?,
+        dest: dest.destination_operand(to)?,
         mode: if name == "TRUNC" {
             Rounding::Truncate
         } else {
@@ -169,7 +169,7 @@ fn convert(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> 
 
 impl Instruction for Convert {
     fn writes(&self) -> Vec<Address> {
-        vec![self.dest]
+        self.dest.addresses()
     }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         if !power {
@@ -183,7 +183,8 @@ impl Instruction for Convert {
             }),
             other => other,
         };
-        store(ctx, self.dest, value, self.mode)?;
+        let dest = self.dest.resolve_address(ctx)?;
+        store(ctx, dest, value, self.mode)?;
         Ok(true)
     }
 }
@@ -192,7 +193,7 @@ struct Limit {
     low: Operand,
     input: Operand,
     high: Operand,
-    dest: Address,
+    dest: Operand,
 }
 
 fn limit(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
@@ -206,13 +207,13 @@ fn limit(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
         low,
         input,
         high,
-        dest: dest.destination(kind)?,
+        dest: dest.destination_operand(kind)?,
     }))
 }
 
 impl Instruction for Limit {
     fn writes(&self) -> Vec<Address> {
-        vec![self.dest]
+        self.dest.addresses()
     }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         if !power {
@@ -223,9 +224,10 @@ impl Instruction for Limit {
             self.input.read(ctx)?,
             self.high.read(ctx)?,
         );
+        let dest = self.dest.resolve_address(ctx)?;
         if order(low, high)?.is_gt() {
             // Inverted limits: the value passes unchanged and ENO is off.
-            ctx.memory.write(self.dest, x)?;
+            ctx.memory.write(dest, x)?;
             return Ok(false);
         }
         let out = if order(x, low)?.is_lt() {
@@ -235,14 +237,14 @@ impl Instruction for Limit {
         } else {
             x
         };
-        ctx.memory.write(self.dest, out)?;
+        ctx.memory.write(dest, out)?;
         Ok(true)
     }
 }
 
 struct Extreme {
     inputs: Vec<Operand>,
-    dest: Address,
+    dest: Operand,
     keep: Ordering,
 }
 
@@ -259,7 +261,7 @@ fn extreme(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> 
     }
     Ok(Box::new(Extreme {
         inputs: inputs.to_vec(),
-        dest: dest.destination(kind)?,
+        dest: dest.destination_operand(kind)?,
         keep: if name == "MIN" {
             Ordering::Less
         } else {
@@ -270,7 +272,7 @@ fn extreme(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> 
 
 impl Instruction for Extreme {
     fn writes(&self) -> Vec<Address> {
-        vec![self.dest]
+        self.dest.addresses()
     }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         if !power {
@@ -285,7 +287,8 @@ impl Instruction for Extreme {
             };
         }
         if let Some(value) = best {
-            ctx.memory.write(self.dest, value)?;
+            let dest = self.dest.resolve_address(ctx)?;
+            ctx.memory.write(dest, value)?;
         }
         Ok(true)
     }
@@ -295,7 +298,7 @@ struct Select {
     gate: Operand,
     first: Operand,
     second: Operand,
-    dest: Address,
+    dest: Operand,
 }
 
 fn select(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
@@ -309,13 +312,13 @@ fn select(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
         gate,
         first,
         second,
-        dest: dest.destination(kind)?,
+        dest: dest.destination_operand(kind)?,
     }))
 }
 
 impl Instruction for Select {
     fn writes(&self) -> Vec<Address> {
-        vec![self.dest]
+        self.dest.addresses()
     }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         if !power {
@@ -327,7 +330,8 @@ impl Instruction for Select {
             self.first
         };
         let value = chosen.read(ctx)?;
-        ctx.memory.write(self.dest, value)?;
+        let dest = self.dest.resolve_address(ctx)?;
+        ctx.memory.write(dest, value)?;
         Ok(true)
     }
 }
@@ -335,7 +339,7 @@ impl Instruction for Select {
 struct Power {
     base: Operand,
     exponent: Option<Operand>,
-    dest: Address,
+    dest: Operand,
 }
 
 fn real_source(name: &str, operand: Operand) -> Result<(), Error> {
@@ -353,7 +357,7 @@ fn sqrt(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
     Ok(Box::new(Power {
         base,
         exponent: None,
-        dest: dest.destination(DataType::Real)?,
+        dest: dest.destination_operand(DataType::Real)?,
     }))
 }
 
@@ -366,13 +370,13 @@ fn expt(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
     Ok(Box::new(Power {
         base,
         exponent: Some(exponent),
-        dest: dest.destination(DataType::Real)?,
+        dest: dest.destination_operand(DataType::Real)?,
     }))
 }
 
 impl Instruction for Power {
     fn writes(&self) -> Vec<Address> {
-        vec![self.dest]
+        self.dest.addresses()
     }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         if !power {
@@ -386,7 +390,8 @@ impl Instruction for Power {
             // libm keeps `pow` bit-identical on Windows and Linux.
             Some(exponent) => libm::pow(base, exponent.read(ctx)?.as_number()),
         };
-        store(ctx, self.dest, Number::Real(y), Rounding::Nearest)?;
+        let dest = self.dest.resolve_address(ctx)?;
+        store(ctx, dest, Number::Real(y), Rounding::Nearest)?;
         Ok(true)
     }
 }
@@ -407,7 +412,7 @@ struct Bit {
 }
 
 fn bit(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
-    let &[word, index] = args else {
+    let &[mut word, index] = args else {
         return Err(arity(name, "palavra INT/DINT e número do bit"));
     };
     let width = match word.kind()? {
@@ -436,7 +441,7 @@ fn bit(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
         _ => BitMode::Out,
     };
     if mode != BitMode::Test {
-        word.destination(word.kind()?)?;
+        word = word.destination_operand(word.kind()?)?;
     }
     Ok(Box::new(Bit {
         word,
@@ -460,10 +465,10 @@ fn bit_index(value: Value, width: u32) -> Result<u32, Error> {
 
 impl Instruction for Bit {
     fn writes(&self) -> Vec<Address> {
-        match (self.mode, self.word) {
-            (BitMode::Test, _) => Vec::new(),
-            (_, Operand::Ref(address)) => vec![address],
-            _ => Vec::new(),
+        if self.mode == BitMode::Test {
+            Vec::new()
+        } else {
+            self.word.addresses()
         }
     }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
@@ -495,7 +500,8 @@ impl Instruction for Bit {
             Value::Int(_) => Value::Int(bits as u16 as i16),
             _ => Value::DInt(bits as u32 as i32),
         };
-        ctx.memory.write(self.word.address()?, out)?;
+        let dest = self.word.resolve_address(ctx)?;
+        ctx.memory.write(dest, out)?;
         Ok(power)
     }
 }

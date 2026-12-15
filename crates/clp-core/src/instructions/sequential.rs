@@ -29,7 +29,7 @@ fn instance_index(operand: Operand, kind: Area) -> Result<usize, Error> {
 }
 
 struct Latch {
-    output: Address,
+    output: Operand,
     reset: Operand,
     set_dominant: bool,
 }
@@ -39,7 +39,7 @@ fn latch(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
         return Err(arity(name, "saída e reset"));
     };
     Ok(Box::new(Latch {
-        output: dest.destination(DataType::Bool)?,
+        output: dest.destination_operand(DataType::Bool)?,
         reset: reset.require(DataType::Bool)?,
         set_dominant: name == "SR",
     }))
@@ -47,17 +47,16 @@ fn latch(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
 
 impl Instruction for Latch {
     fn writes(&self) -> Vec<Address> {
-        vec![self.output]
+        self.output.addresses()
     }
     fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error> {
         let reset = self.reset.read(ctx)?.as_bool()?;
+        let output = self.output.resolve_address(ctx)?;
         if power || reset {
-            ctx.memory.write(
-                self.output,
-                Value::Bool(power && (self.set_dominant || !reset)),
-            )?;
+            ctx.memory
+                .write(output, Value::Bool(power && (self.set_dominant || !reset)))?;
         }
-        ctx.memory.read(self.output)?.as_bool()
+        ctx.memory.read(output)?.as_bool()
     }
 }
 

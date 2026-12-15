@@ -20,6 +20,7 @@ pub enum Element {
     Parallel(Vec<Vec<Element>>),
 }
 
+mod arrays;
 mod compile;
 mod control;
 mod diagnostics;
@@ -30,6 +31,7 @@ pub use metrics::{ProgramMetrics, program_metrics};
 pub use plcopen::export_xml;
 mod text;
 mod xref;
+pub use arrays::{ArrayDecl, arrays};
 pub use compile::*;
 pub use diagnostics::{Diagnostic, Severity, diagnose};
 pub use mnemonics::{canonical_op, op_mnemonic};
@@ -45,6 +47,12 @@ pub enum Error {
     Tag(String),
     #[error("PLCopen XML: {0}")]
     Export(String),
+    #[error("{0}")]
+    Invalid(String),
+    #[error(transparent)]
+    Profile(#[from] clp_profiles::Error),
+    #[error(transparent)]
+    Core(#[from] clp_core::Error),
 }
 
 impl Element {

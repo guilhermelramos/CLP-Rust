@@ -1,4 +1,5 @@
 //! Program verification: a deterministic list of errors and warnings for the GUI.
+use crate::arrays::{arrays, indexed_parts, parse_const_index};
 use crate::compile::identifier;
 use crate::xref::{CrossReference, instance};
 use crate::{Diagram, Element, Error, Tags, compile, literal, resolve};
@@ -80,6 +81,32 @@ pub fn diagnose(diagram: &Diagram, profile: &Profile, tags: &Tags) -> Vec<Diagno
     }
 }
 
+fn operand_valid(
+    profile: &Profile,
+    tags: &Tags,
+    declarations: &BTreeMap<String, crate::ArrayDecl>,
+    token: &str,
+) -> bool {
+    if resolve(profile, tags, token).is_ok() {
+        return true;
+    }
+    let Ok(Some((base, inner))) = indexed_parts(token) else {
+        return false;
+    };
+    if !declarations.contains_key(base) {
+        return false;
+    }
+    if parse_const_index(inner).is_some() {
+        return true;
+    }
+    resolve(profile, tags, inner).is_ok_and(|register| {
+        matches!(
+            register.area.kind(),
+            clp_core::DataType::Int | clp_core::DataType::DInt
+        )
+    })
+}
+
 fn compile_error(error: Error) -> Option<Diagnostic> {
     match error {
         Error::Compile { rung, reason } => {
@@ -89,6 +116,9 @@ fn compile_error(error: Error) -> Option<Diagnostic> {
             Some(Diagnostic::error(Some(line.saturating_sub(1)), reason))
         }
         Error::Tag(_) | Error::Export(_) => None,
+        Error::Invalid(_) | Error::Profile(_) | Error::Core(_) => {
+            Some(Diagnostic::error(None, error.to_string()))
+        }
     }
 }
 
@@ -155,15 +185,34 @@ fn address_labels(profile: &Profile, tags: &Tags) -> BTreeMap<Address, String> {
                 .or_insert_with(|| format!("{name} ({})", profile.format(key)));
         }
     }
+    if let Ok(declarations) = arrays(profile, tags) {
+        for (name, decl) in declarations {
+            for index in decl.indices() {
+                if let Ok(address) = decl.address(i64::from(index)) {
+                    labels
+                        .entry(address)
+                        .or_insert_with(|| format!("{name}[{index}]"));
+                }
+            }
+        }
+    }
     labels
 }
 
-/// Tags are matched by name: `Tag` and `Tag.field` both use the tag `Tag`.
+fn token_base(token: &str) -> &str {
+    let end = token.find(['.', '[']).unwrap_or(token.len());
+    &token[..end]
+}
+
+/// Tags are matched by name: `Tag`, `Tag.field` and `Tag[index]` use `Tag`.
 fn tag_for_token<'a>(tags: &'a Tags, token: &str) -> Option<&'a str> {
     if let Some((key, _)) = tags.get_key_value(token) {
         return Some(key.as_str());
     }
-    let (base, _) = token.split_once('.')?;
+    let base = token_base(token);
+    if base.len() == token.len() {
+        return None;
+    }
     tags.get_key_value(base).map(|(key, _)| key.as_str())
 }
 
@@ -191,13 +240,17 @@ fn tag_usage(diagram: &Diagram, tags: &Tags) -> BTreeSet<String> {
                 if literal(token).is_some() {
                     continue;
                 }
-                let base = token
-                    .split_once('.')
-                    .map_or(token.as_str(), |(base, _)| base);
+                let base = token_base(token);
                 if pins.contains(base) {
                     continue;
                 }
                 if let Some(name) = tag_for_token(tags, token) {
+                    used.insert(name.to_string());
+                }
+                if let Ok(Some((_, inner))) = indexed_parts(token)
+                    && parse_const_index(inner).is_none()
+                    && let Some(name) = tag_for_token(tags, inner)
+                {
                     used.insert(name.to_string());
                 }
             }
@@ -235,12 +288,21 @@ struct Scope {
 
 fn static_diagnostics(diagram: &Diagram, profile: &Profile, tags: &Tags) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
+    let declarations = match arrays(profile, tags) {
+        Ok(declarations) => declarations,
+        Err(error) => {
+            diagnostics.push(Diagnostic::error(None, error.to_string()));
+            BTreeMap::new()
+        }
+    };
     for (name, text) in tags {
         if !identifier(name) || literal(name).is_some() || profile.address(name).is_ok() {
             diagnostics.push(Diagnostic::error(
                 None,
                 format!("Tag '{name}': nome reservado ou inválido"),
             ));
+        } else if text.to_ascii_uppercase().contains("ARRAY") {
+            // Array declarations are validated together by `arrays` above.
         } else if let Err(error) = profile.address(text) {
             diagnostics.push(Diagnostic::error(None, format!("Tag '{name}': {error}")));
         }
@@ -367,10 +429,11 @@ fn static_diagnostics(diagram: &Diagram, profile: &Profile, tags: &Tags) -> Vec<
                 if literal(token).is_some() {
                     continue;
                 }
-                let base = token
-                    .split_once('.')
-                    .map_or(token.as_str(), |(base, _)| base);
+                let base = token_base(token);
                 if pins.contains(base) {
+                    continue;
+                }
+                if operand_valid(profile, tags, &declarations, token) {
                     continue;
                 }
                 if let Err(error) = resolve(profile, tags, token) {

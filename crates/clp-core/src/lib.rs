@@ -77,4 +77,6 @@ pub enum Error {
     },
     #[error("{0}")]
     Invalid(String),
+    #[error("Índice {index} fora dos limites do array (válidos: {low}..{high})")]
+    ArrayIndex { index: i64, low: i32, high: i32 },
 }

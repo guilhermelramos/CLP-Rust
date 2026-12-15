@@ -86,7 +86,23 @@ impl Project {
             }
             mapping.elements(&mut rung.elements, &pins)?;
         }
-        for value in next.tags.values_mut().chain(next.wiring.values_mut()) {
+        let old_arrays = clp_ladder::arrays(&self.profile, &self.tags)?;
+        for (name, value) in &mut next.tags {
+            if let Some(decl) = old_arrays.get(name) {
+                for address in decl.addresses() {
+                    if !profile.memory.contains(address) {
+                        return Err(Error::Invalid(format!(
+                            "O endereço do array {name} não cabe no perfil {}",
+                            profile.name
+                        )));
+                    }
+                }
+                *value = decl.format(&profile);
+            } else {
+                *value = mapping.translate(value)?;
+            }
+        }
+        for value in next.wiring.values_mut() {
             *value = mapping.translate(value)?;
         }
         let syntax = match profile.syntax {
