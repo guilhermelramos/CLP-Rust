@@ -74,7 +74,7 @@ impl Workbench {
                         self.demonstration = None;
                         self.pause();
                     }
-                } else if ui.button("Reproduzir cenário").clicked() {
+                } else if !self.is_free_project() && ui.button("Reproduzir cenário").clicked() {
                     self.play_lesson();
                 }
                 if self.dock == Dock::Trend || self.dock == Dock::Bits {

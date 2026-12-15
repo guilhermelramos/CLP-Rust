@@ -182,8 +182,17 @@ impl Workbench {
                         }
                         Gesture::Move(from, to) => self.editor.drag(from, to),
                         Gesture::Place(op, placement) => {
-                            let original =
-                                self.editor.project.program.rungs[placement.at.rung].clone();
+                            let Some(original) = self
+                                .editor
+                                .project
+                                .program
+                                .rungs
+                                .get(placement.at.rung)
+                                .cloned()
+                            else {
+                                self.log("A rede mudou. Arraste a peça novamente.", true);
+                                return;
+                            };
                             self.block = Some(BlockDialog {
                                 op: op.into(),
                                 args: String::new(),
@@ -850,6 +859,7 @@ impl Workbench {
                     ("Ctrl+Z / Ctrl+Y", "Desfazer ou refazer"),
                     ("Ctrl+F", "Buscar tag ou endereço"),
                     ("Ctrl+K", "Paleta de comandos"),
+                    ("Ctrl+N", "Novo projeto"),
                     ("Ctrl+O / Ctrl+S", "Abrir ou salvar"),
                     ("Esc", "Fechar diálogo"),
                 ] {

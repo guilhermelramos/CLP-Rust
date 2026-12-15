@@ -21,6 +21,7 @@ mod challenge;
 mod edit;
 mod inspector;
 mod monitor;
+mod new_project;
 mod palette;
 mod process;
 #[cfg(not(target_arch = "wasm32"))]
@@ -75,6 +76,7 @@ struct Entry {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AfterOpen {
     None,
+    NewProject,
     Practice,
     StartHunt(u64),
 }
@@ -157,6 +159,7 @@ pub struct Workbench {
     search_index: usize,
     show_minimap: bool,
     scroll_to_rung: Option<usize>,
+    wizard: Option<Box<new_project::Wizard>>,
     command_palette: bool,
     command_query: String,
     command_index: usize,
@@ -264,6 +267,7 @@ impl Workbench {
             search_index: 0,
             show_minimap: true,
             scroll_to_rung: None,
+            wizard: None,
             command_palette: false,
             command_query: String::new(),
             command_index: 0,
@@ -1130,6 +1134,7 @@ impl Workbench {
             .frame(Frame::NONE.fill(p.paper))
             .show(ui, |ui| self.editor_ui(ui));
         self.dialogs(ui.ctx());
+        self.new_project_ui(ui.ctx());
         self.command_palette_ui(ui.ctx());
         self.trail_window(ui.ctx());
         self.challenge_window(ui.ctx());
