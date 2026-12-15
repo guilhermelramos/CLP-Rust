@@ -400,6 +400,7 @@ impl Workbench {
         self.panels.is_visible(pane)
     }
 
+    #[cfg(test)]
     pub(super) fn is_pane_active(&self, pane: Pane) -> bool {
         self.panels.is_active(pane)
     }

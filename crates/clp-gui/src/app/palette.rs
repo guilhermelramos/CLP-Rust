@@ -29,6 +29,144 @@ pub(super) enum CommandAction {
     Shortcuts,
     Lesson(&'static str),
     Profile(&'static str),
+    Program,
+    PauseResume,
+    SetSpeed(Speed),
+    ToggleBreakpoint,
+    TogglePhases,
+    AdvancePhase,
+    AutoPhases,
+    BackToPresent,
+    ReleaseForces,
+    ClearFaults,
+    Diagnostics,
+    PlantZoom,
+    Challenges,
+    Search,
+    ToggleMinimap,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    SetTheme(egui::ThemePreference),
+    Validate,
+    Wiring,
+    Tutorial,
+    ImportLadder,
+    ExportLadder,
+    ExportXml,
+    LoadProfile,
+    ExportTrace,
+    #[cfg(not(target_arch = "wasm32"))]
+    ShareGif,
+    Edit(EditCmd),
+}
+
+/// Editing commands that act on the selected element, branch or network.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EditCmd {
+    Insert,
+    EditElement,
+    Properties,
+    RemoveElement,
+    MoveLeft,
+    MoveRight,
+    SelectJunction,
+    BranchUp,
+    BranchDown,
+    RemoveBranch,
+    EditComment,
+    RungUp,
+    RungDown,
+    RemoveRung,
+}
+
+pub(super) const EDIT_COMMANDS: [EditCmd; 14] = [
+    EditCmd::Insert,
+    EditCmd::EditElement,
+    EditCmd::Properties,
+    EditCmd::RemoveElement,
+    EditCmd::MoveLeft,
+    EditCmd::MoveRight,
+    EditCmd::SelectJunction,
+    EditCmd::BranchUp,
+    EditCmd::BranchDown,
+    EditCmd::RemoveBranch,
+    EditCmd::EditComment,
+    EditCmd::RungUp,
+    EditCmd::RungDown,
+    EditCmd::RemoveRung,
+];
+
+impl EditCmd {
+    /// Menu group, title, shortcut and search words of each editing command.
+    pub(super) fn info(self) -> (&'static str, &'static str, &'static str, &'static str) {
+        match self {
+            Self::Insert => (
+                "Elemento",
+                "Inserir elemento…",
+                "",
+                "inserir elemento bloco instrução",
+            ),
+            Self::EditElement => (
+                "Elemento",
+                "Editar elemento",
+                "Enter",
+                "editar elemento operando",
+            ),
+            Self::Properties => (
+                "Elemento",
+                "Propriedades do elemento",
+                "Ctrl+4",
+                "propriedades elemento inspetor",
+            ),
+            Self::RemoveElement => (
+                "Elemento",
+                "Remover elemento",
+                "Del",
+                "remover apagar excluir elemento",
+            ),
+            Self::MoveLeft => (
+                "Elemento",
+                "Mover à esquerda",
+                "Alt+←",
+                "mover esquerda elemento",
+            ),
+            Self::MoveRight => (
+                "Elemento",
+                "Mover à direita",
+                "Alt+→",
+                "mover direita elemento",
+            ),
+            Self::SelectJunction => (
+                "Ramo",
+                "Selecionar junção",
+                "",
+                "selecionar juncao ramo pai",
+            ),
+            Self::BranchUp => ("Ramo", "Subir ramo", "Alt+Shift+↑", "subir ramo mover"),
+            Self::BranchDown => ("Ramo", "Descer ramo", "Alt+Shift+↓", "descer ramo mover"),
+            Self::RemoveBranch => (
+                "Ramo",
+                "Remover ramo",
+                "Shift+Del",
+                "remover apagar ramo paralelo",
+            ),
+            Self::EditComment => (
+                "Rede",
+                "Editar comentário da rede",
+                "F2",
+                "comentario rede anotacao",
+            ),
+            Self::RungUp => ("Rede", "Subir rede", "Alt+↑", "subir rede mover"),
+            Self::RungDown => ("Rede", "Descer rede", "Alt+↓", "descer rede mover"),
+            Self::RemoveRung => (
+                "Rede",
+                "Remover rede",
+                "Ctrl+Del",
+                "remover apagar rede linha",
+            ),
+        }
+    }
 }
 
 pub(super) struct CommandItem {
@@ -197,13 +335,6 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
         ),
         item(
             "Visão",
-            "Abrir aba Símbolos e fiação",
-            "",
-            "simbolos tags fiacao perfil",
-            CommandAction::Page(Page::Symbols),
-        ),
-        item(
-            "Visão",
             "Mostrar ou ocultar painel da planta",
             "",
             "planta processo lateral",
@@ -335,7 +466,250 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
             "salvar como exportar",
             CommandAction::Save(true),
         ),
+        item(
+            "Simulação",
+            "Modo PROGRAM (editar)",
+            "",
+            "program prog editar parar programa",
+            CommandAction::Program,
+        ),
+        item(
+            "Simulação",
+            "Pausar ou retomar a simulação",
+            "Espaço",
+            "pause retomar continuar resume",
+            CommandAction::PauseResume,
+        ),
+        item(
+            "Simulação",
+            "Velocidade 0,1×",
+            "",
+            "velocidade lenta devagar 0,1",
+            CommandAction::SetSpeed(Speed::Slow),
+        ),
+        item(
+            "Simulação",
+            "Velocidade 1×",
+            "",
+            "velocidade normal tempo real 1x",
+            CommandAction::SetSpeed(Speed::Normal),
+        ),
+        item(
+            "Simulação",
+            "Velocidade 10×",
+            "",
+            "velocidade rapida 10x",
+            CommandAction::SetSpeed(Speed::Fast),
+        ),
+        item(
+            "Simulação",
+            "Velocidade máxima",
+            "",
+            "velocidade maxima max turbo",
+            CommandAction::SetSpeed(Speed::Max),
+        ),
+        item(
+            "Simulação",
+            "Retirar todas as falhas",
+            "",
+            "falhas limpar remover defeitos planta",
+            CommandAction::ClearFaults,
+        ),
+        item(
+            "Depurar",
+            "Alternar ponto de parada na rede selecionada",
+            "F9",
+            "breakpoint ponto parada depurar rede",
+            CommandAction::ToggleBreakpoint,
+        ),
+        item(
+            "Depurar",
+            "Scan em câmera lenta (Fases)",
+            "",
+            "fases camera lenta scan ciclo leitura escrita",
+            CommandAction::TogglePhases,
+        ),
+        item(
+            "Depurar",
+            "Avançar uma fase do scan",
+            "Shift+F10",
+            "fase avancar proxima scan",
+            CommandAction::AdvancePhase,
+        ),
+        item(
+            "Depurar",
+            "Avançar fases automaticamente",
+            "",
+            "auto fases automatico camera lenta",
+            CommandAction::AutoPhases,
+        ),
+        item(
+            "Depurar",
+            "Liberar todas as forças",
+            "",
+            "forcar forca liberar soltar force release",
+            CommandAction::ReleaseForces,
+        ),
+        item(
+            "Depurar",
+            "Voltar ao presente (sair da inspeção)",
+            "Esc",
+            "presente inspecao viagem tempo voltar",
+            CommandAction::BackToPresent,
+        ),
+        item(
+            "Depurar",
+            "Abrir diagnósticos (erros e avisos)",
+            "",
+            "diagnosticos erros avisos problemas",
+            CommandAction::Diagnostics,
+        ),
+        item(
+            "Visão",
+            "Ampliar a planta (janela maior)",
+            "",
+            "planta ampliar zoom janela rotulos",
+            CommandAction::PlantZoom,
+        ),
+        item(
+            "Visão",
+            "Buscar tag ou endereço no Ladder",
+            "Ctrl+F",
+            "buscar procurar pesquisar tag endereco",
+            CommandAction::Search,
+        ),
+        item(
+            "Visão",
+            "Mostrar ou ocultar o minimapa",
+            "",
+            "minimapa mapa ladder",
+            CommandAction::ToggleMinimap,
+        ),
+        item(
+            "Visão",
+            "Ampliar o Ladder",
+            "",
+            "zoom ampliar ladder mais",
+            CommandAction::ZoomIn,
+        ),
+        item(
+            "Visão",
+            "Reduzir o Ladder",
+            "",
+            "zoom reduzir ladder menos",
+            CommandAction::ZoomOut,
+        ),
+        item(
+            "Visão",
+            "Zoom do Ladder em 100%",
+            "",
+            "zoom cem por cento restaurar ladder",
+            CommandAction::ZoomReset,
+        ),
+        item(
+            "Visão",
+            "Tema claro",
+            "",
+            "tema claro light aparencia",
+            CommandAction::SetTheme(egui::ThemePreference::Light),
+        ),
+        item(
+            "Visão",
+            "Tema escuro",
+            "",
+            "tema escuro dark aparencia",
+            CommandAction::SetTheme(egui::ThemePreference::Dark),
+        ),
+        item(
+            "Visão",
+            "Tema do sistema",
+            "",
+            "tema sistema automatico aparencia",
+            CommandAction::SetTheme(egui::ThemePreference::System),
+        ),
+        item(
+            "Projeto",
+            "Validar e compilar",
+            "",
+            "validar compilar verificar programa",
+            CommandAction::Validate,
+        ),
+        item(
+            "Projeto",
+            "Fiação da planta…",
+            "",
+            "fiacao planta ligar sensores atuadores enderecos",
+            CommandAction::Wiring,
+        ),
+        item(
+            "Projeto",
+            "Carregar perfil TOML…",
+            "",
+            "perfil toml carregar importar clp",
+            CommandAction::LoadProfile,
+        ),
+        item(
+            "Aulas",
+            "Abrir desafios",
+            "",
+            "desafios missoes tarefas",
+            CommandAction::Challenges,
+        ),
+        item(
+            "Aulas",
+            "Iniciar tutorial interativo",
+            "",
+            "tutorial guia primeiros passos",
+            CommandAction::Tutorial,
+        ),
+        item(
+            "Arquivo",
+            "Importar programa .ld…",
+            "",
+            "importar ld texto ladder",
+            CommandAction::ImportLadder,
+        ),
+        item(
+            "Arquivo",
+            "Exportar programa .ld…",
+            "",
+            "exportar ld texto ladder",
+            CommandAction::ExportLadder,
+        ),
+        item(
+            "Arquivo",
+            "Exportar PLCopen XML…",
+            "",
+            "exportar plcopen xml iec",
+            CommandAction::ExportXml,
+        ),
+        item(
+            "Arquivo",
+            "Exportar trace CSV…",
+            "",
+            "exportar trace csv planilha",
+            CommandAction::ExportTrace,
+        ),
     ];
+
+    #[cfg(not(target_arch = "wasm32"))]
+    items.push(item(
+        "Arquivo",
+        "Compartilhar experimento (GIF, até 6 s)…",
+        "",
+        "gif compartilhar experimento animacao",
+        CommandAction::ShareGif,
+    ));
+    for cmd in EDIT_COMMANDS {
+        let (group, title, shortcut, keywords) = cmd.info();
+        items.push(CommandItem {
+            category: "Edição",
+            title: format!("{group}: {title}"),
+            shortcut,
+            keywords: keywords.to_owned(),
+            action: CommandAction::Edit(cmd),
+        });
+    }
 
     for lesson in LESSONS {
         let name = clp_scenario::Scenario::parse(lesson.scenario)
@@ -626,7 +1000,6 @@ impl Workbench {
                 if self.page != page && self.commit_text() {
                     self.page = page;
                     self.source = formatted_program(&self.editor.project);
-                    self.wiring_edit = self.editor.project.wiring.clone();
                 }
             }
             CommandAction::Panel(pane) => self.reveal(pane),
@@ -634,12 +1007,12 @@ impl Workbench {
             CommandAction::RestoreLayout => self.restore_default_layout(),
             CommandAction::ToggleTheme => {
                 let dark = ctx.theme() == egui::Theme::Dark;
-                self.theme = if dark {
+                let next = if dark {
                     egui::ThemePreference::Light
                 } else {
                     egui::ThemePreference::Dark
                 };
-                ctx.set_theme(self.theme);
+                self.set_theme(ctx, next);
             }
             CommandAction::NewProject => self.new_project(),
             CommandAction::Open => {
@@ -659,6 +1032,167 @@ impl Workbench {
                     self.change_profile(profile);
                 }
             }
+            CommandAction::Program => self.mode(Mode::Program),
+            CommandAction::PauseResume => {
+                if self.sim.plc.mode() == Mode::Run && !self.sim.plc.paused() {
+                    self.pause();
+                } else {
+                    self.mode(Mode::Run);
+                }
+            }
+            CommandAction::SetSpeed(speed) => self.set_speed(speed),
+            CommandAction::ToggleBreakpoint => {
+                self.toggle_breakpoint(self.editor.selected.rung);
+            }
+            CommandAction::TogglePhases => self.toggle_slow_scan(),
+            CommandAction::AdvancePhase => {
+                self.slow_scan = true;
+                self.slow_auto = false;
+                self.step_phase();
+            }
+            CommandAction::AutoPhases => {
+                self.slow_scan = true;
+                self.slow_auto = !self.slow_auto;
+                self.slow_elapsed = 0.0;
+                if self.slow_auto {
+                    self.step_phase();
+                }
+            }
+            CommandAction::BackToPresent => self.exit_time_travel(),
+            CommandAction::ReleaseForces => self.release_forces(),
+            CommandAction::ClearFaults => self.clear_faults(),
+            CommandAction::Diagnostics => {
+                if !self.diagnostics_open() {
+                    self.toggle_diagnostics();
+                }
+            }
+            CommandAction::PlantZoom => self.plant_zoom_toggle(),
+            CommandAction::Challenges => self.challenge.open = true,
+            CommandAction::Search => self.open_search(),
+            CommandAction::ToggleMinimap => self.show_minimap = !self.show_minimap,
+            CommandAction::ZoomIn => self.zoom = (self.zoom + 0.1).min(1.8),
+            CommandAction::ZoomOut => self.zoom = (self.zoom - 0.1).max(0.6),
+            CommandAction::ZoomReset => self.zoom = 1.0,
+            CommandAction::SetTheme(pref) => self.set_theme(ctx, pref),
+            CommandAction::Validate => {
+                self.recompile();
+            }
+            CommandAction::Wiring => {
+                self.wiring_edit = self.editor.project.wiring.clone();
+                self.wiring_open = true;
+            }
+            CommandAction::Tutorial => self.start_tutorial_persisted(),
+            CommandAction::ImportLadder => {
+                self.selection = Some(platform::select(platform::Kind::Ladder, ctx));
+            }
+            CommandAction::LoadProfile => {
+                self.selection = Some(platform::select(platform::Kind::Profile, ctx));
+            }
+            CommandAction::ExportLadder => {
+                if self.commit_text() {
+                    let text = formatted_program(&self.editor.project);
+                    self.record_result(platform::export("ld", &text));
+                }
+            }
+            CommandAction::ExportXml => {
+                if self.commit_text() {
+                    let p = &self.editor.project;
+                    let result = clp_ladder::export_xml(&p.program, &p.profile, &p.tags);
+                    if let Some(xml) = self.record_result(result)
+                        && let Some(Some(path)) = self.record_result(platform::export("xml", &xml))
+                    {
+                        self.log(format!("PLCopen XML salvo em {}", path.display()), false);
+                    }
+                }
+            }
+            CommandAction::ExportTrace => {
+                if self.commit_text()
+                    && let Some(Some(report)) =
+                        self.record_result(platform::trace(&self.editor.project))
+                {
+                    self.log(
+                        format!("Trace exportado com {} amostras", report.samples),
+                        false,
+                    );
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            CommandAction::ShareGif => {
+                if self.commit_text() {
+                    let dark = ctx.theme() == egui::Theme::Dark;
+                    if let Some(path) = platform::save("gif") {
+                        self.start_share(path, dark);
+                    }
+                }
+            }
+            CommandAction::Edit(cmd) => self.edit_command(cmd),
         }
+    }
+
+    /// Applies one theme preference and remembers it.
+    pub(super) fn set_theme(&mut self, ctx: &egui::Context, pref: egui::ThemePreference) {
+        self.theme = pref;
+        ctx.set_theme(pref);
+        if self.is_platform_storage() {
+            platform::save_theme(pref);
+        }
+    }
+
+    pub(super) fn open_search(&mut self) {
+        if self.page != Page::Ladder {
+            if !self.commit_text() {
+                return;
+            }
+            self.page = Page::Ladder;
+            self.source = formatted_program(&self.editor.project);
+        }
+        self.search_open = true;
+        self.search_focus = true;
+    }
+
+    /// Picks the speed of virtual time; a running program restarts its pacing.
+    pub(super) fn set_speed(&mut self, speed: Speed) {
+        if speed == self.speed {
+            return;
+        }
+        self.speed = speed;
+        if speed == Speed::Paused {
+            self.pause();
+        } else if self.sim.plc.mode() == Mode::Run && !self.sim.plc.paused() {
+            self.mode(Mode::Run);
+        }
+    }
+
+    fn edit_command(&mut self, cmd: EditCmd) {
+        if cmd == EditCmd::Properties {
+            // Only reveals a panel: it must not leave the Texto tab nor depend on parsing it.
+            self.reveal(Pane::Properties);
+            return;
+        }
+        if !self.commit_text() {
+            return;
+        }
+        self.page = Page::Ladder;
+        match cmd {
+            EditCmd::Insert => self.new_block("NO"),
+            EditCmd::EditElement => self.edit_selected(),
+            EditCmd::Properties => {}
+            EditCmd::RemoveElement => self.editor.remove(),
+            EditCmd::MoveLeft => self.editor.shift(-1),
+            EditCmd::MoveRight => self.editor.shift(1),
+            EditCmd::SelectJunction => {
+                if let Some(parent) = self.editor.selected.parent() {
+                    self.editor.selected = parent;
+                }
+            }
+            EditCmd::BranchUp => self.editor.shift_branch(-1),
+            EditCmd::BranchDown => self.editor.shift_branch(1),
+            EditCmd::RemoveBranch => self.editor.remove_branch(),
+            EditCmd::EditComment => self.comment_dialog(self.editor.selected.rung),
+            EditCmd::RungUp => self.editor.shift_rung(-1),
+            EditCmd::RungDown => self.editor.shift_rung(1),
+            EditCmd::RemoveRung => self.editor.delete_rung(),
+        }
+        self.source = formatted_program(&self.editor.project);
     }
 }

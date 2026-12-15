@@ -14,31 +14,16 @@ impl Workbench {
                 ui.horizontal(|ui| {
                     ui.label(label("Programa", 16.0, p.ink));
                     ui.add_space(7.0);
-                    for (page, title) in [
-                        (Page::Ladder, "Ladder"),
-                        (Page::Text, "Texto"),
-                        (Page::Symbols, "Símbolos"),
-                    ] {
+                    for (page, title) in [(Page::Ladder, "Ladder"), (Page::Text, "Texto")] {
                         if tab(ui, self.page == page, title)
                             && self.page != page
                             && self.commit_text()
                         {
                             self.page = page;
                             self.source = formatted_program(&self.editor.project);
-                            self.wiring_edit = self.editor.project.wiring.clone();
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .button(if self.is_pane_active(Pane::Plant) {
-                                "Ocultar planta"
-                            } else {
-                                "Mostrar planta"
-                            })
-                            .clicked()
-                        {
-                            self.toggle_panel(Pane::Plant);
-                        }
                         if width > 650.0 && self.page == Page::Ladder {
                             if ui
                                 .selectable_label(self.show_minimap, "Mapa")
@@ -247,12 +232,6 @@ impl Workbench {
                     }
                 });
             }
-            Page::Symbols => {
-                ScrollArea::vertical()
-                    .id_salt("symbols")
-                    .show(ui, |ui| self.symbols(ui))
-                    .inner
-            }
         }
     }
 
@@ -392,81 +371,6 @@ impl Workbench {
             {
                 self.editor.branch();
             }
-            ui.menu_button("Editar", |ui| {
-                if ui.button("Editar elemento    Enter").clicked() {
-                    self.edit_selected();
-                    ui.close();
-                }
-                if ui.button("Propriedades do elemento").clicked() {
-                    self.reveal(Pane::Properties);
-                    ui.close();
-                }
-                if ui.button("Remover elemento    Del").clicked() {
-                    self.editor.remove();
-                    ui.close();
-                }
-                for (dx, label) in [(-1, "Mover à esquerda"), (1, "Mover à direita")] {
-                    if ui.button(label).clicked() {
-                        self.editor.shift(dx);
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                if ui.button("Novo ramo paralelo").clicked() {
-                    self.editor.branch();
-                    ui.close();
-                }
-                if !self.editor.selected.path.is_empty() {
-                    if ui.button("Selecionar junção").clicked() {
-                        if let Some(parent) = self.editor.selected.parent() {
-                            self.editor.selected = parent;
-                        }
-                        ui.close();
-                    }
-                    if ui.button("Subir ramo").clicked() {
-                        self.editor.shift_branch(-1);
-                        ui.close();
-                    }
-                    if ui.button("Descer ramo").clicked() {
-                        self.editor.shift_branch(1);
-                        ui.close();
-                    }
-                    if ui.button("Remover ramo    Shift+Del").clicked() {
-                        self.editor.remove_branch();
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                if ui.button("Editar comentário    F2").clicked() {
-                    self.comment_dialog(self.editor.selected.rung);
-                    ui.close();
-                }
-                if ui.button("Nova rede    Ctrl+Enter").clicked() {
-                    self.editor.add_rung();
-                    ui.close();
-                }
-                if ui.button("Subir rede").clicked() {
-                    self.editor.shift_rung(-1);
-                    ui.close();
-                }
-                if ui.button("Descer rede").clicked() {
-                    self.editor.shift_rung(1);
-                    ui.close();
-                }
-                if ui.button("Remover rede    Ctrl+Del").clicked() {
-                    self.editor.delete_rung();
-                    ui.close();
-                }
-            });
-            ui.separator();
-            for (undo, text, enabled) in [
-                (true, "Desfazer", self.editor.can_undo()),
-                (false, "Refazer", self.editor.can_redo()),
-            ] {
-                if ui.add_enabled(enabled, egui::Button::new(text)).clicked() {
-                    self.editor.history(undo);
-                }
-            }
         });
     }
 
@@ -502,137 +406,53 @@ impl Workbench {
         self.edited();
     }
 
-    fn symbols(&mut self, ui: &mut Ui) {
-        let p = palette(ui);
-        Frame::NONE.inner_margin(14).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(label("Perfil", 14.0, p.ink));
-                ComboBox::from_id_salt("model")
-                    .width(235.0)
-                    .selected_text(self.editor.project.profile.name.clone())
-                    .show_ui(ui, |ui| {
-                        for &(id, _) in BUILTINS {
-                            if let Ok(profile) = Profile::builtin(id)
-                                && ui.button(&profile.name).clicked()
-                            {
-                                self.change_profile(profile);
-                                ui.close();
-                            }
-                        }
-                    });
-                if ui.button("Validar e compilar").clicked() {
-                    self.recompile();
-                }
-            });
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                ui.label(label("Símbolos", 15.0, p.ink));
-                if ui.small_button("Abrir no painel lateral").clicked() {
-                    self.page = Page::Ladder;
-                    self.reveal(Pane::Tags);
-                }
-            });
-            let addr_assist = self
-                .editor
-                .project
-                .profile
-                .assist_address(self.symbol_address.trim(), 6);
-            let addr_invalid = !structured::declaration(&self.editor.project, &self.symbol_address)
-                && addr_assist.status == AddressStatus::Invalid;
-            ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    TextEdit::singleline(&mut self.symbol_name)
-                        .hint_text("Nome")
-                        .desired_width(145.0),
-                );
-                let mut addr_edit = TextEdit::singleline(&mut self.symbol_address)
-                    .hint_text("Endereço")
-                    .desired_width(115.0);
-                if addr_invalid {
-                    addr_edit = addr_edit.text_color(p.red);
-                }
-                ui.add(addr_edit);
-                if ui.button("Adicionar ou atualizar").clicked() {
-                    let name = self.symbol_name.trim().to_string();
-                    let token = self.symbol_address.trim().to_string();
-                    let meta = self
-                        .editor
-                        .project
-                        .tag_meta
-                        .get(&name)
-                        .cloned()
-                        .unwrap_or_default();
-                    let result = self.upsert_tag(
-                        &name,
-                        &token,
-                        meta.initial.as_deref().unwrap_or_default(),
-                        &meta.comment,
-                    );
-                    if self.record_result(result).is_some() {
-                        self.symbol_name.clear();
-                        self.symbol_address.clear();
-                    }
-                }
-            });
-            if addr_invalid {
+    /// Floating editor for the wiring between plant ports and PLC addresses.
+    pub(super) fn wiring_window(&mut self, ctx: &egui::Context) {
+        if !self.wiring_open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Fiação da planta")
+            .id(egui::Id::NULL.with("wiring-window"))
+            .collapsible(false)
+            .default_width(380.0)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                let p = palette(ui);
                 ui.label(
-                    RichText::new("Endereço inválido para o perfil atual.")
-                        .size(12.5)
-                        .color(p.red),
+                    RichText::new(
+                        "Cada porta da planta aponta para um endereço do CLP. Troque o endereço e aplique.",
+                    )
+                    .size(13.0)
+                    .color(p.sub),
                 );
-            } else if !self.symbol_address.trim().is_empty()
-                && !addr_assist.suggestions.is_empty()
-                && !matches!(addr_assist.status, AddressStatus::Valid(_))
-            {
-                ui.horizontal_wrapped(|ui| {
-                    for suggestion in &addr_assist.suggestions {
-                        if ui.small_button(suggestion).clicked() {
-                            self.symbol_address = suggestion.clone();
-                        }
+                ScrollArea::vertical()
+                    .id_salt("wiring-scroll")
+                    .max_height(360.0)
+                    .show(ui, |ui| {
+                        egui::Grid::new("wire-edit")
+                            .striped(true)
+                            .min_col_width(118.0)
+                            .show(ui, |ui| {
+                                for (name, token) in &mut self.wiring_edit {
+                                    ui.label(name);
+                                    ui.add(TextEdit::singleline(token).desired_width(110.0));
+                                    ui.end_row();
+                                }
+                            });
+                    });
+                if ui.button("Aplicar fiação").clicked() {
+                    let mut project = self.editor.project.clone();
+                    project.wiring = self.wiring_edit.clone();
+                    let check = Simulation::new(&project);
+                    if self.record_result(check).is_some() {
+                        self.editor.change(|p, _| *p = project);
                     }
-                });
-            }
-            egui::Grid::new("tag-list")
-                .striped(true)
-                .min_col_width(110.0)
-                .show(ui, |ui| {
-                    let mut remove = None;
-                    for (name, address) in &self.editor.project.tags {
-                        if ui.selectable_label(false, name).clicked() {
-                            self.symbol_name = name.clone();
-                            self.symbol_address = address.clone();
-                        }
-                        ui.monospace(address);
-                        if ui.small_button("Remover").clicked() {
-                            remove = Some(name.clone());
-                        }
-                        ui.end_row();
-                    }
-                    if let Some(name) = remove {
-                        self.remove_tag(&name);
-                    }
-                });
-            ui.separator();
-            ui.label(label("Fiação da planta", 15.0, p.ink));
-            egui::Grid::new("wire-edit")
-                .striped(true)
-                .min_col_width(118.0)
-                .show(ui, |ui| {
-                    for (name, token) in &mut self.wiring_edit {
-                        ui.label(name);
-                        ui.add(TextEdit::singleline(token).desired_width(110.0));
-                        ui.end_row();
-                    }
-                });
-            if ui.button("Aplicar fiação").clicked() {
-                let mut project = self.editor.project.clone();
-                project.wiring = self.wiring_edit.clone();
-                let check = Simulation::new(&project);
-                if self.record_result(check).is_some() {
-                    self.editor.change(|p, _| *p = project);
                 }
-            }
-        });
+            });
+        if !open {
+            self.wiring_open = false;
+        }
     }
 
     pub(super) fn toggle_breakpoint(&mut self, index: usize) {

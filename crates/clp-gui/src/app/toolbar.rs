@@ -1,107 +1,74 @@
+use super::icons::Icon;
+use super::menubar::Tool;
+use super::palette::CommandAction;
 use super::*;
-use egui::{Align2, FontId, Rect, Sense, Shape, pos2};
+use egui::{Align2, CornerRadius, FontId, Response, Sense, pos2};
 
-#[derive(Clone, Copy)]
-enum HeaderControl {
-    Run,
-    Pause,
-    Step,
-    Stop,
-    Rate,
-    Phases,
-    Theme,
-    Trail,
-    Shortcuts,
+const BUTTON_FILL: Color32 = Color32::from_rgb(44, 76, 99);
+const BUTTON_HOVER: Color32 = Color32::from_rgb(73, 109, 132);
+const BUTTON_ON: Color32 = Color32::from_rgb(22, 100, 169);
+const SWITCH_OFF: Color32 = Color32::from_rgb(30, 50, 66);
+const GROUP_LINE: Color32 = Color32::from_rgb(70, 98, 118);
+const HEIGHT: f32 = 30.0;
+/// Narrower bars keep only the icons; the full names stay in the tooltips.
+const LABELS_FROM: f32 = 1330.0;
+
+/// Look of one toolbar button.
+struct Btn {
+    tool: Tool,
+    icon: Icon,
+    enabled: bool,
+    selected: bool,
+    badge: bool,
 }
 
-const HEADER_CONTROLS: [HeaderControl; 9] = [
-    HeaderControl::Run,
-    HeaderControl::Pause,
-    HeaderControl::Step,
-    HeaderControl::Stop,
-    HeaderControl::Rate,
-    HeaderControl::Phases,
-    HeaderControl::Theme,
-    HeaderControl::Trail,
-    HeaderControl::Shortcuts,
-];
+impl Btn {
+    fn new(tool: Tool, icon: Icon) -> Self {
+        Self {
+            tool,
+            icon,
+            enabled: true,
+            selected: false,
+            badge: false,
+        }
+    }
+    fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+    fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+    fn badge(mut self, badge: bool) -> Self {
+        self.badge = badge;
+        self
+    }
+}
 
 impl Workbench {
     pub(super) fn header(&mut self, ui: &mut Ui) {
+        self.hover_tool = None;
         let p = palette(ui);
-        let avail = ui.available_width();
-        // Viewport >= 1280 px (minus 28 px panel horizontal margin) keeps the single-row header.
-        let single_row = avail >= 1252.0;
-        let roomy = avail >= 1340.0;
-        let spacing = if single_row && !roomy { 6.0 } else { 8.0 };
-        let logo_width = if single_row && !roomy { 110.0 } else { 120.0 };
-        let rate_width = if single_row && !roomy { 68.0 } else { 83.0 };
-        let compact = !single_row && avail < 760.0;
-        if single_row {
-            let combo_width = if roomy { 218.0 } else { 150.0 };
+        let compact = ui.available_width() < LABELS_FROM;
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = spacing;
-                self.header_navigation(ui, p, logo_width, true, combo_width);
+                ui.spacing_mut().item_spacing.x = 8.0;
+                logo(ui, p);
+                self.menu_bar(ui);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    for control in HEADER_CONTROLS.into_iter().rev() {
-                        self.header_control(ui, control, compact, rate_width);
-                    }
+                    self.project_title(ui, p);
                 });
             });
-        } else {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = spacing;
-                    let combo_width = if avail >= 660.0 { 218.0 } else { 160.0 };
-                    self.header_navigation(ui, p, logo_width, true, combo_width);
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = spacing;
-                    for control in HEADER_CONTROLS {
-                        self.header_control(ui, control, compact, rate_width);
-                    }
-                });
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                self.toolbar(ui, p, compact);
             });
-        }
+        });
     }
 
-    fn header_navigation(
-        &mut self,
-        ui: &mut Ui,
-        p: Palette,
-        logo_width: f32,
-        show_clock: bool,
-        combo_width: f32,
-    ) {
-        let (r, _) = ui.allocate_exact_size(vec2(logo_width, 34.0), Sense::hover());
-        let painter = ui.painter();
-        let x = r.left();
-        let y = r.center().y;
-        let mint = Color32::from_rgb(80, 224, 187);
-        for offset in [4.0, 25.0] {
-            painter.line_segment(
-                [pos2(x + offset, y - 11.0), pos2(x + offset, y + 11.0)],
-                Stroke::new(2.8, mint),
-            );
-        }
-        for offset in [0.0, 8.0] {
-            painter.line_segment(
-                [
-                    pos2(x + 4.0, y - 4.0 + offset),
-                    pos2(x + 25.0, y - 4.0 + offset),
-                ],
-                Stroke::new(2.1, mint),
-            );
-        }
-        painter.text(
-            pos2(x + 36.0, y),
-            Align2::LEFT_CENTER,
-            "clpsim",
-            bold(22.0),
-            p.header_fg,
-        );
-        ui.menu_button("Arquivo", |ui| self.file_menu(ui));
+    fn project_title(&mut self, ui: &mut Ui, p: Palette) {
         let title = self
             .editor
             .project
@@ -118,236 +85,286 @@ impl Workbench {
         } else {
             title
         };
-        ComboBox::from_id_salt("lesson")
-            .width(combo_width)
-            .truncate()
-            .selected_text(label(title, 13.0, p.ink))
+        ui.add(egui::Label::new(label(title, 14.0, p.header_fg)).truncate());
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui, p: Palette, compact: bool) {
+        // File.
+        let ctx = ui.ctx().clone();
+        let dirty = self.dirty();
+        if self.tool_button(ui, compact, Btn::new(Tool::New, Icon::New)) {
+            self.execute_command(&ctx, CommandAction::NewProject);
+        }
+        if self.tool_button(ui, compact, Btn::new(Tool::Open, Icon::Open)) {
+            self.execute_command(&ctx, CommandAction::Open);
+        }
+        if self.tool_button(ui, compact, Btn::new(Tool::Save, Icon::Save).badge(dirty)) {
+            self.execute_command(&ctx, CommandAction::Save(false));
+        }
+        group_gap(ui);
+        // Edit.
+        let (can_undo, can_redo) = (self.editor.can_undo(), self.editor.can_redo());
+        if self.tool_button(
+            ui,
+            compact,
+            Btn::new(Tool::Undo, Icon::Undo).enabled(can_undo),
+        ) {
+            self.execute_command(&ctx, CommandAction::Undo);
+        }
+        if self.tool_button(
+            ui,
+            compact,
+            Btn::new(Tool::Redo, Icon::Redo).enabled(can_redo),
+        ) {
+            self.execute_command(&ctx, CommandAction::Redo);
+        }
+        group_gap(ui);
+        // Simulation.
+        self.mode_switch(ui);
+        let running = self.sim.plc.mode() == Mode::Run;
+        let paused = running && self.sim.plc.paused();
+        let (tool, icon) = if paused {
+            (Tool::Resume, Icon::Resume)
+        } else {
+            (Tool::Pause, Icon::Pause)
+        };
+        if self.tool_button(ui, compact, Btn::new(tool, icon).enabled(running)) {
+            self.execute_command(&ctx, CommandAction::PauseResume);
+        }
+        let mut selected = self.speed;
+        let combo = ComboBox::from_id_salt("rate")
+            .width(62.0)
+            .selected_text(speed_name(selected))
             .show_ui(ui, |ui| {
-                ui.label(label("Aulas e processos", 13.0, p.sub));
-                for lesson in LESSONS {
-                    let base_name = clp_scenario::Scenario::parse(lesson.scenario)
-                        .map_or_else(|_| lesson.id.to_string(), |s| s.name);
-                    let stars = self.progress.stars.get(lesson.id).copied().unwrap_or(0);
-                    let label_name = if stars > 0 {
-                        format!("{base_name}  {}", trail::star_glyphs(stars))
-                    } else {
-                        base_name
-                    };
-                    if ui.button(label_name).clicked() {
-                        if let Some(project) = self.record_result(lesson.project()) {
-                            self.request_open(project, None);
-                        }
-                        ui.close();
-                    }
+                for speed in [Speed::Slow, Speed::Normal, Speed::Fast, Speed::Max] {
+                    ui.selectable_value(&mut selected, speed, speed_name(speed));
                 }
             });
-        ui.menu_button("Simulação", |ui| {
-            for (name, mode) in [
-                ("RUN · Executar", Mode::Run),
-                ("STOP · Parar", Mode::Stop),
-                ("PROGRAM · Editar", Mode::Program),
-            ] {
-                if ui.button(name).clicked() {
-                    self.mode(mode);
-                    ui.close();
-                }
-            }
-            ui.separator();
-            for (cold, title) in [(false, "Partida a quente"), (true, "Partida a frio")] {
-                if ui.button(title).clicked() {
-                    self.restart_plc(cold, title);
-                    ui.close();
-                }
-            }
-            if !self.is_free_project() && ui.button("Reproduzir cenário").clicked() {
-                self.play_lesson();
-                ui.close();
-            }
-            if !self.is_free_project() && ui.button("Modo exercício").clicked() {
-                self.exercise_toggle();
-                ui.close();
-            }
-            if ui.button("Trilha de aulas").clicked() {
-                self.show_trail = true;
-                ui.close();
-            }
-            if ui.button("Desafios").clicked() {
-                self.challenge.open = true;
-                ui.close();
-            }
-            if ui.button("Caça-falhas").clicked() {
-                self.reveal(Pane::Exercise);
-                self.exercise_subtab = ExerciseTab::Hunt;
-                ui.close();
-            }
-            ui.separator();
-            let mut slow = self.slow_scan;
-            if ui.checkbox(&mut slow, "Scan em câmera lenta").changed() {
-                self.toggle_slow_scan();
-                ui.close();
-            }
-            if ui.button("Avançar fase    Shift+F10").clicked() {
-                self.slow_scan = true;
-                self.slow_auto = false;
-                self.step_phase();
-                ui.close();
-            }
-            ui.menu_button("Painéis", |ui| self.panels_menu(ui));
-            if ui
-                .button("Ampliar a planta")
-                .on_hover_text("Janela maior, com zoom e rótulos de cada sensor e atuador")
-                .clicked()
-            {
-                self.plant_zoom_toggle();
-                ui.close();
-            }
-            ui.separator();
-            ui.label(label("Tema", 12.0, p.sub));
-            let mut pref = self.theme;
-            for (value, name) in [
-                (egui::ThemePreference::Light, "Claro"),
-                (egui::ThemePreference::Dark, "Escuro"),
-                (egui::ThemePreference::System, "Seguir sistema"),
-            ] {
-                ui.selectable_value(&mut pref, value, name);
-            }
-            if pref != self.theme {
-                self.theme = pref;
-                ui.ctx().set_theme(pref);
-                if self.is_platform_storage() {
-                    platform::save_theme(pref);
-                }
-                ui.close();
-            }
-        });
-        if show_clock {
-            ui.add_space(5.0);
-            let time = format!(
-                "{:02}:{:05.2}",
-                self.sim.now_ms / 60_000,
-                (self.sim.now_ms % 60_000) as f64 / 1000.0
-            );
-            ui.label(
-                RichText::new(time)
-                    .font(FontId::monospace(16.0))
-                    .color(p.header_fg),
-            )
-            .on_hover_text("Tempo virtual em minutos e segundos");
+        self.tool_tip(combo.response, Tool::Speed);
+        self.set_speed(selected);
+        let time = format!(
+            "{:02}:{:05.2}",
+            self.sim.now_ms / 60_000,
+            (self.sim.now_ms % 60_000) as f64 / 1000.0
+        );
+        let clock = ui.label(
+            RichText::new(time)
+                .font(FontId::monospace(16.0))
+                .color(p.header_fg),
+        );
+        self.tool_tip(clock, Tool::Clock);
+        group_gap(ui);
+        // Debug.
+        if self.tool_button(ui, compact, Btn::new(Tool::Step, Icon::Step)) {
+            self.execute_command(&ctx, CommandAction::Step);
+        }
+        let marked = self
+            .sim
+            .plc
+            .breakpoints
+            .contains(&self.editor.selected.rung);
+        if self.tool_button(
+            ui,
+            compact,
+            Btn::new(Tool::Breakpoint, Icon::Breakpoint).selected(marked),
+        ) {
+            self.execute_command(&ctx, CommandAction::ToggleBreakpoint);
+        }
+        let slow = self.slow_scan;
+        if self.tool_button(
+            ui,
+            compact,
+            Btn::new(Tool::Phases, Icon::Phases).selected(slow),
+        ) {
+            self.execute_command(&ctx, CommandAction::TogglePhases);
+        }
+        group_gap(ui);
+        // View.
+        if self.tool_button(ui, compact, Btn::new(Tool::Theme, Icon::Theme)) {
+            self.execute_command(&ctx, CommandAction::ToggleTheme);
+        }
+        let zoomed = self.plant_zoom_open();
+        if self.tool_button(
+            ui,
+            compact,
+            Btn::new(Tool::PlantZoom, Icon::Plant).selected(zoomed),
+        ) {
+            self.execute_command(&ctx, CommandAction::PlantZoom);
         }
     }
 
-    fn header_control(
-        &mut self,
-        ui: &mut Ui,
-        control: HeaderControl,
-        compact: bool,
-        rate_width: f32,
-    ) {
-        let dark = ui.visuals().dark_mode;
-        match control {
-            HeaderControl::Run => {
-                let run_resp = transport(ui, 0, "Executar", true).on_hover_text("RUN · F5");
-                self.tutorial_anchors.run = Some(run_resp.rect);
-                if run_resp.clicked() {
-                    self.mode(Mode::Run);
-                }
+    /// Tooltip of a toolbar widget, plus the F1 and right-click path to its help card.
+    fn tool_tip(&mut self, response: Response, tool: Tool) -> Response {
+        let help = tool.help();
+        if response.hovered() {
+            self.hover_tool = Some(tool);
+        }
+        let response = response.on_hover_ui(|ui| {
+            let p = palette(ui);
+            ui.set_max_width(270.0);
+            ui.label(label(help.name, 13.5, p.ink));
+            ui.label(RichText::new(help.what).size(13.0).color(p.ink));
+            ui.label(
+                RichText::new(help.shortcut_line())
+                    .monospace()
+                    .size(12.0)
+                    .color(p.sub),
+            );
+            ui.label(
+                RichText::new("F1 ou botão direito: abre a ficha")
+                    .size(11.5)
+                    .color(p.sub),
+            );
+        });
+        response.context_menu(|ui| {
+            if ui.button("O que é isto?    F1").clicked() {
+                self.open_tool_card(tool);
+                ui.close();
             }
-            HeaderControl::Pause => {
-                if transport(ui, 1, if compact { "" } else { "Pausa" }, false)
-                    .on_hover_text("Pausar · Espaço")
-                    .clicked()
-                {
-                    self.pause();
-                }
-            }
-            HeaderControl::Step => {
-                if transport(ui, 2, if compact { "" } else { "Passo" }, false)
-                    .on_hover_text("Um scan · F10")
-                    .clicked()
-                {
-                    self.step();
-                }
-            }
-            HeaderControl::Stop => {
-                if transport(ui, 3, if compact { "" } else { "Parar" }, false)
-                    .on_hover_text("STOP · F6")
-                    .clicked()
-                {
-                    self.mode(Mode::Stop);
-                }
-            }
-            HeaderControl::Rate => {
-                let mut selected = self.speed;
-                ComboBox::from_id_salt("rate")
-                    .width(rate_width)
-                    .selected_text(speed_name(selected))
-                    .show_ui(ui, |ui| {
-                        for speed in [
-                            Speed::Paused,
-                            Speed::Slow,
-                            Speed::Normal,
-                            Speed::Fast,
-                            Speed::Max,
-                        ] {
-                            ui.selectable_value(&mut selected, speed, speed_name(speed));
-                        }
-                    });
-                if selected != self.speed {
-                    self.speed = selected;
-                    if selected == Speed::Paused {
-                        self.pause();
-                    } else if self.sim.plc.mode() == Mode::Run {
-                        self.mode(Mode::Run);
-                    }
-                }
-            }
-            HeaderControl::Phases => {
-                let slow_label = if self.slow_scan { "Fases ✓" } else { "Fases" };
-                if ui
-                    .button(slow_label)
-                    .on_hover_text("Scan em câmera lenta (Ler entradas → Redes → Escrever saídas)")
-                    .clicked()
-                {
-                    self.toggle_slow_scan();
-                }
-            }
-            HeaderControl::Theme => {
-                let next_theme = if dark {
-                    egui::ThemePreference::Light
+        });
+        response
+    }
+
+    /// One toolbar button with a drawn icon and, when there is room, a short label.
+    fn tool_button(&mut self, ui: &mut Ui, compact: bool, btn: Btn) -> bool {
+        let help = btn.tool.help();
+        let text_width = if compact {
+            0.0
+        } else {
+            ui.painter()
+                .layout_no_wrap(help.label.to_owned(), FontId::proportional(14.0), WHITE)
+                .size()
+                .x
+        };
+        let width = if compact {
+            34.0
+        } else {
+            34.0 + text_width + 6.0
+        };
+        let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::click());
+        let hot = response.hovered() || response.has_focus();
+        let fill = match (btn.selected, hot) {
+            (true, _) => BUTTON_ON,
+            (false, true) => BUTTON_HOVER,
+            (false, false) => BUTTON_FILL,
+        };
+        let ink = if btn.enabled {
+            WHITE
+        } else {
+            WHITE.gamma_multiply(0.38)
+        };
+        let painter = ui.painter();
+        painter.rect_filled(
+            rect,
+            5,
+            if btn.enabled {
+                fill
+            } else {
+                BUTTON_FILL.gamma_multiply(0.6)
+            },
+        );
+        let center = if compact {
+            rect.center()
+        } else {
+            pos2(rect.left() + 17.0, rect.center().y)
+        };
+        btn.icon.paint(painter, center, ink);
+        if btn.badge {
+            painter.circle_filled(
+                pos2(rect.left() + 26.0, rect.top() + 7.0),
+                3.5,
+                Color32::from_rgb(255, 176, 64),
+            );
+        }
+        if !compact {
+            painter.text(
+                pos2(rect.left() + 31.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                help.label,
+                FontId::proportional(14.0),
+                ink,
+            );
+        }
+        let response = self.tool_tip(response, btn.tool);
+        btn.enabled
+            && response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+    }
+
+    /// PLC-style selector: three positions, the active one lit.
+    fn mode_switch(&mut self, ui: &mut Ui) {
+        let current = self.sim.plc.mode();
+        let segments = [
+            (Mode::Program, "PROG", Tool::Program, AMBER),
+            (Mode::Stop, "STOP", Tool::Stop, RED),
+            (Mode::Run, "RUN", Tool::Run, LIVE),
+        ];
+        let mut chosen = None;
+        let previous_gap = ui.spacing().item_spacing.x;
+        ui.spacing_mut().item_spacing.x = 1.0;
+        for (index, (mode, text, tool, color)) in segments.into_iter().enumerate() {
+            let (rect, response) = ui.allocate_exact_size(vec2(60.0, HEIGHT), Sense::click());
+            let active = current == mode;
+            let radius = match index {
+                0 => CornerRadius {
+                    nw: 5,
+                    sw: 5,
+                    ne: 0,
+                    se: 0,
+                },
+                2 => CornerRadius {
+                    nw: 0,
+                    sw: 0,
+                    ne: 5,
+                    se: 5,
+                },
+                _ => CornerRadius::ZERO,
+            };
+            let fill = if active {
+                color
+            } else if response.hovered() {
+                BUTTON_HOVER
+            } else {
+                SWITCH_OFF
+            };
+            let painter = ui.painter();
+            painter.rect_filled(rect, radius, fill);
+            let led = pos2(rect.left() + 12.0, rect.center().y);
+            painter.circle_filled(
+                led,
+                4.0,
+                if active {
+                    WHITE
                 } else {
-                    egui::ThemePreference::Dark
-                };
-                if ui
-                    .button(if dark { "Claro" } else { "Escuro" })
-                    .on_hover_text("Alternar tema claro/escuro")
-                    .clicked()
-                {
-                    self.theme = next_theme;
-                    ui.ctx().set_theme(next_theme);
-                    if self.is_platform_storage() {
-                        platform::save_theme(next_theme);
-                    }
-                }
-            }
-            HeaderControl::Trail => {
-                let trail_label = if self.progress.total_stars() > 0 {
-                    format!("Trilha ★{}", self.progress.total_stars())
+                    color.gamma_multiply(0.55)
+                },
+            );
+            painter.text(
+                pos2(rect.left() + 22.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                text,
+                FontId::proportional(14.5),
+                if active {
+                    WHITE
                 } else {
-                    "Trilha".into()
-                };
-                if ui
-                    .button(trail_label)
-                    .on_hover_text("Trilha de aulas, estrelas e caça-falhas")
-                    .clicked()
-                {
-                    self.show_trail = !self.show_trail;
-                }
+                    Color32::from_rgb(170, 192, 207)
+                },
+            );
+            if mode == Mode::Run {
+                self.tutorial_anchors.run = Some(rect);
             }
-            HeaderControl::Shortcuts => {
-                if ui.button("?").on_hover_text("Teclas de atalho").clicked() {
-                    self.show_shortcuts = true;
-                }
+            let response = self.tool_tip(response, tool);
+            if response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                chosen = Some(mode);
             }
+        }
+        ui.spacing_mut().item_spacing.x = previous_gap;
+        if let Some(mode) = chosen {
+            self.mode(mode);
         }
     }
 
@@ -643,129 +660,6 @@ impl Workbench {
         }
     }
 
-    fn file_menu(&mut self, ui: &mut Ui) {
-        if ui
-            .add(egui::Button::new("Novo projeto…").shortcut_text("Ctrl+N"))
-            .clicked()
-        {
-            self.new_project();
-            ui.close();
-        }
-        if ui.button(platform::OPEN_LABEL).clicked() {
-            self.selection = Some(platform::select(platform::Kind::Project, ui.ctx()));
-            ui.close();
-        }
-        if !platform::DOWNLOADS {
-            ui.menu_button("Recentes", |ui| {
-                let recent = self.recent_files.clone();
-                if recent.is_empty() {
-                    ui.add_enabled(false, egui::Button::new("Nenhum arquivo recente"));
-                    return;
-                }
-                for path in recent {
-                    let name = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .map(ToOwned::to_owned)
-                        .unwrap_or_else(|| path.display().to_string());
-                    let full = path.display().to_string();
-                    if ui.button(name).on_hover_text(full).clicked() {
-                        if let Some(p) = self.record_result(Project::load(&path)) {
-                            self.request_open(p, Some(path));
-                        }
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                if ui.button("Limpar recentes").clicked() {
-                    self.recent_files.clear();
-                    if self.is_platform_storage() {
-                        platform::clear_recent();
-                    }
-                    ui.close();
-                }
-            });
-        }
-        let save_label = if platform::DOWNLOADS {
-            "Baixar projeto .ron    Ctrl+S"
-        } else {
-            "Salvar projeto    Ctrl+S"
-        };
-        if ui.button(save_label).clicked() {
-            self.save(false);
-            ui.close();
-        }
-        if !platform::DOWNLOADS && ui.button("Salvar como…").clicked() {
-            self.save(true);
-            ui.close();
-        }
-        ui.separator();
-        if ui.button("Importar programa .ld…").clicked() {
-            self.selection = Some(platform::select(platform::Kind::Ladder, ui.ctx()));
-            ui.close();
-        }
-        if ui.button("Exportar programa .ld…").clicked() {
-            if self.commit_text() {
-                let text = formatted_program(&self.editor.project);
-                self.record_result(platform::export("ld", &text));
-            }
-            ui.close();
-        }
-        if ui.button("Exportar PLCopen XML…").clicked() {
-            if self.commit_text() {
-                let p = &self.editor.project;
-                let result = clp_ladder::export_xml(&p.program, &p.profile, &p.tags);
-                if let Some(xml) = self.record_result(result)
-                    && let Some(Some(path)) = self.record_result(platform::export("xml", &xml))
-                {
-                    self.log(format!("PLCopen XML salvo em {}", path.display()), false);
-                }
-            }
-            ui.close();
-        }
-        if ui.button("Carregar perfil TOML…").clicked() {
-            self.selection = Some(platform::select(platform::Kind::Profile, ui.ctx()));
-            ui.close();
-        }
-        if ui.button("Exportar trace CSV…").clicked() {
-            if self.commit_text()
-                && let Some(Some(report)) =
-                    self.record_result(platform::trace(&self.editor.project))
-            {
-                self.log(
-                    format!("Trace exportado com {} amostras", report.samples),
-                    false,
-                );
-            }
-            ui.close();
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if ui
-            .button("Compartilhar experimento (GIF, até 6 s)…")
-            .clicked()
-        {
-            if self.commit_text() {
-                let dark = ui.visuals().dark_mode;
-                if let Some(path) = platform::save("gif") {
-                    self.start_share(path, dark);
-                }
-            }
-            ui.close();
-        }
-        ui.separator();
-        if ui.button("Paleta de comandos    Ctrl+K").clicked() {
-            self.open_command_palette();
-            ui.close();
-        }
-        if ui.button("Tutorial interativo").clicked() {
-            self.start_tutorial_persisted();
-            ui.close();
-        }
-        if ui.button("Atalhos e instruções").clicked() {
-            self.show_shortcuts = true;
-            ui.close();
-        }
-    }
     pub(super) fn receive_file(&mut self) {
         let Some(selection) = &self.selection else {
             return;
@@ -829,11 +723,12 @@ impl Workbench {
             led(ui, true, color);
             ui.label(label(name, 12.0, color));
             ui.separator();
-            ui.label(
-                RichText::new(&self.sim.profile.name)
-                    .color(p.sub)
-                    .size(13.0),
-            );
+            let profile = self.sim.profile.name.clone();
+            ui.menu_button(RichText::new(profile).color(p.sub).size(13.0), |ui| {
+                self.profile_menu(ui);
+            })
+            .response
+            .on_hover_text("Perfil do CLP. Clique para trocar");
             ui.separator();
             ui.label(
                 RichText::new(format!(
@@ -844,6 +739,30 @@ impl Workbench {
                 .size(13.0),
             );
             ui.separator();
+            let forced = self.forced_count();
+            if forced > 0 {
+                let text = format!("Forçamentos ativos ({forced})");
+                let response = Frame::NONE
+                    .fill(p.amber.gamma_multiply(0.2))
+                    .stroke(Stroke::new(1.0, p.amber))
+                    .corner_radius(4)
+                    .inner_margin(Margin::symmetric(8, 1))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(label(text, 12.0, p.amber))
+                                .sense(Sense::click()),
+                        )
+                    })
+                    .inner
+                    .on_hover_text(
+                        "Há entradas ou saídas presas por forçamento. Clique para ver e liberar em Observação e força",
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if response.clicked() {
+                    self.reveal(Pane::Watch);
+                }
+                ui.separator();
+            }
             let (errors, warnings) = self.diagnostic_counts();
             let count_color = if errors > 0 {
                 p.red
@@ -870,6 +789,14 @@ impl Workbench {
             }
             if self.demonstration.is_some() {
                 ui.label(label("Cenário", 12.0, p.blue));
+                if ui
+                    .small_button("Encerrar")
+                    .on_hover_text("Para a reprodução do cenário e devolve o controle a você")
+                    .clicked()
+                {
+                    self.demonstration = None;
+                    self.pause();
+                }
             }
             #[cfg(not(target_arch = "wasm32"))]
             if let Some((done, total)) = share {
@@ -878,30 +805,33 @@ impl Workbench {
             if self.autosaved_notice && self.dirty() {
                 ui.label(label("Rascunho salvo", 12.0, p.sub));
             }
-            if let Some(notice) = self.last_notice.clone() {
-                if ui.small_button("×").clicked() {
-                    self.last_notice = None;
-                }
-                ui.add(egui::Label::new(RichText::new(&notice).color(p.red)).truncate())
-                    .on_hover_text(notice);
-            } else if self.compiled != Some(self.editor.revision) {
-                ui.label(label(
-                    "Alterações pendentes. Execute para compilar.",
-                    12.0,
-                    p.amber,
-                ));
-            } else {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!(
-                            "Custo {} µs   /   limite {} µs",
-                            self.sim.plc.last_cost_us, self.sim.plc.timing.watchdog_us
+            // Cost stays on the right; a notice takes the room that is left.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "Custo {} µs   /   limite {} µs",
+                        self.sim.plc.last_cost_us, self.sim.plc.timing.watchdog_us
+                    ))
+                    .color(p.sub)
+                    .size(13.0),
+                );
+                if let Some(notice) = self.last_notice.clone() {
+                    ui.add(egui::Label::new(RichText::new(&notice).color(p.red)).truncate())
+                        .on_hover_text(notice);
+                    if ui.small_button("×").clicked() {
+                        self.last_notice = None;
+                    }
+                } else if self.compiled != Some(self.editor.revision) {
+                    ui.add(
+                        egui::Label::new(label(
+                            "Alterações pendentes. Coloque em RUN para compilar.",
+                            12.0,
+                            p.amber,
                         ))
-                        .color(p.sub)
-                        .size(13.0),
+                        .truncate(),
                     );
-                });
-            }
+                }
+            });
         });
     }
 
@@ -913,6 +843,9 @@ impl Workbench {
         let pressed = |key| ctx.input(|i| i.key_pressed(key));
         if pressed(Key::Escape) {
             self.show_shortcuts = false;
+            self.help_card = None;
+            self.help_tool = None;
+            self.wiring_open = false;
             self.show_trail = false;
             self.challenge.open = false;
             self.plant_zoom.leave_full();
@@ -953,16 +886,7 @@ impl Workbench {
                 Key::F,
             ))
         }) {
-            if self.page != Page::Ladder {
-                if !self.commit_text() {
-                    return;
-                }
-                self.page = Page::Ladder;
-                self.source = formatted_program(&self.editor.project);
-                self.wiring_edit = self.editor.project.wiring.clone();
-            }
-            self.search_open = true;
-            self.search_focus = true;
+            self.open_search();
             return;
         }
         if ctx.input_mut(|i| {
@@ -996,7 +920,12 @@ impl Workbench {
             }
         }
         if pressed(Key::F1) {
-            self.show_shortcuts = true;
+            // Over a toolbar button F1 opens the card of that feature; elsewhere, the shortcut list.
+            if let Some(tool) = self.hover_tool {
+                self.open_tool_card(tool);
+            } else {
+                self.show_shortcuts = true;
+            }
         }
         if ctx.egui_wants_keyboard_input() || self.page != Page::Ladder {
             return;
@@ -1073,7 +1002,7 @@ impl Workbench {
     }
 }
 
-fn speed_name(speed: Speed) -> &'static str {
+pub(super) fn speed_name(speed: Speed) -> &'static str {
     match speed {
         Speed::Paused => "Pausa",
         Speed::Slow => "0,1×",
@@ -1083,51 +1012,41 @@ fn speed_name(speed: Speed) -> &'static str {
     }
 }
 
-fn transport(ui: &mut Ui, kind: u8, text: &str, primary: bool) -> egui::Response {
-    let w = if primary {
-        100.0
-    } else if text.is_empty() {
-        34.0
-    } else {
-        78.0
-    };
-    let (r, response) = ui.allocate_exact_size(vec2(w, 32.0), Sense::click());
-    let p = ui.painter();
-    let fill = match (primary, response.hovered() || response.has_focus()) {
-        (true, true) => Color32::from_rgb(4, 148, 120),
-        (true, false) => LIVE,
-        (false, true) => Color32::from_rgb(73, 109, 132),
-        _ => Color32::from_rgb(44, 76, 99),
-    };
-    p.rect_filled(r, 5, fill);
-    let origin = r.left_center() + vec2(17.0, 0.0);
-    let point = |x, y| origin + vec2(x, y);
-    if kind == 0 || kind == 2 {
-        p.add(Shape::convex_polygon(
-            vec![point(-5.0, -6.0), point(5.0, 0.0), point(-5.0, 6.0)],
-            WHITE,
-            Stroke::NONE,
-        ));
-        if kind == 2 {
-            p.line_segment([point(6.0, -6.0), point(6.0, 6.0)], Stroke::new(1.8, WHITE));
-        }
-    } else if kind == 1 {
-        for x in [-3.0, 3.0] {
-            p.rect_filled(
-                Rect::from_center_size(point(x, 0.0), vec2(3.0, 11.0)),
-                0,
-                WHITE,
-            );
-        }
-    } else {
-        p.rect_filled(Rect::from_center_size(origin, vec2(10.0, 10.0)), 1, WHITE);
+/// The clpsim mark: two rails with two rungs.
+fn logo(ui: &mut Ui, p: Palette) {
+    let (r, _) = ui.allocate_exact_size(vec2(112.0, 30.0), Sense::hover());
+    let painter = ui.painter();
+    let x = r.left();
+    let y = r.center().y;
+    let mint = Color32::from_rgb(80, 224, 187);
+    for offset in [4.0, 25.0] {
+        painter.line_segment(
+            [pos2(x + offset, y - 11.0), pos2(x + offset, y + 11.0)],
+            Stroke::new(2.8, mint),
+        );
     }
-    p.text(
-        point(12.0, 0.0),
+    for offset in [0.0, 8.0] {
+        painter.line_segment(
+            [
+                pos2(x + 4.0, y - 4.0 + offset),
+                pos2(x + 25.0, y - 4.0 + offset),
+            ],
+            Stroke::new(2.1, mint),
+        );
+    }
+    painter.text(
+        pos2(x + 36.0, y),
         Align2::LEFT_CENTER,
-        text,
-        FontId::proportional(14.5),
-        WHITE,
+        "clpsim",
+        bold(22.0),
+        p.header_fg,
     );
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Thin vertical line between two groups of buttons.
+fn group_gap(ui: &mut Ui) {
+    ui.add_space(4.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(1.0, 22.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0, GROUP_LINE);
+    ui.add_space(4.0);
 }

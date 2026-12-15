@@ -26,6 +26,8 @@ pub struct Renderer {
     pixels: Vec<u8>,
     width: usize,
     height: usize,
+    /// Pointer parked here for the documentation shots with an open tool tip.
+    hover: Option<egui::Pos2>,
 }
 
 impl Renderer {
@@ -51,7 +53,15 @@ impl Renderer {
             pixels: vec![255; width * height * 3],
             width,
             height,
+            hover: None,
         })
+    }
+
+    /// Parks the pointer over `pos` for the next `render`; frames then advance virtual time so
+    /// tool tips open as for a real hover.
+    #[cfg(test)]
+    pub fn hover(&mut self, pos: egui::Pos2) {
+        self.hover = Some(pos);
     }
 
     /// Runs `passes` egui frames and rasterizes the last one. Later animation
@@ -59,9 +69,14 @@ impl Renderer {
     pub fn render(&mut self, app: &mut Workbench, passes: u8) -> Result<&[u8], CaptureError> {
         let passes = passes.max(1);
         for pass in 0..passes {
-            let mut frame = self
-                .ctx
-                .run_ui(viewport(self.width, self.height), |ui| app.show(ui));
+            let mut raw = viewport(self.width, self.height);
+            if let Some(pos) = self.hover {
+                raw.time = Some(f64::from(pass) * 0.4);
+                if pass == 0 {
+                    raw.events.push(egui::Event::PointerMoved(pos));
+                }
+            }
+            let mut frame = self.ctx.run_ui(raw, |ui| app.show(ui));
             for (&id, changes) in &frame.textures_delta.set {
                 for delta in changes {
                     let ImageData::Color(ref image) = delta.image;

@@ -72,6 +72,10 @@ fn clamp_origin(origin: Pos2, viewport: Rect, size: egui::Vec2, keep: f32) -> Po
 }
 
 impl Workbench {
+    pub(super) fn plant_zoom_open(&self) -> bool {
+        self.plant_zoom.mode != Mode::Closed
+    }
+
     pub(super) fn plant_zoom_toggle(&mut self) {
         self.plant_zoom.mode = if self.plant_zoom.mode == Mode::Closed {
             Mode::Window

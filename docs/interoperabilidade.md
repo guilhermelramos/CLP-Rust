@@ -43,7 +43,7 @@ O servidor verifica a requisição inteira antes de aplicar uma escrita múltipl
 
 ## PLCopen XML
 
-Use **Arquivo → Exportar PLCopen XML** ou, em PowerShell e bash, `cargo run -p clp-cli -- export examples/scenarios/star_delta.toml -o partida.xml`. Para um programa avulso, use `export examples/programs/seal_mitsubishi.ld --profile mitsubishi`.
+Use **Arquivo → Exportar → PLCopen XML** ou, em PowerShell e bash, `cargo run -p clp-cli -- export examples/scenarios/star_delta.toml -o partida.xml`. Para um programa avulso, use `export examples/programs/seal_mitsubishi.ld --profile mitsubishi`.
 
 O arquivo contém uma POU `Main` em LD com barramentos, posições, referências entre elementos, ramos, comentários e variáveis. As E/S digitais recebem endereços IEC. As demais variáveis são locais e incluem o endereço de origem na documentação. Revise o mapeamento e os blocos disponíveis no ambiente de destino.
 

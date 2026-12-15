@@ -3,39 +3,60 @@
 O desenho parte do esquema elétrico. Os barramentos e as posições de contato alinham as redes à esquerda. A planta fica à direita, com seus comandos ao alcance do mouse. O painel inferior compartilha a escala de tempo das medições.
 
 ```text
-+ clpsim   Arquivo   [Aula]   Simulação          Executar Pausa Passo Parar +
-| Programa   Ladder   Texto   Símbolos          | Planta    E/S    Falhas  |
-| contatos   bobinas   ramos    blocos         |                          |
-| 01  |-----[ ]---------[/]---------( )---|    | desenho físico e leituras |
-|     |--+--[ ]--+                        |    |                          |
-| 02  |  +--[ ]--+------------------( )---|    | botões e potenciômetros   |
-| + Rede                                       |                          |
++ clpsim  Arquivo Editar Exibir Projeto Simulação Depurar Aprender Ajuda   Projeto +
+| [Novo][Abrir][Salvar] | [Desf.][Refaz.] | PROG STOP [RUN] [Pausar] 1× 00:06 | ... |
+| Programa   Ladder   Texto                     | Planta    E/S    Falhas  |
+| contatos   bobinas   ramos    blocos          |                          |
+| 01  |-----[ ]---------[/]---------( )---|     | desenho físico e leituras |
+|     |--+--[ ]--+                        |     |                          |
+| + Rede                                        |                          |
 + Tendências   Bits   Observação e força   Eventos   Exercício ------------+
-| tempo virtual e diagnóstico                                               |
+| RUN  perfil  scan   Forçamentos ativos (N)   Erros · Avisos      custo    |
 +---------------------------------------------------------------------------+
 ```
 
-- No tema claro, aço `#16354B` identifica a barra de operação, papel `#FAFCFD` e traço `#B9CEDA` separam o desenho da grade, verde-petróleo `#007E6D` indica continuidade, âmbar `#A85800` identifica forçamento e vermelho `#BD3245` sinaliza falha ou parada. O seletor de tema no cabeçalho e em **Simulação → Tema** alterna claro, escuro ou seguir o sistema; a paleta escura usa superfícies `#182029`, papel `#121921` e texto `#E4EDF5`.
+- No tema claro, aço `#16354B` identifica a barra de operação, papel `#FAFCFD` e traço `#B9CEDA` separam o desenho da grade, verde-petróleo `#007E6D` indica continuidade, âmbar `#A85800` identifica forçamento e vermelho `#BD3245` sinaliza falha ou parada. O botão **Tema** da barra e **Exibir → Tema** alterna claro, escuro ou seguir o sistema; a paleta escura usa superfícies `#182029`, papel `#121921` e texto `#E4EDF5`.
 - A paleta de instruções usa ícones vetoriais desenhados no mesmo alinhamento da grade: contatos NA/NF, bordas P/N e bobinas com marcas S/R. Os blocos TON, TOF, TP, RTO, TONR, CTU, CTD e CTUD mostram tempo ou contagem e uma barra de progresso ET/PT ou CV/PV enquanto o CLP está em RUN.
 - Na planta, os comandos da barra lateral são pulsadores redondos (verde NA, vermelho NF) e o desenho aceita clique e arraste nas zonas de toque, nos sliders e na seletora; os controles mantidos continuam na aba E/S. Partículas, movimentos e falhas visuais (fio rompido, cadeado, sobrecarga e queda de energia) seguem o tempo virtual. As ondas da buzina não usam relógio do sistema.
-- **Ampliar** (barra lateral ou menu Simulação) abre a planta numa janela flutuante e **Tela cheia** ocupa a tela toda (Esc volta). Ctrl + roda do mouse dá zoom, arrastar o fundo move e duplo clique ajusta. Os rótulos `TAG · endereço` mostram, em cada sensor (azul) e atuador (laranja), como ele aparece no programa; passar o mouse num equipamento destaca as redes do Ladder que o usam, e passar o mouse num contato acende o equipamento.
+- **Ampliar** (barra lateral, botão **Planta** da barra ou menu Exibir) abre a planta numa janela flutuante e **Tela cheia** ocupa a tela toda (Esc volta). Ctrl + roda do mouse dá zoom, arrastar o fundo move e duplo clique ajusta. Os rótulos `TAG · endereço` mostram, em cada sensor (azul) e atuador (laranja), como ele aparece no programa; passar o mouse num equipamento destaca as redes do Ladder que o usam, e passar o mouse num contato acende o equipamento.
 - DejaVu Sans nos títulos ajuda a distinguir as áreas. Ubuntu nos controles e Hack nos endereços separam instruções de valores. O código e os estados também usam texto e formas.
-- Os controles são nativos do egui. O painel inferior é redimensionável. A grade rola nas duas direções. Em janelas com menos de 1280 pontos de largura, os controles de execução aparecem abaixo dos menus. Para liberar espaço no editor, use **Ocultar planta**.
-- Todos os painéis laterais e inferiores são acopláveis: arraste a aba para reordenar ou soltar ao lado de outro painel, feche com o **x** da aba, minimize com o **–** (a aba vira uma etiqueta na faixa *Minimizados*) e traga de volta em **Simulação → Painéis**. Atalhos: Ctrl+1 Planta, Ctrl+3 Tags, Ctrl+4 Propriedades, Ctrl+5 Observação e força, Ctrl+6 Tendências, Ctrl+7 Diagrama de bits, Ctrl+8 Diagnósticos, Ctrl+9 Eventos. O layout é lembrado entre sessões; **Restaurar layout padrão** desfaz tudo.
+- Os controles são nativos do egui. O painel inferior é redimensionável. A grade rola nas duas direções. A barra de ferramentas fica numa segunda linha, abaixo dos menus; abaixo de 1330 pontos de largura os botões mostram só o ícone. Para liberar espaço no editor, feche ou minimize o painel **Planta** (**Exibir → Painéis** ou Ctrl+1).
+- Todos os painéis laterais e inferiores são acopláveis: arraste a aba para reordenar ou soltar ao lado de outro painel, feche com o **x** da aba, minimize com o **–** (a aba vira uma etiqueta na faixa *Minimizados*) e traga de volta em **Exibir → Painéis**. Atalhos: Ctrl+1 Planta, Ctrl+3 Tags, Ctrl+4 Propriedades, Ctrl+5 Observação e força, Ctrl+6 Tendências, Ctrl+7 Diagrama de bits, Ctrl+8 Diagnósticos, Ctrl+9 Eventos. O layout é lembrado entre sessões; **Restaurar layout padrão** desfaz tudo.
 
 ![Painéis no arranjo padrão (claro)](images/paineis-padrao-claro.png)
 ![Painéis personalizados: Eventos ao lado dos monitores, Diagrama de bits minimizado (escuro)](images/paineis-personalizado-escuro.png)
+
+## Barra superior e botões didáticos
+
+A janela tem oito menus (Arquivo, Editar, Exibir, Projeto, Simulação, Depurar, Aprender, Ajuda) e uma barra de ferramentas em cinco grupos: Arquivo, Editar, Simulação (chave **PROG/STOP/RUN**, Pausar/Retomar, velocidade e relógio virtual), Depuração (Passo, Breakpoint, Fases) e Exibição (Tema, Planta). Todo comando da barra também está num menu e na paleta **Ctrl+K**. A chave de modo funciona como a de um CLP real: um LED acende na posição ativa e **F5** leva a RUN.
+
+Cada botão tem ícone, nome curto (some em janelas estreitas) e uma dica com o nome, uma frase e o atalho (ou "sem atalho direto"). **F1** sobre um botão, ou o botão direito → *O que é isto?*, abre a ficha do recurso; fora da barra, **F1** abre os atalhos. A barra de estado mostra o modo com LED, o perfil do CLP, o scan e o período, o aviso âmbar **Forçamentos ativos (N)** (um clique abre *Observação e força*) e **Erros · Avisos** (um clique abre os diagnósticos).
+
+| Antes | Depois |
+|---|---|
+| ![Barra antiga (claro)](images/barra-antes-claro.png) | ![Barra nova (claro)](images/barra-depois-claro.png) |
+| ![Barra antiga (escuro)](images/barra-antes-escuro.png) | ![Barra nova (escuro)](images/barra-depois-escuro.png) |
+
+Dica aberta sobre um botão (nome, uma frase, atalho e o caminho para a ficha) e aviso de forçamento na barra de estado:
+
+| Claro | Escuro |
+|---|---|
+| ![Dica do botão Passo (claro)](images/barra-dica-claro.png) | ![Dica do botão Passo (escuro)](images/barra-dica-escuro.png) |
+| ![Forçamentos ativos (claro)](images/barra-forcamentos-claro.png) | ![Forçamentos ativos (escuro)](images/barra-forcamentos-escuro.png) |
+
+![Barra compacta, só ícones (claro)](images/barra-compacta-claro.png)
+![Barra compacta, só ícones (escuro)](images/barra-compacta-escuro.png)
 
 ## Investigue uma mudança de sinal
 
 1. Use **Ctrl+F** para localizar uma tag ou endereço. **Enter** e **Shift+Enter** percorrem os resultados. Clique em uma rede no **Mapa** para navegar até ela. **Ctrl+K** abre a paleta de comandos.
 2. Passe o mouse sobre um endereço no Ladder e observe os destaques na planta e na legenda do gráfico. No **Diagrama de bits**, clique no nome do sinal para ir à rede correspondente.
-3. Ative **Fases** e use **Próx. fase** para acompanhar um ciclo de execução. Compare a imagem interna com o valor de campo antes e depois da publicação das saídas.
+3. Ative **Fases** (botão da barra ou **Depurar → Fases do scan**) e use **Próx. fase** para acompanhar um ciclo de execução. Compare a imagem interna com o valor de campo antes e depois da publicação das saídas.
 4. Clique na onda do **Diagrama de bits** ou no gráfico de **Tendências** para inspecionar o Ladder. A bancada pausa a execução e guarda até 600 amostras, inclusive durante quedas de energia. Use as setas para percorrê-las e **Voltar ao presente** para sair da inspeção.
 
 ## Pratique e guarde o progresso
 
-Em **Trilha**, **Abrir** mostra a solução da aula e **Praticar** começa com o programa em branco. Em **Exercício → Verificar e dicas**, clique em **Verificar**. Se alguma condição falhar, **Pedir dica** revela pistas em níveis.
+Em **Aprender → Trilha de aulas**, **Abrir** mostra a solução da aula e **Praticar** começa com o programa em branco. Em **Exercício → Verificar e dicas**, clique em **Verificar**. Se alguma condição falhar, **Pedir dica** revela pistas em níveis.
 
 | Estrelas | Critério da aula |
 | --- | --- |
