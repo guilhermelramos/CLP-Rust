@@ -39,6 +39,10 @@ Para criar um perfil com sintaxe existente, copie um TOML, altere os limites e a
 6. STOP → RUN mantém as forças. Uma partida a quente zera o relógio, a pilha e os estados transitórios, preserva as forças e a memória indicada em `retain`. A partida a frio também limpa valores retentivos e forças. E/S e bits de sistema não aceitam retenção. Na queda de energia, o processo físico continua, o CLP reinicia a quente e retoma o modo anterior quando a alimentação volta.
 7. Cada endereço guarda o instante virtual (scans e ms) da última troca do seu valor efetivo, forçamento incluído (`Memory::last_change` e `Memory::changes_since`). A comparação ocorre ao final de cada scan concluído, com o relógio já avançado, então um valor que troca e volta dentro do mesmo scan não é registrado. O forçamento é registrado na hora, com o instante do último scan. Os reinícios apagam esse histórico.
 
+## Notas da turma
+
+`clp-cli grade pasta --scenario motor` verifica todo arquivo `.ld` direto na pasta (sem descer em subpastas, extensão sem distinguir maiúsculas) contra o mesmo cenário e escreve um CSV `arquivo,aprovadas,total,nota,erro`. O cenário é um arquivo ou o id de uma aula embutida. A nota é a porcentagem de asserções aprovadas, arredondada para cima na metade. Um arquivo que não lê, não compila ou não liga as portas recebe nota 0 com a mensagem na coluna `erro`, e a correção continua nos demais. As linhas seguem a ordem alfabética do nome do arquivo, com LF e campos entre aspas quando têm vírgula, aspas ou quebra de linha, então a mesma turma gera sempre o mesmo CSV. O programa do aluno substitui o do cenário e todo o resto (planta, seed, ligações, eventos) fica igual; a nota não depende do relógio nem de números aleatórios.
+
 ## Instruções
 
 - P e N memorizam o valor do operando mesmo sem continuidade à esquerda. O valor anterior inicial é falso. O estado pertence à ocorrência da instrução. SR é dominante em SET e RS em reset.

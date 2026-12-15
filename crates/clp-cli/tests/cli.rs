@@ -166,3 +166,51 @@ fn hunt_scores_the_answer_and_shows_the_key_only_when_wrong() -> Result {
     );
     Ok(())
 }
+
+#[test]
+fn grade_writes_a_sorted_csv_with_one_row_per_program() -> Result {
+    let tmp = tempfile::tempdir()?;
+    let motor = LESSONS
+        .iter()
+        .find(|lesson| lesson.id == "motor")
+        .ok_or("missing motor lesson")?
+        .project()?;
+    fs::write(tmp.path().join("b_certo.ld"), motor.program.to_string())?;
+    fs::write(tmp.path().join("a_errado.ld"), "NO($OFF) COIL(KM)\n")?;
+    fs::write(tmp.path().join("c_quebrado.ld"), "NO(START COIL(KM)\n")?;
+    fs::write(tmp.path().join("leiame.txt"), "ignorado")?;
+    let total = motor.scenario()?.assertions.len();
+
+    let result = cli()
+        .arg("grade")
+        .arg(tmp.path())
+        .args(["--scenario", "motor"])
+        .output()?;
+    assert!(result.status.success());
+    let text = String::from_utf8(result.stdout)?;
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines[0], "arquivo,aprovadas,total,nota,erro");
+    assert_eq!(lines.len(), 4);
+    assert!(lines[1].starts_with("a_errado.ld,"));
+    assert_eq!(lines[2], format!("b_certo.ld,{total},{total},100,"));
+    assert!(lines[3].starts_with("c_quebrado.ld,0,"));
+    assert!(lines[3].contains(",0,"));
+
+    let file = tmp.path().join("notas.csv");
+    let result = cli()
+        .arg("grade")
+        .arg(tmp.path())
+        .args(["--scenario", "motor", "--output"])
+        .arg(&file)
+        .output()?;
+    assert!(result.status.success());
+    assert_eq!(fs::read_to_string(&file)?, text);
+
+    let missing = cli()
+        .arg("grade")
+        .arg(tmp.path())
+        .args(["--scenario", "nao_existe"])
+        .output()?;
+    assert!(!missing.status.success());
+    Ok(())
+}
