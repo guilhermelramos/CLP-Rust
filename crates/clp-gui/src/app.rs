@@ -585,60 +585,101 @@ impl Workbench {
     }
 
     pub(super) fn toggle_slow_scan(&mut self) {
-        self.slow_scan = !self.slow_scan;
-        self.slow_elapsed = 0.0;
         if self.slow_scan {
+            self.exit_slow_scan();
+        } else {
+            self.slow_scan = true;
+            self.slow_elapsed = 0.0;
             self.playing = false;
             self.slow_auto = false;
             self.log("Modo câmera lenta ativado (passo por fase)", false);
-        } else {
-            self.slow_auto = false;
-            self.log("Modo câmera lenta desativado", false);
         }
     }
 
+    pub(super) fn exit_slow_scan(&mut self) {
+        self.slow_scan = false;
+        self.slow_auto = false;
+        self.slow_elapsed = 0.0;
+        let limit = self.sim.plc.program.networks.len() + 4;
+        for _ in 0..limit {
+            if !self.sim.plc.phase_active() {
+                break;
+            }
+            if !self.step_phase_inner() {
+                break;
+            }
+        }
+        self.log("Modo câmera lenta desativado", false);
+    }
+
+    fn apply_due_events(&mut self, t: u64) -> bool {
+        let releases: Vec<_> = self
+            .release_at
+            .iter()
+            .filter(|(_, at)| **at <= t)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for name in releases {
+            self.release_at.remove(&name);
+            self.control(&name, Value::Bool(false));
+        }
+        while let Some(event) = self
+            .demonstration
+            .as_mut()
+            .and_then(|events| events.pop_front_if(|e| e.at_ms <= t))
+        {
+            let result = self.sim.scheduled_event(&event);
+            if self.record_result(result).is_none() {
+                self.playing = false;
+                self.slow_auto = false;
+                self.demonstration = None;
+                return false;
+            }
+            self.log(
+                format!(
+                    "{} · {}",
+                    event.target,
+                    match event.action {
+                        clp_scenario::Action::Set => "comando do cenário",
+                        clp_scenario::Action::Force => "forçamento",
+                        clp_scenario::Action::Release => "forçamento removido",
+                        clp_scenario::Action::Clear => "falha removida",
+                        clp_scenario::Action::Fault => event.fault.map_or("falha", Fault::label),
+                    }
+                ),
+                false,
+            );
+        }
+        true
+    }
+
     pub(super) fn step_phase(&mut self) {
+        self.step_phase_inner();
+    }
+
+    fn step_phase_inner(&mut self) -> bool {
         if !self.commit_text() || (self.compiled != Some(self.editor.revision) && !self.recompile())
         {
             self.slow_auto = false;
-            return;
+            return false;
         }
         self.playing = false;
         if self.sim.plc.mode() != Mode::Run {
             let result = self.sim.mode(Mode::Run);
             if self.record_result(result).is_none() {
                 self.slow_auto = false;
-                return;
+                return false;
             }
         }
         if !self.sim.plant.powered() {
             self.slow_auto = false;
-            return;
+            return false;
         }
         // Before starting a new phase-stepped scan, advance the plant and refresh field inputs.
         if !self.sim.plc.phase_active() {
             let t = self.sim.next_scan_ms;
-            let releases: Vec<_> = self
-                .release_at
-                .iter()
-                .filter(|(_, due)| **due <= t)
-                .map(|(name, _)| name.clone())
-                .collect();
-            for name in releases {
-                self.release_at.remove(&name);
-                let result = self.sim.plant.set_control(&name, Value::Bool(false));
-                self.record_result(result);
-            }
-            while self
-                .demonstration
-                .as_ref()
-                .and_then(VecDeque::front)
-                .is_some_and(|e| e.at_ms <= t)
-            {
-                if let Some(event) = self.demonstration.as_mut().and_then(VecDeque::pop_front) {
-                    let result = self.sim.scheduled_event(&event);
-                    self.record_result(result);
-                }
+            if !self.apply_due_events(t) {
+                return false;
             }
             let step_ms = self.sim.plant.step_ms;
             if step_ms > 0 {
@@ -653,7 +694,7 @@ impl Workbench {
                     let res = self.sim.plant.step();
                     if self.record_result(res).is_none() {
                         self.slow_auto = false;
-                        return;
+                        return false;
                     }
                 }
                 if previous != self.sim.plant.time_ms {
@@ -676,9 +717,10 @@ impl Workbench {
             }
         }
         match self.sim.plc.step_phase() {
-            Ok(PhaseOutcome::Phase(ScanPhase::ReadInputs)) => {}
+            Ok(PhaseOutcome::Phase(ScanPhase::ReadInputs)) => true,
             Ok(PhaseOutcome::Phase(ScanPhase::ExecuteRung(rung))) => {
                 self.scroll_to_rung = Some(rung);
+                true
             }
             Ok(PhaseOutcome::Phase(ScanPhase::WriteOutputs)) => {
                 let mut commands = BTreeMap::new();
@@ -721,17 +763,21 @@ impl Workbench {
                     self.slow_auto = false;
                     self.log("Fim do cenário", false);
                 }
+                true
             }
             Ok(PhaseOutcome::Breakpoint(i)) => {
                 self.slow_auto = false;
                 self.log(format!("Ponto de parada na rede {}", i + 1), false);
+                false
             }
             Ok(PhaseOutcome::Idle) => {
                 self.slow_auto = false;
+                false
             }
             Err(e) => {
                 self.slow_auto = false;
                 self.log(e.to_string(), true);
+                false
             }
         }
     }
@@ -776,41 +822,8 @@ impl Workbench {
     }
     fn scan(&mut self, step: bool) {
         let t = self.sim.next_scan_ms;
-        let releases: Vec<_> = self
-            .release_at
-            .iter()
-            .filter(|(_, at)| **at <= t)
-            .map(|(k, _)| k.clone())
-            .collect();
-        for name in releases {
-            self.release_at.remove(&name);
-            self.control(&name, Value::Bool(false));
-        }
-        while let Some(event) = self
-            .demonstration
-            .as_mut()
-            .and_then(|events| events.pop_front_if(|e| e.at_ms <= t))
-        {
-            let result = self.sim.scheduled_event(&event);
-            if self.record_result(result).is_none() {
-                self.playing = false;
-                self.demonstration = None;
-                return;
-            }
-            self.log(
-                format!(
-                    "{} · {}",
-                    event.target,
-                    match event.action {
-                        clp_scenario::Action::Set => "comando do cenário",
-                        clp_scenario::Action::Force => "forçamento",
-                        clp_scenario::Action::Release => "forçamento removido",
-                        clp_scenario::Action::Clear => "falha removida",
-                        clp_scenario::Action::Fault => event.fault.map_or("falha", Fault::label),
-                    }
-                ),
-                false,
-            );
+        if !self.apply_due_events(t) {
+            return;
         }
         match self.sim.tick(step) {
             Ok(Outcome::Breakpoint(i)) => {

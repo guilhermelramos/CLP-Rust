@@ -119,6 +119,7 @@ impl Workbench {
                 }
                 if ui.button("Avançar fase    Shift+F10").clicked() {
                     self.slow_scan = true;
+                    self.slow_auto = false;
                     self.step_phase();
                     ui.close();
                 }
@@ -348,8 +349,7 @@ impl Workbench {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.small_button("Sair").clicked() {
-                    self.slow_scan = false;
-                    self.slow_auto = false;
+                    self.exit_slow_scan();
                 }
             });
         });

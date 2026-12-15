@@ -1264,5 +1264,46 @@ fn slow_scan_steps_phases_highlights_rung_and_shows_image_field_divergence() -> 
     assert_eq!(app.sim.plc.memory.field(km)?, Value::Bool(true));
     assert_eq!(app.sim.plant.signal("main")?, Value::Bool(true));
     assert!(app.image_field_divergences().is_empty());
+
+    // Clicking "Sair" mid-scan completes the pending scan and hides the slow-scan bar.
+    click(&mut app, &ctx, "Próx. fase")?;
+    click(&mut app, &ctx, "Próx. fase")?;
+    assert!(app.sim.plc.phase_active());
+    click(&mut app, &ctx, "Sair")?;
+    assert!(!app.slow_scan);
+    assert!(!app.sim.plc.phase_active());
+    let after_exit = frame(&mut app, &ctx, vec![]);
+    assert!(
+        !after_exit.iter().any(|item| matches!(
+            &item.shape,
+            egui::Shape::Text(t) if t.galley.text().contains("Ciclo de scan:")
+        )),
+        "slow-scan bar must disappear after exiting mid-scan"
+    );
+
+    // Equivalence: stepping scan-by-scan via step_phase matches normal scan(false).
+    for lesson in ["motor", "tank"] {
+        let mut normal = Workbench::from_lesson(lesson)?;
+        let mut phased = Workbench::from_lesson(lesson)?;
+        normal.control("start", Value::Bool(true));
+        phased.control("start", Value::Bool(true));
+        for scan_idx in 0..8 {
+            if scan_idx == 3 {
+                normal.control("start", Value::Bool(false));
+                phased.control("start", Value::Bool(false));
+            }
+            normal.scan(false);
+            loop {
+                phased.step_phase();
+                if phased.sim.plc.phase() == Some(ScanPhase::WriteOutputs) {
+                    break;
+                }
+            }
+        }
+        assert_eq!(normal.sim.now_ms, phased.sim.now_ms);
+        assert_eq!(normal.sim.next_scan_ms, phased.sim.next_scan_ms);
+        assert_eq!(normal.sim.plc.clock, phased.sim.plc.clock);
+        assert_eq!(normal.sim.state, phased.sim.state);
+    }
     Ok(())
 }

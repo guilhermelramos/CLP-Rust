@@ -457,8 +457,11 @@ impl Workbench {
                             img_text = img_text.color(p.amber).strong();
                             fld_text = fld_text.color(p.amber).strong();
                         }
-                        let tip =
-                            "Imagem e campo divergem (aguardando 'Escrever saídas' ou forçamento)";
+                        let tip = if a.area.is_input() {
+                            "Imagem e campo divergem (aguardando 'Ler entradas' ou forçamento)"
+                        } else {
+                            "Imagem e campo divergem (aguardando 'Escrever saídas' ou forçamento)"
+                        };
                         let img_resp = ui.label(img_text);
                         let fld_resp = ui.label(fld_text);
                         if diverges {
