@@ -48,27 +48,32 @@ value = true
 kind = "always"
 expr = "!(STAR && DELTA) && !state.conflict"
 message = "STAR e DELTA nunca devem fechar juntos."
+hints = ["Dois contatores de comutação fecharam ao mesmo tempo.", "Cada contator deve impedir o outro, o que se chama intertravamento.", "Ponha NC(DELTA) na rede de STAR e NC(STAR) na rede de DELTA."]
 
 [[assertions]]
 kind = "at"
 at_ms = 1000
 expr = "MAIN && STAR && !DELTA"
 message = "Inicie em estrela."
+hints = ["Na partida o motor deve acelerar com a ligação reduzida.", "STAR deve fechar junto com MAIN, logo depois de START.", "Use NO(MAIN) NC(T0) NC(DELTA) COIL(STAR): STAR vale enquanto o TON de 2 s não terminou."]
 
 [[assertions]]
 kind = "at"
 at_ms = 2250
 expr = "MAIN && !STAR && !DELTA"
 message = "Falta o intervalo de transição."
+hints = ["Entre a estrela e o triângulo há uma pausa curta.", "Nesses 300 ms nenhum dos dois comutadores fica fechado.", "Use um segundo TON de 300 ms, ligado quando o primeiro termina, e só então libere DELTA."]
 
 [[assertions]]
 kind = "at"
 at_ms = 3000
 expr = "MAIN && DELTA && RUNNING"
 message = "Troque para triângulo depois do intervalo."
+hints = ["Passado o intervalo, o motor deve ir para a ligação definitiva.", "DELTA fecha depois do segundo timer, com STAR aberto.", "Use NO(MAIN) NO(T1) NC(STAR) COIL(DELTA)."]
 
 [[assertions]]
 kind = "at"
 at_ms = 4500
 expr = "!MAIN && !STAR && !DELTA"
 message = "A parada deve abrir os três contatores."
+hints = ["STOP deve desligar tudo, não só um contator.", "Os contatores STAR e DELTA dependem de MAIN.", "Ponha NC(STOP) na rede de MAIN e NO(MAIN) em série nas redes de STAR e DELTA."]

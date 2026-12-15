@@ -18,6 +18,12 @@ pub enum Command {
         trace: Option<PathBuf>,
         #[arg(long)]
         no_trace: bool,
+        #[arg(
+            long,
+            value_name = "NÍVEL",
+            help = "Mostra a dica do nível (1 é a mais vaga) das asserções que falharam."
+        )]
+        hint: Option<usize>,
     },
     #[command(about = "Inicia o servidor Modbus TCP da planta simulada.")]
     Serve {

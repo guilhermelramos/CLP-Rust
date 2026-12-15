@@ -57,6 +57,7 @@ fn main() -> Result<()> {
             scenario,
             trace,
             no_trace,
+            hint,
         } => {
             let project = clp_scenario::Project::load(&scenario)?;
             let report = if no_trace {
@@ -74,6 +75,11 @@ fn main() -> Result<()> {
             }
             for check in &report.checks {
                 println!("{check}");
+                if let Some(level) = hint
+                    && let Some(text) = check.hint(level.saturating_sub(1))
+                {
+                    println!("  Dica {}: {text}", level.max(1));
+                }
             }
             anyhow::ensure!(report.passed(), "FAIL · há asserções com falha");
             println!("PASS · {} asserções", report.checks.len());

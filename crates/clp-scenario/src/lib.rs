@@ -114,6 +114,28 @@ pub struct Assertion {
     pub expr: String,
     #[serde(default)]
     pub message: String,
+    /// Tiered hints, from the vaguest to the one closest to the solution.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hints: Vec<String>,
+}
+
+impl Assertion {
+    /// How many hint tiers exist. A plain `message` counts as a single tier.
+    pub fn hint_levels(&self) -> usize {
+        if self.hints.is_empty() {
+            usize::from(!self.message.is_empty())
+        } else {
+            self.hints.len()
+        }
+    }
+
+    /// Hint for a tier, where 0 is the vaguest. Tiers past the last repeat the closest one.
+    pub fn hint(&self, level: usize) -> Option<&str> {
+        match self.hints.len() {
+            0 => Some(self.message.as_str()).filter(|m| !m.is_empty()),
+            n => self.hints.get(level.min(n - 1)).map(String::as_str),
+        }
+    }
 }
 
 fn default_scan() -> u64 {
