@@ -6,6 +6,10 @@ fn directories() -> Option<ProjectDirs> {
     ProjectDirs::from("org", "clpsim", "clpsim")
 }
 
+pub fn background(task: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(task);
+}
+
 pub fn config_dir() -> Option<PathBuf> {
     directories().map(|dirs| dirs.config_dir().to_owned())
 }

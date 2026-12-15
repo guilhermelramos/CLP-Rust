@@ -2,6 +2,7 @@
 mod editor;
 pub use editor::{Cursor, Editor};
 mod app;
+mod capture;
 mod grid;
 mod platform;
 mod style;

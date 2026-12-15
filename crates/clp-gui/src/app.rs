@@ -19,6 +19,7 @@ mod edit;
 mod monitor;
 mod palette;
 mod process;
+mod share;
 mod toolbar;
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -107,6 +108,7 @@ pub struct Workbench {
     command_focus: bool,
     hovered_address: Option<Address>,
     next_hovered_address: Option<Address>,
+    share: Option<share::ShareJob>,
 }
 
 impl Workbench {
@@ -176,6 +178,7 @@ impl Workbench {
             command_focus: false,
             hovered_address: None,
             next_hovered_address: None,
+            share: None,
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -431,6 +434,10 @@ impl Workbench {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        self.poll_share();
+        if self.share.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
         if ui.ctx().options(|o| o.theme_preference) != self.theme {
             ui.ctx().set_theme(self.theme);
         }

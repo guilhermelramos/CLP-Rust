@@ -1,9 +1,5 @@
 use super::*;
-use egui::{
-    ColorImage, Context, ImageData, RawInput, Rect, TextureId,
-    epaint::{Primitive, Vertex},
-    pos2,
-};
+use egui::{Context, RawInput, Rect, pos2};
 use std::{error::Error, io::BufWriter, path::Path};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -127,101 +123,16 @@ fn render_documentation() -> TestResult {
     Ok(())
 }
 
-// Minimal CPU renderer for the same clipped, pre-multiplied meshes that
-// eframe sends to the GPU. This also works in CI without a display server.
+// Reuses the CPU renderer shared with the GIF export; works in CI without a display.
 fn snapshot(app: &mut Workbench, w: usize, h: usize, path: &Path) -> TestResult {
-    let ctx = Context::default();
-    Workbench::configure(&ctx);
-    let mut textures = BTreeMap::<TextureId, ColorImage>::new();
-    let mut pixels = vec![255_u8; w * h * 3];
-    for pass in 0..4 {
-        let mut frame = ctx.run_ui(viewport(w, h), |ui| app.show(ui));
-        for (&id, changes) in &frame.textures_delta.set {
-            for delta in changes {
-                let ImageData::Color(ref image) = delta.image;
-                if let Some([x, y]) = delta.pos {
-                    let target = textures
-                        .get_mut(&id)
-                        .ok_or("texture patch before allocation")?;
-                    for j in 0..image.height() {
-                        for i in 0..image.width() {
-                            target[(x + i, y + j)] = image[(i, j)];
-                        }
-                    }
-                } else {
-                    textures.insert(id, image.as_ref().clone());
-                }
-            }
-        }
-        frame.textures_delta.clear();
-        let meshes = ctx.tessellate(frame.shapes, frame.pixels_per_point);
-        if pass < 3 {
-            continue;
-        }
-        for part in meshes {
-            let Primitive::Mesh(mesh) = part.primitive else {
-                continue;
-            };
-            let texture = textures.get(&mesh.texture_id).ok_or("missing texture")?;
-            let clip = part.clip_rect.intersect(Rect::from_min_size(
-                pos2(0.0, 0.0),
-                vec2(w as f32, h as f32),
-            ));
-            for triangle in mesh.indices.as_chunks::<3>().0 {
-                let v = |i: usize| mesh.vertices[triangle[i] as usize];
-                raster(&mut pixels, w, [v(0), v(1), v(2)], clip, texture);
-            }
-        }
-    }
+    let mut renderer = crate::capture::Renderer::new(w, h, false)?;
+    let pixels = renderer.render(app, 4)?;
     let mut encoder =
         png::Encoder::new(BufWriter::new(fs::File::create(path)?), w as u32, h as u32);
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_depth(png::BitDepth::Eight);
-    encoder.write_header()?.write_image_data(&pixels)?;
+    encoder.write_header()?.write_image_data(pixels)?;
     Ok(())
-}
-
-fn raster(
-    pixels: &mut [u8],
-    width: usize,
-    [a, b, c]: [Vertex; 3],
-    clip: Rect,
-    texture: &ColorImage,
-) {
-    let bounds = Rect::from_points(&[a.pos, b.pos, c.pos]).intersect(clip);
-    if !bounds.is_positive() {
-        return;
-    }
-    let (u, v) = (b.pos - a.pos, c.pos - a.pos);
-    let cross = |a: egui::Vec2, b: egui::Vec2| a.x * b.y - a.y * b.x;
-    let divisor = cross(u, v);
-    if divisor.abs() < 1e-5 {
-        return;
-    }
-    for y in bounds.top().floor() as usize..bounds.bottom().ceil() as usize {
-        for x in bounds.left().floor() as usize..bounds.right().ceil() as usize {
-            let p = pos2(x as f32 + 0.5, y as f32 + 0.5) - a.pos;
-            let (t, r) = (cross(p, v) / divisor, cross(u, p) / divisor);
-            let s = 1.0 - t - r;
-            if s < -0.00001 || r < -0.00001 || t < -0.00001 {
-                continue;
-            }
-            let uv = a.uv + (b.uv - a.uv) * t + (c.uv - a.uv) * r;
-            let tx = ((uv.x * texture.width() as f32) as usize).min(texture.width() - 1);
-            let ty = ((uv.y * texture.height() as f32) as usize).min(texture.height() - 1);
-            let tex = texture[(tx, ty)];
-            let sample = |i: usize| {
-                (s * a.color[i] as f32 + t * b.color[i] as f32 + r * c.color[i] as f32)
-                    * tex[i] as f32
-                    / 255.0
-            };
-            let alpha = 1.0 - sample(3) / 255.0;
-            let offset = (x + y * width) * 3;
-            for (i, value) in pixels[offset..offset + 3].iter_mut().enumerate() {
-                *value = (sample(i) + *value as f32 * alpha).round() as u8;
-            }
-        }
-    }
 }
 
 fn frame(
