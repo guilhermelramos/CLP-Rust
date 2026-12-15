@@ -247,6 +247,12 @@ fn tag_usage(diagram: &Diagram, tags: &Tags) -> BTreeSet<String> {
                 if let Some(name) = tag_for_token(tags, token) {
                     used.insert(name.to_string());
                 }
+                if let Ok(Some((_, inner))) = indexed_parts(token)
+                    && parse_const_index(inner).is_none()
+                    && let Some(name) = tag_for_token(tags, inner)
+                {
+                    used.insert(name.to_string());
+                }
             }
         });
     }

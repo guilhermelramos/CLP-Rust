@@ -365,6 +365,32 @@ fn duplicate_coil_detection_works_on_constant_array_elements() -> Result {
         variable.references.writers(Address::new(Area::Marker, 1)),
         [0, 1]
     );
+    // A one-element array indexed by a variable is still a variable access.
+    let single_tags = tags(&[("Single", "ARRAY[0..0] OF BOOL AT M0.3"), ("Idx", "MW10")]);
+    let single = compile(
+        &"COIL(Single[Idx])\nCOIL(Single[Idx])".parse()?,
+        &p,
+        &single_tags,
+    )?;
+    assert!(single.warnings.is_empty(), "{:?}", single.warnings);
+    assert!(
+        single
+            .diagnostics
+            .iter()
+            .all(|d| !d.message.contains("Bobina dupla"))
+    );
+    assert_eq!(single.metrics.duplicate_coils, 0);
+    assert_eq!(
+        single.references.writers(Address::new(Area::Marker, 3)),
+        [0, 1]
+    );
+    let static_single = compile(
+        &"COIL(Single[0])\nCOIL(Single[0])".parse()?,
+        &p,
+        &single_tags,
+    )?;
+    assert_eq!(static_single.warnings.len(), 1);
+    assert_eq!(static_single.metrics.duplicate_coils, 1);
     Ok(())
 }
 
@@ -448,11 +474,21 @@ fn diagnostics_understand_arrays_without_false_errors() -> Result {
     assert_eq!(errors[0].rung, Some(1));
     assert!(errors[0].message.contains("Q0.9"));
     assert!(d.iter().any(|x| x.message.contains("'Unused' sem uso")));
+    assert!(
+        !d.iter().any(|x| x.message.contains("'Idx' sem uso")),
+        "{d:#?}"
+    );
 
     let valid: clp_ladder::Diagram = "MOVE(Data[Idx], Out)".parse()?;
     let diagnostics = diagnose(&valid, &p, &t);
     assert!(
         diagnostics.iter().all(|x| x.severity == Severity::Warning),
+        "{diagnostics:#?}"
+    );
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|x| x.message.contains("'Idx' sem uso")),
         "{diagnostics:#?}"
     );
     assert!(

@@ -314,7 +314,7 @@ impl Compiler<'_> {
             && let Some(operand) = operands.first()
         {
             let addresses = operand.addresses();
-            if addresses.len() == 1 {
+            if addresses.len() == 1 && operand.index_register().is_none() {
                 let addr = addresses[0];
                 if let Some(other) = self.coils.insert(addr, self.rung) {
                     let message = format!(
