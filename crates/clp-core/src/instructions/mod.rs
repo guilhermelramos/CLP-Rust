@@ -1,5 +1,6 @@
 mod analog;
 mod control;
+mod functions;
 mod numeric;
 mod sequential;
 mod state;
@@ -68,6 +69,7 @@ impl Registry {
         analog::register(&mut reg);
         numeric::register(&mut reg);
         control::register(&mut reg);
+        functions::register(&mut reg);
         for name in ["NO", "NC", "P", "N", "COIL", "NOT_COIL", "SET", "RESET"] {
             reg.register(name, discrete);
         }
