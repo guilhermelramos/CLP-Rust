@@ -2,7 +2,7 @@ use clp_core::{Address, Area, Mode, ProcessImage, Value};
 use clp_plant::Fault;
 use clp_profiles::Profile;
 use clp_scenario::{
-    Assertion, AssertionKind, Error, LESSONS, Project, Scenario, Simulation, run, verify,
+    Assertion, AssertionKind, Error, LESSONS, Project, Report, Scenario, Simulation, run, verify,
 };
 use std::path::Path;
 
@@ -35,7 +35,7 @@ macro_rules! lesson_tests {
 }
 lesson_tests!(
     motor, star_delta, panel, conveyor, traffic, tank, tank_pid, pneumatic, elevator, mixer, oven,
-    gate, parking, diagnostic
+    gate, parking, pumps, diagnostic
 );
 
 #[test]
@@ -353,5 +353,45 @@ fn parking_with_a_dead_entry_loop_never_shows_the_full_sign() -> Result<(), Erro
             .is_ok_and(|v| v.as_number() == 0.0)
     );
     assert!(sim.state.get("cars").is_some_and(|v| v.as_number() >= 4.0));
+    Ok(())
+}
+
+fn pumps_without(changes: &[(&str, &str)]) -> Result<Report, Error> {
+    let mut p = example("pumps")?;
+    let mut text = p.program.to_string();
+    for (from, to) in changes {
+        assert!(text.contains(from));
+        text = text.replace(from, to);
+    }
+    p.program = text.parse()?;
+    verify(&p)
+}
+
+#[test]
+fn pumps_that_never_alternate_are_caught() -> Result<(), Error> {
+    let report = pumps_without(&[("NO(NEXT) SET(LEAD2)", "NO($OFF) SET(LEAD2)")])?;
+    assert!(!report.passed());
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|c| !c.passed && c.assertion.message.contains("rodízio"))
+    );
+    Ok(())
+}
+
+#[test]
+fn pumps_without_a_standby_let_the_sump_overflow() -> Result<(), Error> {
+    let report = pumps_without(&[
+        ("{ NC(LEAD2) NC(FAIL1) | NO(LEAD2) NO(FAIL2) }", "NC(LEAD2)"),
+        ("{ NO(LEAD2) NC(FAIL2) | NC(LEAD2) NO(FAIL1) }", "NO(LEAD2)"),
+    ])?;
+    assert!(!report.passed());
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|c| !c.passed && c.assertion.message.contains("transbordar"))
+    );
     Ok(())
 }

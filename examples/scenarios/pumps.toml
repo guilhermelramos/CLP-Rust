@@ -1,0 +1,107 @@
+name = "Bombas alternadas"
+description = "Esvazie o poço com duas bombas: alterne a principal a cada ciclo para dividir as horas de uso e ligue a reserva se a principal falhar."
+profile = "siemens"
+plant = "pumps"
+program = "../programs/pumps.ld"
+seed = 42
+duration_ms = 90000
+scan_ms = 10
+step_ms = 5
+
+[variation]
+spread = 0.03
+
+[wiring]
+low = "I0.0"
+high = "I0.1"
+run1 = "I0.2"
+run2 = "I0.3"
+ack = "I0.4"
+pump1 = "Q0.0"
+pump2 = "Q0.1"
+alarm = "Q0.2"
+
+[tags]
+LOW = "I0.0"
+HIGH = "I0.1"
+RUN1 = "I0.2"
+RUN2 = "I0.3"
+ACK = "I0.4"
+PUMP1 = "Q0.0"
+PUMP2 = "Q0.1"
+ALARM = "Q0.2"
+DEMAND = "M0.0"
+LEAD2 = "M0.1"
+FAIL1 = "M0.2"
+FAIL2 = "M0.3"
+NEXT = "M0.4"
+
+# A bomba 2 trava antes do ciclo das 41 s; o aluno repara e reconhece a falha depois.
+[[events]]
+at_ms = 40000
+action = "fault"
+target = "pump2"
+fault = "unresponsive"
+
+[[events]]
+at_ms = 56000
+action = "clear"
+target = "pump2"
+
+[[events]]
+at_ms = 57000
+action = "set"
+target = "ack"
+value = true
+
+[[events]]
+at_ms = 57300
+action = "set"
+target = "ack"
+value = false
+
+[[assertions]]
+kind = "at"
+at_ms = 8000
+expr = "DEMAND && (PUMP1 || PUMP2)"
+message = "Ao chegar no nível alto uma bomba deve ligar e esvaziar o poço."
+
+[[assertions]]
+kind = "at"
+at_ms = 25000
+expr = "DEMAND && PUMP1 && !PUMP2"
+message = "A bomba principal deve alternar a cada ciclo: neste ciclo é a 1."
+
+[[assertions]]
+kind = "at"
+at_ms = 36000
+expr = "state.gap < 1.0"
+message = "O rodízio deve igualar as horas de uso das duas bombas."
+
+[[assertions]]
+kind = "at"
+at_ms = 45000
+expr = "FAIL2 && PUMP1 && !PUMP2 && ALARM"
+message = "Sem vazão da bomba 2 por 2 s, registre a falha, ligue a reserva e acione o alarme."
+
+[[assertions]]
+kind = "at"
+at_ms = 58000
+expr = "!FAIL2 && !ALARM"
+message = "Depois do reparo e do reconhecimento o alarme deve apagar."
+
+[[assertions]]
+kind = "at"
+at_ms = 82000
+expr = "PUMP2 && !PUMP1 && RUN2"
+message = "A bomba 2 reparada deve voltar ao rodízio."
+
+[[assertions]]
+kind = "always"
+expr = "!(PUMP1 && PUMP2)"
+message = "Nunca ligue as duas bombas juntas."
+
+[[assertions]]
+kind = "always"
+expr = "!state.overflow"
+message = "O poço não pode transbordar."
