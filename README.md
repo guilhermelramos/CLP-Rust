@@ -11,7 +11,7 @@ Programe um CLP virtual, acompanhe cada scan e descubra como seu programa contro
 ![Interface](https://img.shields.io/badge/Interface-pt--BR-007e6d?style=flat-square)
 ![Modo de execução](https://img.shields.io/badge/Execu%C3%A7%C3%A3o-GUI%20%2B%20CLI-315e78?style=flat-square)
 
-[Começar agora](#comece-em-minutos) · [Primeira aula](docs/tutorial.md) · [Processos disponíveis](#uma-bancada-quinze-processos) · [Referência Ladder](docs/ladder.md)
+[Começar agora](#comece-em-minutos) · [Primeira aula](docs/tutorial.md) · [Modo projeto](docs/projeto.md) · [Processos disponíveis](#uma-bancada-quinze-processos) · [Referência Ladder](docs/ladder.md)
 
 </div>
 
@@ -39,7 +39,27 @@ O editor mostra o fluxo de energia em tempo real. Ao lado, a planta responde aos
 
 **Inspeção do programa.** Use **Ctrl+F** para encontrar um endereço e **Ctrl+K** para buscar um comando. Ative **Fases** para observar a leitura das entradas, a execução das redes e a publicação das saídas. Clique no gráfico para ver o Ladder naquele instante. [Conheça os controles da bancada](docs/interface.md).
 
-**Cinco perfis didáticos.** Explore endereços inspirados em IEC 61131-3, Siemens S7-1200, Allen-Bradley SLC 500, Mitsubishi FX e WEG Clic02. A conversão adapta programa, fiação e roteiro ao perfil escolhido. Veja as [diferenças documentadas](DECISIONS.md).
+**Cinco perfis didáticos.** Explore endereços e mnemônicos inspirados em IEC 61131-3, Siemens S7-1200, Allen-Bradley SLC 500 (`XIC`/`OTE`/`MOV`/`EQU`), Mitsubishi FX (`LD`/`OUT`/`RST`/`MOV`) e WEG Clic02. A conversão adapta programa, fiação, arrays, UDTs e roteiro ao perfil escolhido. Veja as [diferenças documentadas](DECISIONS.md).
+
+## Modo projeto: crie seus próprios circuitos
+
+Além das 17 aulas, o **clpsim** funciona como bancada livre para projetos próprios e treino no padrão da indústria. Pressione **Ctrl+N** (**Arquivo → Novo projeto…**) para começar com um programa vazio no perfil de CLP desejado, escolhendo uma das 15 plantas ou o **Painel de E/S livre**.
+
+- **Painel de E/S livre:** monte sua bancada com botões NA/NF (com ou sem retenção), chaves, seletoras, potenciômetros (`AI`), lâmpadas, displays numéricos (`AO`), buzina, motor e cilindros com fins de curso — cada dispositivo aloca endereço e tag automaticamente e pode ser religado a qualquer momento.
+- **Editor Ladder completo:** arraste contatos, bobinas e blocos da paleta para a rede (inclusive criando ramos paralelos), reordene redes arrastando pelo título com **Desfazer/Refazer**, veja valores ao vivo em timers, contadores, comparadores, `MOVE` e blocos matemáticos, e use os mnemônicos nativos do perfil ativo.
+- **Tags, arrays e tipos personalizados (UDTs):** gerencie nome, endereço, valor inicial e comentário em **Tags** e **Propriedades**; declare arrays (`ARRAY[a..b] OF tipo`) com índice constante ou variável e proteções de limite, além de tipos estruturados (`Motor1.Run`) salvos no `.ron` e expansíveis em **Observação e força**.
+- **Diagnósticos em tempo real:** clique em **`Erros N · Avisos N`** na barra de status para listar bobinas duplicadas, tags sem uso, leituras sem escrita, saltos sem rótulo e erros de endereço/perfil, saltando direto para a rede ou linha clicada.
+- **8 desafios avaliados:** abra **Simulação → Desafios** (ou `clp-cli challenge`) para resolver problemas em plantas prontas e no painel livre, com cenários ocultos independentes de perfil, dicas em 3 níveis e pontuação de 1 a 3 estrelas.
+- **Depuração completa:** combine passo a passo (`F10`) e fases do scan (`Shift+F10`), forçamento de E/S, pontos de parada (`F9`), watch com grupos ao vivo, tendências com viagem no tempo, referência cruzada e acompanhamento do ciclo na barra de status.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/painel-livre.png" alt="Painel de E/S livre com dispositivos ligados ao Ladder" /><p align="center"><strong>Monte sua própria bancada</strong><br /><sub>Dispositivos de campo, endereços e tags no perfil escolhido.</sub></p></td>
+<td width="50%"><img src="docs/images/diagnosticos.png" alt="Painel de diagnósticos com erros, avisos e salto para a rede" /><p align="center"><strong>Valide enquanto programa</strong><br /><sub>Erros e avisos em tempo real com salto direto para a rede.</sub></p></td>
+</tr>
+</table>
+
+Consulte o [guia completo do modo projeto e depuração](docs/projeto.md).
 
 ## Comece em minutos
 
@@ -163,6 +183,9 @@ cargo run -p clp-cli -- run motor.ron --no-trace
 cargo run -p clp-cli -- export motor.ron -o motor.xml
 cargo run -p clp-cli -- schematic examples/scenarios/star_delta.toml -o esquema.svg
 cargo run -p clp-cli -- hunt examples/scenarios/motor.toml --seed 7
+cargo run -p clp-cli -- challenge
+cargo run -p clp-cli -- challenge partida_direta --profile slc --start desafio.ron
+cargo run -p clp-cli -- challenge partida_direta --profile slc --program solucao.ld --hint 1
 cargo run -p clp-cli -- grade entregas --scenario motor -o notas.csv
 cargo run -p clp-cli --features mqtt -- telemetry examples/scenarios/tank.toml --play
 cargo run -p clp-cli -- serve examples/scenarios/motor.toml --port 5020 --play
@@ -176,7 +199,7 @@ O exemplo de `grade` usa uma pasta `entregas` com um programa `.ld` por aluno. P
 
 ## Construído para observar e reproduzir
 
-**206 testes locais passaram**, incluindo instruções, cenários, persistência, snapshots e interação com os controles da interface. Os **17 cenários** passaram nas **103 asserções**. O relógio virtual, a seed e o passo fixo tornam os experimentos reproduzíveis.
+**372 testes locais passaram**, incluindo instruções, diagnósticos, mnemônicos nos 5 perfis, arrays, UDTs, painel livre, desafios, compatibilidade de projetos antigos, snapshots e interação com a interface. Os **17 cenários** (103 asserções) e os **8 desafios** passam nos perfis compatíveis. O relógio virtual, a seed e o passo fixo tornam os experimentos reproduzíveis.
 
 O benchmark Criterion mediu **47,6 µs por scan de 1.000 redes de selo**, abaixo da meta de 1 ms, em Ryzen 5 5600, Linux x86-64 e Rust 1.100.1. A medição usa 50 amostras e inclui captura, execução e publicação das saídas. Veja o [benchmark](crates/clp-ladder/benches/scan.rs).
 
@@ -203,9 +226,10 @@ O teste `tcp_roundtrip` precisa abrir uma porta TCP local. Os testes de interfac
 | Para começar | Para aprofundar |
 | --- | --- |
 | [Primeira aula](docs/tutorial.md) | [Arquitetura e fluxo de dados](docs/arquitetura.md) |
-| [Ladder, instruções e cenários](docs/ladder.md) | [Decisões e diferenças dos perfis](DECISIONS.md) |
-| [Modbus TCP e PLCopen XML](docs/interoperabilidade.md) | [Entregas por fase](docs/fases.md) |
-| [Projeto Mitsubishi pronto para abrir](examples/projects/motor_fx.ron) | [Desenho da interface](docs/interface.md) |
+| [Modo projeto e depuração](docs/projeto.md) | [Decisões e diferenças dos perfis](DECISIONS.md) |
+| [Ladder, instruções e cenários](docs/ladder.md) | [Entregas por fase](docs/fases.md) |
+| [Modbus TCP e PLCopen XML](docs/interoperabilidade.md) | [Desenho da interface](docs/interface.md) |
+| [Projeto Mitsubishi pronto para abrir](examples/projects/motor_fx.ron) | |
 
 O workspace separa execução, compilação, perfis, processos, cenários, interface e CLI em sete crates. Para adicionar instruções e plantas, consulte os pontos de extensão em [DECISIONS.md](DECISIONS.md).
 

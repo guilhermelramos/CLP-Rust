@@ -1,0 +1,162 @@
+# Modo projeto e depuração
+
+Além da trilha de 17 aulas guiadas, o **clpsim** permite criar projetos próprios do zero, escolher qualquer um dos cinco perfis de CLP, montar uma bancada de entradas e saídas sob medida, organizar dados com arrays e tipos personalizados (UDTs), validar o programa em tempo real e depurar cada scan como em um ambiente industrial.
+
+Projetos criados no modo livre ficam separados da trilha de aulas: eles não trazem eventos nem asserções prontas e não alteram o progresso das lições. Arquivos `.ron` e `.ld` salvos antes da fase 2 continuam abrindo e compilando sem conversão obrigatória.
+
+---
+
+## Criar um novo projeto (`Ctrl+N`)
+
+Abra **Arquivo → Novo projeto…** ou pressione **Ctrl+N** (também disponível pela paleta de comandos **Ctrl+K**). O assistente pede três escolhas:
+
+1. **Nome do projeto** — identifica a bancada na janela e no arquivo `.ron`.
+2. **Perfil do CLP** — **Genérico IEC 61131-3**, **Siemens S7-1200**, **Allen-Bradley SLC 500**, **Mitsubishi FX** ou **WEG Clic02**. O mesmo projeto pode ser convertido entre perfis depois pelo seletor de perfil no cabeçalho.
+3. **Planta ou painel** — escolha **Painel de E/S livre** para montar seus próprios dispositivos ou qualquer uma das **15 plantas prontas** com fiação e tags geradas automaticamente. Se o perfil escolhido não tiver portas suficientes para a planta (por exemplo, saídas analógicas no WEG Clic02), o assistente avisa na hora e impede criar um projeto inconsistente.
+
+![Assistente Novo projeto com escolha de perfil e painel livre](images/novo-projeto.png)
+
+Use **Ctrl+S** para salvar o projeto completo em um arquivo `.ron` (perfil, programa Ladder, tags, metadados, UDTs, fiação e painel de dispositivos). Para compartilhar ou versionar apenas a lógica, use **Arquivo → Exportar programa .ld…** ou **Importar programa .ld…**.
+
+---
+
+## Painel de E/S livre
+
+Quando você escolhe **Painel de E/S livre**, a aba **Planta** exibe uma bancada editável onde você adiciona, remove e religa dispositivos de campo diretamente:
+
+| Dispositivo | Direção | Sinais e comportamento |
+| --- | --- | --- |
+| **Botão NA / NF** | Entrada digital | Momentâneo (segura enquanto pressionado, com pulso mínimo de 120 ms) ou com retenção. O botão NF repousa em `true` e abre ao clicar, portanto é lido no Ladder como contato `NO` (examinar se fechado), como em campo. |
+| **Chave** | Entrada digital | Alterna ligado/desligado a cada clique. |
+| **Seletora** | Entradas digitais | De 2 a 8 posições (`nome_1`..`nome_n`), com exatamente um contato fechado por vez. |
+| **Potenciômetro** | Entrada analógica (`AI`) | Controle deslizante contínuo em `REAL`. |
+| **Lâmpada** e **Buzina** | Saída digital | Indicação visual e sonora ligada diretamente à bobina de saída. |
+| **Display numérico** | Saída analógica (`AO`) | Exibe valor `REAL` (indisponível no WEG Clic02, que não possui saídas analógicas). |
+| **Motor** | Saída digital | Modelo de primeira ordem determinístico com velocidade visível. |
+| **Cilindro simples** | Saída digital + sensores | Curso determinístico de 1 s com opção de fins de curso recuado (`_ret`) e avançado (`_ext`). |
+
+![Painel de E/S livre em execução com dispositivos ligados ao Ladder](images/painel-livre.png)
+
+Ao adicionar um dispositivo, o simulador aloca o primeiro endereço livre da área correta do perfil e cria uma tag com o nome do sinal em maiúsculas. Se você religar um dispositivo para outro endereço, a tag homônima acompanha a mudança automaticamente; ao remover o dispositivo, endereço e tag voltam a ficar livres. Fiação, falhas, esquema elétrico SVG, Modbus TCP e trace CSV funcionam no painel livre do mesmo jeito que nas plantas prontas.
+
+---
+
+## Editor Ladder visual, mnemônicos e valores ao vivo
+
+O editor combina construção visual com edição rápida em texto:
+
+- **Arrastar da paleta e reordenar redes:** arraste qualquer contato, bobina ou **+ Bloco** direto para a grade. A prévia indica inserção **Antes**, **Depois** ou em **Novo ramo** paralelo. Para reordenar redes inteiras, arraste pelo cabeçalho da rede. **Desfazer** (`Ctrl+Z`) e **Refazer** (`Ctrl+Y`) cobrem todas as operações estruturais.
+- **Painel Propriedades:** na aba lateral **Propriedades**, edite a instrução, operandos, preset e comentário da rede do bloco selecionado. Ao digitar uma tag que ainda não existe, o painel oferece criá-la na hora sugerindo o próximo endereço livre compatível com a instrução e o operando.
+- **Valores ao vivo em todos os blocos:** em modo **RUN**, os timers (`TON`, `TOF`, `TP`, `RTO`, `TONR`) e contadores (`CTU`, `CTD`, `CTUD`) desenham barra de progresso `ET/PT` e `CV/PV`, enquanto comparadores, `MOVE`, blocos matemáticos, conversões (`CONV`, `ROUND`, `TRUNC`), funções (`LIMIT`, `MIN`, `MAX`, `SEL`, `SQRT`, `EXPT`) e operações de bit em palavra (`TEST_BIT`, `SET_BIT`, `RESET_BIT`, `OUT_BIT`) mostram seus valores atuais diretamente no bloco, acompanhados pela condução animada nos fios.
+- **Mnemônicos por perfil:** a paleta, os blocos na grade, os tooltips, o diálogo de bloco, o painel **Propriedades**, a busca (**Ctrl+F** e **Ctrl+K**), a aba **Texto** e a exportação `.ld` exibem e aceitam os mnemônicos do perfil ativo, mantendo a mesma semântica interna:
+
+| Interno (IEC / Siemens / Clic) | Allen-Bradley SLC 500 | Mitsubishi FX |
+| --- | --- | --- |
+| `NO` / `NC` | `XIC` / `XIO` | `LD` / `LDI` |
+| `COIL` | `OTE` | `OUT` |
+| `SET` / `RESET` | `OTL` / `OTU` | `SET` / `RST` |
+| `P` / `N` | `ONS` / `OSF` | `LDP` / `LDF` |
+| `MOVE` | `MOV` | `MOV` |
+| `EQ`, `NE`, `GT`, `GE`, `LT`, `LE` | `EQU`, `NEQ`, `GRT`, `GEQ`, `LES`, `LEQ` | canônico |
+| `LABEL` / `SUBROUTINE` / `CALL` | `LBL` / `SBR` / `JSR` | canônico |
+
+Nomes canônicos (e os apelidos legados `NA`/`NF`) continuam aceitos em todos os perfis para preservar compatibilidade com arquivos antigos. Veja todos os detalhes em [DECISIONS.md](../DECISIONS.md).
+
+![Grade Ladder em execução com valores ao vivo nos blocos e condução nos fios](images/valores-ao-vivo.png)
+
+---
+
+## Tags, metadados, arrays e tipos personalizados (UDTs)
+
+A aba lateral **Tags** centraliza a tabela de símbolos do projeto (nome, tipo, endereço, valor inicial, comentário e valor ao vivo) e traz editores dedicados para **arrays** e **tipos personalizados**:
+
+### Metadados e valores iniciais
+
+Cada tag (ou campo de UDT, como `Motor1.Speed`) aceita um **valor inicial** e um **comentário**. Os valores iniciais são aplicados ao abrir a simulação e em toda **partida a frio**; na **partida a quente**, endereços listados em `retain` mantêm o valor retido. Entradas ligadas a uma porta física continuam obedecendo ao sinal da planta, e bits de sistema não aceitam valor inicial.
+
+### Arrays
+
+Declare um array no valor de uma tag usando a notação `ARRAY[a..b] OF tipo` (alocação automática na primeira faixa livre do banco) ou com base explícita:
+
+```text
+Amostras = "ARRAY[0..3] OF INT"
+Saidas   = "ARRAY[0..3] OF BOOL AT %QX0.0"
+```
+
+- Tipos suportados: `BOOL`, `INT`, `DINT`, `REAL` e `TIME` (os limites podem incluir índices negativos).
+- No Ladder, use índice constante (`Amostras[0]`) ou variável `INT`/`DINT` (`Amostras[Idx]`).
+- Em execução, todo índice é verificado: acessar fora de `a..b` interrompe o scan com erro claro (`Índice X fora dos limites do array (válidos: a..b)`) e coloca o CLP em `STOP`.
+
+### Tipos personalizados (UDTs)
+
+Na seção de tipos personalizados da aba **Tags**, crie estruturas reutilizáveis combinando campos `BOOL`, `INT`, `DINT`, `REAL` e `TIME` (por exemplo, um tipo `Motor` com os campos `Run`, `Fault` e `Speed`) e declare tags com esse tipo (`Motor1 = "Motor"`).
+
+- Os campos são alocados automaticamente de forma determinística no banco de cada tipo, sem sobrepor tags escalares nem arrays.
+- No Ladder, referencie campos como `Motor1.Run` ou `MOVE(50, Motor1.Speed)`.
+- Tanto arrays quanto UDTs podem ser expandidos como grupos ao vivo em **Observação e força**, aparecem nas colunas do trace CSV (`tag.Amostras[0]`, `tag.Motor1.Run`) e acompanham a conversão de perfil (desde que o perfil de destino possua os bancos necessários).
+
+![Painel de Tags com arrays e UDTs expandidos e Observação ao vivo](images/tags-observacao.png)
+
+---
+
+## Painel de diagnósticos
+
+A barra de status exibe continuamente o indicador clicável **`Erros N · Avisos N`**. Clicar nele abre ou fecha a janela **Diagnósticos**, que analisa o programa em segundo plano sem travar a digitação:
+
+- **Erros** (bloqueiam a compilação): sintaxe Ladder, endereço inválido ou fora do perfil, tag/campo/tipo desconhecido, instrução indisponível no perfil, `JMP` sem rótulo no mesmo corpo e `CALL` para sub-rotina inexistente.
+- **Avisos** (não bloqueiam, mas apontam riscos comuns): **bobina duplicada** no mesmo endereço, **tag declarada sem uso**, endereço **lido e nunca escrito** e endereço **escrito e nunca lido** (respeitando entradas somente leitura, saídas físicas e instâncias de timer/contador).
+
+Clicar em qualquer item leva diretamente à rede correspondente na aba **Ladder** ou posiciona o cursor na linha exata da aba **Texto**.
+
+![Janela de Diagnósticos aberta com erros, avisos e salto para a rede](images/diagnosticos.png)
+
+---
+
+## Modo desafio
+
+Para treinar sem gabarito visível, abra **Simulação → Desafios**. Cada desafio entrega o enunciado, a lista de requisitos e um projeto com o programa em branco no perfil atualmente aberto. Ao clicar em **Avaliar**, o simulador executa cenários ocultos independentes de perfil e de nomes de tags, informando quais requisitos passaram, o instante da primeira falha e liberando **dicas progressivas** em três níveis para cada requisito pendente.
+
+| Desafio | Bancada | Foco técnico |
+| --- | --- | --- |
+| **Partida direta de motor** (`partida_direta`) | Planta `motor` | Selo, permissivos, parada prioritária e sobrecarga |
+| **Partida estrela-triângulo** (`estrela_triangulo`) | Planta `star_delta` | Temporização de comutação e intertravamento |
+| **Cruzamento com pedestre** (`semaforo`) | Planta `traffic` | Sequenciamento e pedido de travessia (não cabe no CLIC) |
+| **Esteira com contagem** (`esteira_contagem`) | Planta `conveyor` | Detecção, contagem e rejeito de peças |
+| **Reversão de motor** (`reversao`) | Painel livre | Intertravamento horário/anti-horário e botão NF |
+| **Partida sequencial de três motores** (`partida_sequencial`) | Painel livre | Dois atrasos encadeados e parada com reset |
+| **Alarme com reconhecimento** (`alarme_reconhecimento`) | Painel livre | Borda de subida, memória de alarme e silenciamento da buzina |
+| **Dosagem por tempo** (`dosagem_tempo`) | Painel livre | Seletora de 3 posições, tempos distintos e parada imediata |
+
+**Estrelas:** 1 estrela por cumprir todos os requisitos; 2 estrelas sem bobinas duplicadas e com até 1 dica; 3 estrelas sem dicas e dentro do orçamento de instruções do desafio. As estrelas dos desafios são salvas separadamente da trilha de aulas.
+
+![Tela do modo desafio com lista, requisitos avaliados, dicas e estrelas](images/desafios.png)
+
+Os mesmos desafios também rodam pelo terminal:
+
+```text
+cargo run -p clp-cli -- challenge
+cargo run -p clp-cli -- challenge partida_direta --profile slc --start desafio.ron
+cargo run -p clp-cli -- challenge partida_direta --profile slc --program solucao.ld --hint 1
+```
+
+---
+
+## Ferramentas de depuração
+
+Todas as ferramentas de depuração funcionam tanto nas aulas quanto nos projetos livres e desafios:
+
+| Ferramenta | Onde acessar | Como usar na prática |
+| --- | --- | --- |
+| **Passo e fases** | **Passo** (`F10`), **Fases** e **Avançar fase** (`Shift+F10`) | Executa exatamente um scan por vez ou avança entre as 3 etapas internas (ler entradas → executar cada rede → publicar saídas), destacando divergências entre imagem interna e valor de campo. |
+| **Força de E/S** | Aba inferior **Observação e força** | Fixa entradas ou saídas em `1`/`0` ou valor analógico (`Forçar`), marca os pontos forçados em âmbar (`F`) no Ladder e no monitor, e permite remover uma força (`Liberar`) ou todas (`Liberar todas as forças`). Em arrays, a força é liberada somente quando o array está ligado a áreas de E/S. |
+| **Ponto de parada** | Selecione a rede e pressione **F9** | Pausa a execução imediatamente antes da rede marcada; a planta congela no mesmo instante virtual. Use **F10** para concluir o scan ou **F9** novamente para remover. |
+| **Watch (Observação)** | Aba inferior **Observação e força** | Digite qualquer endereço, tag, elemento de array (`Amostras[0]`, `Amostras[Idx]`), campo de UDT (`Motor1.Run`) ou clique em **Observar** para acompanhar tipo, imagem, campo e estado em tempo real. Arrays e UDTs podem ser expandidos como grupos. |
+| **Tendência e viagem no tempo** | Abas inferiores **Tendências** e **Diagrama de bits** | Escolha sinais em **Selecionar sinais** e acompanhe curvas e bits no tempo virtual. Clicar em qualquer ponto do gráfico pausa a execução e exibe o estado exato do Ladder naquele instante (até 600 amostras salvas); clique em **Voltar ao presente** para retomar. |
+| **Referência cruzada** | Tooltip na grade + clique na planta ou no sinal | Passe o mouse sobre qualquer bloco para ver em quais redes o endereço é lido e escrito e destacar o componente na planta e na legenda do gráfico. Clicar no dispositivo da planta ou no sinal do monitor salta direto para a rede correspondente. |
+| **Ciclo de scan** | Barra de status (`Scan N / P ms`) | Mostra em tempo real o contador de varreduras e o período virtual configurado no projeto; falhas de watchdog ou de índice de array colocam o CLP em `STOP` com diagnóstico explícito. |
+
+![Depuração com tendências, ciclo de scan e referência cruzada](images/tendencia.png)
+
+---
+
+[Voltar à apresentação](../README.md) · [Desenho da interface](interface.md) · [Referência Ladder](ladder.md) · [Decisões técnicas](../DECISIONS.md)
