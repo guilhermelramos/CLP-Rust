@@ -26,6 +26,7 @@ MANUAL = "AI0"
 SETPOINT = "AI1"
 TEMP = "AI2"
 HEAT = "AQ0"
+INDICATION = "AQ1"
 
 [[events]]
 at_ms = 25000

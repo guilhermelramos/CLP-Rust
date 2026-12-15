@@ -33,6 +33,7 @@ PUMP = "Q0.0"
 VALVE = "Q0.1"
 SPEED = "AQ0"
 AUTO = "M0.0"
+LEVEL_METER = "AQ1"
 
 [[events]]
 at_ms = 100
