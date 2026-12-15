@@ -1,5 +1,5 @@
 use super::*;
-use clp_ladder::{Diagnostic as LadderDiagnostic, Severity, diagnose};
+use clp_ladder::{Diagnostic as LadderDiagnostic, Severity, UdtDefs, diagnose_with_udts};
 use std::hash::{Hash, Hasher};
 
 const DEBOUNCE_SECONDS: f64 = 0.18;
@@ -75,9 +75,12 @@ impl Workbench {
     fn compute_issues(&self) -> Vec<Issue> {
         let profile = &self.editor.project.profile;
         let tags = &self.editor.project.tags;
+        let udts = &self.editor.project.udts;
         if self.page == Page::Text {
             match Diagram::parse_for_profile(&self.source, profile) {
-                Ok(diagram) => issues_from_diagram(&diagram, profile, tags, Some(&self.source)),
+                Ok(diagram) => {
+                    issues_from_diagram(&diagram, profile, tags, udts, Some(&self.source))
+                }
                 Err(clp_ladder::Error::Syntax { line, reason }) => vec![Issue {
                     severity: Severity::Error,
                     rung: None,
@@ -92,7 +95,7 @@ impl Workbench {
                 }],
             }
         } else {
-            issues_from_diagram(&self.editor.project.program, profile, tags, None)
+            issues_from_diagram(&self.editor.project.program, profile, tags, udts, None)
         }
     }
 
@@ -144,14 +147,13 @@ impl Workbench {
         };
         self.diagnostics.selected = Some(index);
         if self.page == Page::Text {
-            let line = issue
-                .line
-                .or_else(|| {
-                    issue
-                        .rung
-                        .and_then(|rung| nth_nonempty_line(&self.source, rung))
-                })
-                .unwrap_or(1);
+            let Some(line) = issue.line.or_else(|| {
+                issue
+                    .rung
+                    .and_then(|rung| nth_nonempty_line(&self.source, rung))
+            }) else {
+                return;
+            };
             self.diagnostics.text_jump = Some(line);
             return;
         }
@@ -319,9 +321,10 @@ fn issues_from_diagram(
     diagram: &Diagram,
     profile: &Profile,
     tags: &clp_ladder::Tags,
+    udts: &UdtDefs,
     source: Option<&str>,
 ) -> Vec<Issue> {
-    diagnose(diagram, profile, tags)
+    diagnose_with_udts(diagram, profile, tags, udts)
         .into_iter()
         .map(|diagnostic| issue_from_diagnostic(diagnostic, source))
         .collect()
@@ -543,6 +546,101 @@ mod tests {
         assert_eq!(line_start_char("", 1), 0);
         Ok(())
     }
+    #[test]
+    fn udt_projects_use_udt_definitions_and_keep_label_and_coil_diagnostics() -> TestResult {
+        use clp_core::DataType;
+        use clp_ladder::UdtDef;
+
+        let mut project = Project::free("UDT", "siemens")?;
+        project.udts.insert(
+            "Motor".into(),
+            UdtDef {
+                fields: [("Run".into(), DataType::Bool)].into(),
+            },
+        );
+        project.tags.insert("Motor1".into(), "Motor".into());
+        project.tags.insert("Start".into(), "I0.0".into());
+        project.tags.insert("Out".into(), "Q0.0".into());
+        project.program = "\
+NO(Start) COIL(Motor1.Run)
+JMP(Alvo)
+LABEL(Alvo)
+LABEL(Alvo)
+NO(Start) COIL(Out)
+NO(Start) COIL(Out)"
+            .parse()?;
+        let mut app = Workbench::new(project)?;
+        assert_eq!(app.diagnostics_advance(0.0), None);
+        assert!(
+            !app.diagnostics.issues.iter().any(|issue| {
+                issue.message.contains("UDT")
+                    || issue.message.contains("Campo")
+                    || issue.message.contains("Motor")
+            }),
+            "{:#?}",
+            app.diagnostics.issues
+        );
+        assert_eq!(app.diagnostic_counts(), (1, 1));
+        let duplicate_label = app
+            .diagnostics
+            .issues
+            .iter()
+            .find(|issue| issue.message.contains("Rótulo duplicado"))
+            .ok_or("missing duplicate label error")?;
+        assert_eq!(duplicate_label.severity, Severity::Error);
+        assert_eq!(duplicate_label.rung, Some(3));
+        let duplicate_coil = app
+            .diagnostics
+            .issues
+            .iter()
+            .find(|issue| issue.message.contains("Bobina dupla"))
+            .ok_or("missing duplicate coil warning")?;
+        assert_eq!(duplicate_coil.rung, Some(5));
+        Ok(())
+    }
+
+    #[test]
+    fn udt_projects_keep_duplicate_definition_error() -> TestResult {
+        use clp_core::DataType;
+        use clp_ladder::UdtDef;
+
+        let mut project = Project::free("UDT", "siemens")?;
+        project.udts.insert(
+            "Motor".into(),
+            UdtDef {
+                fields: [("Run".into(), DataType::Bool)].into(),
+            },
+        );
+        project.tags.insert("Motor1".into(), "Motor".into());
+        project.tags.insert("Start".into(), "I0.0".into());
+        project.tags.insert("Out".into(), "Q0.0".into());
+        project.program = "\
+NO(Start) COIL(Motor1.Run)
+SUBROUTINE(Work)
+NO(Start) COIL(Out)
+END()
+SUBROUTINE(Work)
+NO(Start) COIL(Out)
+END()"
+            .parse()?;
+        let mut app = Workbench::new(project)?;
+        assert_eq!(app.diagnostics_advance(0.0), None);
+        let errors: Vec<_> = app
+            .diagnostics
+            .issues
+            .iter()
+            .filter(|issue| issue.severity == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert!(
+            errors[0].message.contains("Definição duplicada"),
+            "{}",
+            errors[0].message
+        );
+        assert_eq!(errors[0].rung, Some(6));
+        Ok(())
+    }
+
     fn frame_texts(app: &mut Workbench, ctx: &egui::Context) -> Vec<String> {
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
