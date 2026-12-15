@@ -309,11 +309,12 @@ impl Workbench {
                 ui.label(label("Entrada: o campo avisa o CLP", 12.0, p.sub));
                 ui.label(label("●", 12.0, Color32::from_rgb(217, 119, 6)));
                 ui.label(label("Saída: o CLP aciona o campo", 12.0, p.sub));
-                ui.label(label(
+                self.explain(
+                    ui,
                     "Passe o mouse num equipamento para ver as redes que o usam.",
                     12.0,
                     p.sub,
-                ));
+                );
             });
         }
         // The free panel operates its own devices on the drawing: nothing to list here.

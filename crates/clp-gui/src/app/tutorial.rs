@@ -170,6 +170,9 @@ impl Workbench {
     /// Start the tutorial automatically only on the very first run of the app.
     pub fn start_tutorial_if_first_run(&mut self) {
         self.tutorial_persist = true;
+        if self.experience_prompt || !self.look.first_run_tutorial() {
+            return;
+        }
         if !platform::tutorial_seen() {
             self.start_tutorial();
         }

@@ -133,10 +133,14 @@ impl Workbench {
                         caption(name),
                         plant_view::Contact::of(name),
                         on,
-                    )
-                    .on_hover_text(
-                        "Comando momentâneo de 180 ms. Use a aba E/S para manter acionado.",
                     );
+                    let r = if self.look.long_tips() {
+                        r.on_hover_text(
+                            "Comando momentâneo de 180 ms. Use a aba E/S para manter acionado.",
+                        )
+                    } else {
+                        r
+                    };
                     if r.clicked() {
                         self.press(name);
                     }

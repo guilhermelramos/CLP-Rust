@@ -52,6 +52,7 @@ pub(super) enum CommandAction {
     ZoomOut,
     ZoomReset,
     SetTheme(egui::ThemePreference),
+    SetExperience(Experience),
     Validate,
     Wiring,
     Tutorial,
@@ -647,6 +648,20 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
         ),
         item(
             "Visão",
+            "Modo Educativo",
+            "",
+            "modo educativo iniciante didatico interface ajuda",
+            CommandAction::SetExperience(Experience::Educational),
+        ),
+        item(
+            "Visão",
+            "Modo Industrial",
+            "",
+            "modo industrial profissional interface compacto",
+            CommandAction::SetExperience(Experience::Industrial),
+        ),
+        item(
+            "Visão",
             "Tema claro",
             "",
             "tema claro light aparencia",
@@ -1137,6 +1152,7 @@ impl Workbench {
             CommandAction::ZoomOut => self.zoom = (self.zoom - 0.1).max(0.6),
             CommandAction::ZoomReset => self.zoom = 1.0,
             CommandAction::SetTheme(pref) => self.set_theme(ctx, pref),
+            CommandAction::SetExperience(mode) => self.set_experience(mode),
             CommandAction::Validate => {
                 self.recompile();
             }

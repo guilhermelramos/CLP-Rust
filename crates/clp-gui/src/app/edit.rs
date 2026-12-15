@@ -352,10 +352,12 @@ impl Workbench {
                         )
                     }
                 };
-                let icon_resp = palette_icon_button(ui, op, &accessible, &hint);
-                let help_click = icon_resp.interact_pointer_pos().is_some_and(|pos| {
-                    pos.x >= icon_resp.rect.right() - 15.0 && pos.y <= icon_resp.rect.top() + 14.0
-                });
+                let icon_resp = palette_icon_button(ui, op, &accessible, &hint, self.look);
+                let help_click = self.look.help_badges()
+                    && icon_resp.interact_pointer_pos().is_some_and(|pos| {
+                        pos.x >= icon_resp.rect.right() - 15.0
+                            && pos.y <= icon_resp.rect.top() + 14.0
+                    });
                 if op == "NO" {
                     self.tutorial_anchors.palette_contacts = Some(icon_resp.rect);
                 } else if op == "COIL" {
@@ -431,12 +433,11 @@ impl Workbench {
             .open(&mut open)
             .show(ctx, |ui| {
                 let p = palette(ui);
-                ui.label(
-                    RichText::new(
-                        "Cada porta da planta aponta para um endereço do CLP. Troque o endereço e aplique.",
-                    )
-                    .size(13.0)
-                    .color(p.sub),
+                self.explain(
+                    ui,
+                    "Cada porta da planta aponta para um endereço do CLP. Troque o endereço e aplique.",
+                    13.0,
+                    p.sub,
                 );
                 ScrollArea::vertical()
                     .id_salt("wiring-scroll")
@@ -528,14 +529,17 @@ impl Workbench {
                                 ui.selectable_value(&mut block.op, op.clone(), label);
                             }
                         });
-                    ui.label(
-                        RichText::new(hint(&clp_ladder::canonical_op(profile, &block.op)))
-                            .color(p.sub),
+                    self.explain(
+                        ui,
+                        hint(&clp_ladder::canonical_op(profile, &block.op)),
+                        14.0,
+                        p.sub,
                     );
-                    if ui
-                        .small_button("?")
-                        .on_hover_text("Abrir a carta desta instrução")
-                        .clicked()
+                    if self.look.help_badges()
+                        && ui
+                            .small_button("?")
+                            .on_hover_text("Abrir a carta desta instrução")
+                            .clicked()
                     {
                         open_card = Some(clp_ladder::canonical_op(profile, &block.op));
                         keep = false;
@@ -757,6 +761,7 @@ fn palette_icon_button(
     op: &'static str,
     accessible: &str,
     hint: &str,
+    look: Look,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(42.0, 27.0), egui::Sense::click_and_drag());
     response.dnd_set_drag_payload(grid::Drag::Instruction(op));
@@ -782,7 +787,7 @@ fn palette_icon_button(
         }
         draw_palette_symbol(painter, rect.center(), op, visuals.fg_stroke.color);
     }
-    if ui.is_rect_visible(rect) {
+    if ui.is_rect_visible(rect) && look.help_badges() {
         let color = ui.style().interact(&response).fg_stroke.color;
         let badge = rect.right_top() + vec2(-7.0, 7.0);
         ui.painter()
@@ -790,10 +795,15 @@ fn palette_icon_button(
         ui.painter()
             .text(badge, egui::Align2::CENTER_CENTER, "?", bold(8.5), color);
     }
-    response
-        .on_hover_text(format!(
+    let tip = if look.long_tips() {
+        format!(
             "{hint}\nArraste para inserir. Solte na base da peça para criar um ramo.\nClique no ? do canto ou use o botão direito para abrir a carta."
-        ))
+        )
+    } else {
+        hint.to_owned()
+    };
+    response
+        .on_hover_text(tip)
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
