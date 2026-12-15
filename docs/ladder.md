@@ -33,7 +33,7 @@ Os tipos devem coincidir. `MOVE(1, MR0)` falha porque 1 é INT. Escreva `MOVE(1.
 | `SR(q, reset)`, `RS(q, reset)` | A rede fornece SET. SR prioriza SET, RS prioriza reset |
 | `TON(T0, PT [, reset])` | Retarda a ativação enquanto IN permanece ligado |
 | `TOF(T0, PT [, reset])` | Retarda a desativação após IN cair |
-| `TP(T0, PT [, reset])` | Pulso na subida de IN, sem novo disparo durante o pulso |
+| `TP(T0, PT [, reset])` | Pulso na subida de IN, sem novo disparo durante o pulso; ao vencer PT, Q cai e ET fica em PT até IN cair |
 | `RTO(T0, PT [, reset])`, `TONR` | Acumula intervalos ligados até reset |
 | `CTU(C0, PV [, reset])` | Soma 1 por subida e ativa Q quando CV ≥ PV |
 | `CTD(C0, PV [, load])` | Carga de PV e decremento por subida. Q indica CV ≤ 0 |

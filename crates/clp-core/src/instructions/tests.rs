@@ -178,6 +178,103 @@ fn timer_waveforms() -> Result<(), Error> {
 }
 
 #[test]
+fn pulse_timer_holds_elapsed_until_input_falls_and_rearms() -> Result<(), Error> {
+    let mut block = Registry::standard().create("TP", &[Ref(TIMER), Literal(Time(30))])?;
+    let mut image = memory();
+    let mut ctx = context(&mut image);
+    let et_address = Address::new(Area::TimerEt, 0);
+    for (now, input, want_q, want_et) in [
+        (0, true, true, 0),
+        (10, true, true, 10),
+        (20, true, true, 20),
+        (30, true, false, 30),
+        (40, true, false, 30),
+        (50, false, false, 0),
+        (60, true, true, 0),
+        (70, false, true, 10),
+        (100, false, false, 0),
+    ] {
+        ctx.clock.now_ms = now;
+        assert_eq!(block.execute(&mut ctx, input)?, want_q, "Q at {now} ms");
+        assert_eq!(
+            ctx.memory.read(et_address)?,
+            Time(want_et),
+            "ET at {now} ms"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn pulse_timer_edge_on_expiry_starts_a_new_pulse() -> Result<(), Error> {
+    let mut block = Registry::standard().create("TP", &[Ref(TIMER), Literal(Time(25))])?;
+    let mut image = memory();
+    let mut ctx = context(&mut image);
+    let et_address = Address::new(Area::TimerEt, 0);
+    let mut trace = Vec::new();
+    for (index, input) in [true, false, false, true, true, false, false]
+        .into_iter()
+        .enumerate()
+    {
+        ctx.clock.now_ms = index as u64 * 10;
+        let q = block.execute(&mut ctx, input)?;
+        let et = match ctx.memory.read(et_address)? {
+            Time(ms) => ms,
+            other => return Err(Error::Invalid(format!("ET inesperado: {other:?}"))),
+        };
+        trace.push((q, et));
+    }
+    assert_eq!(
+        trace,
+        vec![
+            (true, 0),
+            (true, 10),
+            (true, 20),
+            (true, 0),
+            (true, 10),
+            (true, 20),
+            (false, 0)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn pulse_timer_reset_does_not_create_rising_edge() -> Result<(), Error> {
+    let mut block =
+        Registry::standard().create("TP", &[Ref(TIMER), Literal(Time(30)), Ref(MARK)])?;
+    let mut image = memory();
+    let mut ctx = context(&mut image);
+    let et_address = Address::new(Area::TimerEt, 0);
+    for (now, input, reset, want_q) in [
+        (0, true, false, true),
+        (10, true, true, false),
+        (20, true, false, false),
+        (30, false, false, false),
+        (40, true, false, true),
+    ] {
+        ctx.clock.now_ms = now;
+        ctx.memory.write(MARK, Bool(reset))?;
+        assert_eq!(block.execute(&mut ctx, input)?, want_q, "Q at {now} ms");
+    }
+    assert_eq!(ctx.memory.read(et_address)?, Time(0));
+    Ok(())
+}
+
+#[test]
+fn pulse_timer_with_zero_preset_never_energizes() -> Result<(), Error> {
+    let mut block = Registry::standard().create("TP", &[Ref(TIMER), Literal(Time(0))])?;
+    let mut image = memory();
+    let mut ctx = context(&mut image);
+    for now in [0, 10] {
+        ctx.clock.now_ms = now;
+        assert!(!block.execute(&mut ctx, true)?);
+        assert_eq!(ctx.memory.read(TIMER)?, Bool(false));
+    }
+    Ok(())
+}
+
+#[test]
 fn counter_waveforms() -> Result<(), Error> {
     // scan       1  2  3  4  5
     let input = [0, 1, 1, 0, 1];

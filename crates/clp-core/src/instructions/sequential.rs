@@ -136,17 +136,32 @@ impl Timer {
                 (false, self.saved.min(pt))
             }
             Delay::Pulse => {
-                if input && !self.previous && self.started.is_none() {
-                    self.started = Some(now);
-                }
+                // Finish an expired pulse before sampling a new rising edge, so an
+                // edge after expiry starts a new pulse instead of being lost.
                 if let Some(start) = self.started {
                     let elapsed = now.saturating_sub(start);
                     if elapsed < pt {
                         return (true, elapsed);
                     }
                     self.started = None;
+                    // With IN still high, ET holds PT until IN falls (IEC 61131-3).
+                    self.saved = if input { pt } else { 0 };
                 }
-                (false, if input { pt } else { 0 })
+                if input && !self.previous {
+                    self.started = Some(now);
+                    self.saved = 0;
+                    if pt == 0 {
+                        self.started = None;
+                        return (false, 0);
+                    }
+                    return (true, 0);
+                }
+                if input {
+                    (false, self.saved.min(pt))
+                } else {
+                    self.saved = 0;
+                    (false, 0)
+                }
             }
             Delay::Retentive => {
                 if input {
@@ -192,7 +207,8 @@ impl Instruction for Timer {
         } else {
             self.tick(power, now, pt)
         };
-        self.previous = power && !reset;
+        // Releasing Reset with IN still high must not fabricate a rising edge.
+        self.previous = power;
         for (field, value) in [
             (Area::TimerIn, Value::Bool(power)),
             (Area::TimerPt, Value::Time(pt)),
