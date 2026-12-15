@@ -5,6 +5,7 @@ mod gate;
 mod panel;
 mod parking;
 mod particles;
+mod pumps;
 mod touch;
 use crate::style::*;
 use clp_scenario::Simulation;
@@ -53,6 +54,7 @@ pub fn draw(ui: &mut Ui, id: &str, sim: &Simulation) -> Vec<Touch> {
         "motor" | "star_delta" => s.motor(id == "star_delta"),
         "panel" => s.panel(),
         "parking" => s.parking(),
+        "pumps" => s.pumps(),
         "conveyor" => s.conveyor(),
         "traffic" => s.traffic(),
         "pneumatic" => s.cylinders(),

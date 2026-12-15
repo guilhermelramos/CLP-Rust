@@ -40,9 +40,11 @@ mod motion;
 mod parking;
 mod process;
 use gate::*;
+mod pumps;
 use motion::*;
 use parking::*;
 use process::*;
+use pumps::*;
 
 pub(super) fn create(id: &str, rate: f64) -> Result<Box<dyn Plant>, Error> {
     Ok(match id {
@@ -57,6 +59,7 @@ pub(super) fn create(id: &str, rate: f64) -> Result<Box<dyn Plant>, Error> {
         "oven" => Box::new(Oven::new(rate)),
         "gate" => Box::new(Gate::new(rate)),
         "parking" => Box::new(Parking::new(rate)),
+        "pumps" => Box::new(Pumps::new(rate)),
         _ => return Err(Error::Unknown(id.into())),
     })
 }
