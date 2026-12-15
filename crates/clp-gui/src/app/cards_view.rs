@@ -834,7 +834,9 @@ fn sheet_for(reference: &CardRef, active_id: Option<&str>) -> Option<Sheet> {
 fn equipment_id_for_plant_port(plant: &str, port: &str) -> Option<&'static str> {
     let id = match port {
         "start" | "request" | "remote" | "call1" | "call2" | "call3" => "botoeira_na",
-        "stop" => "botoeira_nf",
+        // The plant's stop is a normally open contact (1 while pressed), like the other
+        // buttons; only `estop` rests closed (see `clp_scenario::control_rests_closed`).
+        "stop" => "botoeira_na",
         "estop" => "botao_emergencia",
         "sel_manual" | "sel_auto" | "automatic" => "chave_seletora",
         "thermal" => "rele_termico",
@@ -3009,6 +3011,7 @@ mod tests {
         for (plant, port, id) in [
             ("tank", "valve", "valvula_solenoide"),
             ("tank", "start", "botoeira_na"),
+            ("tank", "stop", "botoeira_na"),
             ("motor", "thermal", "rele_termico"),
             ("motor", "main", "motor"),
             ("panel", "estop", "botao_emergencia"),
@@ -3033,6 +3036,20 @@ mod tests {
             assert!(equipment::find(id).ok().flatten().is_some());
         }
         assert_eq!(equipment_id_for_plant_port("coldroom", "ice"), None);
+        // A port that rests closed never gets the normally open pushbutton card, and a port
+        // wired normally open never gets the NF one.
+        for port in ["start", "stop", "estop", "request", "remote", "call1"] {
+            let id = equipment_id_for_plant_port("panel", port);
+            let rests_closed = clp_scenario::control_rests_closed(port);
+            assert!(
+                !(rests_closed && id == Some("botoeira_na")),
+                "{port}: rests closed but got the NA card"
+            );
+            assert!(
+                !(!rests_closed && id == Some("botoeira_nf")),
+                "{port}: normally open but got the NF card"
+            );
+        }
     }
 
     #[test]

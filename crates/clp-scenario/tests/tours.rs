@@ -86,3 +86,51 @@ fn every_tour_target_has_a_unique_nonempty_label() {
         );
     }
 }
+
+/// Sentences (or signal rows) that call the plant's `stop` or `thermal` normally closed
+/// contradict `control_rests_closed`: both send 1 when actuated.
+#[test]
+fn texts_never_call_the_stop_or_the_thermal_relay_normally_closed() -> std::io::Result<()> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut files = Vec::new();
+    for folder in ["tours", "cards/features", "cards/equipment"] {
+        for entry in std::fs::read_dir(root.join(folder))? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e == "toml") {
+                files.push(path);
+            }
+        }
+    }
+    assert!(files.len() >= 4, "files scanned: {}", files.len());
+    for path in files {
+        let text = std::fs::read_to_string(&path)?;
+        for line in text.lines() {
+            // Signal rows: `{ tag = "STOP", ... role = "... NF ..." }`.
+            if (line.contains("tag = \"STOP\"") || line.contains("tag = \"THERMAL\""))
+                && line.contains("NF")
+            {
+                panic!("{}: {line}", path.display());
+            }
+            for sentence in line.split(['.', ';']) {
+                let about_stop = sentence.contains("STOP")
+                    || sentence.contains("botão de parada")
+                    || sentence.contains("Botão de parada")
+                    || sentence.contains("relé térmico")
+                    || sentence.contains("Relé térmico");
+                let generic = sentence.contains("indústria")
+                    || sentence.contains("Botoeira NF")
+                    || sentence.contains("botoeira NF")
+                    || sentence.contains("emergência")
+                    || sentence.contains("Emergência");
+                // The generic equipment cards describe the NF wiring on purpose.
+                let card = path.to_string_lossy().contains("cards/equipment");
+                assert!(
+                    !(about_stop && sentence.contains("NF") && !generic && !card),
+                    "{} calls stop/thermal NF: {sentence}",
+                    path.display()
+                );
+            }
+        }
+    }
+    Ok(())
+}
