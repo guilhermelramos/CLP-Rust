@@ -322,11 +322,14 @@ impl Workbench {
                 {
                     p.vline(x(st), r.y_range(), Stroke::new(2.0, pal.amber));
                 }
-                response
-                    .on_hover_text(
+                let response = if self.look.long_tips() {
+                    response.on_hover_text(
                         "Clique no nome para ir à rede no Ladder; clique na onda para voltar no tempo",
                     )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                } else {
+                    response
+                };
+                response.on_hover_cursor(egui::CursorIcon::PointingHand);
             }
         });
         if let Some(a) = hovered {

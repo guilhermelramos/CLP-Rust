@@ -97,6 +97,159 @@ fn breakpoints_recompile_and_exercise_mode() -> TestResult {
     Ok(())
 }
 
+#[derive(Default)]
+struct MemoryStorage(std::collections::BTreeMap<String, String>);
+
+impl eframe::Storage for MemoryStorage {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.to_owned(), value);
+    }
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+    fn flush(&mut self) {}
+}
+
+#[test]
+fn industrial_mode_drops_the_teaching_aids_and_educational_brings_them_back() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    frame(&mut app, &ctx, vec![]);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(text_center(&shapes, "Novo").is_some(), "labelled toolbar");
+    assert!(
+        text_center(&shapes, "?").is_some(),
+        "? badge on instructions"
+    );
+
+    app.execute_command(
+        &ctx,
+        palette::CommandAction::SetExperience(experience::Experience::Industrial),
+    );
+    frame(&mut app, &ctx, vec![]);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(text_center(&shapes, "Novo").is_none(), "icons only");
+    assert!(text_center(&shapes, "?").is_none(), "no ? badge");
+
+    app.execute_command(
+        &ctx,
+        palette::CommandAction::SetExperience(experience::Experience::Educational),
+    );
+    frame(&mut app, &ctx, vec![]);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(text_center(&shapes, "Novo").is_some());
+    assert!(text_center(&shapes, "?").is_some());
+    Ok(())
+}
+
+#[test]
+fn both_modes_reach_every_panel_and_the_help_cards() -> TestResult {
+    for mode in experience::Experience::ALL {
+        let ctx = Context::default();
+        let mut app = Workbench::from_lesson("tank")?;
+        app.execute_command(&ctx, palette::CommandAction::SetExperience(mode));
+        let commands = palette::all_commands();
+        let panels: Vec<Pane> = commands
+            .iter()
+            .filter_map(|c| match c.action {
+                palette::CommandAction::Panel(pane) => Some(pane),
+                _ => None,
+            })
+            .collect();
+        assert!(panels.len() >= 10, "{mode:?}: panels in Ctrl+K");
+        for pane in panels {
+            app.execute_command(&ctx, palette::CommandAction::Panel(pane));
+            frame(&mut app, &ctx, vec![]);
+            assert!(app.is_pane_active(pane), "{mode:?}: {pane:?} unreachable");
+        }
+        // F1 and the context menu still open the card of a button, with or without "?".
+        app.open_tool_card(menubar::Tool::Run);
+        assert!(app.cards.detail.is_some(), "{mode:?}: help card");
+        // The view menu offers the switch in both modes.
+        click(&mut app, &ctx, "Exibir")?;
+        let shapes = frame(&mut app, &ctx, vec![]);
+        assert!(has_text(&shapes, "Modo da interface"), "{mode:?}: menu");
+        assert!(
+            commands
+                .iter()
+                .any(|c| matches!(c.action, palette::CommandAction::SetExperience(m) if m == mode))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn first_run_asks_for_the_mode_and_the_choice_is_remembered() -> TestResult {
+    let ctx = Context::default();
+    // Without storage (tests, embedded use) nothing is asked.
+    let mut app = Workbench::from_lesson("tank")?;
+    app.restore_layout(None);
+    assert!(!app.experience_prompt);
+
+    // An empty storage is the first run: the chooser opens and nothing is saved yet.
+    let mut storage = MemoryStorage::default();
+    let mut app = Workbench::from_lesson("tank")?;
+    app.restore_layout(Some(&storage));
+    assert!(app.experience_prompt);
+    eframe::App::save(&mut app, &mut storage);
+    assert!(!storage.0.contains_key("clpsim.experience.v1"));
+    frame(&mut app, &ctx, vec![]);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Como você quer começar?"));
+    click(&mut app, &ctx, "Industrial")?;
+    assert!(!app.experience_prompt);
+    assert!(
+        app.tutorial.is_none(),
+        "industrial skips the first tutorial"
+    );
+    eframe::App::save(&mut app, &mut storage);
+
+    // The next session reads the choice and does not ask again.
+    let mut again = Workbench::from_lesson("tank")?;
+    again.restore_layout(Some(&storage));
+    assert!(!again.experience_prompt);
+    assert_eq!(again.look.experience, experience::Experience::Industrial);
+
+    // A damaged value falls back to asking, never to a broken state.
+    eframe::Storage::set_string(&mut storage, "clpsim.experience.v1", "???".into());
+    let mut broken = Workbench::from_lesson("tank")?;
+    broken.restore_layout(Some(&storage));
+    assert!(broken.experience_prompt);
+    assert_eq!(broken.look.experience, experience::Experience::Educational);
+    Ok(())
+}
+
+#[test]
+fn render_experience_screenshots() -> TestResult {
+    let Some(folder) = std::env::var_os("CLPSIM_MODE_SHOTS") else {
+        return Ok(());
+    };
+    fs::create_dir_all(&folder)?;
+    for (mode, name) in [
+        (experience::Experience::Educational, "educativo"),
+        (experience::Experience::Industrial, "industrial"),
+    ] {
+        for dark in [false, true] {
+            let mut app = Workbench::from_lesson("tank")?;
+            app.play_lesson();
+            while app.playing && app.sim.now_ms < 6000 {
+                app.scan(false);
+            }
+            app.set_experience(mode);
+            if dark {
+                app.theme = egui::ThemePreference::Dark;
+            }
+            let tone = if dark { "escuro" } else { "claro" };
+            let path = Path::new(&folder).join(format!("modo-{name}-{tone}.png"));
+            snapshot_themed(&mut app, 1400, 880, dark, &path)?;
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn render_electrical_screenshots() -> TestResult {
     let Some(folder) = std::env::var_os("CLPSIM_ELECTRICAL_SHOTS") else {

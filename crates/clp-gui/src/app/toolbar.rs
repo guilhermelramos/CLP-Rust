@@ -50,7 +50,7 @@ impl Workbench {
     pub(super) fn header(&mut self, ui: &mut Ui) {
         self.hover_tool = None;
         let p = palette(ui);
-        let compact = ui.available_width() < LABELS_FROM;
+        let compact = ui.available_width() < LABELS_FROM || !self.look.toolbar_labels();
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             ui.horizontal_wrapped(|ui| {
@@ -212,22 +212,27 @@ impl Workbench {
         if response.hovered() {
             self.hover_tool = Some(tool);
         }
+        let long = self.look.long_tips();
         let response = response.on_hover_ui(|ui| {
             let p = palette(ui);
             ui.set_max_width(270.0);
             ui.label(label(help.name, 13.5, p.ink));
-            ui.label(RichText::new(help.what).size(13.0).color(p.ink));
+            if long {
+                ui.label(RichText::new(help.what).size(13.0).color(p.ink));
+            }
             ui.label(
                 RichText::new(help.shortcut_line())
                     .monospace()
                     .size(12.0)
                     .color(p.sub),
             );
-            ui.label(
-                RichText::new("F1 ou botão direito: abre a ficha")
-                    .size(11.5)
-                    .color(p.sub),
-            );
+            if long {
+                ui.label(
+                    RichText::new("F1 ou botão direito: abre a ficha")
+                        .size(11.5)
+                        .color(p.sub),
+                );
+            }
         });
         response.context_menu(|ui| {
             if ui.button("O que é isto?    F1").clicked() {
@@ -246,11 +251,12 @@ impl Workbench {
     /// Like `tool_button`, also returning the drawn response so tours can anchor to its rect.
     fn tool_button_response(&mut self, ui: &mut Ui, compact: bool, btn: Btn) -> (Response, bool) {
         let help = btn.tool.help();
+        let button_label = self.look.term(help.label);
         let text_width = if compact {
             0.0
         } else {
             ui.painter()
-                .layout_no_wrap(help.label.to_owned(), FontId::proportional(14.0), WHITE)
+                .layout_no_wrap(button_label.to_owned(), FontId::proportional(14.0), WHITE)
                 .size()
                 .x
         };
@@ -298,7 +304,7 @@ impl Workbench {
             painter.text(
                 pos2(rect.left() + 31.0, rect.center().y),
                 Align2::LEFT_CENTER,
-                help.label,
+                button_label,
                 FontId::proportional(14.0),
                 ink,
             );

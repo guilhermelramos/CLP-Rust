@@ -411,6 +411,7 @@ impl Workbench {
     /// Reads the layout saved by a previous session. A missing or damaged entry keeps the
     /// default layout, so an old or foreign storage never prevents the app from opening.
     pub fn restore_layout(&mut self, storage: Option<&dyn eframe::Storage>) {
+        self.restore_experience(storage);
         let Some(text) = storage.and_then(|s| s.get_string(LAYOUT_KEY)) else {
             return;
         };
@@ -608,11 +609,12 @@ impl Workbench {
     fn xref_panel(&mut self, ui: &mut Ui) {
         let p = palette(ui);
         ui.label(label("Referência cruzada", 16.0, p.ink));
-        ui.label(label(
+        self.explain(
+            ui,
             "Em quais degraus cada endereço é lido (L) ou escrito (E). Clique para ir ao degrau.",
             12.0,
             p.sub,
-        ));
+        );
         ui.separator();
         let rows: Vec<(Address, String)> = self
             .references

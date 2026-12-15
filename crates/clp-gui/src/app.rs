@@ -22,6 +22,7 @@ mod challenge;
 mod diagnostics;
 mod edit;
 mod electrical;
+mod experience;
 mod icons;
 mod inspector;
 mod menubar;
@@ -37,6 +38,7 @@ mod structured;
 mod toolbar;
 mod trail;
 mod tutorial;
+use experience::{Experience, Look};
 use inspector::InspectorState;
 use panels::{Pane, PanelLayout};
 use trail::{HuntSession, StarAward};
@@ -199,6 +201,8 @@ pub struct Workbench {
     cards: cards_view::CardsState,
     /// Rectangles of the real toolbar buttons and menu labels, used by the feature-card spotlight.
     feature_rects: BTreeMap<String, Rect>,
+    look: Look,
+    experience_prompt: bool,
 }
 
 impl Workbench {
@@ -312,6 +316,8 @@ impl Workbench {
             diagnostics: diagnostics::DiagnosticsState::default(),
             cards: cards_view::CardsState::default(),
             feature_rects: BTreeMap::new(),
+            look: Look::default(),
+            experience_prompt: false,
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -1139,6 +1145,7 @@ impl Workbench {
         self.plant_zoom_ui(ui.ctx());
         self.tutorial_overlay(ui.ctx());
         self.diagnostics_window(ui.ctx());
+        self.experience_prompt_ui(ui.ctx());
         self.wiring_window(ui.ctx());
         self.edited();
         if self.hovered_address != self.next_hovered_address {
@@ -1183,6 +1190,7 @@ impl eframe::App for Workbench {
     }
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.save_layout(storage);
+        self.save_experience(storage);
     }
     /// Only the panel layout is stored; the rest of the egui memory keeps its old behaviour.
     fn persist_egui_memory(&self) -> bool {

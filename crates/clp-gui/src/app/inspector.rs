@@ -1255,10 +1255,11 @@ impl Workbench {
                                 ui.selectable_value(&mut self.inspector.op, op.clone(), label);
                             }
                         });
-                    if ui
-                        .small_button("?")
-                        .on_hover_text("Abrir a carta desta instrução")
-                        .clicked()
+                    if self.look.help_badges()
+                        && ui
+                            .small_button("?")
+                            .on_hover_text("Abrir a carta desta instrução")
+                            .clicked()
                     {
                         open_card = Some(clp_ladder::canonical_op(profile, &self.inspector.op));
                     }
@@ -1531,10 +1532,11 @@ impl Workbench {
                     15.0,
                     p.ink,
                 ));
-                ui.label(
-                    RichText::new("Selecione um elemento na rede para editar suas propriedades.")
-                        .size(12.5)
-                        .color(p.sub),
+                self.explain(
+                    ui,
+                    "Selecione um elemento na rede para editar suas propriedades.",
+                    12.5,
+                    p.sub,
                 );
                 if ui.button("Inserir contato NA").clicked() {
                     self.new_block("NO");

@@ -83,6 +83,26 @@ Passar o mouse num dispositivo acende a mesma tag no Ladder e nas outras vistas.
 ![Diagrama de comando equivalente ao Ladder (escuro)](images/eletrica-comando-escuro.png)
 ![Circuito de força da partida estrela-triângulo (claro)](images/eletrica-forca-claro.png)
 
+## Modo da interface: Educativo ou Industrial
+
+A primeira vez que o app abre ele pergunta como você quer começar; a escolha fica guardada e muda a qualquer hora em **Exibir → Modo da interface** ou por `Ctrl+K` (*Modo Educativo*, *Modo Industrial*). Os dois modos têm os mesmos comandos, painéis, atalhos e programas; muda só o quanto a tela explica.
+
+| | Educativo (padrão) | Industrial |
+|---|---|---|
+| Barra de ferramentas | ícone e nome em cada botão | só ícones |
+| Dicas ao passar o mouse | nome, explicação, atalho e como abrir a ficha | nome e atalho |
+| Instruções da paleta | ícone **?** no canto e dica longa | sem **?**, dica curta |
+| Textos explicativos nos painéis | sim | não |
+| Tutorial na primeira abertura | sim | não |
+| Valores ao vivo no Ladder | sim, com o programa em RUN | sim, com o programa em RUN |
+
+Nada some de verdade: no Industrial as fichas continuam em **F1**, no botão direito e em **Aprender**, e o **?** ao lado do seletor de instrução some (a ficha da instrução continua em **F1** e em **Aprender**). Projetos salvos não guardam o modo, então qualquer projeto abre nos dois.
+
+![Modo Educativo (claro)](images/modo-educativo-claro.png)
+![Modo Industrial (claro)](images/modo-industrial-claro.png)
+![Modo Educativo (escuro)](images/modo-educativo-escuro.png)
+![Modo Industrial (escuro)](images/modo-industrial-escuro.png)
+
 ## Cartas de instrução e equipamentos
 
 Cada instrução da paleta e cada equipamento da planta têm uma carta no estilo de carta de jogo: clique no **?** do botão da instrução (ou use o botão direito sobre ele), no **?** do diálogo de edição ou de **Propriedades**, ou clique num equipamento desenhado na planta. A ficha mostra o símbolo desenhado, o resumo, a descrição para iniciante, entradas/saídas/parâmetros, o diagrama de tempo animado do exemplo, erros comuns e a aba **Em cada marca** com as formas em IEC, Siemens, SLC, Mitsubishi e CLIC, com o perfil ativo em destaque.

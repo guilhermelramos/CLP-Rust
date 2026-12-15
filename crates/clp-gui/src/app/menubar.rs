@@ -433,6 +433,19 @@ impl Workbench {
         ui.separator();
         ui.menu_button("Painéis", |ui| self.panels_menu(ui));
         ui.separator();
+        ui.menu_button("Modo da interface", |ui| {
+            for mode in Experience::ALL {
+                let selected = self.look.experience == mode;
+                if ui
+                    .selectable_label(selected, mode.name())
+                    .on_hover_text(mode.summary())
+                    .clicked()
+                {
+                    self.set_experience(mode);
+                    ui.close();
+                }
+            }
+        });
         ui.menu_button("Tema", |ui| {
             let mut pref = self.theme;
             for (value, name) in [
