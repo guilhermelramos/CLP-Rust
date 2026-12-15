@@ -154,7 +154,7 @@ instruction = "PID"
 name = "Controlador PID"
 category = "analog"
 summary = "Calcula saída proporcional, integral e derivativa."
-description = "PID compara o setpoint SP com a medição PV e calcula uma saída entre mínimo e máximo. Os ganhos Kp, Ki e Kd ponderam as ações proporcional, integral e derivativa; a derivada atua sobre a medição para evitar impulso quando o setpoint muda. O operando Auto escolhe automático quando 1 ou manual quando 0; em manual a saída segue o valor Manual limitado à faixa. Sem os dois últimos operandos, os limites padrão são 0,0 e 100,0."
+description = "PID compara o setpoint SP com a medição PV e calcula uma saída entre mínimo e máximo. Os ganhos Kp, Ki e Kd ponderam as ações proporcional, integral e derivativa; a derivada atua sobre a medição para evitar impulso quando o setpoint muda. O operando Auto escolhe automático quando 1 ou manual quando 0; em manual a saída segue o valor Manual limitado à faixa. Sem os dois últimos operandos, os limites padrão são 0,0 e 100,0. Sem continuidade, o bloco grava zero na saída e descarta a amostra anterior; se estava em Manual, o rastreamento manual pendente também é descartado, enquanto a integral acumulada em Auto permanece."
 common_errors = [
   "Trocar a ordem de SP e PV: o erro é SP menos PV, não o contrário.",
   "Passar Kp, Ki, Kd ou limites como INT em vez de REAL.",

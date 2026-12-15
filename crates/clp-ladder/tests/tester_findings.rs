@@ -132,7 +132,6 @@ fn plcopen_export_is_deterministic() -> Result<()> {
 }
 
 #[test]
-#[ignore = "T-11: PID perde a ação proporcional depois de desabilitar no Manual e voltar em Auto"]
 fn pid_reenable_in_auto_matches_auto_without_stale_manual_tracking() -> Result<()> {
     let program = "NO(I0.0) PID(MR0,MR1,2.0,0.0,0.0,I0.1,MR2,MR3)";
     let run = |manual_first: bool| -> Result<Vec<f32>> {
