@@ -1,0 +1,524 @@
+# Cartas U4a: matemática e movimentação de dados.
+
+[[cards]]
+instruction = "ADD"
+name = "Soma (ADD)"
+category = "math"
+summary = "Soma dois valores e grava o resultado no destino."
+description = "ADD recebe dois valores do mesmo tipo e grava a soma no terceiro operando. Funciona com INT, DINT e REAL, desde que os três operandos combinem. O resultado é saturado no limite do tipo e liga o bit de sistema $OVERFLOW quando estoura. A instrução só executa quando a rede chega energizada."
+common_errors = [
+  "Somar tipos diferentes, como INT com REAL, sem converter antes.",
+  "Esperar que o resultado passe do limite de INT; o CLP satura e liga $OVERFLOW.",
+  "Ligar o destino em um endereço somente leitura.",
+]
+
+[[cards.inputs]]
+name = "A"
+kind = "INT, DINT ou REAL"
+description = "Primeira parcela da soma."
+
+[[cards.inputs]]
+name = "B"
+kind = "Mesmo tipo de A"
+description = "Segunda parcela da soma."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo de A"
+description = "Recebe A mais B, limitado à faixa do tipo."
+
+[cards.example]
+program = "ADD(A, B, Sum)"
+tags = { A = "%MW0", B = "%MW1", Sum = "%MW2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { A = 2, B = 3 }
+outputs = { Sum = 5 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { A = -4, B = 10 }
+outputs = { Sum = 6 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { A = 7, B = -2 }
+outputs = { Sum = 5 }
+
+[cards.profiles.iec]
+name = "ADD"
+form = "ADD(%MW0, %MW1, %MW2)"
+
+[cards.profiles.siemens]
+name = "ADD"
+form = "ADD(MW0, MW1, MW2)"
+
+[cards.profiles.slc]
+name = "ADD"
+form = "ADD(N7:0, N7:1, N7:2)"
+
+[cards.profiles.mitsubishi]
+name = "ADD"
+form = "ADD(D0, D1, D2)"
+
+[cards.profiles.clic]
+name = "ADD"
+form = "ADD(W1, W2, W3)"
+
+[[cards]]
+instruction = "SUB"
+name = "Subtração (SUB)"
+category = "math"
+summary = "Subtrai o segundo valor do primeiro e grava no destino."
+description = "SUB calcula A menos B e grava a diferença no terceiro operando. Aceita INT, DINT e REAL com os três operandos do mesmo tipo. A ordem importa: trocar A e B inverte o sinal do resultado. Como nas outras contas, o resultado é saturado no limite do tipo e $OVERFLOW é ligado quando não cabe."
+common_errors = [
+  "Trocar a ordem dos operandos e obter o sinal invertido.",
+  "Subtrair tipos diferentes sem converter.",
+  "Ignorar $OVERFLOW quando a diferença passa do menor valor possível do tipo.",
+]
+
+[[cards.inputs]]
+name = "A"
+kind = "INT, DINT ou REAL"
+description = "Valor do qual B será subtraído."
+
+[[cards.inputs]]
+name = "B"
+kind = "Mesmo tipo de A"
+description = "Valor subtraído de A."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo de A"
+description = "Recebe A menos B, limitado à faixa do tipo."
+
+[cards.example]
+program = "SUB(A, B, Diff)"
+tags = { A = "%MW0", B = "%MW1", Diff = "%MW2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { A = 10, B = 3 }
+outputs = { Diff = 7 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { A = 3, B = 10 }
+outputs = { Diff = -7 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { A = 0, B = -5 }
+outputs = { Diff = 5 }
+
+[cards.profiles.iec]
+name = "SUB"
+form = "SUB(%MW0, %MW1, %MW2)"
+
+[cards.profiles.siemens]
+name = "SUB"
+form = "SUB(MW0, MW1, MW2)"
+
+[cards.profiles.slc]
+name = "SUB"
+form = "SUB(N7:0, N7:1, N7:2)"
+
+[cards.profiles.mitsubishi]
+name = "SUB"
+form = "SUB(D0, D1, D2)"
+
+[cards.profiles.clic]
+name = "SUB"
+form = "SUB(W1, W2, W3)"
+
+[[cards]]
+instruction = "MUL"
+name = "Multiplicação (MUL)"
+category = "math"
+summary = "Multiplica dois valores e grava o produto no destino."
+description = "MUL multiplica dois valores do mesmo tipo e grava o produto no terceiro operando. Aceita INT, DINT e REAL, mas não TIME nem BOOL. Quando o produto não cabe no tipo, o resultado satura e o bit $OVERFLOW é ligado. A instrução só age com a rede energizada."
+common_errors = [
+  "Multiplicar INT por REAL sem converter um dos valores.",
+  "Esperar um resultado exato acima do limite do tipo; o CLP satura e avisa em $OVERFLOW.",
+  "Usar MUL com TIME, que não é aceito nessa operação.",
+]
+
+[[cards.inputs]]
+name = "A"
+kind = "INT, DINT ou REAL"
+description = "Primeiro fator."
+
+[[cards.inputs]]
+name = "B"
+kind = "Mesmo tipo de A"
+description = "Segundo fator."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo de A"
+description = "Recebe o produto, limitado à faixa do tipo."
+
+[cards.example]
+program = "MUL(A, B, Product)"
+tags = { A = "%MW0", B = "%MW1", Product = "%MW2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { A = 6, B = 7 }
+outputs = { Product = 42 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { A = -3, B = 4 }
+outputs = { Product = -12 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { A = 0, B = 100 }
+outputs = { Product = 0 }
+
+[cards.profiles.iec]
+name = "MUL"
+form = "MUL(%MW0, %MW1, %MW2)"
+
+[cards.profiles.siemens]
+name = "MUL"
+form = "MUL(MW0, MW1, MW2)"
+
+[cards.profiles.slc]
+name = "MUL"
+form = "MUL(N7:0, N7:1, N7:2)"
+
+[cards.profiles.mitsubishi]
+name = "MUL"
+form = "MUL(D0, D1, D2)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "DIV"
+name = "Divisão (DIV)"
+category = "math"
+summary = "Divide o primeiro valor pelo segundo e grava o quociente."
+description = "DIV divide o primeiro valor pelo segundo e grava o resultado no destino. Em tipos inteiros, o quociente é truncado para zero, então 7 dividido por 2 resulta em 3. Se o divisor for zero, a instrução grava 0 no destino e liga o bit de sistema $DIV0. Também há saturação e aviso de estouro quando o resultado não cabe no tipo."
+common_errors = [
+  "Dividir por zero e usar o quociente como se fosse válido; o resultado vira 0 e $DIV0 liga.",
+  "Esperar casas decimais na divisão de INT; ela descarta a parte fracionária.",
+  "Misturar REAL e INT sem converter antes.",
+]
+
+[[cards.inputs]]
+name = "A"
+kind = "INT, DINT ou REAL"
+description = "Dividendo."
+
+[[cards.inputs]]
+name = "B"
+kind = "Mesmo tipo de A"
+description = "Divisor; zero aciona $DIV0 e grava 0."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo de A"
+description = "Recebe o quociente de A por B."
+
+[cards.example]
+program = "DIV(A, B, Quotient)"
+tags = { A = "%MW0", B = "%MW1", Quotient = "%MW2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { A = 7, B = 2 }
+outputs = { Quotient = 3 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { A = 9, B = 2 }
+outputs = { Quotient = 4 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { A = -5, B = 2 }
+outputs = { Quotient = -2 }
+
+[cards.profiles.iec]
+name = "DIV"
+form = "DIV(%MW0, %MW1, %MW2)"
+
+[cards.profiles.siemens]
+name = "DIV"
+form = "DIV(MW0, MW1, MW2)"
+
+[cards.profiles.slc]
+name = "DIV"
+form = "DIV(N7:0, N7:1, N7:2)"
+
+[cards.profiles.mitsubishi]
+name = "DIV"
+form = "DIV(D0, D1, D2)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "MOD"
+name = "Resto (MOD)"
+category = "math"
+summary = "Grava o resto da divisão inteira entre dois valores."
+description = "MOD calcula o resto da divisão do primeiro valor pelo segundo. Funciona apenas com inteiros INT ou DINT; a parte decimal de REAL não é aceita. O sinal do resto acompanha o dividendo, então -7 módulo 3 resulta em -1. Divisor zero grava 0 e liga $DIV0."
+common_errors = [
+  "Usar REAL no MOD; a instrução aceita só INT ou DINT.",
+  "Dividir por zero e esperar erro de compilação; o CLP grava 0 e liga $DIV0.",
+  "Confundir MOD com a divisão inteira; MOD devolve o resto, não o quociente.",
+]
+
+[[cards.inputs]]
+name = "A"
+kind = "INT ou DINT"
+description = "Dividendo inteiro."
+
+[[cards.inputs]]
+name = "B"
+kind = "Mesmo tipo de A"
+description = "Divisor inteiro."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo de A"
+description = "Recebe o resto da divisão de A por B."
+
+[cards.example]
+program = "MOD(A, B, Rest)"
+tags = { A = "%MW0", B = "%MW1", Rest = "%MW2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { A = 7, B = 3 }
+outputs = { Rest = 1 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { A = -7, B = 3 }
+outputs = { Rest = -1 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { A = 6, B = 3 }
+outputs = { Rest = 0 }
+
+[cards.profiles.iec]
+name = "MOD"
+form = "MOD(%MW0, %MW1, %MW2)"
+
+[cards.profiles.siemens]
+name = "MOD"
+form = "MOD(MW0, MW1, MW2)"
+
+[cards.profiles.slc]
+name = "MOD"
+form = "MOD(N7:0, N7:1, N7:2)"
+
+[cards.profiles.mitsubishi]
+name = "MOD"
+form = "MOD(D0, D1, D2)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "NEG"
+name = "Negativo (NEG)"
+category = "math"
+summary = "Inverte o sinal de um valor numérico."
+description = "NEG troca o sinal do operando: positivo vira negativo e negativo vira positivo. Aceita INT, DINT e REAL e grava no segundo operando. Em inteiros, o menor valor possível não cabe depois de invertido, então o resultado satura e $OVERFLOW liga. A instrução só age quando a rede está energizada."
+common_errors = [
+  "Esperar espaço para dois operandos de entrada; NEG é unário e recebe valor e destino.",
+  "Ignorar $OVERFLOW ao inverter o menor inteiro negativo do tipo.",
+  "Usar BOOL ou TIME como entrada do NEG.",
+]
+
+[[cards.inputs]]
+name = "Valor"
+kind = "INT, DINT ou REAL"
+description = "Número cujo sinal será invertido."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo da entrada"
+description = "Recebe o valor com o sinal trocado."
+
+[cards.example]
+program = "NEG(A, Opposite)"
+tags = { A = "%MW0", Opposite = "%MW1" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { A = 5 }
+outputs = { Opposite = -5 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { A = -12 }
+outputs = { Opposite = 12 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { A = 0 }
+outputs = { Opposite = 0 }
+
+[cards.profiles.iec]
+name = "NEG"
+form = "NEG(%MW0, %MW1)"
+
+[cards.profiles.siemens]
+name = "NEG"
+form = "NEG(MW0, MW1)"
+
+[cards.profiles.slc]
+name = "NEG"
+form = "NEG(N7:0, N7:1)"
+
+[cards.profiles.mitsubishi]
+name = "NEG"
+form = "NEG(D0, D1)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "ABS"
+name = "Valor absoluto (ABS)"
+category = "math"
+summary = "Grava o valor sem o sinal."
+description = "ABS transforma um número em seu módulo, sempre não negativo. Aceita INT, DINT e REAL e grava o resultado no segundo operando. Se o valor for o menor inteiro negativo do tipo, o positivo correspondente não cabe e o resultado satura com $OVERFLOW. Valores zero e positivos passam sem mudança."
+common_errors = [
+  "Passar BOOL ou TIME para ABS, que aceita apenas tipos numéricos com sinal.",
+  "Esquecer que o menor inteiro negativo não tem positivo correspondente e satura.",
+  "Colocar três operandos achando que ABS é binário; ele recebe valor e destino.",
+]
+
+[[cards.inputs]]
+name = "Valor"
+kind = "INT, DINT ou REAL"
+description = "Número cujo módulo será calculado."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo da entrada"
+description = "Recebe o valor sem sinal."
+
+[cards.example]
+program = "ABS(A, Magnitude)"
+tags = { A = "%MW0", Magnitude = "%MW1" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { A = -5 }
+outputs = { Magnitude = 5 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { A = 12 }
+outputs = { Magnitude = 12 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { A = 0 }
+outputs = { Magnitude = 0 }
+
+[cards.profiles.iec]
+name = "ABS"
+form = "ABS(%MW0, %MW1)"
+
+[cards.profiles.siemens]
+name = "ABS"
+form = "ABS(MW0, MW1)"
+
+[cards.profiles.slc]
+name = "ABS"
+form = "ABS(N7:0, N7:1)"
+
+[cards.profiles.mitsubishi]
+name = "ABS"
+form = "ABS(D0, D1)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "MOVE"
+name = "Transferência (MOVE)"
+category = "math"
+summary = "Copia um valor para o destino sem alterar a origem."
+description = "MOVE copia o valor do primeiro operando para o segundo. O tipo do destino precisa ser compatível com o da origem, porque a instrução não faz conversão automática. É usada para carregar presets, copiar palavras e inicializar variáveis em redes condicionadas. Se a rede não estiver energizada, o destino conserva o valor anterior."
+common_errors = [
+  "Mover entre tipos diferentes sem CONV; MOVE não converte.",
+  "Esperar que o destino seja zerado quando a rede desliga; ele só é escrito com a rede energizada.",
+  "Usar MOVE como conversão de REAL para INT; use ROUND ou TRUNC.",
+]
+
+[[cards.inputs]]
+name = "Origem"
+kind = "Qualquer valor ou endereço"
+description = "Valor que será copiado."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo da origem"
+description = "Recebe uma cópia do valor da origem."
+
+[cards.example]
+program = "NO(Enable) MOVE(Source, Dest)"
+tags = { Enable = "%IX0.0", Source = "%MW0", Dest = "%MW1" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Enable = false, Source = 1 }
+outputs = { Dest = 0 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Enable = true, Source = 7 }
+outputs = { Dest = 7 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Enable = true, Source = -3 }
+outputs = { Dest = -3 }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Enable = false, Source = 9 }
+outputs = { Dest = -3 }
+
+[cards.profiles.iec]
+name = "MOVE"
+form = "MOVE(10, %MW0)"
+
+[cards.profiles.siemens]
+name = "MOVE"
+form = "MOVE(10, MW0)"
+
+[cards.profiles.slc]
+name = "MOV"
+form = "MOV(10, N7:0)"
+
+[cards.profiles.mitsubishi]
+name = "MOV"
+form = "MOV(10, D0)"
+
+[cards.profiles.clic]
+name = "MOVE"
+form = "MOVE(10, W1)"

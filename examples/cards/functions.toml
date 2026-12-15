@@ -1,0 +1,594 @@
+# Cartas U4a: conversão, faixas, seleção, raiz e potência.
+
+[[cards]]
+instruction = "CONV"
+name = "Conversão de tipo (CONV)"
+category = "functions"
+summary = "Converte um valor numérico para o tipo do destino."
+description = "CONV copia um valor convertendo para o tipo do operando de destino. Aceita INT, DINT, REAL e TIME como origem e destino, mas não BOOL. Em conversões de REAL para inteiro, o valor é arredondado para o par mais próximo; valores fora da faixa saturam e ligam $OVERFLOW. Use CONV quando a origem e o destino precisam combinar em outra instrução."
+common_errors = [
+  "Usar CONV para valores BOOL; a conversão aceita apenas tipos numéricos.",
+  "Ignorar $OVERFLOW quando o valor não cabe no destino.",
+  "Esperar que CONV descarte a parte decimal ao converter REAL para INT; ele arredonda no empate e TRUNC é que trunca.",
+]
+
+[[cards.inputs]]
+name = "Origem"
+kind = "INT, DINT, REAL ou TIME"
+description = "Valor numérico que será convertido."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "INT, DINT, REAL ou TIME"
+description = "Recebe o valor convertido para o tipo do endereço."
+
+[cards.example]
+program = "CONV(Raw, Scaled)"
+tags = { Raw = "%MW0", Scaled = "%MR0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Raw = 7 }
+outputs = { Scaled = 7.0 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Raw = -3 }
+outputs = { Scaled = -3.0 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Raw = 0 }
+outputs = { Scaled = 0.0 }
+
+[cards.profiles.iec]
+name = "CONV"
+form = "CONV(%MW0, %MR0)"
+
+[cards.profiles.siemens]
+name = "CONV"
+form = "CONV(MW0, MR0)"
+
+[cards.profiles.slc]
+name = "CONV"
+form = "CONV(N7:0, F8:0)"
+
+[cards.profiles.mitsubishi]
+name = "CONV"
+form = "CONV(D0, R0)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "ROUND"
+name = "Arredondar (ROUND)"
+category = "functions"
+summary = "Arredonda um REAL para o inteiro mais próximo."
+description = "ROUND recebe um valor REAL e grava o inteiro mais próximo no destino. No empate entre dois inteiros, escolhe o par, seguindo a regra IEC 60559, então 2,5 vira 2 e 3,5 vira 4. O destino pode ser INT, DINT ou REAL; com destino REAL a parte decimal é descartada. Valores fora da faixa saturam e ligam $OVERFLOW."
+common_errors = [
+  "Esperar que 2,5 arredonde para 3; no empate o ROUND vai para o par mais próximo.",
+  "Passar INT ou TIME como origem; o ROUND espera um REAL.",
+  "Usar destino BOOL, que não é numérico.",
+]
+
+[[cards.inputs]]
+name = "Valor"
+kind = "REAL"
+description = "Número real que será arredondado."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "INT, DINT ou REAL"
+description = "Recebe o inteiro mais próximo do valor."
+
+[cards.example]
+program = "ROUND(Measure, Whole)"
+tags = { Measure = "%MR0", Whole = "%MW0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Measure = 2.4 }
+outputs = { Whole = 2 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Measure = 2.6 }
+outputs = { Whole = 3 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Measure = 3.5 }
+outputs = { Whole = 4 }
+
+[cards.profiles.iec]
+name = "ROUND"
+form = "ROUND(%MR0, %MW0)"
+
+[cards.profiles.siemens]
+name = "ROUND"
+form = "ROUND(MR0, MW0)"
+
+[cards.profiles.slc]
+name = "ROUND"
+form = "ROUND(F8:0, N7:0)"
+
+[cards.profiles.mitsubishi]
+name = "ROUND"
+form = "ROUND(R0, D0)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "TRUNC"
+name = "Truncar (TRUNC)"
+category = "functions"
+summary = "Descarta a parte decimal de um REAL, rumo ao zero."
+description = "TRUNC recebe um valor REAL e remove a parte fracionária, avançando em direção ao zero. Assim, 2,9 vira 2 e -2,9 vira -2, diferente de arredondar para o inteiro mais próximo. O destino pode ser INT, DINT ou REAL; com destino REAL o valor continua com parte decimal zero. Resultados fora da faixa saturam e ligam $OVERFLOW."
+common_errors = [
+  "Achar que TRUNC arredonda -2,9 para -3; ele trunca para -2.",
+  "Usar origem INT; TRUNC espera REAL.",
+  "Esperar que o valor negativo fique mais negativo; TRUNC sempre vai para perto de zero.",
+]
+
+[[cards.inputs]]
+name = "Valor"
+kind = "REAL"
+description = "Número real cuja parte decimal será descartada."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "INT, DINT ou REAL"
+description = "Recebe o valor truncado em direção ao zero."
+
+[cards.example]
+program = "TRUNC(Measure, Whole)"
+tags = { Measure = "%MR0", Whole = "%MW0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Measure = 2.9 }
+outputs = { Whole = 2 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Measure = -2.9 }
+outputs = { Whole = -2 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Measure = 7.0 }
+outputs = { Whole = 7 }
+
+[cards.profiles.iec]
+name = "TRUNC"
+form = "TRUNC(%MR0, %MW0)"
+
+[cards.profiles.siemens]
+name = "TRUNC"
+form = "TRUNC(MR0, MW0)"
+
+[cards.profiles.slc]
+name = "TRUNC"
+form = "TRUNC(F8:0, N7:0)"
+
+[cards.profiles.mitsubishi]
+name = "TRUNC"
+form = "TRUNC(R0, D0)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "LIMIT"
+name = "Limitar faixa (LIMIT)"
+category = "functions"
+summary = "Mantém um valor entre o mínimo e o máximo."
+description = "LIMIT compara a entrada com os limites mínimo e máximo e grava o valor ajustado no destino. Se a entrada estiver abaixo do mínimo, grava o mínimo; se estiver acima do máximo, grava o máximo; dentro da faixa, copia a entrada. Funciona com INT, DINT, REAL e TIME desde que todos os operandos tenham o mesmo tipo. Se o mínimo for maior que o máximo, o valor passa sem ajuste e a continuidade de saída fica falsa."
+common_errors = [
+  "Inverter mínimo e máximo e achar que o bloqueio não funciona; o valor passa e a saída de continuidade desliga.",
+  "Comparar tipos diferentes, como INT com REAL.",
+  "Usar LIMIT como alarme sem observar a continuidade de saída.",
+]
+
+[[cards.inputs]]
+name = "Mínimo"
+kind = "Valor numérico ou TIME"
+description = "Limite inferior da faixa."
+
+[[cards.inputs]]
+name = "Valor"
+kind = "Mesmo tipo do mínimo"
+description = "Valor que será ajustado à faixa."
+
+[[cards.inputs]]
+name = "Máximo"
+kind = "Mesmo tipo do mínimo"
+description = "Limite superior da faixa."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo dos limites"
+description = "Recebe o valor dentro da faixa."
+
+[[cards.outputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Falsa apenas quando mínimo é maior que máximo."
+
+[cards.example]
+program = "LIMIT(0, Input, 100, Limited) COIL(Valid)"
+tags = { Input = "%MW0", Limited = "%MW1", Valid = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Input = -5 }
+outputs = { Limited = 0, Valid = true }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Input = 50 }
+outputs = { Limited = 50, Valid = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Input = 150 }
+outputs = { Limited = 100, Valid = true }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Input = 75 }
+outputs = { Limited = 75, Valid = true }
+
+[cards.profiles.iec]
+name = "LIMIT"
+form = "LIMIT(0, %MW0, 100, %MW1)"
+
+[cards.profiles.siemens]
+name = "LIMIT"
+form = "LIMIT(0, MW0, 100, MW1)"
+
+[cards.profiles.slc]
+name = "LIMIT"
+form = "LIMIT(0, N7:0, 100, N7:1)"
+
+[cards.profiles.mitsubishi]
+name = "LIMIT"
+form = "LIMIT(0, D0, 100, D1)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "MIN"
+name = "Mínimo (MIN)"
+category = "functions"
+summary = "Escolhe o menor valor entre duas a oito entradas."
+description = "MIN lê de dois a oito valores do mesmo tipo e grava o menor deles no último operando. Todos os operandos precisam ser numéricos e do mesmo tipo, como INT, DINT, REAL ou TIME. Se a rede não chega energizada, o destino não é atualizado. Use MIN quando houver mais de uma leitura e você quiser o menor valor do conjunto."
+common_errors = [
+  "Passar apenas um valor; MIN exige de dois a oito entradas além do destino.",
+  "Misturar INT e REAL ou outros tipos diferentes.",
+  "Colocar o destino no meio dos valores; o destino é sempre o último operando.",
+]
+
+[[cards.inputs]]
+name = "Valores"
+kind = "2 a 8 valores do mesmo tipo"
+description = "Valores comparados entre si."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo das entradas"
+description = "Recebe o menor valor encontrado."
+
+[cards.example]
+program = "MIN(A, B, Smallest)"
+tags = { A = "%MW0", B = "%MW1", Smallest = "%MW2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { A = 9, B = 4 }
+outputs = { Smallest = 4 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { A = -2, B = 7 }
+outputs = { Smallest = -2 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { A = 5, B = 5 }
+outputs = { Smallest = 5 }
+
+[cards.profiles.iec]
+name = "MIN"
+form = "MIN(%MW0, %MW1, %MW2)"
+
+[cards.profiles.siemens]
+name = "MIN"
+form = "MIN(MW0, MW1, MW2)"
+
+[cards.profiles.slc]
+name = "MIN"
+form = "MIN(N7:0, N7:1, N7:2)"
+
+[cards.profiles.mitsubishi]
+name = "MIN"
+form = "MIN(D0, D1, D2)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "MAX"
+name = "Máximo (MAX)"
+category = "functions"
+summary = "Escolhe o maior valor entre duas a oito entradas."
+description = "MAX lê de dois a oito valores do mesmo tipo e grava o maior deles no último operando. Os valores podem ser INT, DINT, REAL ou TIME, sempre todos do mesmo tipo. A instrução só atualiza o destino quando a rede chega energizada. Use MAX para acompanhar o pico de uma medição ou a maior entre várias leituras."
+common_errors = [
+  "Passar apenas um valor; MAX exige de dois a oito entradas além do destino.",
+  "Misturar tipos numéricos diferentes na mesma chamada.",
+  "Esquecer que o destino precisa ser o último operando e aceitar escrita.",
+]
+
+[[cards.inputs]]
+name = "Valores"
+kind = "2 a 8 valores do mesmo tipo"
+description = "Valores comparados entre si."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo das entradas"
+description = "Recebe o maior valor encontrado."
+
+[cards.example]
+program = "MAX(A, B, Largest)"
+tags = { A = "%MW0", B = "%MW1", Largest = "%MW2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { A = 9, B = 4 }
+outputs = { Largest = 9 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { A = -2, B = 7 }
+outputs = { Largest = 7 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { A = 5, B = 5 }
+outputs = { Largest = 5 }
+
+[cards.profiles.iec]
+name = "MAX"
+form = "MAX(%MW0, %MW1, %MW2)"
+
+[cards.profiles.siemens]
+name = "MAX"
+form = "MAX(MW0, MW1, MW2)"
+
+[cards.profiles.slc]
+name = "MAX"
+form = "MAX(N7:0, N7:1, N7:2)"
+
+[cards.profiles.mitsubishi]
+name = "MAX"
+form = "MAX(D0, D1, D2)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "SEL"
+name = "Seletor (SEL)"
+category = "functions"
+summary = "Escolhe entre dois valores conforme um seletor BOOL."
+description = "SEL recebe um seletor BOOL e dois valores do mesmo tipo. Quando o seletor está em 0, copia o primeiro valor para o destino; quando está em 1, copia o segundo. A instrução só atualiza o destino quando a rede está energizada. É uma forma compacta de escolher entre dois presets ou duas referências sem ramos paralelos."
+common_errors = [
+  "Trocar os valores 0 e 1: em SEL o seletor 0 escolhe o primeiro valor e 1 escolhe o segundo.",
+  "Usar valores de tipos diferentes.",
+  "Usar um seletor que não é BOOL.",
+]
+
+[[cards.inputs]]
+name = "Seletor"
+kind = "BOOL"
+description = "0 escolhe o valor 0; 1 escolhe o valor 1."
+
+[[cards.inputs]]
+name = "Valor 0"
+kind = "Qualquer tipo aceito pelo destino"
+description = "Valor copiado quando o seletor está em 0."
+
+[[cards.inputs]]
+name = "Valor 1"
+kind = "Mesmo tipo do valor 0"
+description = "Valor copiado quando o seletor está em 1."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo dos valores"
+description = "Recebe o valor escolhido pelo seletor."
+
+[cards.example]
+program = "SEL(Select, 10, 20, Chosen)"
+tags = { Select = "%IX0.0", Chosen = "%MW0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Select = false }
+outputs = { Chosen = 10 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Select = true }
+outputs = { Chosen = 20 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Select = false }
+outputs = { Chosen = 10 }
+
+[cards.profiles.iec]
+name = "SEL"
+form = "SEL(%IX0.0, 10, 20, %MW0)"
+
+[cards.profiles.siemens]
+name = "SEL"
+form = "SEL(I0.0, 10, 20, MW0)"
+
+[cards.profiles.slc]
+name = "SEL"
+form = "SEL(I:0/0, 10, 20, N7:0)"
+
+[cards.profiles.mitsubishi]
+name = "SEL"
+form = "SEL(X0, 10, 20, D0)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "SQRT"
+name = "Raiz quadrada (SQRT)"
+category = "functions"
+summary = "Calcula a raiz quadrada e grava como REAL."
+description = "SQRT recebe um valor numérico e grava a raiz quadrada no destino, que precisa ser REAL. A raiz é calculada em ponto flutuante e arredondada ao REAL mais próximo. Se a entrada for negativa, o resultado é inválido, o destino recebe zero e $OVERFLOW é acionado. A instrução só executa com a rede energizada."
+common_errors = [
+  "Passar um valor negativo e usar a saída sem verificar $OVERFLOW.",
+  "Usar destino INT ou DINT; SQRT sempre grava REAL.",
+  "Usar TIME como entrada, que não é aceito.",
+]
+
+[[cards.inputs]]
+name = "Valor"
+kind = "INT, DINT ou REAL"
+description = "Número do qual será extraída a raiz."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "REAL"
+description = "Recebe a raiz quadrada arredondada para REAL."
+
+[cards.example]
+program = "SQRT(Area, Side)"
+tags = { Area = "%MR0", Side = "%MR1" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Area = 9.0 }
+outputs = { Side = 3.0 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Area = 2.25 }
+outputs = { Side = 1.5 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Area = 0.0 }
+outputs = { Side = 0.0 }
+
+[cards.profiles.iec]
+name = "SQRT"
+form = "SQRT(%MR0, %MR1)"
+
+[cards.profiles.siemens]
+name = "SQRT"
+form = "SQRT(MR0, MR1)"
+
+[cards.profiles.slc]
+name = "SQRT"
+form = "SQRT(F8:0, F8:1)"
+
+[cards.profiles.mitsubishi]
+name = "SQRT"
+form = "SQRT(R0, R1)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "EXPT"
+name = "Potência (EXPT)"
+category = "functions"
+summary = "Eleva a base ao expoente e grava como REAL."
+description = "EXPT calcula base elevada ao expoente e grava o resultado REAL no destino. Base e expoente podem ser INT, DINT ou REAL, mas não TIME. O cálculo usa libm para dar o mesmo resultado no Windows e no Linux. Resultados não finitos ou fora da faixa de REAL saturam e ligam $OVERFLOW."
+common_errors = [
+  "Passar TIME como base ou expoente.",
+  "Usar destino INT ou DINT; EXPT grava REAL.",
+  "Esperar número real com base negativa e expoente fracionário; o resultado pode ser inválido e ligar $OVERFLOW.",
+]
+
+[[cards.inputs]]
+name = "Base"
+kind = "INT, DINT ou REAL"
+description = "Número que será elevado à potência."
+
+[[cards.inputs]]
+name = "Expoente"
+kind = "INT, DINT ou REAL"
+description = "Expoente da operação."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "REAL"
+description = "Recebe o resultado arredondado para REAL."
+
+[cards.example]
+program = "EXPT(Base, Exp, Power)"
+tags = { Base = "%MR0", Exp = "%MR1", Power = "%MR2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Base = 2.0, Exp = 3.0 }
+outputs = { Power = 8.0 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Base = 9.0, Exp = 0.5 }
+outputs = { Power = 3.0 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Base = 5.0, Exp = 0.0 }
+outputs = { Power = 1.0 }
+
+[cards.profiles.iec]
+name = "EXPT"
+form = "EXPT(%MR0, %MR1, %MR2)"
+
+[cards.profiles.siemens]
+name = "EXPT"
+form = "EXPT(MR0, MR1, MR2)"
+
+[cards.profiles.slc]
+name = "EXPT"
+form = "EXPT(F8:0, F8:1, F8:2)"
+
+[cards.profiles.mitsubishi]
+name = "EXPT"
+form = "EXPT(R0, R1, R2)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"

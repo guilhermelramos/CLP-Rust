@@ -1,0 +1,325 @@
+# Cartas U4a: contadores.
+
+[[cards]]
+instruction = "CTU"
+name = "Contador crescente (CTU)"
+category = "counter"
+summary = "Conta pulsos de subida e liga Q quando CV alcança PV."
+description = "O CTU soma 1 no contador cada vez que a entrada de contagem passa de 0 para 1. O valor atual fica em CV e a saída Q liga quando CV é maior ou igual ao preset PV. Um sinal no reset opcional zera CV e desliga Q. A contagem só acontece na borda de subida, então manter a entrada em 1 não soma vários pulsos."
+common_errors = [
+  "Esperar que CTU conte enquanto a entrada fica presa em 1; ele só conta na borda de subida.",
+  "Trocar a ordem dos operandos e colocar o preset antes da instância; o primeiro operando é o endereço do contador.",
+  "Reutilizar a instância C0 em outro contador ou temporizador.",
+]
+
+[[cards.inputs]]
+name = "Contagem"
+kind = "BOOL"
+description = "Cada passagem de 0 para 1 soma um em CV."
+
+[[cards.inputs]]
+name = "Reset"
+kind = "BOOL (opcional)"
+description = "Terceiro operando opcional que zera CV e desliga Q."
+
+[[cards.outputs]]
+name = "Q"
+kind = "BOOL"
+description = "Liga quando CV é maior ou igual a PV."
+
+[[cards.outputs]]
+name = "CV"
+kind = "INT"
+description = "Valor atual da contagem."
+
+[[cards.parameters]]
+name = "Instância"
+kind = "C0 ou contador do perfil"
+description = "Endereço da instância na área de contadores."
+
+[[cards.parameters]]
+name = "PV"
+kind = "INT"
+description = "Preset em que a saída Q liga."
+
+[cards.example]
+program = "NO(CountPulse) CTU(C0, 3, Reset) COIL(Done)"
+tags = { CountPulse = "%IX0.0", Reset = "%IX0.1", Done = "%QX0.0", Count = "C0.CV" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { CountPulse = false, Reset = false }
+outputs = { Done = false, Count = 0 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { CountPulse = true, Reset = false }
+outputs = { Done = false, Count = 1 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { CountPulse = false, Reset = false }
+outputs = { Done = false, Count = 1 }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { CountPulse = true, Reset = false }
+outputs = { Done = false, Count = 2 }
+
+[[cards.timing]]
+at_ms = 400
+inputs = { CountPulse = false, Reset = false }
+outputs = { Done = false, Count = 2 }
+
+[[cards.timing]]
+at_ms = 500
+inputs = { CountPulse = true, Reset = false }
+outputs = { Done = true, Count = 3 }
+
+[[cards.timing]]
+at_ms = 600
+inputs = { CountPulse = false, Reset = true }
+outputs = { Done = false, Count = 0 }
+
+[cards.profiles.iec]
+name = "CTU"
+form = "NO(%IX0.0) CTU(C0, 3, %IX0.1)"
+
+[cards.profiles.siemens]
+name = "CTU"
+form = "NO(I0.0) CTU(C0, 3, I0.1)"
+
+[cards.profiles.slc]
+name = "CTU"
+form = "XIC(I:0/0) CTU(C5:0, 3, I:0/1)"
+
+[cards.profiles.mitsubishi]
+name = "CTU"
+form = "LD(X0) CTU(C0, 3, X1)"
+
+[cards.profiles.clic]
+name = "CTU"
+form = "NO(I1) CTU(C1, 3, I2)"
+
+[[cards]]
+instruction = "CTD"
+name = "Contador decrescente (CTD)"
+category = "counter"
+summary = "Conta pulsos para baixo e liga Q quando CV chega a zero."
+description = "O CTD subtrai 1 de CV a cada borda de subida na entrada de contagem. A saída Q liga quando CV fica menor ou igual a zero. O terceiro operando é uma carga opcional que copia PV para CV quando fica em 1. O contador começa em zero ao criar a instância, então use a carga para iniciar uma contagem a partir de um valor maior."
+common_errors = [
+  "Esperar que CTD acione Q quando CV alcança PV; ele liga Q em zero ou menos.",
+  "Esquecer de carregar PV no início e estranhar Q já ligado com CV zero.",
+  "Usar borda de descida sem perceber que a contagem ocorre na subida.",
+]
+
+[[cards.inputs]]
+name = "Contagem"
+kind = "BOOL"
+description = "Cada passagem de 0 para 1 subtrai um de CV."
+
+[[cards.inputs]]
+name = "Load"
+kind = "BOOL (opcional)"
+description = "Terceiro operando opcional que copia PV para CV."
+
+[[cards.outputs]]
+name = "Q"
+kind = "BOOL"
+description = "Liga quando CV é menor ou igual a zero."
+
+[[cards.outputs]]
+name = "CV"
+kind = "INT"
+description = "Valor atual da contagem."
+
+[[cards.parameters]]
+name = "Instância"
+kind = "C0 ou contador do perfil"
+description = "Endereço da instância na área de contadores."
+
+[[cards.parameters]]
+name = "PV"
+kind = "INT"
+description = "Valor carregado em CV quando Load está ativo."
+
+[cards.example]
+program = "NO(CountPulse) CTD(C0, 3, Load) COIL(Zero)"
+tags = { CountPulse = "%IX0.0", Load = "%IX0.1", Zero = "%QX0.0", Count = "C0.CV" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { CountPulse = false, Load = true }
+outputs = { Zero = false, Count = 3 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { CountPulse = false, Load = false }
+outputs = { Zero = false, Count = 3 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { CountPulse = true, Load = false }
+outputs = { Zero = false, Count = 2 }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { CountPulse = false, Load = false }
+outputs = { Zero = false, Count = 2 }
+
+[[cards.timing]]
+at_ms = 400
+inputs = { CountPulse = true, Load = false }
+outputs = { Zero = false, Count = 1 }
+
+[[cards.timing]]
+at_ms = 500
+inputs = { CountPulse = false, Load = false }
+outputs = { Zero = false, Count = 1 }
+
+[[cards.timing]]
+at_ms = 600
+inputs = { CountPulse = true, Load = false }
+outputs = { Zero = true, Count = 0 }
+
+[[cards.timing]]
+at_ms = 700
+inputs = { CountPulse = false, Load = true }
+outputs = { Zero = false, Count = 3 }
+
+[cards.profiles.iec]
+name = "CTD"
+form = "NO(%IX0.0) CTD(C0, 3, %IX0.1)"
+
+[cards.profiles.siemens]
+name = "CTD"
+form = "NO(I0.0) CTD(C0, 3, I0.1)"
+
+[cards.profiles.slc]
+name = "CTD"
+form = "XIC(I:0/0) CTD(C5:0, 3, I:0/1)"
+
+[cards.profiles.mitsubishi]
+name = "CTD"
+form = "LD(X0) CTD(C0, 3, X1)"
+
+[cards.profiles.clic]
+name = "CTD"
+form = "NO(I1) CTD(C1, 3, I2)"
+
+[[cards]]
+instruction = "CTUD"
+name = "Contador bidirecional (CTUD)"
+category = "counter"
+summary = "Conta para cima e para baixo com reset e carga."
+description = "O CTUD recebe a continuidade da rede como contagem para cima e um operando separado para contar para baixo. Quando só a contagem de subida muda para 1, CV aumenta; quando só a de descida muda para 1, CV diminui. O quarto operando zera CV e o quinto carrega PV em CV; se subida e descida acontecerem no mesmo scan, o saldo é zero. A saída Q liga quando CV alcança ou passa de PV."
+common_errors = [
+  "Ligar a contagem para baixo na mesma entrada da contagem para cima.",
+  "Esperar contagem em nível em vez de borda de subida.",
+  "Confundir o quarto operando com o preset: no CTUD a ordem é contador, PV, descida, reset e carga.",
+]
+
+[[cards.inputs]]
+name = "Contagem para cima"
+kind = "BOOL"
+description = "Continuidade da rede; cada subida soma um em CV."
+
+[[cards.inputs]]
+name = "Descida"
+kind = "BOOL"
+description = "Terceiro operando; cada subida subtrai um de CV."
+
+[[cards.inputs]]
+name = "Reset"
+kind = "BOOL (opcional)"
+description = "Quarto operando que zera CV."
+
+[[cards.inputs]]
+name = "Load"
+kind = "BOOL (opcional)"
+description = "Quinto operando que carrega PV em CV."
+
+[[cards.outputs]]
+name = "Q"
+kind = "BOOL"
+description = "Liga quando CV é maior ou igual a PV."
+
+[[cards.outputs]]
+name = "CV"
+kind = "INT"
+description = "Valor atual da contagem."
+
+[[cards.parameters]]
+name = "Instância"
+kind = "C0 ou contador do perfil"
+description = "Endereço da instância na área de contadores."
+
+[[cards.parameters]]
+name = "PV"
+kind = "INT"
+description = "Preset em que a saída Q liga."
+
+[cards.example]
+program = "NO(UpPulse) CTUD(C0, 2, DownPulse, Reset, Load) COIL(Done)"
+tags = { UpPulse = "%IX0.0", DownPulse = "%IX0.1", Reset = "%IX0.2", Load = "%IX0.3", Done = "%QX0.0", Count = "C0.CV" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { UpPulse = false, DownPulse = false, Reset = false, Load = false }
+outputs = { Done = false, Count = 0 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { UpPulse = true, DownPulse = false, Reset = false, Load = false }
+outputs = { Done = false, Count = 1 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { UpPulse = false, DownPulse = false, Reset = false, Load = false }
+outputs = { Done = false, Count = 1 }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { UpPulse = true, DownPulse = false, Reset = false, Load = false }
+outputs = { Done = true, Count = 2 }
+
+[[cards.timing]]
+at_ms = 400
+inputs = { UpPulse = false, DownPulse = false, Reset = false, Load = false }
+outputs = { Done = true, Count = 2 }
+
+[[cards.timing]]
+at_ms = 500
+inputs = { UpPulse = false, DownPulse = true, Reset = false, Load = false }
+outputs = { Done = false, Count = 1 }
+
+[[cards.timing]]
+at_ms = 600
+inputs = { UpPulse = false, DownPulse = false, Reset = true, Load = false }
+outputs = { Done = false, Count = 0 }
+
+[[cards.timing]]
+at_ms = 700
+inputs = { UpPulse = false, DownPulse = false, Reset = false, Load = true }
+outputs = { Done = true, Count = 2 }
+
+[cards.profiles.iec]
+name = "CTUD"
+form = "NO(%IX0.0) CTUD(C0, 2, %IX0.1, %IX0.2, %IX0.3)"
+
+[cards.profiles.siemens]
+name = "CTUD"
+form = "NO(I0.0) CTUD(C0, 2, I0.1, I0.2, I0.3)"
+
+[cards.profiles.slc]
+name = "CTUD"
+form = "XIC(I:0/0) CTUD(C5:0, 2, I:0/1, I:0/2, I:0/3)"
+
+[cards.profiles.mitsubishi]
+name = "CTUD"
+form = "LD(X0) CTUD(C0, 2, X1, X2, X3)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"

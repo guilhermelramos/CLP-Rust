@@ -1,0 +1,422 @@
+# Cartas U4a: comparações.
+
+[[cards]]
+instruction = "EQ"
+name = "Igual (=)"
+category = "compare"
+summary = "Conduz quando os dois valores comparados são iguais."
+description = "EQ compara dois valores do mesmo tipo e conduz energia quando eles são iguais. Pode comparar INT, DINT, TIME e REAL, além de BOOL, e não altera nenhum operando. A comparação só é avaliada quando a rede chega energizada; sem energia, a saída fica falsa. Use como contato de comparação antes de uma bobina ou de outra instrução."
+common_errors = [
+  "Comparar tipos diferentes, como INT com REAL ou INT com DINT, sem converter antes.",
+  "Usar um operador de ordem com BOOL; para BOOL apenas EQ e NE são aceitos.",
+  "Esperar que a comparação seja verdadeira mesmo sem continuidade vinda do trecho anterior da rede.",
+]
+
+[[cards.inputs]]
+name = "A"
+kind = "Valor do mesmo tipo"
+description = "Primeiro valor da comparação."
+
+[[cards.inputs]]
+name = "B"
+kind = "Valor do mesmo tipo"
+description = "Segundo valor da comparação."
+
+[[cards.outputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Verdadeira quando A é igual a B."
+
+[cards.example]
+program = "EQ(Actual, 10) COIL(Equal)"
+tags = { Actual = "%MW0", Equal = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Actual = 9 }
+outputs = { Equal = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Actual = 10 }
+outputs = { Equal = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Actual = 11 }
+outputs = { Equal = false }
+
+[cards.profiles.iec]
+name = "EQ"
+form = "EQ(%MW0, 10)"
+
+[cards.profiles.siemens]
+name = "EQ"
+form = "EQ(MW0, 10)"
+
+[cards.profiles.slc]
+name = "EQU"
+form = "EQU(N7:0, 10)"
+
+[cards.profiles.mitsubishi]
+name = "EQ"
+form = "EQ(D0, 10)"
+
+[cards.profiles.clic]
+name = "EQ"
+form = "EQ(W1, 10)"
+
+[[cards]]
+instruction = "NE"
+name = "Diferente (≠)"
+category = "compare"
+summary = "Conduz quando os dois valores comparados são diferentes."
+description = "NE compara dois valores do mesmo tipo e conduz quando eles não são iguais. Funciona com INT, DINT, TIME, REAL e também com BOOL. Assim como as demais comparações, só devolve continuidade se a rede estiver energizada. É útil para detectar que um contador saiu do valor esperado ou que um sensor mudou de estado."
+common_errors = [
+  "Comparar tipos diferentes sem conversão.",
+  "Esquecer o contato de habilitação antes de NE e achar que a saída ficaria ativa sempre.",
+  "Confundir NE com o contato NF: NE compara dois valores e o NF examina um único bit em 0.",
+]
+
+[[cards.inputs]]
+name = "A"
+kind = "Valor do mesmo tipo"
+description = "Primeiro valor da comparação."
+
+[[cards.inputs]]
+name = "B"
+kind = "Valor do mesmo tipo"
+description = "Segundo valor da comparação."
+
+[[cards.outputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Verdadeira quando A é diferente de B."
+
+[cards.example]
+program = "NE(Actual, 10) COIL(Different)"
+tags = { Actual = "%MW0", Different = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Actual = 10 }
+outputs = { Different = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Actual = 9 }
+outputs = { Different = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Actual = 11 }
+outputs = { Different = true }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Actual = 10 }
+outputs = { Different = false }
+
+[cards.profiles.iec]
+name = "NE"
+form = "NE(%MW0, 10)"
+
+[cards.profiles.siemens]
+name = "NE"
+form = "NE(MW0, 10)"
+
+[cards.profiles.slc]
+name = "NEQ"
+form = "NEQ(N7:0, 10)"
+
+[cards.profiles.mitsubishi]
+name = "NE"
+form = "NE(D0, 10)"
+
+[cards.profiles.clic]
+name = "NE"
+form = "NE(W1, 10)"
+
+[[cards]]
+instruction = "GT"
+name = "Maior (>)"
+category = "compare"
+summary = "Conduz quando o primeiro valor é maior que o segundo."
+description = "GT compara dois valores do mesmo tipo e conduz quando A é estritamente maior que B. Aceita INT, DINT, TIME e REAL, mas não BOOL. A comparação não modifica os operandos e só é avaliada com a rede energizada. Um valor igual ao outro não conduz; para incluir a igualdade use GE."
+common_errors = [
+  "Usar GT esperando que o valor igual também conduza; use GE para maior ou igual.",
+  "Trocar a ordem dos operandos e inverter o sentido da comparação.",
+  "Comparar BOOL com GT; para BOOL somente EQ e NE existem.",
+]
+
+[[cards.inputs]]
+name = "A"
+kind = "Valor numérico ou TIME"
+description = "Valor do lado esquerdo da comparação."
+
+[[cards.inputs]]
+name = "B"
+kind = "Valor do mesmo tipo"
+description = "Valor do lado direito da comparação."
+
+[[cards.outputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Verdadeira quando A é maior que B."
+
+[cards.example]
+program = "GT(Actual, 10) COIL(Above)"
+tags = { Actual = "%MW0", Above = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Actual = 9 }
+outputs = { Above = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Actual = 10 }
+outputs = { Above = false }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Actual = 11 }
+outputs = { Above = true }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Actual = 9 }
+outputs = { Above = false }
+
+[cards.profiles.iec]
+name = "GT"
+form = "GT(%MW0, 10)"
+
+[cards.profiles.siemens]
+name = "GT"
+form = "GT(MW0, 10)"
+
+[cards.profiles.slc]
+name = "GRT"
+form = "GRT(N7:0, 10)"
+
+[cards.profiles.mitsubishi]
+name = "GT"
+form = "GT(D0, 10)"
+
+[cards.profiles.clic]
+name = "GT"
+form = "GT(W1, 10)"
+
+[[cards]]
+instruction = "GE"
+name = "Maior ou igual (≥)"
+category = "compare"
+summary = "Conduz quando o primeiro valor é maior ou igual ao segundo."
+description = "GE compara dois valores do mesmo tipo e conduz quando A é maior ou igual a B. Funciona com INT, DINT, TIME e REAL, mas não com BOOL. A igualdade satisfaz a condição, então um contador exatamente no limite faz GE conduzir. A instrução não altera os valores e depende da continuidade da rede."
+common_errors = [
+  "Usar GT quando precisa incluir o valor igual; GT não conduz na igualdade.",
+  "Comparar BOOL com GE.",
+  "Misturar INT e REAL sem converter antes.",
+]
+
+[[cards.inputs]]
+name = "A"
+kind = "Valor numérico ou TIME"
+description = "Valor do lado esquerdo da comparação."
+
+[[cards.inputs]]
+name = "B"
+kind = "Valor do mesmo tipo"
+description = "Valor do lado direito da comparação."
+
+[[cards.outputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Verdadeira quando A é maior ou igual a B."
+
+[cards.example]
+program = "GE(Actual, 10) COIL(AtLeast)"
+tags = { Actual = "%MW0", AtLeast = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Actual = 9 }
+outputs = { AtLeast = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Actual = 10 }
+outputs = { AtLeast = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Actual = 11 }
+outputs = { AtLeast = true }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Actual = 9 }
+outputs = { AtLeast = false }
+
+[cards.profiles.iec]
+name = "GE"
+form = "GE(%MW0, 10)"
+
+[cards.profiles.siemens]
+name = "GE"
+form = "GE(MW0, 10)"
+
+[cards.profiles.slc]
+name = "GEQ"
+form = "GEQ(N7:0, 10)"
+
+[cards.profiles.mitsubishi]
+name = "GE"
+form = "GE(D0, 10)"
+
+[cards.profiles.clic]
+name = "GE"
+form = "GE(W1, 10)"
+
+[[cards]]
+instruction = "LT"
+name = "Menor (<)"
+category = "compare"
+summary = "Conduz quando o primeiro valor é menor que o segundo."
+description = "LT compara dois valores do mesmo tipo e conduz quando A é estritamente menor que B. Aceita INT, DINT, TIME e REAL, mas não aceita BOOL. A comparação é avaliada somente quando a rede chega energizada. Se os valores forem iguais, LT não conduz; para incluir a igualdade use LE."
+common_errors = [
+  "Esperar que o valor igual conduza; LT é estritamente menor.",
+  "Inverter A e B e obter o resultado contrário do esperado.",
+  "Usar LT com BOOL, que só aceita EQ e NE.",
+]
+
+[[cards.inputs]]
+name = "A"
+kind = "Valor numérico ou TIME"
+description = "Valor do lado esquerdo da comparação."
+
+[[cards.inputs]]
+name = "B"
+kind = "Valor do mesmo tipo"
+description = "Valor do lado direito da comparação."
+
+[[cards.outputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Verdadeira quando A é menor que B."
+
+[cards.example]
+program = "LT(Actual, 10) COIL(Below)"
+tags = { Actual = "%MW0", Below = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Actual = 9 }
+outputs = { Below = true }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Actual = 10 }
+outputs = { Below = false }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Actual = 11 }
+outputs = { Below = false }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Actual = 9 }
+outputs = { Below = true }
+
+[cards.profiles.iec]
+name = "LT"
+form = "LT(%MW0, 10)"
+
+[cards.profiles.siemens]
+name = "LT"
+form = "LT(MW0, 10)"
+
+[cards.profiles.slc]
+name = "LES"
+form = "LES(N7:0, 10)"
+
+[cards.profiles.mitsubishi]
+name = "LT"
+form = "LT(D0, 10)"
+
+[cards.profiles.clic]
+name = "LT"
+form = "LT(W1, 10)"
+
+[[cards]]
+instruction = "LE"
+name = "Menor ou igual (≤)"
+category = "compare"
+summary = "Conduz quando o primeiro valor é menor ou igual ao segundo."
+description = "LE compara dois valores do mesmo tipo e conduz quando A é menor ou igual a B. Aceita INT, DINT, TIME e REAL, mas não BOOL. A igualdade também faz a condição conduzir, então um valor exatamente no limite passa. A comparação depende da continuidade da rede e não altera os operandos."
+common_errors = [
+  "Usar LT quando precisa incluir o valor igual; LT não conduz na igualdade.",
+  "Comparar BOOL com LE.",
+  "Trocar a ordem dos valores e inverter o significado do limite.",
+]
+
+[[cards.inputs]]
+name = "A"
+kind = "Valor numérico ou TIME"
+description = "Valor do lado esquerdo da comparação."
+
+[[cards.inputs]]
+name = "B"
+kind = "Valor do mesmo tipo"
+description = "Valor do lado direito da comparação."
+
+[[cards.outputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Verdadeira quando A é menor ou igual a B."
+
+[cards.example]
+program = "LE(Actual, 10) COIL(AtMost)"
+tags = { Actual = "%MW0", AtMost = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Actual = 9 }
+outputs = { AtMost = true }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Actual = 10 }
+outputs = { AtMost = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Actual = 11 }
+outputs = { AtMost = false }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Actual = 10 }
+outputs = { AtMost = true }
+
+[cards.profiles.iec]
+name = "LE"
+form = "LE(%MW0, 10)"
+
+[cards.profiles.siemens]
+name = "LE"
+form = "LE(MW0, 10)"
+
+[cards.profiles.slc]
+name = "LEQ"
+form = "LEQ(N7:0, 10)"
+
+[cards.profiles.mitsubishi]
+name = "LE"
+form = "LE(D0, 10)"
+
+[cards.profiles.clic]
+name = "LE"
+form = "LE(W1, 10)"

@@ -1,0 +1,170 @@
+# Cartas U4a: blocos de função reutilizáveis.
+
+[[cards]]
+instruction = "FB"
+name = "Bloco de função (FB)"
+category = "block"
+summary = "Declara um bloco reutilizável com parâmetros de entrada e saída."
+description = "FB abre a declaração de um bloco de função e lista os nomes dos parâmetros que ele recebe. As redes seguintes até END formam o corpo do bloco e podem usar esses nomes como tags locais. Cada instância criada com USE recebe uma cópia própria do estado das instruções internas. O bloco precisa de pelo menos um parâmetro e seus nomes devem ser únicos."
+common_errors = [
+  "Esquecer END() no fim da declaração do bloco.",
+  "Repetir nomes de parâmetros na declaração do FB.",
+  "Declarar um FB sem nenhum parâmetro ou com nome inválido.",
+]
+
+[[cards.inputs]]
+name = "Parâmetros"
+kind = "Lista de identificadores"
+description = "Nomes locais que serão substituídos pelos operandos reais em cada USE."
+
+[[cards.outputs]]
+name = "Bloco reutilizável"
+kind = "Definição"
+description = "Corpo do bloco disponível para uma ou mais instâncias."
+
+[[cards.parameters]]
+name = "Nome do bloco"
+kind = "Identificador"
+description = "Primeiro argumento do FB; nome usado depois em USE."
+
+[[cards.parameters]]
+name = "Parâmetros"
+kind = "Identificadores"
+description = "Um ou mais nomes de pinos recebidos pelo bloco."
+
+[cards.example]
+program = "USE(E1, Edge, Start, Pulse)\nFB(Edge, In, Out)\nP(In) COIL(Out)\nEND()"
+tags = { Start = "%IX0.0", Pulse = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Start = false }
+outputs = { Pulse = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Start = true }
+outputs = { Pulse = true }
+
+[[cards.timing]]
+at_ms = 110
+inputs = { Start = true }
+outputs = { Pulse = false }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Start = false }
+outputs = { Pulse = false }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Start = true }
+outputs = { Pulse = true }
+
+[cards.profiles.iec]
+name = "FB"
+form = "FB(Edge, In, Out)"
+
+[cards.profiles.siemens]
+name = "FB"
+form = "FB(Edge, In, Out)"
+
+[cards.profiles.slc]
+name = "FB"
+form = "FB(Edge, In, Out)"
+
+[cards.profiles.mitsubishi]
+name = "FB"
+form = "FB(Edge, In, Out)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "USE"
+name = "Instância de bloco (USE)"
+category = "block"
+summary = "Cria uma instância de um bloco de função e liga seus parâmetros."
+description = "USE instancia um bloco declarado com FB, informando um nome único para a instância e os valores reais de cada parâmetro. O corpo do bloco é copiado para essa instância, que mantém o próprio estado de temporizadores, contadores e bordas. Cada chamada usa a mesma lógica sem misturar a memória interna com a de outra instância. USE precisa ser a última instrução da rede e não pode aparecer dentro de outro bloco."
+common_errors = [
+  "Chamar USE com quantidade errada de parâmetros ou bloco inexistente.",
+  "Usar o mesmo nome de instância duas vezes.",
+  "Colocar USE dentro do corpo de um FB ou no meio de uma rede.",
+]
+
+[[cards.inputs]]
+name = "Parâmetros reais"
+kind = "Valores ou endereços"
+description = "Operandos que substituem os pinos declarados no FB."
+
+[[cards.outputs]]
+name = "Sinais da instância"
+kind = "Saídas do bloco"
+description = "Endereços ligados aos pinos atualizados a cada scan."
+
+[[cards.parameters]]
+name = "Instância"
+kind = "Identificador"
+description = "Nome único da cópia do bloco no projeto."
+
+[[cards.parameters]]
+name = "Bloco"
+kind = "Identificador"
+description = "Nome do FB que será instanciado."
+
+[cards.example]
+program = "USE(E1, Edge, Start, P1)\nUSE(E2, Edge, Stop, P2)\nFB(Edge, In, Out)\nP(In) COIL(Out)\nEND()"
+tags = { Start = "%IX0.0", Stop = "%IX0.1", P1 = "%QX0.0", P2 = "%QX0.1" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Start = false, Stop = false }
+outputs = { P1 = false, P2 = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Start = true, Stop = false }
+outputs = { P1 = true, P2 = false }
+
+[[cards.timing]]
+at_ms = 110
+inputs = { Start = true, Stop = false }
+outputs = { P1 = false, P2 = false }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Start = false, Stop = true }
+outputs = { P1 = false, P2 = true }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Start = false, Stop = false }
+outputs = { P1 = false, P2 = false }
+
+[[cards.timing]]
+at_ms = 400
+inputs = { Start = true, Stop = false }
+outputs = { P1 = true, P2 = false }
+
+[cards.profiles.iec]
+name = "USE"
+form = "USE(E1, Edge, %IX0.0, %QX0.0)"
+
+[cards.profiles.siemens]
+name = "USE"
+form = "USE(E1, Edge, I0.0, Q0.0)"
+
+[cards.profiles.slc]
+name = "USE"
+form = "USE(E1, Edge, I:0/0, O:0/0)"
+
+[cards.profiles.mitsubishi]
+name = "USE"
+form = "USE(E1, Edge, X0, Y0)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"

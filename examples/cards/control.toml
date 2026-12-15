@@ -1,0 +1,393 @@
+# Cartas U4a: controle de fluxo e sub-rotinas.
+
+[[cards]]
+instruction = "LABEL"
+name = "Rótulo (LABEL)"
+category = "control"
+summary = "Marca um destino nomeado para saltos no mesmo corpo."
+description = "LABEL define um ponto de destino dentro da rotina atual. Ele ocupa uma rede isolada e não recebe operandos além do nome. A execução normal apenas passa por ele; sua função é servir de alvo para JMP. O nome precisa ser único no corpo e o rótulo deve ficar no mesmo corpo do salto."
+common_errors = [
+  "Usar o mesmo nome de rótulo duas vezes no mesmo corpo.",
+  "Colocar LABEL dentro de um ramo paralelo; ele precisa ocupar uma rede isolada.",
+  "Tentar saltar para um rótulo que está em outra sub-rotina ou bloco.",
+]
+
+[[cards.inputs]]
+name = "Chegada do fluxo"
+kind = "BOOL"
+description = "Fluxo que passa pela rede ou é desviado para cá por um JMP."
+
+[[cards.outputs]]
+name = "Destino de salto"
+kind = "Rótulo"
+description = "Ponto nomeado usado como alvo de JMP."
+
+[[cards.parameters]]
+name = "Nome"
+kind = "Identificador"
+description = "Nome único do rótulo no corpo atual."
+
+[cards.example]
+program = "NO(Skip) JMP(After)\nSET(Blocked)\nLABEL(After)\nNO(Skip) RESET(Blocked)"
+tags = { Skip = "%IX0.0", Blocked = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Skip = true }
+outputs = { Blocked = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Skip = false }
+outputs = { Blocked = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Skip = true }
+outputs = { Blocked = false }
+
+[cards.profiles.iec]
+name = "LABEL"
+form = "LABEL(After)"
+
+[cards.profiles.siemens]
+name = "LABEL"
+form = "LABEL(After)"
+
+[cards.profiles.slc]
+name = "LBL"
+form = "LBL(After)"
+
+[cards.profiles.mitsubishi]
+name = "LABEL"
+form = "LABEL(After)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "JMP"
+name = "Salto (JMP)"
+category = "control"
+summary = "Desvia a execução para um rótulo quando a rede conduz."
+description = "JMP encerra a rede atual e desvia a execução para o rótulo indicado. O salto só acontece se houver continuidade até a instrução; sem energia, o programa segue para a próxima rede. JMP e seu LABEL precisam estar no mesmo corpo, e o rótulo de destino deve existir. Use com moderação para não criar laços que disparem o watchdog."
+common_errors = [
+  "Apontar JMP para um rótulo inexistente ou em outra sub-rotina.",
+  "Usar JMP sem contato de condição e criar um laço infinito que aciona o watchdog.",
+  "Colocar JMP dentro de um ramo paralelo ou no meio de uma série; ele precisa encerrar a rede fora de ramos.",
+]
+
+[[cards.inputs]]
+name = "Condição de salto"
+kind = "BOOL"
+description = "Continuidade que chega à rede; só com energia o salto acontece."
+
+[[cards.outputs]]
+name = "Fluxo desviado"
+kind = "Rótulo"
+description = "A execução continua na rede marcada pelo LABEL de destino."
+
+[[cards.parameters]]
+name = "Destino"
+kind = "Identificador"
+description = "Nome do rótulo que receberá a execução."
+
+[cards.example]
+program = "NO(Skip) JMP(After)\nSET(Blocked)\nLABEL(After)\nNO(Skip) RESET(Blocked)"
+tags = { Skip = "%IX0.0", Blocked = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Skip = true }
+outputs = { Blocked = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Skip = false }
+outputs = { Blocked = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Skip = true }
+outputs = { Blocked = false }
+
+[cards.profiles.iec]
+name = "JMP"
+form = "NO(%IX0.0) JMP(After)"
+
+[cards.profiles.siemens]
+name = "JMP"
+form = "NO(I0.0) JMP(After)"
+
+[cards.profiles.slc]
+name = "JMP"
+form = "XIC(I:0/0) JMP(After)"
+
+[cards.profiles.mitsubishi]
+name = "JMP"
+form = "LD(X0) JMP(After)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "SUBROUTINE"
+name = "Sub-rotina (SUBROUTINE)"
+category = "control"
+summary = "Declara um trecho de programa reutilizável chamado por CALL."
+description = "SUBROUTINE abre a declaração de uma sub-rotina e recebe um nome único. As redes seguintes até END pertencem ao corpo da sub-rotina e só executam quando CALL aciona esse nome. A sub-rotina pode usar RET para retornar antes do fim. Ela pode acessar tags e endereços do projeto, diferente de um bloco de função com parâmetros."
+common_errors = [
+  "Esquecer END() no fim da declaração e deixar o corpo aberto.",
+  "Chamar uma sub-rotina com nome inexistente ou duplicar o nome.",
+  "Colocar SUBROUTINE dentro de outra declaração ou no meio de uma rede.",
+]
+
+[[cards.inputs]]
+name = "Chamada da sub-rotina"
+kind = "BOOL"
+description = "Continuidade que entra no corpo quando CALL aciona o nome."
+
+[[cards.outputs]]
+name = "Retorno ao chamador"
+kind = "Rótulo"
+description = "Após RET ou END, a execução volta para a rede seguinte ao CALL."
+
+[[cards.parameters]]
+name = "Nome"
+kind = "Identificador"
+description = "Nome único da sub-rotina."
+
+[cards.example]
+program = "CALL(Work)\nNO(Enable) COIL(Lamp)\nSUBROUTINE(Work)\nNO(Enable) COIL(Aux)\nRET()\nEND()"
+tags = { Enable = "%IX0.0", Aux = "%QX0.0", Lamp = "%QX0.1" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Enable = false }
+outputs = { Aux = false, Lamp = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Enable = true }
+outputs = { Aux = true, Lamp = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Enable = false }
+outputs = { Aux = false, Lamp = false }
+
+[cards.profiles.iec]
+name = "SUBROUTINE"
+form = "SUBROUTINE(Work)"
+
+[cards.profiles.siemens]
+name = "SUBROUTINE"
+form = "SUBROUTINE(Work)"
+
+[cards.profiles.slc]
+name = "SBR"
+form = "SBR(Work)"
+
+[cards.profiles.mitsubishi]
+name = "SUBROUTINE"
+form = "SUBROUTINE(Work)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "CALL"
+name = "Chamada de sub-rotina (CALL)"
+category = "control"
+summary = "Executa a sub-rotina indicada quando a rede conduz."
+description = "CALL desvia a execução para uma sub-rotina declarada com SUBROUTINE e retorna ao ponto seguinte quando a sub-rotina termina. O chamado só acontece se houver continuidade até CALL; sem energia, a sub-rotina é pulada. O nome precisa existir no programa e CALL deve encerrar a rede. Sub-rotinas podem ser chamadas várias vezes e compartilham as mesmas tags."
+common_errors = [
+  "Chamar uma sub-rotina com nome errado ou que não foi declarada.",
+  "Usar CALL no meio de uma rede; ele precisa ser o último elemento fora de ramos.",
+  "Esperar que a sub-rotina não compartilhe tags com o restante do programa.",
+]
+
+[[cards.inputs]]
+name = "Condição de chamada"
+kind = "BOOL"
+description = "Continuidade da rede; só com energia a sub-rotina é chamada."
+
+[[cards.outputs]]
+name = "Retorno da sub-rotina"
+kind = "Rótulo"
+description = "A execução volta para a rede seguinte ao CALL."
+
+[[cards.parameters]]
+name = "Sub-rotina"
+kind = "Identificador"
+description = "Nome declarado em SUBROUTINE que será chamado."
+
+[cards.example]
+program = "CALL(Work)\nNO(Enable) COIL(Lamp)\nSUBROUTINE(Work)\nNO(Enable) COIL(Aux)\nRET()\nEND()"
+tags = { Enable = "%IX0.0", Aux = "%QX0.0", Lamp = "%QX0.1" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Enable = false }
+outputs = { Aux = false, Lamp = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Enable = true }
+outputs = { Aux = true, Lamp = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Enable = false }
+outputs = { Aux = false, Lamp = false }
+
+[cards.profiles.iec]
+name = "CALL"
+form = "CALL(Work)"
+
+[cards.profiles.siemens]
+name = "CALL"
+form = "CALL(Work)"
+
+[cards.profiles.slc]
+name = "JSR"
+form = "JSR(Work)"
+
+[cards.profiles.mitsubishi]
+name = "CALL"
+form = "CALL(Work)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "RET"
+name = "Retorno (RET)"
+category = "control"
+summary = "Encerra a sub-rotina atual e volta ao chamador."
+description = "RET devolve a execução para a rede seguinte ao CALL que chamou a sub-rotina. Ele pode aparecer no fim do corpo ou no meio de um caminho condicional, por exemplo depois de um contato. Sem RET, o fluxo ainda retorna ao encontrar END, mas usar RET deixa a saída explícita. RET não recebe operandos e precisa encerrar a rede."
+common_errors = [
+  "Usar RET fora de sub-rotina ou passar argumentos para ele.",
+  "Colocar RET no meio de uma rede em vez de encerrá-lo como último elemento.",
+  "Esperar que RET pare o CLP; ele só volta para o chamador.",
+]
+
+[[cards.inputs]]
+name = "Fluxo em sub-rotina"
+kind = "BOOL"
+description = "Continuidade que precisa existir para o retorno acontecer."
+
+[[cards.outputs]]
+name = "Retorno ao chamador"
+kind = "Rótulo"
+description = "A execução continua depois do CALL que chamou a sub-rotina."
+
+[cards.example]
+program = "CALL(Work)\nCOIL(Lamp)\nSUBROUTINE(Work)\nNO(Enable) COIL(Aux)\nNO(Skip) RESET(After)\nNO(Skip) RET()\nCOIL(After)\nRET()\nEND()"
+tags = { Enable = "%IX0.0", Skip = "%IX0.1", Aux = "%QX0.0", After = "%QX0.1", Lamp = "%QX0.2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Enable = true, Skip = true }
+outputs = { Aux = true, After = false, Lamp = true }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Enable = true, Skip = false }
+outputs = { Aux = true, After = true, Lamp = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Enable = true, Skip = true }
+outputs = { Aux = true, After = false, Lamp = true }
+
+[cards.profiles.iec]
+name = "RET"
+form = "RET()"
+
+[cards.profiles.siemens]
+name = "RET"
+form = "RET()"
+
+[cards.profiles.slc]
+name = "RET"
+form = "RET()"
+
+[cards.profiles.mitsubishi]
+name = "RET"
+form = "RET()"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "END"
+name = "Fim de bloco (END)"
+category = "control"
+summary = "Fecha a declaração de uma sub-rotina ou de um bloco de função."
+description = "END marca o fim do corpo de uma SUBROUTINE ou de um bloco FB. Ele não recebe operandos e só pode aparecer depois de uma declaração aberta. No fim, o CLP devolve a execução ao chamador ou ao fluxo principal. Sem END correspondente, a compilação acusa declaração não fechada."
+common_errors = [
+  "Esquecer END ao declarar SUBROUTINE ou FB.",
+  "Usar END sem abrir declaração.",
+  "Passar operandos para END, que não aceita argumentos.",
+]
+
+[[cards.inputs]]
+name = "Fluxo em declaração aberta"
+kind = "BOOL"
+description = "Último fluxo do corpo que está sendo encerrado."
+
+[[cards.outputs]]
+name = "Bloco encerrado"
+kind = "Rótulo"
+description = "A declaração termina e a execução retorna ao chamador ou ao fluxo principal."
+
+[cards.example]
+program = "CALL(Work)\nNO(Enable) COIL(Lamp)\nSUBROUTINE(Work)\nNO(Enable) COIL(Aux)\nEND()"
+tags = { Enable = "%IX0.0", Aux = "%QX0.0", Lamp = "%QX0.1" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Enable = false }
+outputs = { Aux = false, Lamp = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Enable = true }
+outputs = { Aux = true, Lamp = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Enable = false }
+outputs = { Aux = false, Lamp = false }
+
+[cards.profiles.iec]
+name = "END"
+form = "END()"
+
+[cards.profiles.siemens]
+name = "END"
+form = "END()"
+
+[cards.profiles.slc]
+name = "END"
+form = "END()"
+
+[cards.profiles.mitsubishi]
+name = "END"
+form = "END()"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"

@@ -1,0 +1,682 @@
+# Cartas U4a: contatos, bobinas, bordas e biestáveis.
+
+[[cards]]
+instruction = "NO"
+name = "Contato NA (normalmente aberto)"
+category = "bit"
+summary = "Conduz energia quando o operando está em 1."
+description = "O contato NA examina um operando BOOL, como uma entrada ou um marcador. Quando esse operando vale 1, a energia passa por ele e alimenta o trecho seguinte da rede. Quando vale 0, o contato abre e interrompe a passagem. Ele é o contato mais usado para botões de partida e sensores que ficam ligados quando acionados."
+common_errors = [
+  "Usar um operando que não é BOOL, como uma palavra INT, no contato NA.",
+  "Esquecer que a entrada só é atualizada na leitura do início do scan, então o contato reage no ciclo seguinte.",
+  "Achar que o contato NA lê o estado físico do botão: ele examina 1 na imagem do CLP.",
+]
+
+[[cards.inputs]]
+name = "Operando"
+kind = "BOOL"
+description = "Bit examinado na imagem do CLP."
+
+[[cards.outputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Verdadeira quando o operando examinado está em 1."
+
+[cards.example]
+program = "NO(Start) COIL(Lamp)"
+tags = { Start = "%IX0.0", Lamp = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Start = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Start = true }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Start = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Start = true }
+outputs = { Lamp = true }
+
+[cards.profiles.iec]
+name = "NO"
+form = "NO(%IX0.0)"
+
+[cards.profiles.siemens]
+name = "NO"
+form = "NO(I0.0)"
+
+[cards.profiles.slc]
+name = "XIC"
+form = "XIC(I:0/0)"
+
+[cards.profiles.mitsubishi]
+name = "LD"
+form = "LD(X0)"
+
+[cards.profiles.clic]
+name = "NO"
+form = "NO(I1)"
+
+[[cards]]
+instruction = "NC"
+name = "Contato NF (normalmente fechado)"
+category = "bit"
+summary = "Conduz energia quando o operando está em 0."
+description = "O contato NF conduz enquanto o operando BOOL vale 0. Se o bit examinado vale 1, ele abre e interrompe a rede. Por isso ele é útil para sinais que ficam ligados em repouso. Lembre que um botão de parada NF em campo já entrega 0 quando pressionado, então o contato escolhido no programa deve casar com o sinal."
+common_errors = [
+  "Trocar NA por NF sem conferir em que nível o sensor fica em repouso.",
+  "Usar um operando que não é BOOL no contato NF.",
+  "Achar que o contato NF inverte o estado físico do botão: ele apenas conduz quando o bit está em 0.",
+]
+
+[[cards.inputs]]
+name = "Operando"
+kind = "BOOL"
+description = "Bit examinado na imagem do CLP."
+
+[[cards.outputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Verdadeira quando o operando examinado está em 0."
+
+[cards.example]
+program = "NC(Stop) COIL(Lamp)"
+tags = { Stop = "%IX0.0", Lamp = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Stop = false }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Stop = true }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Stop = false }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Stop = true }
+outputs = { Lamp = false }
+
+[cards.profiles.iec]
+name = "NC"
+form = "NC(%IX0.0)"
+
+[cards.profiles.siemens]
+name = "NC"
+form = "NC(I0.0)"
+
+[cards.profiles.slc]
+name = "XIO"
+form = "XIO(I:0/0)"
+
+[cards.profiles.mitsubishi]
+name = "LDI"
+form = "LDI(X0)"
+
+[cards.profiles.clic]
+name = "NC"
+form = "NC(I1)"
+
+[[cards]]
+instruction = "P"
+name = "Borda de subida (P)"
+category = "bit"
+summary = "Conduz por um scan na passagem de 0 para 1."
+description = "O contato de borda de subida observa um operando BOOL e guarda o valor anterior. Ele conduz apenas no scan em que o operando passa de 0 para 1. Depois disso volta a abrir mesmo que o operando continue em 1. Use para contar um toque ou disparar uma ação única por acionamento."
+common_errors = [
+  "Usar a borda de subida para manter um selo ligado; ela só dura um scan.",
+  "Contar dois acionamentos sem deixar o sinal cair para 0 entre eles.",
+  "Achar que um operando que já começa em 1 não gera pulso na primeira leitura; o valor anterior começa em 0 e o CLP enxerga uma subida.",
+]
+
+[[cards.inputs]]
+name = "Operando"
+kind = "BOOL"
+description = "Bit observado a cada scan para detectar a subida."
+
+[[cards.outputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Verdadeira somente no scan da passagem de 0 para 1."
+
+[cards.example]
+program = "P(Start) COIL(Pulse)"
+tags = { Start = "%IX0.0", Pulse = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Start = false }
+outputs = { Pulse = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Start = true }
+outputs = { Pulse = true }
+
+[[cards.timing]]
+at_ms = 110
+inputs = { Start = true }
+outputs = { Pulse = false }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Start = false }
+outputs = { Pulse = false }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Start = true }
+outputs = { Pulse = true }
+
+[cards.profiles.iec]
+name = "P"
+form = "P(%IX0.0)"
+
+[cards.profiles.siemens]
+name = "P"
+form = "P(I0.0)"
+
+[cards.profiles.slc]
+name = "ONS"
+form = "ONS(I:0/0)"
+
+[cards.profiles.mitsubishi]
+name = "LDP"
+form = "LDP(X0)"
+
+[cards.profiles.clic]
+name = "P"
+form = "P(I1)"
+
+[[cards]]
+instruction = "N"
+name = "Borda de descida (N)"
+category = "bit"
+summary = "Conduz por um scan na passagem de 1 para 0."
+description = "O contato de borda de descida observa um operando BOOL e guarda o valor anterior. Ele conduz apenas no scan em que o operando passa de 1 para 0. Depois volta a abrir mesmo que o operando permaneça em 0. Serve para detectar uma peça que sai do sensor ou uma ação disparada ao soltar um botão."
+common_errors = [
+  "Contar uma descida sem que o sinal tenha estado em 1 em algum scan anterior.",
+  "Confundir N com o contato NF: o NF conduz o tempo todo em 0, enquanto N conduz só no scan da descida.",
+  "Usar a borda de descida esperando um pulso contínuo enquanto o botão fica solto.",
+]
+
+[[cards.inputs]]
+name = "Operando"
+kind = "BOOL"
+description = "Bit observado a cada scan para detectar a descida."
+
+[[cards.outputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Verdadeira somente no scan da passagem de 1 para 0."
+
+[cards.example]
+program = "N(Stop) COIL(Pulse)"
+tags = { Stop = "%IX0.0", Pulse = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Stop = true }
+outputs = { Pulse = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Stop = false }
+outputs = { Pulse = true }
+
+[[cards.timing]]
+at_ms = 110
+inputs = { Stop = false }
+outputs = { Pulse = false }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Stop = true }
+outputs = { Pulse = false }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Stop = false }
+outputs = { Pulse = true }
+
+[cards.profiles.iec]
+name = "N"
+form = "N(%IX0.0)"
+
+[cards.profiles.siemens]
+name = "N"
+form = "N(I0.0)"
+
+[cards.profiles.slc]
+name = "OSF"
+form = "OSF(I:0/0)"
+
+[cards.profiles.mitsubishi]
+name = "LDF"
+form = "LDF(X0)"
+
+[cards.profiles.clic]
+name = "N"
+form = "N(I1)"
+
+[[cards]]
+instruction = "COIL"
+name = "Bobina"
+category = "bit"
+summary = "Copia a continuidade da rede para um operando BOOL."
+description = "A bobina recebe a continuidade do trecho anterior da rede. Se a rede chega energizada, ela grava 1 no operando de saída; se chega sem energia, grava 0. O operando pode ser uma saída física, um relé auxiliar ou um marcador interno. A bobina é reescrita em todo scan, então use SET ou RESET quando precisar manter o valor."
+common_errors = [
+  "Usar a bobina duas vezes no mesmo endereço em redes diferentes; vale a última escrita do scan.",
+  "Esperar que a bobina memorize o valor depois que a rede perde continuidade.",
+  "Ligar a bobina em um endereço somente leitura, como uma entrada.",
+]
+
+[[cards.inputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Estado de energia que chega pelo trecho anterior da rede."
+
+[[cards.outputs]]
+name = "Operando"
+kind = "BOOL"
+description = "Bit de saída ou marcador reescrito com a continuidade da rede."
+
+[cards.example]
+program = "NO(Start) COIL(Lamp)"
+tags = { Start = "%IX0.0", Lamp = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Start = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Start = true }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Start = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Start = true }
+outputs = { Lamp = true }
+
+[cards.profiles.iec]
+name = "COIL"
+form = "NO(%IX0.0) COIL(%QX0.0)"
+
+[cards.profiles.siemens]
+name = "COIL"
+form = "NO(I0.0) COIL(Q0.0)"
+
+[cards.profiles.slc]
+name = "OTE"
+form = "XIC(I:0/0) OTE(O:0/0)"
+
+[cards.profiles.mitsubishi]
+name = "OUT"
+form = "LD(X0) OUT(Y0)"
+
+[cards.profiles.clic]
+name = "COIL"
+form = "NO(I1) COIL(Q1)"
+
+[[cards]]
+instruction = "NOT_COIL"
+name = "Bobina negada"
+category = "bit"
+summary = "Grava no operando o inverso da continuidade da rede."
+description = "A bobina negada copia para o operando BOOL o contrário do estado da rede. Quando a rede chega energizada, grava 0; quando chega sem energia, grava 1. Ela é reescrita a cada scan e costuma representar uma condição de alarme ou uma saída em repouso. Não confunda com a bobina comum, que copia o estado sem inverter."
+common_errors = [
+  "Assumir que a saída desliga quando a rede é energizada; aqui ela liga em repouso.",
+  "Usar NOT_COIL junto com SET ou RESET no mesmo endereço e perder a última escrita.",
+  "Ligar a bobina negada em um endereço somente leitura.",
+]
+
+[[cards.inputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Estado de energia que chega pelo trecho anterior da rede."
+
+[[cards.outputs]]
+name = "Operando"
+kind = "BOOL"
+description = "Bit reescrito com o inverso da continuidade da rede."
+
+[cards.example]
+program = "NO(Start) NOT_COIL(Lamp)"
+tags = { Start = "%IX0.0", Lamp = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Start = false }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Start = true }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Start = false }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Start = true }
+outputs = { Lamp = false }
+
+[cards.profiles.iec]
+name = "NOT_COIL"
+form = "NO(%IX0.0) NOT_COIL(%QX0.0)"
+
+[cards.profiles.siemens]
+name = "NOT_COIL"
+form = "NO(I0.0) NOT_COIL(Q0.0)"
+
+[cards.profiles.slc]
+name = "NOT_COIL"
+form = "XIC(I:0/0) NOT_COIL(O:0/0)"
+
+[cards.profiles.mitsubishi]
+name = "NOT_COIL"
+form = "LD(X0) NOT_COIL(Y0)"
+
+[cards.profiles.clic]
+name = "NOT_COIL"
+form = "NO(I1) NOT_COIL(Q1)"
+
+[[cards]]
+instruction = "SET"
+name = "Memorizar (SET)"
+category = "bit"
+summary = "Fixa um operando BOOL em 1 quando a rede é energizada."
+description = "A instrução SET escreve 1 em um operando BOOL quando recebe continuidade. Depois que a rede perde energia, o operando continua em 1 até um RESET ou outra escrita no mesmo endereço. Ela é muito usada para selos e memórias de alarme. Evite usar SET e COIL no mesmo endereço para não criar escrita duplicada."
+common_errors = [
+  "Achar que SET desliga quando a condição fica falsa; só RESET ou outra escrita tira o 1.",
+  "Usar SET e COIL no mesmo operando em redes diferentes e perder previsibilidade.",
+  "Deixar de prever como o operando será zerado ao reiniciar a rotina.",
+]
+
+[[cards.inputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Quando verdadeira, grava 1 no operando."
+
+[[cards.outputs]]
+name = "Operando"
+kind = "BOOL"
+description = "Bit que permanece em 1 até ser resetado."
+
+[cards.example]
+program = "NO(Start) SET(Lamp)"
+tags = { Start = "%IX0.0", Lamp = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Start = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Start = true }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Start = false }
+outputs = { Lamp = true }
+
+[cards.profiles.iec]
+name = "SET"
+form = "NO(%IX0.0) SET(%QX0.0)"
+
+[cards.profiles.siemens]
+name = "SET"
+form = "NO(I0.0) SET(Q0.0)"
+
+[cards.profiles.slc]
+name = "OTL"
+form = "XIC(I:0/0) OTL(O:0/0)"
+
+[cards.profiles.mitsubishi]
+name = "SET"
+form = "LD(X0) SET(Y0)"
+
+[cards.profiles.clic]
+name = "SET"
+form = "NO(I1) SET(Q1)"
+
+[[cards]]
+instruction = "RESET"
+name = "Desligar (RESET)"
+category = "bit"
+summary = "Zera um operando BOOL quando a rede é energizada."
+description = "A instrução RESET escreve 0 em um operando BOOL quando recebe continuidade. Quando a rede perde energia, o operando mantém o último valor até ser escrito de novo por SET ou outra instrução. Ela é o par natural do SET para encerrar uma memória ou um alarme. Pode ser aplicada em saídas e em marcadores internos que aceitam escrita."
+common_errors = [
+  "Esperar que RESET ligue o operando quando a condição é verdadeira; ele grava 0.",
+  "Usar RESET em um endereço somente leitura.",
+  "Aplicar RESET e SET na mesma rede sem saber qual instrução executa por último.",
+]
+
+[[cards.inputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Quando verdadeira, grava 0 no operando."
+
+[[cards.outputs]]
+name = "Operando"
+kind = "BOOL"
+description = "Bit que permanece em 0 até ser escrito novamente."
+
+[cards.example]
+program = "NO(Stop) RESET(Lamp)"
+initials = { Lamp = true }
+tags = { Stop = "%IX0.0", Lamp = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Stop = false }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Stop = true }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Stop = false }
+outputs = { Lamp = false }
+
+[cards.profiles.iec]
+name = "RESET"
+form = "NO(%IX0.0) RESET(%QX0.0)"
+
+[cards.profiles.siemens]
+name = "RESET"
+form = "NO(I0.0) RESET(Q0.0)"
+
+[cards.profiles.slc]
+name = "OTU"
+form = "XIC(I:0/0) OTU(O:0/0)"
+
+[cards.profiles.mitsubishi]
+name = "RST"
+form = "LD(X0) RST(Y0)"
+
+[cards.profiles.clic]
+name = "RESET"
+form = "NO(I1) RESET(Q1)"
+
+[[cards]]
+instruction = "SR"
+name = "Biestável SR"
+category = "bit"
+summary = "Memoriza um bit com prioridade para o SET."
+description = "O bloco SR recebe a continuidade da rede como entrada de set e um operando BOOL como reset. Se o set estiver ativo, a saída vai para 1; se o reset estiver ativo e o set não, a saída vai para 0. Quando ambos chegam juntos, o set vence e a saída fica em 1. Quando nenhum está ativo, a saída mantém o último valor."
+common_errors = [
+  "Trocar SR por RS e inverter o resultado quando set e reset chegam juntos.",
+  "Esquecer que o reset é um operando ligado ao bloco, não um contato separado na frente do SR.",
+  "Usar um destino que não é BOOL ou que é somente leitura.",
+]
+
+[[cards.inputs]]
+name = "Set"
+kind = "BOOL"
+description = "Continuidade da rede que tenta ligar a saída."
+
+[[cards.inputs]]
+name = "Reset"
+kind = "BOOL"
+description = "Operando que tenta desligar a saída."
+
+[[cards.outputs]]
+name = "Saída"
+kind = "BOOL"
+description = "Bit memorizado, com prioridade para o set."
+
+[cards.example]
+program = "NO(Start) SR(Lamp, Reset)"
+tags = { Start = "%IX0.0", Reset = "%IX0.1", Lamp = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Start = false, Reset = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Start = true, Reset = false }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Start = false, Reset = false }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Start = false, Reset = true }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 400
+inputs = { Start = true, Reset = true }
+outputs = { Lamp = true }
+
+[cards.profiles.iec]
+name = "SR"
+form = "NO(%IX0.0) SR(%QX0.0, %IX0.1)"
+
+[cards.profiles.siemens]
+name = "SR"
+form = "NO(I0.0) SR(Q0.0, I0.1)"
+
+[cards.profiles.slc]
+name = "SR"
+form = "XIC(I:0/0) SR(O:0/0, I:0/1)"
+
+[cards.profiles.mitsubishi]
+name = "SR"
+form = "LD(X0) SR(Y0, X1)"
+
+[cards.profiles.clic]
+name = "SR"
+form = "NO(I1) SR(Q1, I2)"
+
+[[cards]]
+instruction = "RS"
+name = "Biestável RS"
+category = "bit"
+summary = "Memoriza um bit com prioridade para o RESET."
+description = "O bloco RS funciona como uma memória com set e reset. A continuidade da rede aciona o set e o operando indicado aciona o reset. Se ambos chegarem ativos no mesmo scan, o reset vence e a saída vai para 0. Sem nenhum sinal ativo, o bloco conserva o último estado."
+common_errors = [
+  "Esperar que o set vença quando set e reset estão ativos ao mesmo tempo.",
+  "Não ligar o reset do bloco ao sinal certo.",
+  "Usar um destino que não é BOOL ou que é somente leitura.",
+]
+
+[[cards.inputs]]
+name = "Set"
+kind = "BOOL"
+description = "Continuidade da rede que tenta ligar a saída."
+
+[[cards.inputs]]
+name = "Reset"
+kind = "BOOL"
+description = "Operando que tenta desligar a saída e tem prioridade."
+
+[[cards.outputs]]
+name = "Saída"
+kind = "BOOL"
+description = "Bit memorizado, com prioridade para o reset."
+
+[cards.example]
+program = "NO(Start) RS(Lamp, Reset)"
+tags = { Start = "%IX0.0", Reset = "%IX0.1", Lamp = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Start = false, Reset = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Start = true, Reset = false }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Start = false, Reset = false }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Start = false, Reset = true }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 400
+inputs = { Start = true, Reset = true }
+outputs = { Lamp = false }
+
+[cards.profiles.iec]
+name = "RS"
+form = "NO(%IX0.0) RS(%QX0.0, %IX0.1)"
+
+[cards.profiles.siemens]
+name = "RS"
+form = "NO(I0.0) RS(Q0.0, I0.1)"
+
+[cards.profiles.slc]
+name = "RS"
+form = "XIC(I:0/0) RS(O:0/0, I:0/1)"
+
+[cards.profiles.mitsubishi]
+name = "RS"
+form = "LD(X0) RS(Y0, X1)"
+
+[cards.profiles.clic]
+name = "RS"
+form = "NO(I1) RS(Q1, I2)"
