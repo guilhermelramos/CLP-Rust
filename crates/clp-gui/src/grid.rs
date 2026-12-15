@@ -5,6 +5,7 @@ use clp_scenario::Simulation;
 use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
+use std::{cell::Cell, time::Duration};
 
 pub enum Gesture {
     Select(Cursor),
@@ -61,15 +62,46 @@ struct Grid<'a> {
     event: Option<Gesture>,
     zoom: f32,
     online: bool,
+    any_live_wire: Cell<bool>,
+}
+
+fn wire_phase(a: Pos2, b: Pos2, time: f32, zoom: f32) -> f32 {
+    let period = 14.0 * zoom;
+    let delta = b - a;
+    let origin = if delta.x.abs() >= delta.y.abs() {
+        if delta.x >= 0.0 { a.x } else { -a.x }
+    } else if delta.y >= 0.0 {
+        a.x + a.y
+    } else {
+        a.x - a.y
+    };
+    (time * 45.0 * zoom - origin).rem_euclid(period)
 }
 
 impl Grid<'_> {
     fn wire(&self, a: Pos2, b: Pos2, powered: bool) {
         let on = powered && self.online;
-        self.ui.painter().line_segment(
+        let painter = self.ui.painter();
+        painter.line_segment(
             [a, b],
             Stroke::new(if on { 2.9 } else { 1.6 }, if on { LIVE } else { SUB }),
         );
+        if on {
+            self.any_live_wire.set(true);
+            if (b - a).length() > 0.5 {
+                // Global phase along the wire keeps dashes aligned across segments
+                // and flowing in the current direction. Paused mode skips repaints so it freezes.
+                let t = self.ui.input(|i| i.time) as f32;
+                let phase = wire_phase(a, b, t, self.zoom);
+                painter.extend(egui::Shape::dashed_line_with_offset(
+                    &[a, b],
+                    Stroke::new(1.3 * self.zoom, Color32::from_white_alpha(150)),
+                    &[4.0 * self.zoom],
+                    &[10.0 * self.zoom],
+                    phase,
+                ));
+            }
+        }
     }
 
     fn target(&mut self, c: &Cursor, rect: Rect, empty: bool) -> bool {
@@ -195,6 +227,23 @@ impl Grid<'_> {
                     let mut top = cell.top();
                     self.wire(pos2(cell.left(), y), pos2(l, y), power);
                     self.wire(pos2(r, y), pos2(cell.right(), y), on);
+                    let branch_on: Vec<bool> = paths
+                        .iter()
+                        .enumerate()
+                        .map(|(j, path)| {
+                            if !self.online {
+                                false
+                            } else if path.is_empty() {
+                                power
+                            } else {
+                                live_paths
+                                    .and_then(|p| p.get(j))
+                                    .and_then(|nodes| nodes.last())
+                                    .is_some_and(|n| n.powered)
+                            }
+                        })
+                        .collect();
+                    let mut prev_cy = y;
                     for (j, path) in paths.iter().enumerate() {
                         let bottom = top + 75.0 * z * series_size(path).1;
                         let branch = Rect::from_min_max(pos2(l, top), pos2(r, bottom));
@@ -204,10 +253,12 @@ impl Grid<'_> {
                             .unwrap_or_default();
                         let cy = top + 37.5 * z;
                         if j != 0 {
-                            self.wire(pos2(l, y), pos2(l, cy), power);
-                            self.wire(pos2(r, y), pos2(r, cy), on);
+                            self.wire(pos2(l, prev_cy), pos2(l, cy), power);
+                            let right_powered = branch_on[j..].iter().any(|&p| p);
+                            self.wire(pos2(r, cy), pos2(r, prev_cy), right_powered);
                         }
                         self.series(path, right, c.child(j), branch, power);
+                        prev_cy = cy;
                         top = bottom;
                     }
                     let handle = Rect::from_min_max(
@@ -518,6 +569,7 @@ pub fn show(
                 event: None,
                 zoom,
                 online,
+                any_live_wire: Cell::new(false),
             };
             for (i, rung) in editor.project.program.rungs.iter().enumerate() {
                 let h = series_size(&rung.elements).1 * 75.0 * zoom + 34.0;
@@ -525,6 +577,15 @@ pub fn show(
                 if grid.ui.is_rect_visible(rect) {
                     grid.rung(i, rect);
                 }
+            }
+            if online
+                && grid.any_live_wire.get()
+                && !sim.plc.paused()
+                && sim.plc.breakpoint().is_none()
+            {
+                grid.ui
+                    .ctx()
+                    .request_repaint_after(Duration::from_millis(16));
             }
             grid.ui.add_space(10.0);
             grid.ui.horizontal(|ui| {
@@ -545,4 +606,123 @@ pub fn show(
             event = grid.event;
         });
     event
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clp_core::{Mode, Value};
+    use clp_scenario::LESSONS;
+    use eframe::egui::{Context, RawInput, Shape};
+
+    fn run_grid(
+        ctx: &Context,
+        editor: &Editor,
+        sim: &Simulation,
+        online: bool,
+        time: f64,
+    ) -> (Vec<egui::epaint::ClippedShape>, Duration) {
+        let mut shapes = Vec::new();
+        let mut delay = Duration::MAX;
+        for _ in 0..3 {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 500.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    show(ui, editor, sim, online, 1.0);
+                });
+            });
+            out.textures_delta.clear();
+            delay = out
+                .viewport_output
+                .values()
+                .next()
+                .map_or(Duration::MAX, |v| v.repaint_delay);
+            shapes = out.shapes;
+        }
+        (shapes, delay)
+    }
+
+    fn current_dashes(shapes: &[egui::epaint::ClippedShape]) -> Vec<[Pos2; 2]> {
+        let dash_color = Color32::from_white_alpha(150);
+        shapes
+            .iter()
+            .filter_map(|item| match item.shape {
+                Shape::LineSegment { points, stroke } if stroke.color == dash_color => Some(points),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn wire_phase_aligns_across_connected_segments() {
+        let period = 14.0_f32;
+        let t = 0.35;
+        // Horizontal continuity: end of segment 1 matches start of segment 2
+        let p1 = wire_phase(pos2(10.0, 50.0), pos2(60.0, 50.0), t, 1.0);
+        let p2 = wire_phase(pos2(60.0, 50.0), pos2(120.0, 50.0), t, 1.0);
+        let global1 = (10.0 + p1).rem_euclid(period);
+        let global2 = (60.0 + p2).rem_euclid(period);
+        assert!((global1 - global2).abs() < 1e-4);
+
+        // Vertical upward continuity (seal-in return bus)
+        let u1 = wire_phase(pos2(200.0, 180.0), pos2(200.0, 105.0), t, 1.0);
+        let u2 = wire_phase(pos2(200.0, 105.0), pos2(200.0, 30.0), t, 1.0);
+        let y1 = (180.0 - u1).rem_euclid(period);
+        let y2 = (105.0 - u2).rem_euclid(period);
+        assert!((y1 - y2).abs() < 1e-4);
+    }
+
+    #[test]
+    fn energized_seal_in_wires_animate_in_run_and_stop_when_offline()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let project = LESSONS
+            .iter()
+            .find(|l| l.id == "motor")
+            .ok_or("missing motor lesson")?
+            .project()?;
+        let editor = Editor::new(project.clone());
+        let mut sim = Simulation::new(&project)?;
+        sim.mode(Mode::Run)?;
+        // Press start to latch KM, then release so only the seal-in branch conducts.
+        sim.plant.set_control("start", Value::Bool(true))?;
+        sim.tick(false)?;
+        sim.plant.set_control("start", Value::Bool(false))?;
+        sim.tick(false)?;
+        assert_eq!(sim.plant.signal("start")?, Value::Bool(false));
+        assert_eq!(sim.plant.signal("main")?, Value::Bool(true));
+
+        let ctx = Context::default();
+        let (shapes_t0, delay_run) = run_grid(&ctx, &editor, &sim, true, 0.0);
+        let (shapes_t1, _) = run_grid(&ctx, &editor, &sim, true, 0.1);
+        let dashes_t0 = current_dashes(&shapes_t0);
+        let dashes_t1 = current_dashes(&shapes_t1);
+
+        assert!(!dashes_t0.is_empty(), "expected current dashes in RUN");
+        assert_ne!(dashes_t0, dashes_t1, "dashes must advance with time");
+        assert!(
+            dashes_t0
+                .iter()
+                .any(|[a, b]| (a.x - b.x).abs() < 0.1 && (a.y - b.y).abs() > 0.5),
+            "expected dashes on vertical seal-in wires"
+        );
+        assert!(
+            delay_run <= Duration::from_millis(20),
+            "RUN must schedule repaint for wire current animation"
+        );
+
+        // Pausing freezes repaint requests while keeping energized state visible.
+        sim.plc.pause();
+        let (shapes_paused, delay_paused) = run_grid(&ctx, &editor, &sim, true, 0.1);
+        assert!(!current_dashes(&shapes_paused).is_empty());
+        assert!(delay_paused > Duration::from_millis(100));
+
+        // Offline mode shows no current dashes.
+        let (shapes_off, _) = run_grid(&ctx, &editor, &sim, false, 0.1);
+        assert!(current_dashes(&shapes_off).is_empty());
+        Ok(())
+    }
 }
