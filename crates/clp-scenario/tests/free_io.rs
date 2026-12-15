@@ -329,3 +329,20 @@ fn the_clic_explains_that_it_has_no_analog_output() -> Result<(), Error> {
     assert!(error.contains("saídas analógicas"), "{error}");
     Ok(())
 }
+
+#[test]
+fn a_new_device_skips_the_addresses_that_existing_tags_already_name() -> Result<(), Error> {
+    let mut p = Project::free("Alias", "siemens")?;
+    p.tags.insert("SPARE".into(), "I0.0".into());
+    let wired = p.add_io(IoElement::new("start", START))?;
+    assert_eq!(wired, vec![("start".to_owned(), "I0.1".to_owned())]);
+    assert_eq!(p.tags.get("SPARE").map(String::as_str), Some("I0.0"));
+    // The same holds for an output claimed by a tag, and for a tag of the device's own name.
+    p.tags.insert("SPARE_Q".into(), "Q0.0".into());
+    let wired = p.add_io(IoElement::new("motor", IoKind::Motor))?;
+    assert_eq!(wired, vec![("motor".to_owned(), "Q0.1".to_owned())]);
+    p.tags.insert("STOP".into(), "I0.5".into());
+    let wired = p.add_io(IoElement::new("stop", STOP))?;
+    assert_eq!(wired, vec![("stop".to_owned(), "I0.5".to_owned())]);
+    Ok(())
+}
