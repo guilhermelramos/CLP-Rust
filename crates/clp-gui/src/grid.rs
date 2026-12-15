@@ -1,6 +1,6 @@
 use crate::{Cursor, Editor, style::*};
-use clp_core::{Area, Node, Operation, ProcessImage};
-use clp_ladder::{Element, resolve};
+use clp_core::{Address, Area, Node, Operation, ProcessImage, Value};
+use clp_ladder::{Element, literal, resolve};
 use clp_scenario::Simulation;
 use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
@@ -53,6 +53,12 @@ fn simple(op: &str) -> bool {
 }
 fn coil(op: &str) -> bool {
     matches!(op, "COIL" | "NOT_COIL" | "SET" | "RESET")
+}
+
+struct BlockProgress {
+    ratio: f32,
+    summary: String,
+    active: bool,
 }
 
 struct Grid<'a> {
@@ -380,28 +386,164 @@ impl Grid<'_> {
                 StrokeKind::Inside,
             );
             let text = painter.with_clip_rect(body.shrink(2.0).intersect(painter.clip_rect()));
-            text.text(
-                point(0.0, -22.0),
-                Align2::CENTER_CENTER,
-                op,
-                bold(12.5 * z),
-                color,
-            );
-            let (first, second) = self.details(args);
-            text.text(
-                point(0.0, 0.0),
-                Align2::CENTER_CENTER,
-                first,
-                FontId::monospace(11.5 * z),
-                p.ink,
-            );
-            text.text(
-                point(0.0, 21.0),
-                Align2::CENTER_CENTER,
-                second,
-                FontId::monospace(11.5 * z),
-                if on { p.live } else { p.sub },
-            );
+            if let Some(prog) = self.block_progress(op, args) {
+                let (first, _) = self.details(args);
+                text.text(
+                    point(0.0, -20.5),
+                    Align2::CENTER_CENTER,
+                    op,
+                    bold(12.5 * z),
+                    color,
+                );
+                text.text(
+                    point(0.0, -5.5),
+                    Align2::CENTER_CENTER,
+                    first,
+                    FontId::monospace(11.0 * z),
+                    p.ink,
+                );
+                let value_color = if on {
+                    p.live
+                } else if prog.active {
+                    p.blue
+                } else {
+                    p.sub
+                };
+                text.text(
+                    point(0.0, 8.5),
+                    Align2::CENTER_CENTER,
+                    prog.summary,
+                    FontId::monospace(11.0 * z),
+                    value_color,
+                );
+                let track = Rect::from_min_max(
+                    pos2(body.left() + 8.0 * z, center.y + 17.5 * z),
+                    pos2(body.right() - 8.0 * z, center.y + 23.5 * z),
+                );
+                painter.rect_filled(track, 3.0 * z, p.line.gamma_multiply(0.55));
+                if prog.ratio > 0.0 {
+                    let fill_w = (track.width() * prog.ratio).max(3.0 * z).min(track.width());
+                    let fill_rect = Rect::from_min_size(track.min, vec2(fill_w, track.height()));
+                    painter.rect_filled(fill_rect, 3.0 * z, if on { p.live } else { p.blue });
+                }
+            } else {
+                text.text(
+                    point(0.0, -22.0),
+                    Align2::CENTER_CENTER,
+                    op,
+                    bold(12.5 * z),
+                    color,
+                );
+                let (first, second) = self.details(args);
+                text.text(
+                    point(0.0, 0.0),
+                    Align2::CENTER_CENTER,
+                    first,
+                    FontId::monospace(11.5 * z),
+                    p.ink,
+                );
+                text.text(
+                    point(0.0, 21.0),
+                    Align2::CENTER_CENTER,
+                    second,
+                    FontId::monospace(11.5 * z),
+                    if on { p.live } else { p.sub },
+                );
+            }
+        }
+    }
+
+    fn operand_value(&self, token: &str) -> Option<Value> {
+        if let Ok(addr) = resolve(&self.sim.profile, &self.sim.tags, token) {
+            self.sim.plc.memory.read(addr).ok()
+        } else {
+            literal(token)
+        }
+    }
+
+    fn block_progress(&self, op: &str, args: &[String]) -> Option<BlockProgress> {
+        if !self.online {
+            return None;
+        }
+        let instance = resolve(&self.sim.profile, &self.sim.tags, args.first()?).ok()?;
+        match op {
+            "TON" | "TOF" | "TP" | "RTO" | "TONR" => {
+                let Value::Time(et) = self
+                    .sim
+                    .plc
+                    .memory
+                    .read(Address::new(Area::TimerEt, instance.index))
+                    .ok()?
+                else {
+                    return None;
+                };
+                let pt = args
+                    .get(1)
+                    .and_then(|tok| self.operand_value(tok))
+                    .or_else(|| {
+                        self.sim
+                            .plc
+                            .memory
+                            .read(Address::new(Area::TimerPt, instance.index))
+                            .ok()
+                    })
+                    .and_then(|v| match v {
+                        Value::Time(ms) => Some(ms),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                let ratio = if pt > 0 {
+                    (et as f32 / pt as f32).clamp(0.0, 1.0)
+                } else {
+                    f32::from(et > 0)
+                };
+                let summary = if pt > 0 {
+                    format!("{et}/{pt} ms")
+                } else {
+                    format!("ET = {et} ms")
+                };
+                Some(BlockProgress {
+                    ratio,
+                    summary,
+                    active: et > 0,
+                })
+            }
+            "CTU" | "CTD" | "CTUD" => {
+                let Value::Int(cv) = self
+                    .sim
+                    .plc
+                    .memory
+                    .read(Address::new(Area::CounterCv, instance.index))
+                    .ok()?
+                else {
+                    return None;
+                };
+                let pv = args
+                    .get(1)
+                    .and_then(|tok| self.operand_value(tok))
+                    .and_then(|v| match v {
+                        Value::Int(n) => Some(i32::from(n)),
+                        Value::DInt(n) => Some(n),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                let ratio = if pv > 0 {
+                    (f32::from(cv.max(0)) / pv as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let summary = if pv > 0 {
+                    format!("CV {cv}/{pv}")
+                } else {
+                    format!("CV = {cv}")
+                };
+                Some(BlockProgress {
+                    ratio,
+                    summary,
+                    active: cv > 0,
+                })
+            }
+            _ => None,
         }
     }
 
@@ -738,6 +880,77 @@ mod tests {
         // Offline mode shows no current dashes.
         let (shapes_off, _) = run_grid(&ctx, &editor, &sim, false, 0.1);
         assert!(current_dashes(&shapes_off).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn timer_and_counter_blocks_render_progress_bars_when_online()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut project = LESSONS
+            .iter()
+            .find(|l| l.id == "motor")
+            .ok_or("missing motor lesson")?
+            .project()?;
+        project.program = "NO($ON) TON(T0, T#1s)\nNO($ON) TP(T1, T#500ms)\nNO(START) CTU(C0, 4)\nNO(START) TOF(T2, T#1s)"
+            .parse()?;
+        let editor = Editor::new(project.clone());
+        let mut sim = Simulation::new(&project)?;
+        sim.mode(Mode::Run)?;
+
+        // Pulse START twice to advance CTU to 2/4 and run ~500 ms so TON is mid-way.
+        sim.plant.set_control("start", Value::Bool(true))?;
+        sim.tick(false)?;
+        sim.plant.set_control("start", Value::Bool(false))?;
+        sim.tick(false)?;
+        sim.plant.set_control("start", Value::Bool(true))?;
+        for _ in 0..48 {
+            sim.tick(false)?;
+        }
+
+        let ctx = Context::default();
+        crate::style::configure(&ctx);
+        let (shapes_on, _) = run_grid(&ctx, &editor, &sim, true, 0.2);
+        let texts: Vec<String> = shapes_on
+            .iter()
+            .filter_map(|item| match &item.shape {
+                Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|t| t.contains("/1000 ms")),
+            "expected ET/PT label for TON/TOF, got {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t == "CV 2/4"),
+            "expected CV 2/4 label for CTU, got {texts:?}"
+        );
+        let progress_fills = shapes_on
+            .iter()
+            .filter(|item| {
+                matches!(
+                    &item.shape,
+                    Shape::Rect(r) if (r.fill == BLUE || r.fill == LIVE) && (r.rect.height() - 6.0).abs() < 0.5
+                )
+            })
+            .count();
+        assert!(
+            progress_fills >= 2,
+            "expected filled progress bars for active timer/counter blocks, got {progress_fills}"
+        );
+
+        // Offline mode does not render progress bars.
+        let (shapes_off, _) = run_grid(&ctx, &editor, &sim, false, 0.2);
+        let offline_bars = shapes_off
+            .iter()
+            .filter(|item| {
+                matches!(
+                    &item.shape,
+                    Shape::Rect(r) if (r.fill == BLUE || r.fill == LIVE) && (r.rect.height() - 6.0).abs() < 0.5
+                )
+            })
+            .count();
+        assert_eq!(offline_bars, 0);
         Ok(())
     }
 }
