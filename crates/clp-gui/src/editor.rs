@@ -10,6 +10,12 @@ pub struct Cursor {
     pub index: usize,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct Placement {
+    pub at: Cursor,
+    pub parallel: bool,
+}
+
 impl Cursor {
     pub fn root(rung: usize, index: usize) -> Self {
         Self {
@@ -152,6 +158,46 @@ impl Editor {
                     c.index = (c.index + usize::from(c.index < series.len())).min(series.len());
                     series.insert(c.index, element);
                 }
+            }
+        });
+    }
+
+    /// Commit the exact previewed gap or fork and its first block together.
+    pub(crate) fn place(&mut self, placement: Placement, element: Element) {
+        self.change(move |p, selected| {
+            let Placement { at, parallel } = placement;
+            let Some(series) = at.series_mut(&mut p.program) else {
+                return;
+            };
+            if parallel {
+                if at.path.len() >= 32 || at.index >= series.len() {
+                    return;
+                }
+                let original = series.remove(at.index);
+                series.insert(
+                    at.index,
+                    Element::Parallel(vec![vec![original], vec![element]]),
+                );
+                *selected = at.child(1);
+            } else if at.index <= series.len() {
+                series.insert(at.index, element);
+                *selected = at;
+            }
+        });
+    }
+
+    pub(crate) fn move_rung(&mut self, from: usize, to: usize) {
+        let len = self.project.program.rungs.len();
+        if from == to || from >= len || to >= len {
+            return;
+        }
+        self.change(|p, selected| {
+            let rung = p.program.rungs.remove(from);
+            p.program.rungs.insert(to, rung);
+            if selected.rung == from {
+                selected.rung = to;
+            } else {
+                *selected = Cursor::root(to, 0);
             }
         });
     }

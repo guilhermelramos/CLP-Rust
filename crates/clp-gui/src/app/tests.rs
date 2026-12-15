@@ -437,6 +437,7 @@ fn operand_autocomplete_suggests_tags_addresses_and_flags_invalid() -> TestResul
     let ctx = Context::default();
     Workbench::configure(&ctx);
     app.block = Some(BlockDialog {
+        placement: None,
         op: "NO".into(),
         args: "Q99.9".into(),
         replace: false,
@@ -2241,5 +2242,146 @@ fn tags_and_properties_sidebar_edits_elements_and_creates_tags_inline() -> TestR
     assert!(fx_app.commit_text());
     assert!(fx_app.recompile());
 
+    Ok(())
+}
+
+fn drag_preview(app: &mut Workbench, ctx: &Context, from: egui::Pos2, to: egui::Pos2, label: &str) {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(
+        app,
+        ctx,
+        vec![egui::Event::PointerMoved(from), button(from, true)],
+    );
+    frame(
+        app,
+        ctx,
+        vec![egui::Event::PointerMoved(from + vec2(10.0, 0.0))],
+    );
+    let shapes = frame(app, ctx, vec![egui::Event::PointerMoved(to)]);
+    assert!(
+        shapes
+            .iter()
+            .any(|item| matches!(&item.shape,egui::Shape::Text(t) if t.galley.text()==label)),
+        "missing {label} at {to:?}"
+    );
+    frame(app, ctx, vec![button(to, false)]);
+}
+
+#[test]
+fn drag_palette_and_rung_with_history() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.zoom = 1.0;
+    let rungs = &mut app.editor.project.program.rungs;
+    rungs.clear();
+    for name in ["Primeira", "Segunda", "Terceira"] {
+        rungs.push(clp_ladder::Rung {
+            comment: name.into(),
+            ..Default::default()
+        });
+    }
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let center = |label: &str| {
+        shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| format!("missing {label}"))
+    };
+    let block = center("+ Bloco")?;
+    let icon = shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r)
+                if (r.rect.width() - 42.0).abs() < 1.0
+                    && (r.rect.center().y - block.y).abs() < 6.0 =>
+            {
+                Some(r.rect.center())
+            }
+            _ => None,
+        })
+        .min_by(|a, b| a.x.total_cmp(&b.x))
+        .ok_or("missing icon")?;
+    let cell = center("+ Inserir")?;
+    let before = app.editor.project.clone();
+    drag_preview(&mut app, &ctx, block, cell, "Inserir");
+    assert_eq!(app.block.as_ref().map(|b| b.op.as_str()), Some("TON"));
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, "Cancelar")?;
+    frame(&mut app, &ctx, vec![]);
+    assert!(!app.editor.can_undo());
+    assert_eq!(before, app.editor.project);
+    let apply = |app: &mut Workbench| -> TestResult {
+        let dialog = app.block.as_mut().ok_or("missing dialog")?;
+        assert_eq!(dialog.op, "NO");
+        dialog.args = "I0.0".into();
+        for _ in 0..2 {
+            frame(app, &ctx, vec![]);
+        }
+        click(app, &ctx, "Aplicar")?;
+        frame(app, &ctx, vec![]);
+        Ok(())
+    };
+    drag_preview(&mut app, &ctx, icon, cell, "Inserir");
+    apply(&mut app)?;
+    let single = app.editor.project.clone();
+    assert_eq!(single.program.rungs[0].elements.len(), 1);
+    drag_preview(&mut app, &ctx, icon, cell + vec2(0.0, 25.0), "Novo ramo");
+    apply(&mut app)?;
+    let fork = app.editor.project.clone();
+    assert_eq!(app.editor.selected, Cursor::root(0, 0).child(1));
+    app.editor.history(true);
+    assert_eq!(app.editor.project, single);
+    app.editor.history(false);
+    assert_eq!(app.editor.project, fork);
+    frame(&mut app, &ctx, vec![]);
+    drag_preview(&mut app, &ctx, icon, cell + vec2(40.0, 75.0), "Depois");
+    apply(&mut app)?;
+    assert_eq!(app.editor.selected.index, 1);
+    assert_eq!(app.editor.selected.path, vec![(0, 1)]);
+    app.editor.history(true);
+    assert_eq!(app.editor.project, fork);
+    app.editor.history(true);
+    app.editor.history(true);
+    assert_eq!(app.editor.project, before);
+    frame(&mut app, &ctx, vec![]);
+    drag_preview(
+        &mut app,
+        &ctx,
+        center("Primeira")?,
+        center("Terceira")? + vec2(0.0, 65.0),
+        "Rede 1 → 3",
+    );
+    assert_eq!(
+        app.editor
+            .project
+            .program
+            .rungs
+            .iter()
+            .map(|r| r.comment.as_str())
+            .collect::<Vec<_>>(),
+        ["Segunda", "Terceira", "Primeira"]
+    );
+    app.editor.history(true);
+    assert_eq!(app.editor.project, before);
+    frame(&mut app, &ctx, vec![]);
+    drag_preview(&mut app, &ctx, icon, cell, "Inserir");
+    app.editor.delete_rung();
+    let changed = app.editor.project.clone();
+    apply(&mut app)?;
+    assert_eq!(app.editor.project, changed);
     Ok(())
 }

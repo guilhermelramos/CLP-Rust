@@ -60,6 +60,7 @@ enum ExerciseTab {
 }
 
 struct BlockDialog {
+    placement: Option<(crate::editor::Placement, clp_ladder::Rung)>,
     op: String,
     args: String,
     replace: bool,
