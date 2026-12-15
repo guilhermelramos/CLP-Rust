@@ -170,3 +170,23 @@ Um array é declarado no valor de uma tag, sem mudar o formato do projeto RON: `
 Operandos usam `Array[i]` ou `Array[Idx]`. O índice constante é um inteiro (aceita `INT#`/`DINT#`) e o variável é uma palavra INT ou DINT lida na execução; o índice é validado em cada acesso e, fora de `a..b`, o scan falha com `Error::ArrayIndex`: `Índice X fora dos limites do array (válidos: a..b)`, deixando o CLP em STOP com a mensagem em `Plc::fault()`. Um array sem índice é erro de compilação. Como os elementos são células comuns dos bancos de memória, snapshot/restore, retenção, forçamento de E/S, observação e asserções funcionam sem estrutura paralela. `Simulation::variable` resolve `Array[i]` e também `Array[Idx]` lendo o índice atual do CLP; a observação fora dos limites devolve o mesmo erro claro.
 
 Na referência cruzada, índice constante aponta só o elemento certo; índice variável marca todos os elementos da faixa (escrita ou leitura) e a palavra do índice como leitura. A verificação de bobina dupla usa o mesmo critério e só acusa quando o índice constante identifica um único elemento. O trace CSV ganha uma coluna `tag.Nome[i]` por elemento de array declarado. A conversão de perfil reescreve o endereço base da declaração no dialeto do destino e recusa se a faixa não couber no perfil novo. `clp_ladder::arrays` expõe `ArrayDecl` (limites, tipo, base, `len`, `address`, `indices`) e `Compiled::arrays` entrega o mesmo mapa pronto para a GUI; `ArrayDecl::format` gera a declaração canônica com endereço explícito. A alocação automática evita apenas endereços declarados em tags, arrays e UDTs; se o Ladder usar endereços diretos fora das tags, prefira uma base explícita para não haver sobreposição.
+
+## UDTs (L5)
+
+`Project::udts` é um mapa opcional de tipos estruturados do usuário, omitido do RON quando vazio para não alterar projetos antigos. Cada tipo tem campos escalares BOOL, INT, DINT, REAL ou TIME em ordem de nome (mapa), por exemplo no projeto RON:
+
+```ron
+udts: {
+    "Motor": (
+        fields: {
+            "Fault": BOOL,
+            "Run": BOOL,
+            "Speed": INT,
+        },
+    ),
+},
+```
+
+O nome do tipo e os campos precisam ser identificadores que não colidem com literais nem com endereços do perfil; um tipo sem campos é recusado. Uma tag de UDT é declarada no mapa de tags pelo nome do tipo (`"Motor1": "Motor"`), como as tags escalares e arrays continuam sendo strings no RON. Os campos são alocados automaticamente no banco do tipo de cada campo, em ordem de nome da tag e depois do campo, pulando tags escalares, arrays e campos já ocupados; a alocação é determinística e compartilha o mesmo espaço livre dos arrays (L4). `clp_ladder::symbols(profile, tags, udts)` devolve `Symbols { arrays, udts }`, com `UdtDecl { type_name, fields: BTreeMap<String, Address> }`; `Compiled::udts` entrega o mesmo resultado para a GUI. Um tipo escalar desconhecido na tag vira erro claro de compilação.
+
+No Ladder o acesso é `Tag.Campo` (por exemplo `NO(Motor1.Run)`, `MOVE(50, Motor1.Speed)`), em qualquer instrução que aceite endereço, leitura ou escrita, e os campos são células comuns: snapshot/restore, retenção, observação, referência cruzada, diagnósticos, métricas e bobina dupla funcionam como em endereços escalares. `Motor1` sozinho é erro de compilação e de observação, pedindo um campo. `Simulation::variable("Motor1.Run")` observa o campo; o trace CSV ganha uma coluna `tag.Motor1.Run` por campo de cada tag de UDT. Asserções e eventos também podem usar o token qualificado. `tag_meta` aceita chaves de campo (`"Motor1.Speed": (initial: "12", ...)`) para valor inicial do campo. `compile_with_udts`, `resolve_typed`, `resolve_typed_with_index`, `diagnose_with_udts` e `program_metrics_with_udts` recebem as definições; as APIs antigas continuam equivalentes a um mapa de UDTs vazio. A conversão de perfil preserva `udts` e os nomes dos campos, realocando os campos no novo perfil e recusando se faltar banco (por exemplo REAL/DINT no CLIC).

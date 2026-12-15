@@ -1,8 +1,17 @@
 //! Array declarations stored in the tag map as `ARRAY[a..b] OF tipo AT base`.
+use crate::udts::{UdtDecl, UdtDefs, validate_udts};
 use crate::{Error, Tags};
 use clp_core::{Address, Area, DataType};
 use clp_profiles::Profile;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Resolved symbols of a project: array declarations and UDT tags, with field
+/// addresses allocated deterministically when not explicit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Symbols {
+    pub arrays: BTreeMap<String, ArrayDecl>,
+    pub udts: BTreeMap<String, UdtDecl>,
+}
 
 /// A declared array mapped onto consecutive cells of a profile memory bank.
 /// `base` is the address of element `low`; element `i` is at
@@ -336,13 +345,14 @@ fn resolved_decl(name: &str, parsed: &Parsed, profile: &Profile) -> Result<Array
     })
 }
 
-/// Parse and validate all array declarations in `tags`. Arrays without an
-/// explicit base address are allocated deterministically in tag name order,
-/// avoiding addresses already used by scalar tags and other arrays.
-pub fn arrays(profile: &Profile, tags: &Tags) -> Result<BTreeMap<String, ArrayDecl>, Error> {
-    let mut order = Vec::new();
-    let mut pending = BTreeMap::new();
-    let mut result = BTreeMap::new();
+/// Parse and allocate array declarations plus UDT tags. Explicit bases are
+/// reserved first, then automatic arrays and UDT fields are allocated in tag
+/// name order, skipping scalar tags and addresses already taken.
+pub fn symbols(profile: &Profile, tags: &Tags, definitions: &UdtDefs) -> Result<Symbols, Error> {
+    validate_udts(profile, definitions)?;
+    let mut pending_arrays = BTreeMap::new();
+    let mut pending_udts = BTreeSet::new();
+    let mut arrays = BTreeMap::new();
     let mut occupied: BTreeSet<Address> = BTreeSet::new();
     for (name, text) in tags {
         if is_array(text) {
@@ -352,39 +362,82 @@ pub fn arrays(profile: &Profile, tags: &Tags) -> Result<BTreeMap<String, ArrayDe
                 for address in decl.addresses() {
                     occupied.insert(address);
                 }
-                result.insert(name.clone(), decl);
+                arrays.insert(name.clone(), decl);
             } else {
-                pending.insert(name.clone(), decl);
-                order.push(name.clone());
+                pending_arrays.insert(name.clone(), decl);
             }
+        } else if definitions.contains_key(text.trim()) {
+            pending_udts.insert(name.clone());
         } else if let Ok(address) = profile.address(text) {
             occupied.insert(address);
         }
     }
-    for name in order {
-        let Some(mut decl) = pending.remove(&name) else {
-            continue;
-        };
-        let area = decl.base.area;
-        let count = profile.memory.count(area);
-        let len = decl.len();
-        let start = (0..=count.saturating_sub(len)).find(|&start| {
-            (0..len).all(|offset| !occupied.contains(&Address::new(area, start + offset)))
-        });
-        let Some(start) = start else {
-            return Err(tag_error(
-                &name,
-                format!(
-                    "não há {} endereços livres em {:?} no perfil {}",
-                    len, area, profile.name
-                ),
-            ));
-        };
-        decl.base = Address::new(area, start);
-        for address in decl.addresses() {
-            occupied.insert(address);
+    let pending: BTreeSet<String> = pending_arrays
+        .keys()
+        .chain(pending_udts.iter())
+        .cloned()
+        .collect();
+    let mut udts = BTreeMap::new();
+    for name in pending {
+        if let Some(mut decl) = pending_arrays.remove(&name) {
+            let area = decl.base.area;
+            let count = profile.memory.count(area);
+            let len = decl.len();
+            let start = (0..=count.saturating_sub(len)).find(|&start| {
+                (0..len).all(|offset| !occupied.contains(&Address::new(area, start + offset)))
+            });
+            let Some(start) = start else {
+                return Err(tag_error(
+                    &name,
+                    format!(
+                        "não há {} endereços livres em {:?} no perfil {}",
+                        len, area, profile.name
+                    ),
+                ));
+            };
+            decl.base = Address::new(area, start);
+            for address in decl.addresses() {
+                occupied.insert(address);
+            }
+            arrays.insert(name, decl);
+        } else if pending_udts.contains(&name) {
+            let type_name = tags
+                .get(&name)
+                .map(|text| text.trim())
+                .unwrap_or("")
+                .to_string();
+            let Some(definition) = definitions.get(&type_name) else {
+                return Err(tag_error(
+                    &name,
+                    format!("tipo UDT '{type_name}' não definido"),
+                ));
+            };
+            let mut fields = BTreeMap::new();
+            for (field, kind) in &definition.fields {
+                let area = default_area(*kind);
+                let count = profile.memory.count(area);
+                let Some(index) =
+                    (0..count).find(|&index| !occupied.contains(&Address::new(area, index)))
+                else {
+                    return Err(tag_error(
+                        &format!("{name}.{field}"),
+                        format!(
+                            "não há endereço livre em {:?} no perfil {}",
+                            area, profile.name
+                        ),
+                    ));
+                };
+                let address = Address::new(area, index);
+                occupied.insert(address);
+                fields.insert(field.clone(), address);
+            }
+            udts.insert(name, UdtDecl { type_name, fields });
         }
-        result.insert(name, decl);
     }
-    Ok(result)
+    Ok(Symbols { arrays, udts })
+}
+
+/// Parse and validate all array declarations in `tags` without UDT types.
+pub fn arrays(profile: &Profile, tags: &Tags) -> Result<BTreeMap<String, ArrayDecl>, Error> {
+    Ok(symbols(profile, tags, &UdtDefs::new())?.arrays)
 }

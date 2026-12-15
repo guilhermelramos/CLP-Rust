@@ -86,9 +86,9 @@ impl Project {
             }
             mapping.elements(&mut rung.elements, &pins)?;
         }
-        let old_arrays = clp_ladder::arrays(&self.profile, &self.tags)?;
+        let old_symbols = clp_ladder::symbols(&self.profile, &self.tags, &self.udts)?;
         for (name, value) in &mut next.tags {
-            if let Some(decl) = old_arrays.get(name) {
+            if let Some(decl) = old_symbols.arrays.get(name) {
                 for address in decl.addresses() {
                     if !profile.memory.contains(address) {
                         return Err(Error::Invalid(format!(
@@ -98,7 +98,7 @@ impl Project {
                     }
                 }
                 *value = decl.format(&profile);
-            } else {
+            } else if !old_symbols.udts.contains_key(name) {
                 *value = mapping.translate(value)?;
             }
         }

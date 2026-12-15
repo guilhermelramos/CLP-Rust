@@ -1,5 +1,8 @@
 //! Program complexity and style metrics for lesson stars.
-use crate::{Diagram, Element, Error, Tags, compile, resolve};
+use crate::arrays::Symbols;
+use crate::compile::resolve_with_symbols;
+use crate::udts::UdtDefs;
+use crate::{Diagram, Element, Error, Tags, compile, compile_with_udts};
 use clp_core::Address;
 use clp_profiles::Profile;
 use std::collections::BTreeMap;
@@ -45,7 +48,22 @@ pub fn program_metrics(
     Ok(compile(diagram, profile, tags)?.metrics)
 }
 
-pub(crate) fn compute(diagram: &Diagram, profile: &Profile, tags: &Tags) -> ProgramMetrics {
+/// Program metrics for a project that declares UDT types.
+pub fn program_metrics_with_udts(
+    diagram: &Diagram,
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+) -> Result<ProgramMetrics, Error> {
+    Ok(compile_with_udts(diagram, profile, tags, udts)?.metrics)
+}
+
+pub(crate) fn compute(
+    diagram: &Diagram,
+    profile: &Profile,
+    tags: &Tags,
+    symbols: &Symbols,
+) -> ProgramMetrics {
     let mut metrics = ProgramMetrics {
         rungs: diagram.rungs.len(),
         ..ProgramMetrics::default()
@@ -55,7 +73,15 @@ pub(crate) fn compute(diagram: &Diagram, profile: &Profile, tags: &Tags) -> Prog
         if !rung.elements.is_empty() {
             metrics.code_rungs += 1;
         }
-        walk(&rung.elements, 0, &mut metrics, &mut coils, profile, tags);
+        walk(
+            &rung.elements,
+            0,
+            &mut metrics,
+            &mut coils,
+            profile,
+            tags,
+            symbols,
+        );
     }
     metrics.duplicate_coils = coils.values().map(|count| count.saturating_sub(1)).sum();
     metrics
@@ -68,6 +94,7 @@ fn walk(
     coils: &mut BTreeMap<Address, usize>,
     profile: &Profile,
     tags: &Tags,
+    symbols: &Symbols,
 ) {
     for element in elements {
         match element {
@@ -75,7 +102,7 @@ fn walk(
                 metrics.parallel_branches += 1;
                 metrics.max_branch_depth = metrics.max_branch_depth.max(depth + 1);
                 for path in paths {
-                    walk(path, depth + 1, metrics, coils, profile, tags);
+                    walk(path, depth + 1, metrics, coils, profile, tags, symbols);
                 }
             }
             Element::Block { op, args } => {
@@ -89,7 +116,15 @@ fn walk(
                 }
                 if matches!(op.as_str(), "COIL" | "NOT_COIL")
                     && let Some(token) = args.first()
-                    && let Ok(address) = resolve(profile, tags, token)
+                    && let Ok(address) = resolve_with_symbols(
+                        profile,
+                        tags,
+                        symbols,
+                        token,
+                        &|_| -> Result<clp_core::Value, clp_core::Error> {
+                            Err(clp_core::Error::Invalid("Índice variável".into()))
+                        },
+                    )
                 {
                     *coils.entry(address).or_insert(0) += 1;
                 }

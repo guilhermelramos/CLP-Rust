@@ -298,6 +298,9 @@ pub struct Project {
     pub tags: Tags,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tag_meta: BTreeMap<String, TagMeta>,
+    /// User-defined structured types, omitted from RON when empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub udts: clp_ladder::UdtDefs,
     pub wiring: Wiring,
     pub scenarios: Vec<Scenario>,
     #[serde(default)]
@@ -314,6 +317,7 @@ impl Project {
             program,
             tags: scenario.tags.clone(),
             tag_meta: BTreeMap::new(),
+            udts: BTreeMap::new(),
             wiring: scenario.wiring.clone(),
             scenarios: vec![scenario],
             active: 0,
@@ -386,6 +390,7 @@ impl Project {
     pub fn parse_ron(source: &str) -> Result<Self> {
         let project: Self = ron::from_str(source).map_err(|e| Error::Project(e.to_string()))?;
         project.profile.validate()?;
+        clp_ladder::validate_udts(&project.profile, &project.udts)?;
         project.scenario()?;
         if let Some(panel) = &project.panel {
             panel.validate()?;

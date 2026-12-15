@@ -1,6 +1,6 @@
 use super::{Action, Error, Event, Project, Result, parse_initial_value};
 use clp_core::{Address, Area, Mode, Outcome, Plc, ProcessImage, Value};
-use clp_ladder::{Tags, compile, resolve};
+use clp_ladder::{Tags, compile_with_udts, resolve_typed, resolve_typed_with_index};
 use clp_plant::{Direction, Engine, Fault, Signals};
 use clp_profiles::Profile;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +18,7 @@ pub struct Simulation {
     pub plant: Engine,
     pub profile: Profile,
     pub tags: Tags,
+    pub udts: clp_ladder::UdtDefs,
     pub used: BTreeSet<Address>,
     pub warnings: Vec<String>,
     pub now_ms: u64,
@@ -41,7 +42,7 @@ impl Simulation {
         scenario.validate()?;
         let profile = &project.profile;
         profile.validate()?;
-        let compiled = compile(&project.program, profile, &project.tags)?;
+        let compiled = compile_with_udts(&project.program, profile, &project.tags, &project.udts)?;
         let mut plc = Plc::new(
             &profile.memory,
             compiled.program,
@@ -60,7 +61,7 @@ impl Simulation {
                 .wiring
                 .get(name)
                 .ok_or_else(|| Error::Invalid(format!("Falta ligar a porta '{name}'")))?;
-            let address = resolve(profile, &project.tags, token)?;
+            let address = resolve_typed(profile, &project.tags, &project.udts, token)?;
             let area = address.area;
             if area.kind() != p.kind()
                 || !(if p.direction == Direction::Actuator {
@@ -84,7 +85,7 @@ impl Simulation {
         }
         let mut retained = BTreeSet::new();
         for token in &scenario.retain {
-            let address = resolve(profile, &project.tags, token)?;
+            let address = resolve_typed(profile, &project.tags, &project.udts, token)?;
             plc.memory.retain(address, true)?;
             retained.insert(address);
             used.insert(address);
@@ -99,10 +100,11 @@ impl Simulation {
             else {
                 continue;
             };
-            let Some(token) = project.tags.get(name) else {
+            let address = if project.tags.contains_key(name) || name.contains(['.', '[']) {
+                resolve_typed(profile, &project.tags, &project.udts, name)?
+            } else {
                 continue;
             };
-            let address = resolve(profile, &project.tags, token)?;
             if address.area == Area::System {
                 return Err(Error::Invalid(format!(
                     "Bit de sistema '{name}' não aceita valor inicial"
@@ -126,6 +128,7 @@ impl Simulation {
             state,
             profile: profile.clone(),
             tags: project.tags.clone(),
+            udts: project.udts.clone(),
             warnings: compiled.warnings,
             now_ms: 0,
             next_scan_ms: 0,
@@ -166,9 +169,10 @@ impl Simulation {
         if name == "powered" {
             return Ok(Variable::Powered);
         }
-        Ok(Variable::Address(clp_ladder::resolve_with_index(
+        Ok(Variable::Address(resolve_typed_with_index(
             &self.profile,
             &self.tags,
+            &self.udts,
             name,
             &|address| self.plc.memory.read(address),
         )?))
@@ -239,7 +243,7 @@ impl Simulation {
                 let a = if let Some(a) = self.links.get(token) {
                     *a
                 } else {
-                    resolve(&self.profile, &self.tags, token)?
+                    resolve_typed(&self.profile, &self.tags, &self.udts, token)?
                 };
                 let value = e.value.map(|v| v.value(a.area.kind())).transpose()?;
                 match e.action {
