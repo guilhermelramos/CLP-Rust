@@ -91,6 +91,15 @@ OUT = "Y0"
     Ok(())
 }
 
+/// Expected reasons why specific bundled lessons do not fit the smaller CLIC profile.
+fn expected_clic_incompatibility(lesson_id: &str) -> Option<&'static str> {
+    match lesson_id {
+        "panel" | "traffic" | "tank" | "tank_pid" | "elevator" | "oven" => Some("não cabe"),
+        "parking" | "filling" => Some("CTUD"),
+        _ => None,
+    }
+}
+
 #[test]
 fn every_lesson_round_trips_through_profile_mnemonics_across_all_profiles()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -98,10 +107,28 @@ fn every_lesson_round_trips_through_profile_mnemonics_across_all_profiles()
         let base = lesson.project()?;
         for &(id, _) in BUILTINS {
             let target = Profile::builtin(id)?;
-            let mut converted = match base.converted(target) {
-                Ok(p) => p,
-                Err(_) if id == "clic" => continue,
-                Err(err) => return Err(format!("{} -> {id}: {err}", lesson.id).into()),
+            let expected_err = (id == "clic")
+                .then(|| expected_clic_incompatibility(lesson.id))
+                .flatten();
+            let mut converted = match (base.converted(target), expected_err) {
+                (Ok(p), None) => p,
+                (Ok(_), Some(reason)) => {
+                    return Err(format!(
+                        "{} -> {id}: expected incompatibility ({reason}), but conversion succeeded",
+                        lesson.id
+                    )
+                    .into());
+                }
+                (Err(err), Some(reason)) => {
+                    let message = err.to_string();
+                    assert!(
+                        message.contains(reason),
+                        "{} -> {id}: expected error mentioning '{reason}', got: {message}",
+                        lesson.id
+                    );
+                    continue;
+                }
+                (Err(err), None) => return Err(format!("{} -> {id}: {err}", lesson.id).into()),
             };
             let formatted = converted.program.format_for_profile(&converted.profile);
             match converted.profile.syntax {
