@@ -142,7 +142,8 @@ pub struct ProfileForm {
     pub available: bool,
     /// Mnemonic shown and accepted by clpsim in this profile.
     pub name: String,
-    /// Equivalent expression/rung form in this manufacturer's notation.
+    /// Compilable rung form in the profile's Ladder text: profile mnemonics,
+    /// addresses and literals accepted by `clp-profiles`.
     pub form: String,
 }
 

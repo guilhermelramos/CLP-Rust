@@ -80,7 +80,7 @@ form = "XIC(I:0/0) TON(T4:0, T#5s)"
 
 [cards.profiles.mitsubishi]
 name = "TON"
-form = "LD(X0) OUT T0 K10"
+form = "LD(X0) TON(T0, T#5s)"
 
 [cards.profiles.clic]
 name = "TON"

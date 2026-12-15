@@ -1,10 +1,10 @@
 //! U4a acceptance tests: every instruction has a complete card, examples compile
 //! in their profiles and every timing step matches the real Simulation.
 use clp_core::{Mode, ProcessImage, Value};
-use clp_ladder::{Element, compile_with_udts, op_mnemonic, resolve_typed};
+use clp_ladder::{Diagram, Element, Tags, compile, compile_with_udts, op_mnemonic, resolve_typed};
 use clp_profiles::{BUILTINS, Profile};
 use clp_scenario::Simulation;
-use clp_scenario::cards::{self, PROFILE_IDS};
+use clp_scenario::cards::{self, CardCategory, PROFILE_IDS};
 use std::collections::BTreeSet;
 use std::error::Error;
 
@@ -289,12 +289,86 @@ fn every_timing_diagram_matches_the_real_simulation() -> Result {
 }
 
 #[test]
-fn ton_shows_the_requested_legacy_timer_forms() -> Result {
-    let ton = cards::find("TON")?.ok_or("missing TON card")?;
-    let slc = ton.profiles.get("slc").ok_or("missing SLC form")?;
-    assert!(slc.form.contains("XIC"), "{}", slc.form);
-    assert!(slc.form.contains("TON"), "{}", slc.form);
-    let fx = ton.profiles.get("mitsubishi").ok_or("missing FX form")?;
-    assert!(fx.form.contains("OUT T0 K10"), "{}", fx.form);
+fn every_profile_form_parses_and_compiles_in_its_profile() -> Result {
+    for card in cards::all()? {
+        for &(id, _) in BUILTINS {
+            let form = card.profiles.get(id).ok_or("perfil ausente")?;
+            if !form.available {
+                continue;
+            }
+            let profile = Profile::builtin(id)?;
+            let mut diagram = Diagram::parse_for_profile(&form.form, &profile)
+                .map_err(|e| format!("{} ({id}): forma '{}': {e}", card.instruction, form.form))?;
+            let context = |source: &str| -> Result<Diagram> {
+                Ok(Diagram::parse_for_profile(source, &profile)?)
+            };
+            match card.instruction.as_str() {
+                "JMP" => diagram.rungs.append(&mut context("LABEL(After)")?.rungs),
+                "SUBROUTINE" | "FB" => diagram.rungs.append(&mut context("END()")?.rungs),
+                "CALL" => diagram
+                    .rungs
+                    .append(&mut context("SUBROUTINE(Work)\nEND()")?.rungs),
+                "END" => {
+                    let mut prefix = context("SUBROUTINE(Work)")?;
+                    prefix.rungs.append(&mut diagram.rungs);
+                    diagram = prefix;
+                }
+                "USE" => diagram
+                    .rungs
+                    .append(&mut context("FB(Edge, In, Out)\nEND()")?.rungs),
+                _ => {}
+            }
+            compile(&diagram, &profile, &Tags::new()).map_err(|e| {
+                format!(
+                    "{} ({id}): forma '{}' não compila: {e}",
+                    card.instruction, form.form
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn timer_and_counter_forms_use_profile_instances_and_same_presets() -> Result {
+    let timers = [
+        ("iec", "T0", "T#5s"),
+        ("siemens", "T0", "T#5s"),
+        ("slc", "T4:0", "T#5s"),
+        ("mitsubishi", "T0", "T#5s"),
+        ("clic", "T1", "T#5s"),
+    ];
+    let counters = [
+        ("iec", "C0", "3"),
+        ("siemens", "C0", "3"),
+        ("slc", "C5:0", "3"),
+        ("mitsubishi", "C0", "3"),
+        ("clic", "C1", "3"),
+    ];
+    for card in cards::all()? {
+        let cases: &[(&str, &str, &str)] = match card.category {
+            CardCategory::Timer => &timers,
+            CardCategory::Counter => &counters,
+            _ => continue,
+        };
+        for &(id, instance, preset) in cases {
+            let form = card.profiles.get(id).ok_or("perfil ausente")?;
+            if !form.available {
+                continue;
+            }
+            let preset = if card.instruction == "CTUD" {
+                "2"
+            } else {
+                preset
+            };
+            let expected = format!("{}({instance}, {preset}", form.name);
+            assert!(
+                form.form.contains(&expected),
+                "{} ({id}): esperado '{expected}' em '{}'",
+                card.instruction,
+                form.form
+            );
+        }
+    }
     Ok(())
 }
