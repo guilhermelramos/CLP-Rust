@@ -1,7 +1,7 @@
 use super::{Action, Error, Event, Project, Result, parse_initial_value};
 use clp_core::{Address, Area, Mode, Outcome, Plc, ProcessImage, Value};
 use clp_ladder::{Tags, compile_with_udts, resolve_typed, resolve_typed_with_index};
-use clp_plant::{Direction, Engine, Fault, IoPanel, Signals};
+use clp_plant::{Direction, Engine, Fault, IoPanel, Signals, Variation};
 use clp_profiles::Profile;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,6 +32,40 @@ pub struct Simulation {
     retained: BTreeSet<Address>,
     commands: Signals,
     restore_mode: Mode,
+    /// How to build the plant again at the start of the scenario (see `restart`).
+    blueprint: Blueprint,
+}
+
+/// What `Project::engine` used to build the plant, kept to rebuild it on restart.
+#[derive(Debug, Clone)]
+struct Blueprint {
+    plant: String,
+    seed: u64,
+    step_ms: u64,
+    variation: Variation,
+}
+
+impl Blueprint {
+    fn build(&self, panel: Option<&IoPanel>) -> Result<Engine> {
+        if self.plant == super::FREE {
+            let panel = panel.ok_or_else(|| {
+                Error::Invalid("O projeto livre precisa de um painel de E/S".into())
+            })?;
+            Ok(Engine::free(
+                panel,
+                self.seed,
+                self.step_ms,
+                self.variation,
+            )?)
+        } else {
+            Ok(Engine::builtin(
+                &self.plant,
+                self.seed,
+                self.step_ms,
+                self.variation,
+            )?)
+        }
+    }
 }
 
 impl Simulation {
@@ -139,6 +173,12 @@ impl Simulation {
             now_ms: 0,
             next_scan_ms: 0,
             restore_mode: Mode::Stop,
+            blueprint: Blueprint {
+                plant: scenario.plant.clone(),
+                seed: scenario.seed,
+                step_ms: scenario.step_ms,
+                variation: scenario.variation,
+            },
         };
         sim.apply_initials(true)?;
         sim.read_inputs()?;
@@ -205,7 +245,20 @@ impl Simulation {
         self.write_outputs()
     }
 
+    /// Power-cycle the PLC and take the scenario back to its start: the virtual clock
+    /// returns to zero and the plant is rebuilt (same seed, so the run repeats exactly).
+    /// A warm start keeps the retained memory; a cold start does not. Faults already
+    /// injected stay, because restarting a PLC does not repair a broken sensor.
     pub fn restart(&mut self, cold: bool) -> Result<()> {
+        let mut plant = self.blueprint.build(self.panel.as_ref())?;
+        for (name, fault) in self.plant.faults() {
+            plant.inject(name, Some(*fault))?;
+        }
+        self.plant = plant;
+        self.state = self.plant.state();
+        self.commands = self.plant.applied().clone();
+        self.now_ms = 0;
+        self.next_scan_ms = 0;
         self.plc.restart(cold);
         self.apply_initials(cold)?;
         self.read_inputs()?;

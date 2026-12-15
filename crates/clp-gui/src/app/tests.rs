@@ -2331,9 +2331,10 @@ fn time_travel_scrub_renders_historical_ladder_without_mutating_live_plc() -> Te
             .read(km)?,
         Value::Bool(true)
     );
-    // Scrubbing before the oldest available snapshot flags clamping.
+    // The clock restarts at zero with the PLC, so 0 s is the oldest snapshot, not before it.
+    // (Clamping is checked below, once the timeline wraps.)
     app.scrub_to_time(0.0);
-    assert!(app.scrub_clamped);
+    assert!(!app.scrub_clamped);
     app.exit_time_travel();
 
     // Manual PowerLoss with START held: 5 unpowered ticks + recovery scan must keep last unpowered
@@ -2344,6 +2345,10 @@ fn time_travel_scrub_renders_historical_ladder_without_mutating_live_plc() -> Te
         app.scan(false);
     }
     assert_eq!(app.sim.plc.memory.read(km)?, Value::Bool(true));
+    // The timeline holds 600 entries, so after 612 scans 0 s is older than the oldest one.
+    app.scrub_to_time(0.0);
+    assert!(app.scrub_clamped);
+    app.exit_time_travel();
     app.sim.inject("power", Some(Fault::PowerLoss))?;
     for _ in 0..5 {
         app.scan(false);
