@@ -23,7 +23,6 @@ fn lesson(id: &str) -> Result<Project> {
 }
 
 #[test]
-#[ignore = "T-4: DECISIONS.md ainda chama parada e térmico de NF"]
 fn decisions_do_not_call_stop_or_thermal_normally_closed() -> Result<()> {
     let text = repo_text("DECISIONS.md")?;
     for stale in [

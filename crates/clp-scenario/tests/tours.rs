@@ -134,3 +134,26 @@ fn texts_never_call_the_stop_or_the_thermal_relay_normally_closed() -> std::io::
     }
     Ok(())
 }
+
+/// DECISIONS.md is read by the team and must follow the same rule as the cards: the stop
+/// button and the thermal relay are normally open here, only the emergency stop is NF.
+#[test]
+fn decisions_never_call_the_stop_or_the_thermal_relay_normally_closed() -> std::io::Result<()> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../DECISIONS.md");
+    let text = std::fs::read_to_string(path)?;
+    for sentence in text.split(['.', ';', '\n']) {
+        // The emergency stop is the one NF stop button, so it is not what this test looks for.
+        let sentence = sentence
+            .replace("parada de emergência", "emergência")
+            .replace("botoeira NA/NF", "botoeira");
+        let about_stop = ["`stop`", "Parada", "parada", "térmico", "Térmico"]
+            .iter()
+            .any(|word| sentence.contains(word));
+        let allowed = sentence.contains("indústria") || sentence.contains("`estop`");
+        assert!(
+            !(about_stop && sentence.contains("NF") && !allowed),
+            "DECISIONS.md calls stop/thermal NF: {sentence}"
+        );
+    }
+    Ok(())
+}
