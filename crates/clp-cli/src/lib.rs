@@ -119,6 +119,29 @@ CLPSIM_MQTT_USER e CLPSIM_MQTT_PASSWORD. Esta versão não usa TLS: a senha só 
         #[arg(short, long, help = "Arquivo CSV de saída. Sem ele, escreve na tela.")]
         output: Option<PathBuf>,
     },
+    #[command(
+        about = "Modo desafio: lista os desafios, cria o projeto inicial ou corrige uma solução."
+    )]
+    Challenge {
+        #[arg(help = "Id do desafio. Sem ele, lista os desafios embutidos.")]
+        id: Option<String>,
+        #[arg(
+            long,
+            default_value = "iec",
+            help = "Perfil do projeto inicial ou do .ld."
+        )]
+        profile: String,
+        #[arg(long, help = "Grava o projeto inicial vazio neste arquivo .ron.")]
+        start: Option<PathBuf>,
+        #[arg(long, help = "Corrige este programa (.ld ou projeto .ron).")]
+        program: Option<PathBuf>,
+        #[arg(
+            long,
+            default_value_t = 0,
+            help = "Dicas já usadas: mostra até este nível nos requisitos que falharam."
+        )]
+        hint: usize,
+    },
     #[command(about = "Valida o texto Ladder com um perfil embutido ou um arquivo TOML.")]
     Check {
         program: PathBuf,

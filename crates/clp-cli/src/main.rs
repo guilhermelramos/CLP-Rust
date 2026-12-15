@@ -168,6 +168,13 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Command::Challenge {
+            id,
+            profile,
+            start,
+            program,
+            hint,
+        } => challenge_command(id.as_deref(), &profile, start, program, hint),
         Command::Demo { profile } => demo(&profile),
         Command::Check { program, profile } => {
             let profile = load_profile(&profile)?;
@@ -223,6 +230,75 @@ fn telemetry_command(
     _: bool,
 ) -> Result<()> {
     anyhow::bail!("Telemetria MQTT desligada: compile com `cargo build -p clp-cli --features mqtt`")
+}
+
+fn challenge_command(
+    id: Option<&str>,
+    profile: &str,
+    start: Option<std::path::PathBuf>,
+    program: Option<std::path::PathBuf>,
+    hint: usize,
+) -> Result<()> {
+    let Some(id) = id else {
+        for challenge in clp_scenario::challenge::CHALLENGES {
+            println!("{} · {}", challenge.id, challenge.spec()?.title);
+        }
+        return Ok(());
+    };
+    let challenge = clp_scenario::challenge::Challenge::find(id)
+        .ok_or_else(|| anyhow::anyhow!("Desafio não encontrado: {id}"))?;
+    let spec = challenge.spec()?;
+    let profile = load_profile(profile)?;
+    let starter = challenge.starter_in(profile)?;
+    if let Some(output) = start {
+        anyhow::ensure!(
+            !output.try_exists()?,
+            "O arquivo {} já existe: escolha outro nome",
+            output.display()
+        );
+        starter.save(&output)?;
+        println!("{}\n{}", spec.title, spec.statement);
+        for (i, requirement) in spec.requirements.iter().enumerate() {
+            println!("{}. {}", i + 1, requirement.text);
+        }
+        println!("Projeto inicial · {}", output.display());
+        return Ok(());
+    }
+    let Some(program) = program else {
+        println!("{}\n{}", spec.title, spec.statement);
+        for (i, requirement) in spec.requirements.iter().enumerate() {
+            println!("{}. {}", i + 1, requirement.text);
+        }
+        return Ok(());
+    };
+    let project = if program
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ron"))
+    {
+        clp_scenario::Project::load(&program)?
+    } else {
+        let mut project = starter;
+        project.program = fs::read_to_string(&program)?.parse()?;
+        project
+    };
+    let outcome = challenge.grade(&project, hint)?;
+    println!("{}", spec.title);
+    if let Some(error) = &outcome.error {
+        println!("Não foi possível executar o programa: {error}");
+    }
+    for (i, result) in outcome.requirements.iter().enumerate() {
+        let mark = if result.passed { "OK " } else { "FALHA" };
+        println!("{mark} · {}. {}", i + 1, result.text);
+        if !result.passed
+            && hint > 0
+            && let Some(text) = spec.hint(i, hint - 1)
+        {
+            println!("  Dica {hint}: {text}");
+        }
+    }
+    println!("{}", outcome.feedback);
+    anyhow::ensure!(outcome.solved(), "FAIL · há requisitos pendentes");
+    Ok(())
 }
 
 fn load_profile(id: &str) -> Result<Profile> {

@@ -1,0 +1,175 @@
+title = "Desafio · Partida estrela-triângulo"
+statement = "Comande os contatores MAIN, STAR e DELTA de um motor com partida estrela-triângulo. O botão START dá a partida; o motor acelera 2 s em estrela, os dois contatores de comutação ficam abertos por 300 ms e só então o triângulo fecha. STOP e o relé térmico (THERMAL) desligam tudo."
+base = "star_delta"
+par_instructions = 20
+
+[[requirements]]
+text = "Ao dar a partida, MAIN e STAR fecham juntos e DELTA fica aberto."
+hints = [
+  "Na partida o motor deve acelerar com a ligação reduzida.",
+  "MAIN fecha com START (com selo) e STAR fecha junto, enquanto o primeiro tempo corre.",
+  "Selo em MAIN: { NO(START) | NO(MAIN) } NC(STOP) NC(THERMAL) COIL(MAIN). STAR: NO(MAIN) NC(T0) NC(DELTA) COIL(STAR), com TON(T0, T#2s).",
+]
+duration_ms = 1500
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 1000
+expr = "port.main && port.star && !port.delta"
+
+[[requirements]]
+text = "Depois de 2 s em estrela há uma pausa de cerca de 300 ms com STAR e DELTA abertos."
+hints = [
+  "Entre a estrela e o triângulo há uma pausa curta.",
+  "Nesses 300 ms nenhum dos dois comutadores fica fechado.",
+  "Use um segundo TON de 300 ms, ligado quando o primeiro termina, e só então libere DELTA.",
+]
+duration_ms = 3000
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 2250
+expr = "port.main && !port.star && !port.delta"
+
+[[requirements]]
+text = "Passada a pausa, DELTA fecha, STAR fica aberto e o motor segue em regime."
+hints = [
+  "Passado o intervalo, o motor deve ir para a ligação definitiva.",
+  "DELTA fecha depois do segundo timer, com STAR aberto.",
+  "Use NO(MAIN) NO(T1) NC(STAR) COIL(DELTA).",
+]
+duration_ms = 4000
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 3000
+expr = "port.main && port.delta && !port.star && port.running"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 3900
+expr = "port.main && port.delta && !port.star"
+
+[[requirements]]
+text = "STAR e DELTA nunca ficam fechados ao mesmo tempo."
+hints = [
+  "Dois contatores de comutação fecharam ao mesmo tempo.",
+  "Cada contator deve impedir o outro, o que se chama intertravamento.",
+  "Ponha NC(DELTA) na rede de STAR e NC(STAR) na rede de DELTA.",
+]
+duration_ms = 4000
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.assertions]]
+kind = "always"
+expr = "!(port.star && port.delta) && !state.conflict"
+
+[[requirements]]
+text = "STOP durante a aceleração em estrela desliga os três contatores."
+hints = [
+  "STOP deve desligar tudo, não só um contator.",
+  "STAR e DELTA dependem de MAIN: se MAIN cair, os dois caem.",
+  "Ponha NC(STOP) na rede de MAIN e NO(MAIN) em série nas redes de STAR e DELTA.",
+]
+duration_ms = 2000
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.events]]
+at_ms = 1000
+action = "set"
+target = "stop"
+value = true
+[[requirements.assertions]]
+kind = "at"
+at_ms = 900
+expr = "port.main && port.star"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 1200
+expr = "!port.main && !port.star && !port.delta"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 1900
+expr = "!port.main && !port.star && !port.delta"
+
+[[requirements]]
+text = "A sobrecarga (THERMAL) em regime desliga os três contatores, e o motor não religa sozinho."
+hints = [
+  "O térmico precisa abrir a cadeia de MAIN.",
+  "Sem MAIN, STAR e DELTA também caem. E o selo não pode sobreviver à falha.",
+  "Ponha NC(THERMAL) na rede de MAIN, depois do ramo do selo.",
+]
+duration_ms = 5000
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.events]]
+at_ms = 3500
+action = "fault"
+target = "thermal"
+fault = "overload"
+[[requirements.events]]
+at_ms = 4000
+action = "clear"
+target = "thermal"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 3400
+expr = "port.main && port.delta"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 3800
+expr = "!port.main && !port.star && !port.delta"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 4900
+expr = "!port.main && !port.star && !port.delta"
