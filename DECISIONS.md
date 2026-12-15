@@ -59,6 +59,10 @@ A CLI verifica também instantes de evento, passos da planta, prazos e fim do ro
 
 A planta `panel` é nova porque toda porta precisa de ligação, e acrescentar portas à `motor` quebraria cenários, projetos salvos e o mapa Modbus existentes. O botão cogumelo de emergência é o contato NF `estop`, que vale verdadeiro quando solto. Pressioná-lo o trava em falso e só um novo clique o destrava, pois o controle é mantido, como `permit`. A seletora Manual-0-Auto usa dois controles mantidos, `sel_manual` e `sel_auto`, e a posição 0 deixa ambos falsos. O modelo físico não lê os controles. Intertravamento, selo, jog, sinaleiros e buzina ficam no programa Ladder do aluno. A buzina pisca com `$CLK2`, e as ondas do desenho usam só o tempo virtual.
 
+## Botões de comando realistas
+
+Nas plantas existentes, os comandos momentâneos (Partida, Parada, Pedir travessia, chamadas do elevador) aparecem como botões pulsadores redondos: verde com contato NA e vermelho com contato NF (só `stop`). É mudança apenas de desenho: as portas, os cenários, os projetos salvos e o mapa Modbus continuam iguais, e o comando segue como pulso de 180 ms. O botão afunda e escurece enquanto está acionado, seja pelo clique ou pelo valor mantido na aba E/S. A etiqueta NA/NF indica o contato físico do botão; o programa Ladder continua decidindo se lê o contato como NA ou NF. O desenho vive em `plant_view/command.rs` e a barra lateral só chama `command_button`.
+
 ## Bibliotecas e extensibilidade
 
 O workspace usa Rust 2024. `thiserror` define os erros das bibliotecas e `anyhow` fica no binário da CLI. A interface usa egui via eframe com Glow, `egui_plot` e o seletor `rfd` sobre portal XDG no Linux. `directories` fornece as pastas de configuração e dados. A fonte DejaVu Sans Bold acompanha a [licença](crates/clp-gui/assets/LICENSE-DejaVu.txt).
