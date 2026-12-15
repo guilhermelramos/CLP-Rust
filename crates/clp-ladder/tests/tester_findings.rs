@@ -33,7 +33,7 @@ fn tick(plc: &mut Plc, inputs: &[bool]) -> Result<()> {
 fn tp_accepts_rising_edge_on_expiry_scan() -> Result<()> {
     let (profile, mut plc) = rig("NO(I0.0) TP(T0, T#25ms)")?;
     let mut trace = Vec::new();
-    for bit in [true, false, false, true, true, false] {
+    for bit in [true, false, false, true, true, false, false] {
         tick(&mut plc, &[bit])?;
         trace.push((
             read(&profile, &plc, "T0")?.as_bool()?,
@@ -42,6 +42,7 @@ fn tp_accepts_rising_edge_on_expiry_scan() -> Result<()> {
     }
     // IEC 61131-3 keeps ET=PT while IN stays high after expiry; that part is correct.
     // Only the order between expiry and the new rising edge in the same scan is open.
+    // A pulse starting at t=30 still has 5 ms left at t=50; only t=60 expires it.
     assert_eq!(
         trace,
         vec![
@@ -50,6 +51,7 @@ fn tp_accepts_rising_edge_on_expiry_scan() -> Result<()> {
             (true, 20),
             (true, 0),
             (true, 10),
+            (true, 20),
             (false, 0)
         ],
         "T-1 (dúvida): a subida em t=30 ms deveria iniciar novo pulso depois do vencimento em 25 ms"
