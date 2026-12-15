@@ -3,6 +3,7 @@ use crate::plant_view;
 
 impl Workbench {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
         ui.horizontal(|ui| {
             let faults = self.sim.plant.faults().len();
             for (id, title) in [
@@ -15,7 +16,7 @@ impl Workbench {
                 }
             }
             if faults > 0 {
-                ui.label(label(format!("{faults} ativa(s)"), 12.0, RED));
+                ui.label(label(format!("{faults} ativa(s)"), 12.0, p.red));
             }
         });
         ui.separator();
@@ -26,10 +27,10 @@ impl Workbench {
                 Sidebar::Plant => {
                     if let Ok(s) = self.editor.project.scenario() {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(label(&s.name, 16.0, INK));
+                            ui.label(label(&s.name, 16.0, p.ink));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if !self.sim.plant.powered() {
-                                    ui.label(label("Sem energia", 12.0, RED));
+                                    ui.label(label("Sem energia", 12.0, p.red));
                                 }
                             });
                         });
@@ -38,11 +39,11 @@ impl Workbench {
                     self.controls(ui);
                     ui.add_space(4.0);
                     ui.separator();
-                    ui.label(label("Sinais de campo", 13.0, SUB));
+                    ui.label(label("Sinais de campo", 13.0, p.sub));
                     self.io_rows(ui, false);
                 }
                 Sidebar::Io => {
-                    ui.label(label("Entradas e saídas", 16.0, INK));
+                    ui.label(label("Entradas e saídas", 16.0, p.ink));
                     self.controls(ui);
                     self.io_rows(ui, true);
                     ui.collapsing("Outras entradas", |ui| {
@@ -135,6 +136,7 @@ impl Workbench {
     }
 
     fn io_rows(&mut self, ui: &mut Ui, details: bool) {
+        let p = palette(ui);
         let ports = self.sim.plant.ports().to_vec();
         for port in ports {
             if !details && port.direction == Direction::Control {
@@ -154,20 +156,20 @@ impl Workbench {
                     led(
                         ui,
                         field.as_number() != 0.0,
-                        if fault.is_some() { RED } else { LIVE },
+                        if fault.is_some() { p.red } else { p.live },
                     );
                     ui.label(RichText::new(caption(name)).size(14.5));
                     ui.label(
                         RichText::new(self.sim.profile.format(addr))
                             .monospace()
-                            .color(SUB)
+                            .color(p.sub)
                             .size(12.0),
                     );
                     if forced.is_some() {
-                        ui.label(label("F", 12.0, AMBER));
+                        ui.label(label("F", 12.0, p.amber));
                     }
                     if let Some(f) = fault {
-                        ui.label(label(f.label(), 11.0, RED));
+                        ui.label(label(f.label(), 11.0, p.red));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if port.direction == Direction::Control
@@ -186,14 +188,18 @@ impl Workbench {
                             ui.label(label(
                                 text,
                                 12.0,
-                                if field.as_number() != 0.0 { LIVE } else { SUB },
+                                if field.as_number() != 0.0 {
+                                    p.live
+                                } else {
+                                    p.sub
+                                },
                             ));
                         }
                     });
                 });
                 if details && let Ok(v) = self.sim.plc.memory.read(addr) {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(format!("CLP {}", display(v))).color(SUB));
+                        ui.label(RichText::new(format!("CLP {}", display(v))).color(p.sub));
                         self.force_buttons(ui, addr, v);
                     });
                     ui.separator();
@@ -220,7 +226,8 @@ impl Workbench {
     }
 
     fn faults(&mut self, ui: &mut Ui) {
-        ui.label(label("Injeção de falhas", 16.0, INK));
+        let p = palette(ui);
+        ui.label(label("Injeção de falhas", 16.0, p.ink));
         ui.label("Escolha o componente e observe a resposta do programa.");
         let mut power = !self.sim.plant.powered();
         if ui.checkbox(&mut power, "Queda de energia").changed() {
@@ -236,7 +243,7 @@ impl Workbench {
                 ComboBox::from_id_salt(("fault", name))
                     .selected_text(
                         RichText::new(current.map_or("Normal", Fault::label))
-                            .color(if current.is_some() { RED } else { SUB }),
+                            .color(if current.is_some() { p.red } else { p.sub }),
                     )
                     .width(172.0)
                     .show_ui(ui, |ui| {

@@ -3,14 +3,15 @@ use crate::grid::Gesture;
 
 impl Workbench {
     pub(super) fn editor_ui(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
         let width = ui.available_width();
         Frame::NONE
-            .fill(WHITE)
+            .fill(p.surface)
             .inner_margin(Margin::symmetric(14, 8))
             .show(ui, |ui| {
                 ui.set_width((width - 28.0).max(250.0));
                 ui.horizontal(|ui| {
-                    ui.label(label("Programa", 16.0, INK));
+                    ui.label(label("Programa", 16.0, p.ink));
                     ui.add_space(7.0);
                     for (page, title) in [
                         (Page::Ladder, "Ladder"),
@@ -44,7 +45,7 @@ impl Workbench {
                             ui.label(
                                 RichText::new(format!("{:.0}%", self.zoom * 100.0))
                                     .size(13.0)
-                                    .color(SUB),
+                                    .color(p.sub),
                             );
                             if ui.small_button("−").on_hover_text("Reduzir").clicked() {
                                 self.zoom = (self.zoom - 0.1).max(0.6);
@@ -99,7 +100,7 @@ impl Workbench {
                     if ui.button("Reverter texto").clicked() {
                         self.source = self.editor.project.program.to_string();
                     }
-                    ui.label(RichText::new("Uma rede por linha").color(SUB));
+                    ui.label(RichText::new("Uma rede por linha").color(p.sub));
                 });
                 ScrollArea::both().id_salt("text").show(ui, |ui| {
                     if ui
@@ -128,6 +129,7 @@ impl Workbench {
     }
 
     fn tools(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.spacing_mut().button_padding.x = 7.0;
@@ -142,7 +144,7 @@ impl Workbench {
             ] {
                 if ui
                     .add(
-                        egui::Button::new(RichText::new(title).monospace().color(INK))
+                        egui::Button::new(RichText::new(title).monospace().color(p.ink))
                             .min_size(vec2(30.0, 27.0)),
                     )
                     .on_hover_text(hint)
@@ -270,9 +272,10 @@ impl Workbench {
     }
 
     fn symbols(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
         Frame::NONE.inner_margin(14).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(label("Perfil", 14.0, INK));
+                ui.label(label("Perfil", 14.0, p.ink));
                 ComboBox::from_id_salt("model")
                     .width(235.0)
                     .selected_text(self.editor.project.profile.name.clone())
@@ -291,7 +294,7 @@ impl Workbench {
                 }
             });
             ui.separator();
-            ui.label(label("Símbolos", 15.0, INK));
+            ui.label(label("Símbolos", 15.0, p.ink));
             ui.horizontal_wrapped(|ui| {
                 ui.add(
                     TextEdit::singleline(&mut self.symbol_name)
@@ -350,7 +353,7 @@ impl Workbench {
                     }
                 });
             ui.separator();
-            ui.label(label("Fiação da planta", 15.0, INK));
+            ui.label(label("Fiação da planta", 15.0, p.ink));
             egui::Grid::new("wire-edit")
                 .striped(true)
                 .min_col_width(118.0)
@@ -426,7 +429,8 @@ impl Workbench {
                                 ui.selectable_value(&mut block.op, op.clone(), op);
                             }
                         });
-                    ui.label(RichText::new(hint(&block.op)).color(SUB));
+                    let p = palette(ui);
+                    ui.label(RichText::new(hint(&block.op)).color(p.sub));
                 });
                 let field = ui.add(
                     TextEdit::singleline(&mut block.args)

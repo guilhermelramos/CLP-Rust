@@ -353,3 +353,46 @@ fn sustained_math_faults_do_not_flood_the_log() -> TestResult {
     assert_eq!(app.logs.iter().filter(|log| log.warning).count(), 2);
     Ok(())
 }
+
+#[test]
+fn dark_theme_toggles_visuals_and_persists_across_lessons() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(ctx.theme(), egui::Theme::Light);
+
+    click(&mut app, &ctx, "Escuro")?;
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(ctx.theme(), egui::Theme::Dark);
+    assert_eq!(app.theme, egui::ThemePreference::Dark);
+
+    // Loading another lesson preserves the chosen theme.
+    app.load(LESSONS[0].project()?, None);
+    for (page, side, dock) in [
+        (Page::Ladder, Sidebar::Plant, Dock::Trend),
+        (Page::Symbols, Sidebar::Io, Dock::Watch),
+        (Page::Text, Sidebar::Faults, Dock::Events),
+        (Page::Ladder, Sidebar::Plant, Dock::Bits),
+        (Page::Ladder, Sidebar::Plant, Dock::Exercise),
+    ] {
+        app.page = page;
+        app.sidebar = side;
+        app.dock = dock;
+        let shapes = frame(&mut app, &ctx, vec![]);
+        assert!(shapes.len() > 25);
+    }
+    assert_eq!(ctx.theme(), egui::Theme::Dark);
+
+    // Switching back to light restores the light theme.
+    click(&mut app, &ctx, "Claro")?;
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(ctx.theme(), egui::Theme::Light);
+    Ok(())
+}

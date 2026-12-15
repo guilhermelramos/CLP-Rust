@@ -63,6 +63,7 @@ struct Grid<'a> {
     zoom: f32,
     online: bool,
     any_live_wire: Cell<bool>,
+    palette: Palette,
 }
 
 fn wire_phase(a: Pos2, b: Pos2, time: f32, zoom: f32) -> f32 {
@@ -81,10 +82,11 @@ fn wire_phase(a: Pos2, b: Pos2, time: f32, zoom: f32) -> f32 {
 impl Grid<'_> {
     fn wire(&self, a: Pos2, b: Pos2, powered: bool) {
         let on = powered && self.online;
+        let p = self.palette;
         let painter = self.ui.painter();
         painter.line_segment(
             [a, b],
-            Stroke::new(if on { 2.9 } else { 1.6 }, if on { LIVE } else { SUB }),
+            Stroke::new(if on { 2.9 } else { 1.6 }, if on { p.live } else { p.sub }),
         );
         if on {
             self.any_live_wire.set(true);
@@ -155,12 +157,13 @@ impl Grid<'_> {
         });
         let hover = response.hovered();
         if selected || hover || dropping {
+            let p = self.palette;
             let color = if dropping {
-                LIVE
+                p.live
             } else if selected {
-                BLUE
+                p.blue
             } else {
-                LINE
+                p.line
             };
             let painter = self.ui.painter();
             painter.rect_filled(rect, 5, color.gamma_multiply(0.07));
@@ -187,16 +190,19 @@ impl Grid<'_> {
         let y = rect.top() + 37.5 * z;
         let mut power = initial;
         if series.is_empty() {
+            let p = self.palette;
             self.wire(pos2(x, y), rect.right_top() + vec2(0.0, 37.5 * z), false);
             let box_rect = Rect::from_center_size(pos2(x + 55.0 * z, y), vec2(96.0, 54.0) * z);
             self.target(&c, box_rect, true);
-            self.ui.painter().rect_filled(box_rect.shrink(3.0), 4, PALE);
+            self.ui
+                .painter()
+                .rect_filled(box_rect.shrink(3.0), 4, p.pale);
             self.ui.painter().text(
                 box_rect.center(),
                 Align2::CENTER_CENTER,
                 "+ Inserir",
                 bold(12.0 * z),
-                BLUE,
+                p.blue,
             );
             return;
         }
@@ -267,13 +273,14 @@ impl Grid<'_> {
                     );
                     self.target(&c, handle, false);
                     for px in [l, r] {
+                        let p = self.palette;
                         self.ui.painter().circle_filled(
                             pos2(px, y),
                             3.7 * z,
                             if (px == l && power) || (px == r && on) {
-                                LIVE
+                                p.live
                             } else {
-                                SUB
+                                p.sub
                             },
                         );
                     }
@@ -289,15 +296,16 @@ impl Grid<'_> {
 
     fn block(&self, cell: Rect, op: &str, args: &[String], before: bool, on: bool) {
         let z = self.zoom;
+        let p = self.palette;
         let painter = self.ui.painter();
         let center = cell.center();
         let point = |x, y| center + vec2(x, y) * z;
-        let color = if on { LIVE } else { INK };
+        let color = if on { p.live } else { p.ink };
         let stroke = Stroke::new(if on { 2.8 * z } else { 2.2 * z }, color);
         let name = args.first().map(String::as_str).unwrap_or("");
         let addr = resolve(&self.sim.profile, &self.sim.tags, name).ok();
         let force = addr.and_then(|a| self.sim.plc.memory.forced(a)).is_some();
-        let title = if force { AMBER } else { color };
+        let title = if force { p.amber } else { color };
         if simple(op) {
             self.wire(cell.left_center(), point(-12.0, 0.0), before);
             self.wire(point(12.0, 0.0), cell.right_center(), on);
@@ -305,7 +313,7 @@ impl Grid<'_> {
                 painter.rect_filled(
                     Rect::from_center_size(center, vec2(27.0, 24.0) * z),
                     3,
-                    MINT,
+                    p.mint,
                 );
             }
             if coil(op) {
@@ -357,18 +365,18 @@ impl Grid<'_> {
                     Align2::CENTER_CENTER,
                     note,
                     FontId::monospace(11.5 * z),
-                    if force { AMBER } else { SUB },
+                    if force { p.amber } else { p.sub },
                 );
             }
         } else {
             let body = cell.shrink2(vec2(12.0, 7.0) * z);
             self.wire(cell.left_center(), body.left_center(), before);
             self.wire(body.right_center(), cell.right_center(), on);
-            painter.rect_filled(body, 4, if on { MINT } else { WHITE });
+            painter.rect_filled(body, 4, if on { p.mint } else { p.surface });
             painter.rect_stroke(
                 body,
                 4,
-                Stroke::new(1.4 * z, if on { LIVE } else { LINE }),
+                Stroke::new(1.4 * z, if on { p.live } else { p.line }),
                 StrokeKind::Inside,
             );
             let text = painter.with_clip_rect(body.shrink(2.0).intersect(painter.clip_rect()));
@@ -385,14 +393,14 @@ impl Grid<'_> {
                 Align2::CENTER_CENTER,
                 first,
                 FontId::monospace(11.5 * z),
-                INK,
+                p.ink,
             );
             text.text(
                 point(0.0, 21.0),
                 Align2::CENTER_CENTER,
                 second,
                 FontId::monospace(11.5 * z),
-                if on { LIVE } else { SUB },
+                if on { p.live } else { p.sub },
             );
         }
     }
@@ -438,16 +446,17 @@ impl Grid<'_> {
         let right = rect.right() - 20.0;
         let body = Rect::from_min_max(pos2(x, rect.top() + 29.0), pos2(right, rect.bottom() - 5.0));
         let painter = self.ui.painter().clone();
+        let p = self.palette;
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), 27.0));
         painter.rect_filled(
             head,
             0,
             if stopped {
-                Color32::from_rgb(255, 230, 196)
+                p.rung_stopped
             } else if selected {
-                Color32::from_rgb(226, 239, 249)
+                p.rung_selected
             } else {
-                PALE
+                p.pale
             },
         );
         let marker = Rect::from_min_size(head.min, vec2(48.0, head.height()));
@@ -465,14 +474,14 @@ impl Grid<'_> {
         painter.circle_filled(
             marker.left_center() + vec2(12.0, 0.0),
             5.0,
-            if bp { RED } else { LINE },
+            if bp { p.red } else { p.line },
         );
         painter.text(
             marker.right_center(),
             Align2::RIGHT_CENTER,
             format!("{:02}", number + 1),
             FontId::monospace(13.0),
-            if selected { BLUE } else { SUB },
+            if selected { p.blue } else { p.sub },
         );
         let title =
             Rect::from_min_max(pos2(x + 6.0, head.top()), pos2(right - 20.0, head.bottom()));
@@ -501,7 +510,11 @@ impl Grid<'_> {
                 Align2::LEFT_CENTER,
                 comment,
                 FontId::proportional(14.0),
-                if rung.comment.is_empty() { SUB } else { INK },
+                if rung.comment.is_empty() {
+                    p.sub
+                } else {
+                    p.ink
+                },
             );
         response.context_menu(|ui| {
             if ui.button("Editar comentário").clicked() {
@@ -516,7 +529,7 @@ impl Grid<'_> {
         for px in [x, right] {
             painter.line_segment(
                 [pos2(px, body.top() + 3.0), pos2(px, body.bottom() - 4.0)],
-                Stroke::new(3.0 * z, INK),
+                Stroke::new(3.0 * z, p.ink),
             );
         }
         let network = self
@@ -562,6 +575,7 @@ pub fn show(
         .auto_shrink([false; 2])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            let p = palette(ui);
             let mut grid = Grid {
                 ui,
                 editor,
@@ -570,6 +584,7 @@ pub fn show(
                 zoom,
                 online,
                 any_live_wire: Cell::new(false),
+                palette: p,
             };
             for (i, rung) in editor.project.program.rungs.iter().enumerate() {
                 let h = series_size(&rung.elements).1 * 75.0 * zoom + 34.0;
@@ -599,7 +614,7 @@ pub fn show(
                 }
                 ui.label(
                     egui::RichText::new("Clique duplo para editar. Arraste para mover.")
-                        .color(SUB)
+                        .color(p.sub)
                         .size(13.0),
                 );
             });
