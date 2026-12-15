@@ -105,6 +105,8 @@ pub struct Workbench {
     command_query: String,
     command_index: usize,
     command_focus: bool,
+    hovered_address: Option<Address>,
+    next_hovered_address: Option<Address>,
 }
 
 impl Workbench {
@@ -172,6 +174,8 @@ impl Workbench {
             command_query: String::new(),
             command_index: 0,
             command_focus: false,
+            hovered_address: None,
+            next_hovered_address: None,
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -437,6 +441,7 @@ impl Workbench {
         }
         self.shortcuts(ui.ctx());
         self.edited();
+        self.next_hovered_address = None;
         let p = palette(ui);
         let width = ui.available_width();
         let height = ui.available_height();
@@ -482,6 +487,43 @@ impl Workbench {
         self.dialogs(ui.ctx());
         self.command_palette_ui(ui.ctx());
         self.edited();
+        if self.hovered_address != self.next_hovered_address {
+            self.hovered_address = self.next_hovered_address;
+            ui.ctx().request_repaint();
+        }
+    }
+
+    pub(super) fn jump_to_address(&mut self, addr: Address) {
+        if self.page == Page::Text && !self.commit_text() {
+            return;
+        }
+        if self.compiled != Some(self.editor.revision) {
+            self.references = build_references(&self.editor.project);
+        }
+        let target_rung = self
+            .references
+            .writers(addr)
+            .into_iter()
+            .next()
+            .or_else(|| self.references.readers(addr).into_iter().next());
+        let Some(rung) = target_rung else {
+            return;
+        };
+        if self.page != Page::Ladder {
+            self.page = Page::Ladder;
+            self.source = self.editor.project.program.to_string();
+            self.wiring_edit = self.editor.project.wiring.clone();
+        }
+        let cursor = grid::find_in_rung(
+            &self.editor.project.program,
+            rung,
+            &self.sim.profile,
+            &self.sim.tags,
+            addr,
+        )
+        .unwrap_or_else(|| Cursor::root(rung, 0));
+        self.editor.selected = cursor;
+        self.scroll_to_rung = Some(rung);
     }
 }
 

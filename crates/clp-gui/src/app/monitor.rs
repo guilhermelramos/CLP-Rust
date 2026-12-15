@@ -1,5 +1,5 @@
 use super::*;
-use eframe::egui::{Align2, FontId, Sense, pos2};
+use eframe::egui::{Align2, FontId, Rect, Sense, pos2};
 use egui_plot::{Line, Plot};
 
 impl Workbench {
@@ -131,13 +131,25 @@ impl Workbench {
                 .grid_color(p.line)
                 .show_background(false)
                 .show(ui, |plot| {
+                    let any_linked = self
+                        .hovered_address
+                        .is_some_and(|h| self.plotted.iter().any(|&a| grid::same_instance(a, h)));
                     for (i, a) in self.plotted.iter().enumerate() {
                         if let Some(data) = self.history.get(a) {
                             let points: Vec<[f64; 2]> = data.iter().copied().collect();
+                            let active = self
+                                .hovered_address
+                                .is_some_and(|h| grid::same_instance(*a, h));
+                            let base = p.chart[i % p.chart.len()];
+                            let color = if any_linked && !active {
+                                base.gamma_multiply(0.42)
+                            } else {
+                                base
+                            };
                             plot.line(
                                 Line::new(self.sim.profile.format(*a), points)
-                                    .width(2.3)
-                                    .color(p.chart[i % p.chart.len()]),
+                                    .width(if active { 4.0 } else { 2.3 })
+                                    .color(color),
                             );
                         }
                     }
@@ -165,28 +177,64 @@ impl Workbench {
                             }
                         });
                 });
+                let mut jump = None;
+                let plotted: Vec<Address> = self.plotted.iter().copied().collect();
                 ScrollArea::vertical()
                     .id_salt("legend")
                     .max_height((h - 35.0).max(20.0))
                     .show(ui, |ui| {
-                        for (i, &addr) in self.plotted.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                led(ui, true, p.chart[i % p.chart.len()]);
-                                ui.label(self.address_label(addr));
-                                if let Ok(v) = self.sim.plc.memory.read(addr) {
-                                    ui.monospace(display(v));
-                                }
-                            });
+                        for (i, addr) in plotted.into_iter().enumerate() {
+                            let linked = self
+                                .hovered_address
+                                .is_some_and(|h| grid::same_instance(addr, h));
+                            let resp = Frame::NONE
+                                .fill(if linked {
+                                    p.rung_selected
+                                } else {
+                                    Color32::TRANSPARENT
+                                })
+                                .corner_radius(3)
+                                .inner_margin(Margin::symmetric(3, 1))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        led(ui, true, p.chart[i % p.chart.len()]);
+                                        let lbl = ui
+                                            .add(
+                                                egui::Label::new(self.address_label(addr))
+                                                    .sense(Sense::click()),
+                                            )
+                                            .on_hover_text("Clique para ir à rede no Ladder")
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        if lbl.hovered() {
+                                            self.next_hovered_address = Some(addr);
+                                        }
+                                        if lbl.clicked() {
+                                            jump = Some(addr);
+                                        }
+                                        if let Ok(v) = self.sim.plc.memory.read(addr) {
+                                            ui.monospace(display(v));
+                                        }
+                                    });
+                                })
+                                .response;
+                            if resp.hovered() {
+                                self.next_hovered_address = Some(addr);
+                            }
                         }
                     });
+                if let Some(addr) = jump {
+                    self.jump_to_address(addr);
+                }
             });
         });
     }
 
-    fn bits(&self, ui: &mut Ui) {
+    fn bits(&mut self, ui: &mut Ui) {
         let pal = palette(ui);
         let end = (self.sim.now_ms as f32 / 1000.0).max(5.0);
         let start = (end - 15.0).max(0.0);
+        let mut jump = None;
+        let mut hovered = None;
         ScrollArea::vertical().id_salt("bits").show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             let mut first = true;
@@ -194,14 +242,28 @@ impl Workbench {
                 if a.area.kind() != DataType::Bool {
                     continue;
                 }
-                let (r, _) = ui.allocate_exact_size(
+                let (r, response) = ui.allocate_exact_size(
                     vec2(ui.available_width(), if first { 45.0 } else { 26.0 }),
-                    Sense::hover(),
+                    Sense::click(),
                 );
+                if response.hovered() {
+                    hovered = Some(a);
+                }
+                if response.clicked() {
+                    jump = Some(a);
+                }
+                let linked = self
+                    .hovered_address
+                    .is_some_and(|h| grid::same_instance(a, h))
+                    || response.hovered();
                 let l = r.left() + 190.0;
                 let width = (r.right() - l - 16.0).max(1.0);
                 let x = |t: f32| l + width * (t - start) / (end - start);
                 let p = ui.painter();
+                if linked {
+                    let band = Rect::from_min_max(pos2(r.left(), r.bottom() - 24.0), r.max);
+                    p.rect_filled(band, 3.0, pal.rung_selected);
+                }
                 for i in 0..=8 {
                     let t = start + (end - start) * i as f32 / 8.0;
                     p.vline(x(t), r.y_range(), Stroke::new(0.6, pal.line));
@@ -221,7 +283,7 @@ impl Workbench {
                     Align2::LEFT_CENTER,
                     self.address_label(a),
                     FontId::monospace(12.0),
-                    pal.ink,
+                    if linked { pal.blue } else { pal.ink },
                 );
                 let mut prev = None;
                 let mut points = vec![];
@@ -237,7 +299,7 @@ impl Workbench {
                     p.add(egui::Shape::line(
                         points,
                         Stroke::new(
-                            2.0,
+                            if linked { 3.2 } else { 2.0 },
                             if a.area.is_output() {
                                 pal.live
                             } else {
@@ -246,8 +308,17 @@ impl Workbench {
                         ),
                     ));
                 }
+                response
+                    .on_hover_text("Clique para ir à rede no Ladder")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
             }
         });
+        if let Some(a) = hovered {
+            self.next_hovered_address = Some(a);
+        }
+        if let Some(a) = jump {
+            self.jump_to_address(a);
+        }
     }
 
     pub(super) fn address_label(&self, addr: Address) -> String {
@@ -347,11 +418,28 @@ impl Workbench {
                     }
                     ui.end_row();
                     let list: Vec<_> = self.history.keys().copied().collect();
+                    let mut jump = None;
                     for a in list {
                         let Ok(value) = self.sim.plc.memory.read(a) else {
                             continue;
                         };
-                        ui.monospace(self.address_label(a));
+                        let linked = self
+                            .hovered_address
+                            .is_some_and(|h| grid::same_instance(a, h));
+                        let mut text = RichText::new(self.address_label(a)).monospace();
+                        if linked {
+                            text = text.color(p.blue).strong();
+                        }
+                        let resp = ui
+                            .add(egui::Label::new(text).sense(Sense::click()))
+                            .on_hover_text("Clique para ir à rede no Ladder")
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if resp.hovered() {
+                            self.next_hovered_address = Some(a);
+                        }
+                        if resp.clicked() {
+                            jump = Some(a);
+                        }
                         ui.label(format!("{:?}", a.area.kind()).to_uppercase());
                         ui.monospace(display(value));
                         ui.monospace(
@@ -371,6 +459,9 @@ impl Workbench {
                             }
                         }
                         ui.end_row();
+                    }
+                    if let Some(a) = jump {
+                        self.jump_to_address(a);
                     }
                 });
         });

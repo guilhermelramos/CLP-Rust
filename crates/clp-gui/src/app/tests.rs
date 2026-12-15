@@ -725,3 +725,111 @@ fn ctrl_k_command_palette_filters_and_executes_actions() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn cross_highlight_links_ladder_plant_and_jumps_on_click() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let mut shapes = vec![];
+    for _ in 0..3 {
+        shapes = frame(&mut app, &ctx, vec![]);
+    }
+
+    let valve_addr = *app.sim.links.get("valve").ok_or("missing valve link")?;
+    let valve_writer = app
+        .references
+        .writers(valve_addr)
+        .into_iter()
+        .next()
+        .ok_or("missing valve writer rung")?;
+    assert_ne!(
+        valve_writer, 0,
+        "expected valve to be written on a later rung"
+    );
+
+    // Hovering the VALVE coil in the Ladder grid highlights it across panels.
+    let valve_pos = shapes
+        .iter()
+        .find_map(|item| match &item.shape {
+            egui::Shape::Text(t) if t.galley.text() == "VALVE" => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .ok_or("missing VALVE label in Ladder")?;
+    frame(&mut app, &ctx, vec![egui::Event::PointerMoved(valve_pos)]);
+    assert_eq!(app.hovered_address, Some(valve_addr));
+    let highlighted = frame(&mut app, &ctx, vec![egui::Event::PointerMoved(valve_pos)]);
+    assert!(
+        highlighted.iter().any(|item| matches!(
+            &item.shape,
+            egui::Shape::Rect(r) if r.stroke.color == LIGHT.blue
+        )),
+        "expected blue cross-highlight stroke when hovering VALVE"
+    );
+
+    // Clicking "Válvula" in the plant sidebar jumps from rung 0 (and even from Text tab) to the writer rung.
+    app.editor.selected = Cursor::root(0, 0);
+    app.page = Page::Text;
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "Válvula")?;
+    assert!(app.page == Page::Ladder);
+    assert_eq!(app.editor.selected.rung, valve_writer);
+
+    // Direct plant inspection click on the pump drawing reports inspected="pump" without firing control touches.
+    let plant_ctx = Context::default();
+    let sim = Simulation::new(&app.editor.project)?;
+    let at = egui::pos2(66.0, 155.0);
+    let mut report = crate::plant_view::DrawReport {
+        touches: vec![],
+        hovered: None,
+        inspected: None,
+    };
+    for (time, events) in [
+        (0.0, vec![egui::Event::PointerMoved(at)]),
+        (
+            0.05,
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        ),
+        (
+            0.10,
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        ),
+    ] {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(400.0, 246.0),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        let mut out = plant_ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    report = crate::plant_view::draw_linked(ui, "tank", &sim, None);
+                });
+        });
+        out.textures_delta.clear();
+    }
+    assert!(report.touches.is_empty());
+    assert_eq!(report.hovered, Some("pump"));
+    assert_eq!(report.inspected, Some("pump"));
+    Ok(())
+}

@@ -12,15 +12,34 @@ pub enum Touch {
     Set(&'static str, Value),
 }
 
+/// Result of drawing the plant with cross-highlighting and click-to-rung inspection.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawReport {
+    pub touches: Vec<Touch>,
+    pub hovered: Option<&'static str>,
+    pub inspected: Option<&'static str>,
+}
+
 /// Geometry of a rectangle in scene units: x, y, width, height.
 type Area = (f32, f32, f32, f32);
 
 impl Scene<'_> {
-    fn zone(&self, key: &str, rect: Rect, sense: Sense, tip: &str) -> Response {
+    fn zone(&self, key: &'static str, rect: Rect, sense: Sense, tip: &str) -> Response {
         let id = Id::unique(("plant_touch", self.plant, key));
         let response = self.ui.interact(rect, id, sense).on_hover_text(tip);
+        if response.hovered() {
+            *self.hovered.borrow_mut() = Some(key);
+        }
         if response.hovered() || response.dragged() {
             self.ctx.set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if self.highlight == Some(key) {
+            self.p.rect_stroke(
+                rect.expand(2.0 * self.z),
+                5.0 * self.z,
+                Stroke::new(2.2 * self.z, BLUE),
+                StrokeKind::Outside,
+            );
         }
         response
     }
@@ -158,6 +177,99 @@ impl Scene<'_> {
                     let tip = "Arraste para mudar a potência manual";
                     self.slider("manual", (265.0, 168.0, 56.0), 100.0, tip);
                 }
+            }
+            _ => {}
+        }
+    }
+
+    fn inspect(&self, port: &'static str, area: Area, label: &str) {
+        if !self.sim.links.contains_key(port) {
+            return;
+        }
+        let (x, y, w, h) = area;
+        let rect = self.rect(x, y, w, h);
+        let id = Id::unique(("plant_inspect", self.plant, port));
+        let tip = format!("{label} — clique para ver a rede no Ladder");
+        let response = self
+            .ui
+            .interact(rect, id, Sense::click())
+            .on_hover_text(tip);
+        let active = response.hovered() || self.highlight == Some(port);
+        if response.hovered() {
+            *self.hovered.borrow_mut() = Some(port);
+            self.ctx.set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if active {
+            self.p
+                .rect_filled(rect, 6.0 * self.z, BLUE.gamma_multiply(0.11));
+            self.p.rect_stroke(
+                rect,
+                6.0 * self.z,
+                Stroke::new(2.2 * self.z, BLUE),
+                StrokeKind::Inside,
+            );
+        }
+        if response.clicked() {
+            *self.inspected.borrow_mut() = Some(port);
+        }
+    }
+
+    /// Clickable and hoverable equipment regions linked to Ladder addresses.
+    pub(super) fn inspect_zones(&self) {
+        match self.plant {
+            "tank" => {
+                let pump_port = if self.sim.links.contains_key("pump") {
+                    "pump"
+                } else {
+                    "speed"
+                };
+                self.inspect(pump_port, (36.0, 118.0, 60.0, 78.0), "Bomba");
+                self.inspect("valve", (292.0, 160.0, 52.0, 56.0), "Válvula");
+                self.inspect("high", (274.0, 58.0, 40.0, 28.0), "Sensor nível alto");
+                self.inspect("low", (274.0, 148.0, 40.0, 28.0), "Sensor nível baixo");
+                self.inspect("level", (111.0, 37.0, 162.0, 161.0), "Nível do tanque");
+            }
+            "motor" | "star_delta" => {
+                self.inspect("main", (80.0, 55.0, 238.0, 125.0), "Motor principal");
+                if self.plant == "star_delta" {
+                    self.inspect("star", (142.0, 204.0, 95.0, 24.0), "Contator estrela");
+                    self.inspect("delta", (258.0, 204.0, 105.0, 24.0), "Contator triângulo");
+                } else {
+                    self.inspect("thermal", (142.0, 204.0, 95.0, 24.0), "Relé térmico");
+                    self.inspect("running", (258.0, 204.0, 105.0, 24.0), "Sensor de rotação");
+                }
+            }
+            "mixer" => {
+                self.inspect("dose_a", (76.0, 36.0, 44.0, 40.0), "Válvula A");
+                self.inspect("dose_b", (280.0, 36.0, 44.0, 40.0), "Válvula B");
+                self.inspect("mix", (140.0, 95.0, 120.0, 90.0), "Misturador");
+                self.inspect("drain", (174.0, 198.0, 54.0, 38.0), "Descarga");
+            }
+            "oven" => {
+                self.inspect("heat", (66.0, 47.0, 175.0, 143.0), "Aquecimento do forno");
+                self.inspect("temperature", (94.0, 96.0, 119.0, 44.0), "Temperatura");
+            }
+            "conveyor" => {
+                self.inspect("belt", (22.0, 124.0, 356.0, 53.0), "Correia da esteira");
+                self.inspect("reject", (246.0, 54.0, 34.0, 68.0), "Pistão de rejeito");
+                self.inspect("entry", (54.0, 42.0, 32.0, 42.0), "Sensor de entrada");
+                self.inspect("defective", (226.0, 42.0, 22.0, 42.0), "Sensor de defeito");
+                self.inspect("exit", (321.0, 42.0, 32.0, 42.0), "Sensor de saída");
+            }
+            "pneumatic" => {
+                self.inspect("extend_a", (52.0, 45.0, 190.0, 52.0), "Cilindro A");
+                self.inspect("extend_b", (52.0, 148.0, 190.0, 52.0), "Cilindro B");
+            }
+            "traffic" => {
+                self.inspect("green_a", (7.0, 21.0, 78.0, 34.0), "Semáforo A");
+                self.inspect("green_b", (265.0, 190.0, 78.0, 34.0), "Semáforo B");
+                self.inspect("walk", (96.0, 64.0, 44.0, 120.0), "Travessia de pedestres");
+            }
+            "elevator" => {
+                self.inspect("up", (145.0, 14.0, 111.0, 217.0), "Cabine do elevador");
+                self.inspect("floor1", (94.0, 180.0, 22.0, 22.0), "Sensor 1º andar");
+                self.inspect("floor2", (94.0, 110.0, 22.0, 22.0), "Sensor 2º andar");
+                self.inspect("floor3", (94.0, 40.0, 22.0, 22.0), "Sensor 3º andar");
             }
             _ => {}
         }

@@ -90,20 +90,24 @@ impl Workbench {
                     online,
                     zoom: self.zoom,
                     highlighted: &matches,
+                    linked_hover: self.hovered_address,
                     scroll_to_rung: scroll_to,
                 };
-                let gesture = if show_map {
+                let out = if show_map {
                     let map_w = 104.0;
                     let total_h = ui.available_height();
                     let grid_w = (ui.available_width() - map_w - 6.0).max(200.0);
-                    let mut out = None;
+                    let mut grid_out = grid::GridOutput {
+                        gesture: None,
+                        hovered: None,
+                    };
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         ui.allocate_ui_with_layout(
                             vec2(grid_w, total_h),
                             Layout::top_down(Align::Min),
                             |ui| {
-                                out = grid::show(
+                                grid_out = grid::show(
                                     ui,
                                     &self.editor,
                                     &self.sim,
@@ -126,7 +130,7 @@ impl Workbench {
                             },
                         );
                     });
-                    out
+                    grid_out
                 } else {
                     grid::show(
                         ui,
@@ -137,7 +141,10 @@ impl Workbench {
                         &mut self.pulses,
                     )
                 };
-                if let Some(gesture) = gesture {
+                if let Some(addr) = out.hovered {
+                    self.next_hovered_address = Some(addr);
+                }
+                if let Some(gesture) = out.gesture {
                     match gesture {
                         Gesture::Select(c) => self.editor.selected = c,
                         Gesture::Edit(c) => {

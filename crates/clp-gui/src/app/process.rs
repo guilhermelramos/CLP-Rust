@@ -26,6 +26,15 @@ impl Workbench {
             .show(ui, |ui| match self.sidebar {
                 Sidebar::Plant => {
                     let mut touches = Vec::new();
+                    let mut hovered_port = None;
+                    let mut inspected_port = None;
+                    let highlight_port = self.hovered_address.and_then(|target| {
+                        self.sim
+                            .links
+                            .iter()
+                            .find(|(_, a)| grid::same_instance(**a, target))
+                            .map(|(k, _)| k.clone())
+                    });
                     if let Ok(s) = self.editor.project.scenario() {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(label(&s.name, 16.0, p.ink));
@@ -35,7 +44,25 @@ impl Workbench {
                                 }
                             });
                         });
-                        touches = plant_view::draw(ui, &s.plant, &self.sim);
+                        let report = plant_view::draw_linked(
+                            ui,
+                            &s.plant,
+                            &self.sim,
+                            highlight_port.as_deref(),
+                        );
+                        touches = report.touches;
+                        hovered_port = report.hovered;
+                        inspected_port = report.inspected;
+                    }
+                    if let Some(port) = hovered_port
+                        && let Some(&addr) = self.sim.links.get(port)
+                    {
+                        self.next_hovered_address = Some(addr);
+                    }
+                    if let Some(port) = inspected_port
+                        && let Some(&addr) = self.sim.links.get(port)
+                    {
+                        self.jump_to_address(addr);
                     }
                     for touch in touches {
                         match touch {
@@ -169,51 +196,81 @@ impl Workbench {
             let forced = self.sim.plc.memory.forced(addr);
             let fault = self.sim.plant.faults().get(name).copied();
             ui.push_id(name, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    led(
-                        ui,
-                        field.as_number() != 0.0,
-                        if fault.is_some() { p.red } else { p.live },
-                    );
-                    ui.label(RichText::new(caption(name)).size(14.5));
-                    ui.label(
-                        RichText::new(self.sim.profile.format(addr))
-                            .monospace()
-                            .color(p.sub)
-                            .size(12.0),
-                    );
-                    if forced.is_some() {
-                        ui.label(label("F", 12.0, p.amber));
-                    }
-                    if let Some(f) = fault {
-                        ui.label(label(f.label(), 11.0, p.red));
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if port.direction == Direction::Control
-                            && let Value::Bool(mut bit) = field
-                        {
-                            if ui.checkbox(&mut bit, "").changed() {
-                                self.release_at.remove(name);
-                                self.control(name, Value::Bool(bit));
+                let linked = self
+                    .hovered_address
+                    .is_some_and(|h| grid::same_instance(addr, h));
+                let row_frame = Frame::NONE
+                    .fill(if linked {
+                        p.rung_selected
+                    } else {
+                        Color32::TRANSPARENT
+                    })
+                    .corner_radius(3)
+                    .inner_margin(Margin::symmetric(3, 1));
+                let row = row_frame
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            led(
+                                ui,
+                                field.as_number() != 0.0,
+                                if fault.is_some() { p.red } else { p.live },
+                            );
+                            let cap = ui
+                                .add(
+                                    egui::Label::new(RichText::new(caption(name)).size(14.5))
+                                        .sense(egui::Sense::click()),
+                                )
+                                .on_hover_text("Clique para ir à rede no Ladder")
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if cap.hovered() {
+                                self.next_hovered_address = Some(addr);
                             }
-                        } else {
-                            let text = match field {
-                                Value::Bool(true) => "Ligado".into(),
-                                Value::Bool(false) => "Desligado".into(),
-                                _ => display(field),
-                            };
-                            ui.label(label(
-                                text,
-                                12.0,
-                                if field.as_number() != 0.0 {
-                                    p.live
+                            if cap.clicked() {
+                                self.jump_to_address(addr);
+                            }
+                            ui.label(
+                                RichText::new(self.sim.profile.format(addr))
+                                    .monospace()
+                                    .color(p.sub)
+                                    .size(12.0),
+                            );
+                            if forced.is_some() {
+                                ui.label(label("F", 12.0, p.amber));
+                            }
+                            if let Some(f) = fault {
+                                ui.label(label(f.label(), 11.0, p.red));
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if port.direction == Direction::Control
+                                    && let Value::Bool(mut bit) = field
+                                {
+                                    if ui.checkbox(&mut bit, "").changed() {
+                                        self.release_at.remove(name);
+                                        self.control(name, Value::Bool(bit));
+                                    }
                                 } else {
-                                    p.sub
-                                },
-                            ));
-                        }
-                    });
-                });
+                                    let text = match field {
+                                        Value::Bool(true) => "Ligado".into(),
+                                        Value::Bool(false) => "Desligado".into(),
+                                        _ => display(field),
+                                    };
+                                    ui.label(label(
+                                        text,
+                                        12.0,
+                                        if field.as_number() != 0.0 {
+                                            p.live
+                                        } else {
+                                            p.sub
+                                        },
+                                    ));
+                                }
+                            });
+                        });
+                    })
+                    .response;
+                if row.hovered() {
+                    self.next_hovered_address = Some(addr);
+                }
                 if details && let Ok(v) = self.sim.plc.memory.read(addr) {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(format!("CLP {}", display(v))).color(p.sub));
