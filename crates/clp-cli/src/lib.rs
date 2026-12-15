@@ -78,6 +78,17 @@ pub enum Command {
         #[arg(long, default_value_t = 0, help = "Quantidade de forçamentos usados.")]
         forcings: u32,
     },
+    #[command(about = "Corrige uma pasta de programas .ld de uma turma e escreve as notas em CSV.")]
+    Grade {
+        pasta: PathBuf,
+        #[arg(
+            long,
+            help = "Cenário TOML ou RON, ou o id de uma aula embutida como motor."
+        )]
+        scenario: String,
+        #[arg(short, long, help = "Arquivo CSV de saída. Sem ele, escreve na tela.")]
+        output: Option<PathBuf>,
+    },
     #[command(about = "Valida o texto Ladder com um perfil embutido ou um arquivo TOML.")]
     Check {
         program: PathBuf,

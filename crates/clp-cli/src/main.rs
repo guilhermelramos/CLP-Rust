@@ -118,6 +118,29 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Command::Grade {
+            pasta,
+            scenario,
+            output,
+        } => {
+            let path = Path::new(&scenario);
+            let base = if path.is_file() {
+                clp_scenario::Project::load(path)?
+            } else if let Some(lesson) = clp_scenario::LESSONS.iter().find(|l| l.id == scenario) {
+                lesson.project()?
+            } else {
+                anyhow::bail!("Cenário ou aula não encontrado: {scenario}");
+            };
+            let grades = clp_scenario::grade::grade_folder(&pasta, &base)?;
+            let csv = clp_scenario::grade::to_csv(&grades);
+            if let Some(output) = output {
+                clp_scenario::save_text(&output, &csv)?;
+                println!("CSV · {} · {} programas", output.display(), grades.len());
+            } else {
+                print!("{csv}");
+            }
+            Ok(())
+        }
         Command::Demo { profile } => demo(&profile),
         Command::Check { program, profile } => {
             let profile = load_profile(&profile)?;
