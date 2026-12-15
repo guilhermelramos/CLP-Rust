@@ -1,0 +1,280 @@
+# Cartas de recursos: menus Aprender e Ajuda.
+
+[[cards]]
+id = "trilha_aulas"
+name = "Trilha de aulas"
+category = "Aprender"
+summary = "Abre a janela com as aulas, estrelas e opções de prática."
+description = "Abre a janela Trilha de aulas, com a lista de aulas prontas, as estrelas já ganhas e a barra de progresso. Em cada aula você pode clicar em Abrir para ver a solução ou em Praticar para começar com o programa em branco. A janela também reúne os tours guiados, as mini-aulas por planta e o tutorial inicial. Fechar a janela não muda o projeto que está aberto."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Aprender > Trilha de aulas, o botão Trilha da barra ou o botão Trilha de aulas na aba Exercício." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A janela da trilha aparece com as abas e a lista de aulas disponíveis." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu e barra", description = "Menu Aprender, botão Trilha da barra, aba Exercício e paleta Ctrl+K." },
+]
+common_errors = [
+  "Achar que abrir a trilha troca de aula sozinho: é preciso clicar em Abrir ou Praticar.",
+  "Procurar a trilha no menu Ajuda, de onde ela saiu na barra nova.",
+  "Confundir a estrela da aula com uma nota salva no arquivo do projeto: o progresso fica guardado nas preferências da bancada.",
+]
+
+[[cards]]
+id = "tours_guiados"
+name = "Tours guiados"
+category = "Aprender"
+summary = "Abre a lista de tours curtos que destacam as áreas reais da tela."
+description = "Abre a janela Trilha de aulas na aba Tours guiados. Cada tour tem de dois a seis passos curtos, com um balão explicativo e um destaque em volta do painel ou botão real. Você avança com Próximo, volta com Anterior e fecha quando quiser com Esc ou Fechar. O tour não altera o programa nem o projeto."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Aprender > Tours guiados (30–60 s) ou busque um tour na paleta Ctrl+K e clique em Iniciar tour." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O tour escolhido começa no primeiro passo, destacando o controle na tela." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Aprender e paleta Ctrl+K." },
+  { name = "Fechar", kind = "Teclado", description = "Esc ou o botão Fechar do balão encerram o tour." },
+]
+common_errors = [
+  "Tentar usar os controles durante o tour achando que o destaque bloqueia a tela: o destaque apenas contorna a área.",
+  "Fechar o balão e achar que o tour ainda está ativo: ele termina ao fechar.",
+  "Estudar por um tour e achar que ele cobre todas as instruções: tours ensinam o uso da bancada, não a sintaxe Ladder.",
+]
+
+[[cards]]
+id = "mini_aulas"
+name = "Mini-aulas por planta"
+category = "Aprender"
+summary = "Abre a lista de mini-aulas, uma para cada planta do clpsim."
+description = "Abre a janela Trilha de aulas na aba Mini-aulas, com a lista das quinze plantas. Cada mini-aula mostra o que é a máquina, os sensores e atuadores com tag e endereço, o objetivo do programa e um desafio de um passo. O botão Guiar na tela abre a mini-aula em quatro passos sobre a planta, e Praticar do zero abre a aula oficial com o programa em branco. O botão Mini-aula também aparece na aba Exercício quando há uma aula aberta."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Aprender > Mini-aulas (15 plantas), escolha a planta e clique em Guiar na tela ou Praticar do zero." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A mini-aula da planta escolhida aparece e pode ser seguida por passos ou praticada na aula oficial." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Aprender, janela Trilha de aulas e paleta Ctrl+K." },
+]
+common_errors = [
+  "Escolher uma planta e achar que a bancada já abriu a aula: para trocar de projeto use Guiar na tela ou Praticar do zero.",
+  "Procurar uma mini-aula separada para o tanque com PID: há uma mini-aula por planta, e o tanque usa a aula liga-desliga.",
+  "Confundir o desafio de um passo com o Modo exercício: o desafio é uma sugestão guiada, não uma prova com estrelas.",
+]
+
+[[cards]]
+id = "mini_aula_planta"
+name = "Mini-aula desta planta"
+category = "Aprender"
+summary = "Abre a mini-aula da planta do projeto que está aberto."
+description = "Abre diretamente a mini-aula da planta do projeto atual, sem passar pela lista. Se o projeto for de outra planta, a bancada abre antes a aula oficial correspondente à mini-aula. Em um projeto livre, o comando abre a janela de escolha de plantas. A mini-aula guia por quatro passos: a máquina, os sinais, o objetivo e o desafio de um passo."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Aprender > Mini-aula desta planta ou o botão Mini-aula na aba Exercício." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A mini-aula da planta atual começa no primeiro passo ou a lista de plantas é aberta num projeto livre." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu e aba Exercício", description = "Menu Aprender, aba Exercício e paleta Ctrl+K." },
+  { name = "Fechar", kind = "Teclado", description = "Esc ou o botão Fechar do balão encerram a mini-aula." },
+]
+common_errors = [
+  "Abrir a mini-aula numa aula de tanque com PID e estranhar o texto do tanque liga-desliga: a mini-aula é por planta.",
+  "Achar que a mini-aula substitui a aula oficial: ela só explica e oferece Guiar na tela ou Praticar do zero.",
+  "Procurar o botão Mini-aula em projetos livres: nele o comando apenas abre a lista de plantas.",
+]
+
+[[cards]]
+id = "abrir_aula"
+name = "Abrir aula"
+category = "Aprender"
+summary = "Carrega o projeto oficial de uma das aulas do clpsim."
+description = "O submenu Aulas, dentro de Aprender, lista as aulas prontas com o nome de cada uma. Ao clicar numa aula, a bancada abre o projeto oficial correspondente, com planta, fiação, tags, programa e cenário. Se o projeto atual tiver alterações não salvas, ela pergunta antes de trocar. Para resolver do zero, use Praticar na trilha em vez de abrir a solução."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Abra Aprender > Aulas e clique no nome da aula desejada." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O projeto da aula escolhida é carregado como projeto ativo." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Aprender > Aulas e paleta Ctrl+K com o nome da aula." },
+]
+common_errors = [
+  "Usar Abrir aula quando queria praticar com o programa em branco: use Praticar na trilha ou o Modo exercício.",
+  "Trocar de aula com o programa atual editado e descartar as alterações sem salvar.",
+  "Procurar uma aula pelo nome da planta em Arquivo > Abrir: as aulas ficam no menu Aprender.",
+]
+
+[[cards]]
+id = "modo_exercicio"
+name = "Modo exercício"
+category = "Aprender"
+summary = "Deixa a aula aberta com o programa em branco para você montar a solução."
+description = "Guarda o programa oficial da aula aberta e coloca um programa vazio no lugar, mantendo planta, perfil, tags e fiação. A bancada abre o painel Exercício na aba de verificação e entra em modo PROGRAM. Quando você desliga o modo exercício, o programa original volta e o seu rascunho em branco é descartado. O comando aparece nas aulas, não em projetos livres."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Numa aula, use Aprender > Modo exercício (programa em branco) ou busque o comando na paleta Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O Ladder fica vazio para montar a solução e o painel Exercício aparece para verificar." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Aprender e paleta Ctrl+K." },
+]
+common_errors = [
+  "Achar que o modo exercício apaga a solução oficial para sempre: sair do modo restaura o programa original.",
+  "Sair do modo exercício antes de verificar e perder o programa que estava sendo montado.",
+  "Procurar o modo exercício num projeto livre, onde ele não fica disponível.",
+]
+
+[[cards]]
+id = "verificar_solucao"
+name = "Verificar solução"
+category = "Aprender"
+summary = "Roda as asserções da aula e mostra o resultado com dicas e estrelas."
+description = "Executa as verificações da aula aberta contra o programa atual e mostra no painel Exercício o que passou e o que falhou. Quando alguma condição falha, você pode pedir dicas em níveis para descobrir o que corrigir. Ao passar em tudo, a bancada registra as estrelas da aula no progresso. O comando só aparece nas aulas e desafios."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Numa aula, use Aprender > Verificar solução ou clique em Verificar no painel Exercício." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O painel Exercício mostra as condições atendidas e pendentes e o progresso de estrelas é atualizado." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu e exercício", description = "Menu Aprender, painel Exercício e paleta Ctrl+K." },
+]
+common_errors = [
+  "Pedir a verificação com o programa em modo exercício vazio e achar que a verificação está quebrada.",
+  "Verificar antes de compilar uma alteração recente e o resultado não mudar.",
+  "Achar que a estrela é gravada no arquivo do projeto: o progresso fica nas preferências da bancada.",
+]
+
+[[cards]]
+id = "desafios"
+name = "Desafios"
+category = "Aprender"
+summary = "Abre a janela de desafios práticos para montar ou completar."
+description = "Abre a janela Desafios, com os desafios disponíveis para praticar além das aulas. Em cada desafio você parte de uma planta e de um objetivo e tenta cumprir as condições no Ladder. Ao conseguir, a bancada guarda as estrelas do desafio separadas das estrelas das aulas. A janela pode ser fechada sem mudar o projeto atual."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Aprender > Desafios ou busque Abrir desafios na paleta Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A janela de desafios aparece e permite iniciar o desafio escolhido." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Aprender e paleta Ctrl+K." },
+]
+common_errors = [
+  "Procurar Desafios no menu Simulação, de onde saiu na barra nova.",
+  "Confundir Desafios com Caça-falhas: nos desafios você monta a lógica, no Caça-falhas você diagnostica uma falha.",
+  "Achar que as estrelas de Desafios contam no total da trilha de aulas: os recordes são guardados à parte.",
+]
+
+[[cards]]
+id = "caca_falhas"
+name = "Caça-falhas"
+category = "Aprender"
+summary = "Abre o modo de diagnóstico com uma falha escondida na planta."
+description = "Leva ao painel Exercício na aba Caça-falhas, onde você escolhe uma seed e inicia uma rodada. A bancada injeta uma falha oculta na planta e você investiga com Ladder, painéis, forçamentos e tempo virtual. Ao enviar o diagnóstico, o tempo gasto, os forçamentos e os erros reduzem a pontuação. A mesma seed repete a mesma falha, e o melhor recorde fica guardado."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Aprender > Caça-falhas ou Iniciar Caça-falhas na trilha, escolha a seed e comece a rodada." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O painel Exercício abre na aba Caça-falhas e o recorde é atualizado ao acertar o diagnóstico." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu e exercício", description = "Menu Aprender, painel Exercício, Trilha de aulas e paleta Ctrl+K." },
+]
+common_errors = [
+  "Tentar ver a falha no painel Falhas durante a rodada: ele fica bloqueado para não estragar o desafio.",
+  "Enviar o diagnóstico sem conferir os sinais no Ladder e na planta e perder pontos.",
+  "Trocar a seed no meio da rodada achando que o desafio continua o mesmo.",
+]
+
+[[cards]]
+id = "colecao_cartas"
+name = "Coleção de cartas"
+category = "Aprender"
+summary = "Abre a biblioteca de cartas de instruções, equipamentos e recursos do app."
+description = "Abre a janela Biblioteca de cartas com todas as cartas disponíveis para consulta. Você busca por nome, mnemônico ou categoria e filtra entre instruções, equipamentos e botões e recursos do app. Cada carta abre uma ficha com símbolo desenhado, descrição, diagrama de tempo animado, erros comuns e, nas instruções, as formas em cada marca. O botão Experimentar abre o exemplo da carta num projeto novo quando existe exemplo."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Aprender > Coleção de cartas ou a paleta Ctrl+K e clique numa carta para abrir a ficha." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A biblioteca aparece com busca e filtro e a ficha escolhida abre na mesma janela." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Aprender e paleta Ctrl+K." },
+  { name = "Abrir carta direto", kind = "Atalho", description = "O canto ? dos botões da paleta, do bloco e das propriedades abre a carta da instrução." },
+]
+common_errors = [
+  "Procurar uma carta de botão da barra e não encontrar: abra a categoria Botões e recursos do app ou use F1 sobre o botão.",
+  "Clicar em Experimentar numa carta de recurso sem exemplo e o botão estar desabilitado.",
+  "Achar que fechar a ficha fecha a biblioteca: a ficha volta para a coleção pelo botão Coleção.",
+]
+
+[[cards]]
+id = "tutorial_interativo"
+name = "Tutorial interativo"
+category = "Aprender"
+summary = "Mostra o passo a passo inicial para executar, forçar sinais e verificar."
+description = "Inicia o tutorial de três passos que destaca os pontos essenciais da bancada. O primeiro passo aponta o botão de executar, o segundo leva ao painel Observação e força e o terceiro aponta a verificação do exercício. Em cada passo você avança, volta ou pula o tutorial pelo balão. O tutorial não altera o programa nem o projeto."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Aprender > Tutorial interativo, o botão na trilha ou busque Iniciar tutorial interativo na paleta Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "Um balão de tutorial aparece destacando o controle do passo atual." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu e trilha", description = "Menu Aprender, janela Trilha de aulas e paleta Ctrl+K." },
+  { name = "Fechar", kind = "Teclado", description = "Esc ou Pular tutorial encerram o tutorial." },
+]
+common_errors = [
+  "Confundir o tutorial interativo com os tours guiados: o tutorial tem três passos fixos, os tours têm temas próprios.",
+  "Pular o tutorial e não encontrar depois como repetir: ele fica em Aprender > Tutorial interativo.",
+  "Achar que o tutorial precisa ser concluído para usar a bancada.",
+]
+
+[[cards]]
+id = "paleta_comandos"
+name = "Paleta de comandos"
+category = "Ajuda"
+summary = "Abre uma busca rápida para executar qualquer comando, aula ou perfil."
+description = "Abre a paleta de comandos, uma caixa de busca que reúne os comandos da bancada, as aulas e os perfis em um só lugar. Digite parte do nome ou uma palavra-chave, escolha com as setas e confirme com Enter para executar. A paleta fecha com Esc ou ao clicar fora. Ela é útil quando você lembra o nome de um comando mas não lembra em qual menu ele está."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Ajuda > Paleta de comandos… ou pressione Ctrl+K, digite o comando e confirme com Enter." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O comando escolhido é executado e a paleta fecha." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Ctrl+K abre e fecha a paleta." },
+  { name = "Navegação", kind = "Teclado", description = "Setas para cima e para baixo percorrem a lista; Enter executa; Esc fecha." },
+]
+common_errors = [
+  "Achar que a paleta cria comandos novos: ela só reúne os que já existem nos menus e na barra.",
+  "Digitar uma palavra genérica e não achar o comando desejado por causa da lista longa.",
+  "Usar Ctrl+K esperando converter o perfil: para isso digite Converter perfil na própria paleta.",
+]
+
+[[cards]]
+id = "atalhos_instrucoes"
+name = "Atalhos e instruções"
+category = "Ajuda"
+summary = "Mostra a lista de atalhos de teclado e instruções da bancada."
+description = "Abre a janela com a lista de atalhos de teclado e instruções rápidas da bancada. Pressionar F1 com o mouse fora da barra de ferramentas abre a mesma janela. Pressionar F1 com o mouse sobre um botão da barra abre a carta daquele botão específico. A janela fecha com o botão de fechar ou Esc."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Ajuda > Atalhos e instruções ou pressione F1 com o mouse fora da barra de ferramentas." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A lista de atalhos aparece sobre a bancada." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "F1." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Ajuda e paleta Ctrl+K." },
+]
+common_errors = [
+  "Apertar F1 com o mouse sobre um botão da barra e estranhar ver a carta do botão em vez da lista de atalhos.",
+  "Procurar a lista de atalhos no menu Exibir, de onde ela saiu na barra nova.",
+  "Achar que os atalhos da lista valem dentro de campos de texto: enquanto você digita, as teclas vão para o campo.",
+]

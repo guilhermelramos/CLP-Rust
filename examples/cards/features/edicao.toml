@@ -1,0 +1,418 @@
+# Cartas de recursos: menu Editar e grupo de edição da barra.
+
+[[cards]]
+id = "desfazer"
+name = "Desfazer"
+category = "Edição"
+summary = "Volta a última alteração feita no programa Ladder."
+description = "Desfaz a alteração mais recente no programa Ladder, como inserir, mover ou remover um elemento. O histórico cobre edições do programa, não comandos da planta nem forçamentos. Se você estiver na aba Texto, a bancada aplica o texto antes de desfazer. O botão fica desabilitado quando não há nada para desfazer."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Clique em Desfazer na barra ou use Editar > Desfazer (Ctrl+Z)." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O programa volta ao estado anterior à última edição e a rede alterada aparece no Ladder." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Ctrl+Z." },
+  { name = "Onde fica", kind = "Barra e menu", description = "Barra de ferramentas, menu Editar e paleta Ctrl+K." },
+]
+common_errors = [
+  "Tentar desfazer um forçamento ou um comando na planta: o histórico cobre só o programa Ladder.",
+  "Contar com Desfazer para recuperar um projeto fechado sem salvar.",
+  "Apertar Ctrl+Z na aba Texto com um texto inválido e achar que nada aconteceu.",
+]
+
+[[cards]]
+id = "refazer"
+name = "Refazer"
+category = "Edição"
+summary = "Refaz a alteração que você acabou de desfazer."
+description = "Volta uma alteração que tinha sido desfeita com Desfazer, na ordem inversa. Uma nova edição no programa limpa a pilha de refazer. O botão fica desabilitado quando não há alteração desfeita para recuperar."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Clique em Refazer na barra ou use Editar > Refazer (Ctrl+Y)." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A alteração desfeita volta ao programa Ladder." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Ctrl+Y." },
+  { name = "Onde fica", kind = "Barra e menu", description = "Barra de ferramentas, menu Editar e paleta Ctrl+K." },
+]
+common_errors = [
+  "Tentar refazer depois de ter feito uma edição nova, quando a pilha de refazer já foi limpa.",
+  "Confundir Refazer com Recuperar sessão, que reabre um rascunho não salvo ao iniciar.",
+  "Procurar Refazer na aba Texto fora do Ladder: o comando volta para o editor Ladder.",
+]
+
+[[cards]]
+id = "buscar"
+name = "Buscar no Ladder"
+category = "Edição"
+summary = "Procura uma tag, endereço ou texto no programa Ladder."
+description = "Abre a barra de busca no topo do editor Ladder. Digite uma tag ou um endereço para destacar as redes que usam aquele sinal. Use Enter e Shift+Enter para percorrer os resultados e Esc para fechar a busca. Se você estiver na aba Texto, a bancada tenta aplicar o texto antes de abrir a busca."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Editar > Buscar… (Ctrl+F), digite o termo e percorra os resultados com Enter." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "As redes correspondentes ficam destacadas e o editor rola até o resultado atual." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Ctrl+F; Enter e Shift+Enter percorrem os resultados." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar, barra do editor Ladder e paleta Ctrl+K." },
+]
+common_errors = [
+  "Procurar por um comentário achando que qualquer texto do projeto é encontrado; a busca destaca tags e endereços no Ladder.",
+  "Digitar um endereço de outro perfil e não encontrar nada, pois o endereço precisa estar no dialeto atual.",
+  "Tentar usar Ctrl+F na aba Texto com o programa em edição inválida e não conseguir abrir a busca.",
+]
+
+[[cards]]
+id = "inserir_elemento"
+name = "Inserir elemento"
+category = "Edição"
+summary = "Abre o diálogo para inserir uma instrução ou um contato no ponto selecionado."
+description = "Abre o diálogo de bloco já com o contato NA selecionado. No diálogo você troca a instrução no seletor, digita os operandos e confirma para inserir na posição atual do cursor. O botão de ajuda do diálogo abre a carta da instrução escolhida. A inserção entra no histórico e pode ser desfeita."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Selecione uma posição na grade e use Editar > Elemento > Inserir elemento…" },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O novo elemento entra na rede selecionada e o programa é atualizado." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Elemento e paleta Ctrl+K." },
+  { name = "Diálogo", kind = "Janela", description = "Troque a instrução no seletor e use o botão ? para abrir a carta dela." },
+]
+common_errors = [
+  "Confirmar com operandos vazios ou incompatíveis e receber o erro de compilação do bloco.",
+  "Esperar que a instrução escolhida fique inativa no CLP: o diálogo apenas edita o programa.",
+  "Inserir num ponto sem selecionar a posição desejada e colocar o elemento na rede errada.",
+]
+
+[[cards]]
+id = "editar_elemento"
+name = "Editar elemento"
+category = "Edição"
+summary = "Abre o diálogo para mudar a instrução ou os operandos do elemento selecionado."
+description = "Abre o diálogo de bloco com a instrução e os operandos atuais do elemento selecionado. Você pode corrigir o endereço, trocar um contato por outro tipo de instrução ou ajustar os argumentos. Ao confirmar, o elemento é substituído mantendo a posição na rede. Se o elemento selecionado for uma junção de ramos, o comando transforma a seleção em ramo paralelo."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Selecione o elemento na grade e use Editar > Elemento > Editar elemento (Enter)." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O elemento selecionado passa a ter a nova instrução e os novos operandos." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Enter." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Elemento, botão Editar no editor e paleta Ctrl+K." },
+]
+common_errors = [
+  "Trocar a instrução sem conferir se o perfil atual aceita a nova operação.",
+  "Digitar um operando que não existe na tabela de tags nem no banco do perfil.",
+  "Cancelar o diálogo depois de alterar e achar que a mudança foi aplicada.",
+]
+
+[[cards]]
+id = "propriedades_elemento"
+name = "Propriedades do elemento"
+category = "Edição"
+summary = "Abre o painel de propriedades do elemento selecionado."
+description = "Traz o painel Propriedades para a frente e mostra a instrução e os operandos do elemento selecionado. É possível editar a instrução, os argumentos e os presets por ali, com ajuda do botão de interrogação. O comando só revela o painel: ele não sai da aba Texto nem força a interpretação do texto. Use quando quiser editar um bloco vendo todos os campos de uma vez."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Selecione um elemento e use Editar > Elemento > Propriedades do elemento (Ctrl+4)." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O painel Propriedades fica visível com os dados do elemento selecionado." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Ctrl+4 alterna o painel Propriedades." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Elemento e paleta Ctrl+K." },
+]
+common_errors = [
+  "Escolher o elemento errado antes de abrir Propriedades e editar o bloco vizinho.",
+  "Achar que o painel altera o programa sozinho: as mudanças só entram ao confirmar na grade.",
+  "Procurar Propriedades dentro da aba Texto e esperar que o texto seja aplicado só por abrir o painel.",
+]
+
+[[cards]]
+id = "remover_elemento"
+name = "Remover elemento"
+category = "Edição"
+summary = "Apaga o elemento selecionado da rede."
+description = "Remove o contato, a bobina ou o bloco que está selecionado na grade. A remoção mantém o restante da rede e entra no histórico para poder ser desfeita. Para apagar um ramo paralelo inteiro use Remover ramo; para apagar a rede toda use Remover rede."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Selecione o elemento e use Editar > Elemento > Remover elemento ou pressione Del." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O elemento selecionado sai do programa e o restante da rede é recalculado." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Del." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Elemento e paleta Ctrl+K." },
+]
+common_errors = [
+  "Apertar Del com a seleção numa junção e apagar o ramo ou o elemento errado.",
+  "Tentar remover um ramo com este comando em vez de usar Remover ramo.",
+  "Apagar um elemento que está fora da tela por causa da rolagem e não perceber em qual rede ele estava.",
+]
+
+[[cards]]
+id = "mover_esquerda"
+name = "Mover elemento à esquerda"
+category = "Edição"
+summary = "Troca o elemento selecionado de posição com o vizinho à esquerda."
+description = "Desloca o elemento selecionado uma posição para a esquerda dentro da rede. A ordem dos contatos em série muda, o que pode mudar o resultado quando há efeitos colaterais como SET e RESET. A mudança entra no histórico e pode ser desfeita."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Selecione o elemento e use Editar > Elemento > Mover à esquerda (Alt + seta para a esquerda)." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O elemento aparece uma posição antes na sequência da rede." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Alt + seta para a esquerda." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Elemento e paleta Ctrl+K." },
+]
+common_errors = [
+  "Trocar a ordem de um contato e de um bloco com efeito colateral sem conferir se a lógica mudou.",
+  "Tentar mover o primeiro elemento para a esquerda e nada acontecer.",
+  "Confundir mover o elemento na rede com mover a rede inteira para cima ou para baixo.",
+]
+
+[[cards]]
+id = "mover_direita"
+name = "Mover elemento à direita"
+category = "Edição"
+summary = "Troca o elemento selecionado de posição com o vizinho à direita."
+description = "Desloca o elemento selecionado uma posição para a direita dentro da rede. A ordem dos contatos e blocos em série passa a ser outra. Como na outra direção, a mudança entra no histórico e pode ser desfeita."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Selecione o elemento e use Editar > Elemento > Mover à direita (Alt + seta para a direita)." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O elemento aparece uma posição depois na sequência da rede." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Alt + seta para a direita." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Elemento e paleta Ctrl+K." },
+]
+common_errors = [
+  "Mover uma bobina para o meio da rede e deixar o programa inválido.",
+  "Esperar que mover um contato para depois de um bloco não altere a leitura das tags.",
+  "Tentar mover o último elemento para a direita e nada acontecer.",
+]
+
+[[cards]]
+id = "nova_rede"
+name = "Nova rede"
+category = "Edição"
+summary = "Adiciona uma rede vazia ao programa Ladder."
+description = "Cria uma nova rede depois da rede selecionada, pronta para receber contatos e bobinas. A bancada aplica antes o texto da aba Texto, se você estiver nela. A rede nova entra no histórico e aparece no mapa do Ladder."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Editar > Rede > Nova rede (Ctrl+Enter) ou o botão Nova rede abaixo da grade." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "Uma rede vazia é acrescentada ao programa e a seleção vai para ela." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Ctrl+Enter." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Rede, editor Ladder e paleta Ctrl+K." },
+]
+common_errors = [
+  "Criar várias redes vazias sem querer ao repetir o atalho e deixar diagnóstico de aviso.",
+  "Apertar Ctrl+Enter na aba Texto com o código inválido e a rede não ser criada.",
+  "Confundir Nova rede com Novo ramo paralelo, que cria um caminho alternativo dentro da mesma rede.",
+]
+
+[[cards]]
+id = "ramo_paralelo"
+name = "Novo ramo paralelo"
+category = "Edição"
+summary = "Cria um ramo paralelo no ponto selecionado, como num circuito de selo."
+description = "Envolve o elemento selecionado num ramo paralelo ou amplia a junção já existente. É o comando usado para montar o selo de um motor com um contato NA em paralelo com o contato de partida. O novo ramo aparece logo abaixo do trecho selecionado e fica selecionado para você preencher. A operação entra no histórico."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Selecione o elemento e use Editar > Ramo > Novo ramo paralelo ou pressione B." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "Um ramo paralelo é criado ou ampliado com uma posição pronta para edição." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "B." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Ramo, botão Ramo do editor e paleta Ctrl+K." },
+]
+common_errors = [
+  "Criar o ramo sobre uma bobina em vez de sobre o contato de partida e inverter a lógica do selo.",
+  "Esquecer de preencher o ramo novo com um contato, deixando um caminho vazio.",
+  "Querer um ramo em série: para isso basta inserir contatos na sequência normal da rede.",
+]
+
+[[cards]]
+id = "selecionar_juncao"
+name = "Selecionar junção"
+category = "Edição"
+summary = "Leva a seleção para a junção que abre o ramo paralelo atual."
+description = "Quando o cursor está dentro de um ramo paralelo, este comando seleciona a junção acima dele. A partir da junção você pode ampliar o ramo com Novo ramo paralelo ou reorganizar os ramos. Se a seleção não estiver dentro de um ramo, nada muda."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Com o cursor num ramo paralelo, use Editar > Ramo > Selecionar junção." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A seleção sobe para a junção que comanda aquele grupo de ramos." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Ramo e paleta Ctrl+K." },
+]
+common_errors = [
+  "Usar o comando fora de um ramo paralelo e achar que a seleção sumiu.",
+  "Confundir a junção com o contato logo abaixo dela na grade.",
+  "Tentar subir ou descer o ramo sem antes selecionar a junção correta.",
+]
+
+[[cards]]
+id = "subir_ramo"
+name = "Subir ramo"
+category = "Edição"
+summary = "Move o ramo paralelo selecionado uma posição para cima."
+description = "Troca a ordem do ramo paralelo selecionado com o ramo que está acima dele. A ordem visual dos ramos muda, mas o grupo continua em paralelo. A alteração entra no histórico e pode ser desfeita."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Selecione um elemento do ramo e use Editar > Ramo > Subir ramo (Alt+Shift + seta para cima)." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O ramo selecionado sobe uma posição dentro do grupo paralelo." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Alt+Shift + seta para cima." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Ramo e paleta Ctrl+K." },
+]
+common_errors = [
+  "Tentar subir o primeiro ramo do grupo e nada acontecer.",
+  "Estar na junção em vez de dentro do ramo e o comando não mover o ramo esperado.",
+  "Confundir Subir ramo com Subir rede, que muda a rede inteira de lugar no programa.",
+]
+
+[[cards]]
+id = "descer_ramo"
+name = "Descer ramo"
+category = "Edição"
+summary = "Move o ramo paralelo selecionado uma posição para baixo."
+description = "Troca a ordem do ramo paralelo selecionado com o ramo logo abaixo. O grupo continua em paralelo e a lógica não muda. A mudança fica no histórico para ser desfeita."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Selecione um elemento do ramo e use Editar > Ramo > Descer ramo (Alt+Shift + seta para baixo)." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O ramo selecionado desce uma posição dentro do grupo paralelo." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Alt+Shift + seta para baixo." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Ramo e paleta Ctrl+K." },
+]
+common_errors = [
+  "Tentar descer o último ramo do grupo e nada acontecer.",
+  "Confundir Descer ramo com Descer rede, que muda a ordem das redes no programa.",
+  "Achar que descer o ramo apaga o ramo de baixo: apenas troca a ordem.",
+]
+
+[[cards]]
+id = "remover_ramo"
+name = "Remover ramo"
+category = "Edição"
+summary = "Apaga o ramo paralelo selecionado, mantendo os demais."
+description = "Remove apenas o ramo paralelo onde o cursor está, com os elementos que pertencem a ele. Os outros ramos do grupo continuam na rede. Se o ramo fizer parte de um selo, confira se ainda existe o caminho principal. A remoção pode ser desfeita."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Selecione um elemento do ramo e use Editar > Ramo > Remover ramo (Shift+Del)." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O ramo selecionado é apagado e os ramos restantes continuam em paralelo." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Shift+Del." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Ramo e paleta Ctrl+K." },
+]
+common_errors = [
+  "Remover o ramo do selo em vez do ramo auxiliar e quebrar a retenção do motor.",
+  "Usar Remover elemento achando que apaga o ramo inteiro.",
+  "Remover um ramo que ainda está em uso em outra parte lógica e não conferir os diagnósticos.",
+]
+
+[[cards]]
+id = "editar_comentario"
+name = "Editar comentário da rede"
+category = "Edição"
+summary = "Abre o diálogo para escrever ou mudar o comentário da rede selecionada."
+description = "Abre uma janela para editar o comentário que aparece acima da rede no Ladder. O texto serve de documentação e não participa da execução do programa. Ao confirmar, o comentário é salvo junto com o projeto e atualiza a aba Texto. Use comentários curtos para explicar o papel de cada rede."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Selecione a rede e use Editar > Rede > Editar comentário da rede (F2)." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A rede passa a exibir o novo comentário no Ladder e no texto do programa." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "F2." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Rede e paleta Ctrl+K." },
+]
+common_errors = [
+  "Achar que o comentário desliga ou altera a lógica da rede: ele é só documentação.",
+  "Escrever o comentário na própria aba Texto fora do formato e quebrar a leitura do programa.",
+  "Deixar o comentário vazio e não perceber que o diálogo foi cancelado antes de salvar.",
+]
+
+[[cards]]
+id = "subir_rede"
+name = "Subir rede"
+category = "Edição"
+summary = "Move a rede selecionada uma posição para cima no programa."
+description = "Troca a ordem da rede selecionada com a rede imediatamente acima. Como o CLP executa as redes de cima para baixo, mudar a ordem pode alterar o resultado quando uma rede lê algo que a outra escreve. A mudança entra no histórico e pode ser desfeita."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Selecione a rede e use Editar > Rede > Subir rede (Alt + seta para cima)." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A rede selecionada sobe uma posição na ordem de execução do Ladder." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Alt + seta para cima." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Rede e paleta Ctrl+K." },
+]
+common_errors = [
+  "Subir uma rede que lê uma memória escrita pela rede de baixo e inverter o comportamento do programa.",
+  "Tentar subir a primeira rede do programa e nada acontecer.",
+  "Confundir Subir rede com Subir ramo, que muda só um ramo paralelo dentro da mesma rede.",
+]
+
+[[cards]]
+id = "descer_rede"
+name = "Descer rede"
+category = "Edição"
+summary = "Move a rede selecionada uma posição para baixo no programa."
+description = "Troca a ordem da rede selecionada com a rede logo abaixo. A ordem das redes importa porque o CLP executa uma depois da outra no mesmo scan. A mudança entra no histórico e pode ser desfeita."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Selecione a rede e use Editar > Rede > Descer rede (Alt + seta para baixo)." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A rede selecionada desce uma posição na ordem de execução." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Alt + seta para baixo." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Rede e paleta Ctrl+K." },
+]
+common_errors = [
+  "Descer uma rede de bobina para depois de quem depende dela e perder um scan de resposta.",
+  "Tentar descer a última rede do programa e nada acontecer.",
+  "Achar que descer a rede apaga a rede de baixo: apenas troca a ordem.",
+]
+
+[[cards]]
+id = "remover_rede"
+name = "Remover rede"
+category = "Edição"
+summary = "Apaga a rede selecionada inteira do programa."
+description = "Remove do programa a rede onde está o cursor, com todos os elementos e ramos que ela contém. O restante do programa fica intacto e a remoção pode ser desfeita. Se você quiser apagar só um elemento, use Remover elemento."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Selecione a rede e use Editar > Rede > Remover rede (Ctrl+Del)." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A rede selecionada desaparece do programa e do mapa do Ladder." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Ctrl+Del." },
+  { name = "Onde fica", kind = "Menu", description = "Menu Editar > Rede e paleta Ctrl+K." },
+]
+common_errors = [
+  "Apertar Ctrl+Del achando que apaga só o elemento selecionado e perder a rede toda.",
+  "Remover a última rede do programa e ficar com um programa vazio sem perceber.",
+  "Apagar uma rede que era referência de um ponto de parada e estranhar a mudança na depuração.",
+]

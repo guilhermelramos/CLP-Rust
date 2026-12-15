@@ -4,13 +4,14 @@
 //! filters. Opening one shows a large collectible-style sheet with the drawn symbol, content,
 //! an animated timing diagram, its forms in the five profiles ("Em cada marca") and an
 //! "Experimentar" action that loads the example into a new project. The same sheet type is
-//! prepared to receive app button/feature cards later (`FeatureCard`).
+//! and app button/feature cards (toolbar buttons and menu commands).
 use super::*;
 use clp_plant::PLANTS;
 use clp_scenario::cards::{
     self, Card, CardCategory, CardExample, CardField, CardValue, TimingStep,
 };
 use clp_scenario::equipment::{self, EquipmentCard, EquipmentCategory};
+use clp_scenario::features::{self, FeatureCard};
 use eframe::egui::{Align2, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, UiBuilder, pos2};
 
 const CARD_HEIGHT: f32 = 166.0;
@@ -141,27 +142,9 @@ impl CardsState {
     }
 }
 
-/// Content of an app button/feature card, ready for future U4b content.
-///
-/// The sheet renders this through the exact same layout as instruction and equipment cards;
-/// the bundled library currently has no feature cards (`feature_cards` is empty).
-#[derive(Clone, Debug)]
-pub(super) struct FeatureCard {
-    pub id: String,
-    pub name: String,
-    pub category: String,
-    pub summary: String,
-    pub description: String,
-    pub inputs: Vec<CardField>,
-    pub outputs: Vec<CardField>,
-    pub parameters: Vec<CardField>,
-    pub example: Option<CardExample>,
-    pub timing: Vec<TimingStep>,
-    pub common_errors: Vec<String>,
-}
-
-fn feature_cards() -> &'static [FeatureCard] {
-    &[]
+/// Bundled cards of app buttons and features, loaded and validated in `clp-scenario`.
+pub(super) fn feature_cards() -> &'static [FeatureCard] {
+    features::all().unwrap_or(&[])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1572,23 +1555,12 @@ fn collection_window(
                     .inner_margin(Margin::symmetric(18, 24))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        let message = if state.filter == CardFilter::Features {
-                            "As cartas de botões e recursos do app estão em preparação."
-                        } else if state.query.trim().is_empty() {
+                        let message = if state.query.trim().is_empty() {
                             "Nenhuma carta nesta categoria."
                         } else {
                             "Nenhuma carta encontrada para essa busca."
                         };
                         ui.label(label(message, 14.0, p.ink));
-                        if state.filter == CardFilter::Features {
-                            ui.label(
-                                RichText::new(
-                                    "O formato da ficha já está pronto para receber esse conteúdo.",
-                                )
-                                .size(12.5)
-                                .color(p.sub),
-                            );
-                        }
                     });
                 return;
             }
@@ -2233,6 +2205,153 @@ fn brands_tab(ui: &mut Ui, sheet: &Sheet, p: Palette) {
 }
 
 // ---------------------------------------------------------------------------
+// Feature card mapping: every toolbar button and menu command resolves here
+// ---------------------------------------------------------------------------
+
+/// Card of each exact toolbar button (buttons that share a topic still get their own card).
+pub(super) fn feature_for_tool(tool: menubar::Tool) -> &'static str {
+    use menubar::Tool;
+    match tool {
+        Tool::New => "novo_projeto",
+        Tool::Open => "abrir_projeto",
+        Tool::Save => "salvar_projeto",
+        Tool::Undo => "desfazer",
+        Tool::Redo => "refazer",
+        Tool::Run => "executar",
+        Tool::Stop => "parar",
+        Tool::Program => "modo_program",
+        Tool::Pause => "pausar",
+        Tool::Resume => "retomar",
+        Tool::Step => "passo_scan",
+        Tool::Breakpoint => "ponto_parada",
+        Tool::Phases => "fases_scan",
+        Tool::Speed => "velocidade",
+        Tool::Clock => "tempo_virtual",
+        Tool::Theme => "tema",
+        Tool::PlantZoom => "planta_ampliada",
+    }
+}
+
+/// Card for a generic help topic (the hook used by F1 and feature help links).
+#[allow(dead_code)]
+pub(super) fn feature_for_topic(topic: &str) -> Option<&'static str> {
+    menubar::Tool::from_topic(topic).map(feature_for_tool)
+}
+
+#[allow(dead_code)]
+fn feature_for_pane(pane: Pane) -> Option<&'static str> {
+    match pane {
+        Pane::Plant => Some("painel_planta"),
+        Pane::Io => Some("painel_es"),
+        Pane::Faults => Some("painel_falhas"),
+        Pane::Tags => Some("painel_tags"),
+        Pane::Properties => Some("painel_propriedades"),
+        Pane::Xref => Some("painel_referencia_cruzada"),
+        Pane::Trend => Some("painel_tendencias"),
+        Pane::Bits => Some("painel_bits"),
+        Pane::Watch => Some("painel_observacao_forca"),
+        Pane::Events => Some("painel_eventos"),
+        Pane::Exercise => Some("painel_exercicio"),
+        Pane::Editor => None,
+    }
+}
+
+#[allow(dead_code)]
+fn feature_for_edit(cmd: palette::EditCmd) -> &'static str {
+    use palette::EditCmd;
+    match cmd {
+        EditCmd::Insert => "inserir_elemento",
+        EditCmd::EditElement => "editar_elemento",
+        EditCmd::Properties => "propriedades_elemento",
+        EditCmd::RemoveElement => "remover_elemento",
+        EditCmd::MoveLeft => "mover_esquerda",
+        EditCmd::MoveRight => "mover_direita",
+        EditCmd::SelectJunction => "selecionar_juncao",
+        EditCmd::BranchUp => "subir_ramo",
+        EditCmd::BranchDown => "descer_ramo",
+        EditCmd::RemoveBranch => "remover_ramo",
+        EditCmd::EditComment => "editar_comentario",
+        EditCmd::RungUp => "subir_rede",
+        EditCmd::RungDown => "descer_rede",
+        EditCmd::RemoveRung => "remover_rede",
+    }
+}
+
+/// Card of a menu or palette command. Instruction insertion (`InsertOp`) is documented by
+/// the instruction cards themselves and has no separate feature card here.
+#[allow(dead_code)]
+pub(super) fn feature_for_command(action: &palette::CommandAction) -> Option<&'static str> {
+    use palette::CommandAction as C;
+    match action {
+        C::Run => Some("executar"),
+        C::Pause => Some("pausar"),
+        C::Step => Some("passo_scan"),
+        C::Stop => Some("parar"),
+        C::WarmRestart => Some("partida_quente"),
+        C::ColdRestart => Some("partida_fria"),
+        C::PlayScenario => Some("reproduzir_cenario"),
+        C::ToggleExercise => Some("modo_exercicio"),
+        C::VerifyExercise => Some("verificar_solucao"),
+        C::OpenTrail => Some("trilha_aulas"),
+        C::OpenLearn(tutorial::TrailTab::Lessons) => Some("trilha_aulas"),
+        C::OpenLearn(tutorial::TrailTab::Tours) => Some("tours_guiados"),
+        C::OpenLearn(tutorial::TrailTab::MiniLessons) => Some("mini_aulas"),
+        C::StartTour(_) => Some("tours_guiados"),
+        C::StartCurrentMiniLesson => Some("mini_aula_planta"),
+        C::OpenFaultHunt => Some("caca_falhas"),
+        C::InsertOp(_) => None,
+        C::Branch => Some("ramo_paralelo"),
+        C::AddRung => Some("nova_rede"),
+        C::Undo => Some("desfazer"),
+        C::Redo => Some("refazer"),
+        C::Page(Page::Ladder) => Some("editor_ladder"),
+        C::Page(Page::Text) => Some("editor_texto"),
+        C::Panel(pane) => feature_for_pane(*pane),
+        C::RestoreLayout => Some("restaurar_layout"),
+        C::TogglePlant => Some("painel_planta"),
+        C::ToggleTheme => Some("tema"),
+        C::NewProject => Some("novo_projeto"),
+        C::Open => Some("abrir_projeto"),
+        C::Save(false) => Some("salvar_projeto"),
+        C::Save(true) => Some("salvar_como"),
+        C::Shortcuts => Some("atalhos_instrucoes"),
+        C::OpenCards => Some("colecao_cartas"),
+        C::Lesson(_) => Some("abrir_aula"),
+        C::Profile(_) => Some("trocar_perfil"),
+        C::Program => Some("modo_program"),
+        C::PauseResume => Some("pausar"),
+        C::SetSpeed(_) => Some("velocidade"),
+        C::ToggleBreakpoint => Some("ponto_parada"),
+        C::TogglePhases => Some("fases_scan"),
+        C::AdvancePhase => Some("avancar_fase"),
+        C::AutoPhases => Some("auto_fases"),
+        C::BackToPresent => Some("voltar_presente"),
+        C::ReleaseForces => Some("liberar_forcas"),
+        C::ClearFaults => Some("retirar_falhas"),
+        C::Diagnostics => Some("diagnosticos"),
+        C::PlantZoom => Some("planta_ampliada"),
+        C::Challenges => Some("desafios"),
+        C::Search => Some("buscar"),
+        C::ToggleMinimap => Some("minimapa"),
+        C::ZoomIn => Some("zoom_ampliar"),
+        C::ZoomOut => Some("zoom_reduzir"),
+        C::ZoomReset => Some("zoom_100"),
+        C::SetTheme(_) => Some("tema"),
+        C::Validate => Some("validar_compilar"),
+        C::Wiring => Some("fiacao_planta"),
+        C::Tutorial => Some("tutorial_interativo"),
+        C::ImportLadder => Some("importar_ld"),
+        C::ExportLadder => Some("exportar_ld"),
+        C::ExportXml => Some("exportar_xml"),
+        C::LoadProfile => Some("carregar_perfil_toml"),
+        C::ExportTrace => Some("exportar_trace"),
+        #[cfg(not(target_arch = "wasm32"))]
+        C::ShareGif => Some("exportar_gif"),
+        C::Edit(cmd) => Some(feature_for_edit(*cmd)),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Workbench integration
 // ---------------------------------------------------------------------------
 
@@ -2282,6 +2401,24 @@ impl Workbench {
             return false;
         };
         self.open_equipment_card(id, now)
+    }
+
+    pub(super) fn open_feature_card(&mut self, id: &str, now: f64) -> bool {
+        match features::find(id) {
+            Ok(Some(card)) => {
+                self.cards
+                    .open_detail(CardRef::Feature(card.id.clone()), now);
+                true
+            }
+            Ok(None) => {
+                self.log(format!("Sem carta para o recurso {id}"), true);
+                false
+            }
+            Err(error) => {
+                self.log(error.to_string(), true);
+                false
+            }
+        }
     }
 
     pub(super) fn cards_view_ui(&mut self, ctx: &egui::Context) {
@@ -2385,8 +2522,18 @@ mod tests {
 
     #[test]
     fn collection_filters_and_searches_instructions_and_equipment() {
+        let total_features = features::all().map_or(0, |list| list.len());
+        assert!(total_features >= 17, "expected feature cards for ALL_TOOLS");
         let all = matching_cards("", CardFilter::All);
-        assert_eq!(all.len(), 64 + 18);
+        assert_eq!(all.len(), 64 + 18 + total_features);
+        let feature_cards = matching_cards("", CardFilter::Features);
+        assert_eq!(feature_cards.len(), total_features);
+        let feature_search = matching_cards("passo scan", CardFilter::All);
+        assert!(
+            feature_search
+                .iter()
+                .any(|card| card == &CardRef::Feature("passo_scan".into()))
+        );
         let timers = matching_cards("", CardFilter::Instruction(CardCategory::Timer));
         assert_eq!(timers.len(), 5);
         assert!(timers.iter().all(

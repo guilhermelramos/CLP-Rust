@@ -4,6 +4,7 @@ pub mod cards;
 pub mod challenge;
 mod conversion;
 pub mod equipment;
+pub mod features;
 pub mod grade;
 pub mod hunt;
 mod panel;

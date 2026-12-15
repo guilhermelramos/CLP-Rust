@@ -2955,17 +2955,20 @@ fn f1_over_a_toolbar_button_opens_its_help_card_and_elsewhere_the_shortcuts() ->
             key_event(Key::F1, false),
         ],
     );
-    assert_eq!(app.help_card, Some("scan"));
+    assert_eq!(
+        app.cards.detail.as_ref().map(|detail| detail.card.clone()),
+        Some(cards_view::CardRef::Feature("passo_scan".into()))
+    );
     assert!(!app.show_shortcuts);
     let shapes = frame(&mut app, &ctx, vec![egui::Event::PointerMoved(step)]);
     assert!(has_text(&shapes, "Executa um único scan"));
-    // Esc closes the card.
+    // Esc closes the real feature card.
     frame(
         &mut app,
         &ctx,
         vec![key_event(Key::Escape, true), key_event(Key::Escape, false)],
     );
-    assert_eq!(app.help_card, None);
+    assert!(app.cards.detail.is_none());
     // Away from the toolbar, F1 keeps opening the shortcut list.
     let away = egui::pos2(300.0, 400.0);
     frame(&mut app, &ctx, vec![egui::Event::PointerMoved(away)]);
@@ -2979,7 +2982,7 @@ fn f1_over_a_toolbar_button_opens_its_help_card_and_elsewhere_the_shortcuts() ->
         ],
     );
     assert!(app.show_shortcuts);
-    assert_eq!(app.help_card, None);
+    assert!(app.cards.detail.is_none());
     Ok(())
 }
 
@@ -3019,10 +3022,10 @@ fn f1_opens_the_card_of_the_exact_button_even_when_topics_are_shared() -> TestRe
         shapes = frame(&mut app, &ctx, vec![]);
     }
     // Buttons that share a topic with an earlier button must still show their own card.
-    for (label, tool) in [
-        ("Salvar", menubar::Tool::Save),
-        ("Abrir", menubar::Tool::Open),
-        ("Refazer", menubar::Tool::Redo),
+    for (label, tool, card_id) in [
+        ("Salvar", menubar::Tool::Save, "salvar_projeto"),
+        ("Abrir", menubar::Tool::Open, "abrir_projeto"),
+        ("Refazer", menubar::Tool::Redo, "refazer"),
     ] {
         let pos = text_center(&shapes, label).ok_or_else(|| format!("missing {label}"))?;
         frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
@@ -3035,7 +3038,11 @@ fn f1_opens_the_card_of_the_exact_button_even_when_topics_are_shared() -> TestRe
                 key_event(Key::F1, false),
             ],
         );
-        assert_eq!(app.help_tool, Some(tool), "F1 over {label}");
+        assert_eq!(
+            app.cards.detail.as_ref().map(|detail| detail.card.clone()),
+            Some(cards_view::CardRef::Feature(card_id.into())),
+            "F1 over {label}"
+        );
         frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
         let shapes = frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
         assert!(
@@ -3047,12 +3054,56 @@ fn f1_opens_the_card_of_the_exact_button_even_when_topics_are_shared() -> TestRe
             &ctx,
             vec![key_event(Key::Escape, true), key_event(Key::Escape, false)],
         );
-        assert_eq!(app.help_tool, None);
+        assert!(app.cards.detail.is_none());
     }
-    // The generic hook (used by the card library) still resolves a bare topic.
+    // The generic hook resolves a bare topic to the real feature card as well.
     app.open_help_card("run-stop");
-    assert_eq!(app.help_tool, None);
-    assert_eq!(app.help_card, Some("run-stop"));
+    assert_eq!(
+        app.cards.detail.as_ref().map(|detail| detail.card.clone()),
+        Some(cards_view::CardRef::Feature("executar".into()))
+    );
+    Ok(())
+}
+
+#[test]
+fn every_toolbar_and_menu_command_has_a_feature_card() -> TestResult {
+    let features = clp_scenario::features::all()?;
+    assert!(
+        features.len() >= menubar::ALL_TOOLS.len(),
+        "expected one feature card per toolbar button at least"
+    );
+    for tool in menubar::ALL_TOOLS {
+        let id = cards_view::feature_for_tool(tool);
+        assert!(
+            clp_scenario::features::find(id)?.is_some(),
+            "toolbar tool {tool:?} points to missing feature card {id}"
+        );
+        let topic = tool.help().topic;
+        assert!(
+            cards_view::feature_for_topic(topic)
+                .and_then(|id| clp_scenario::features::find(id).ok().flatten())
+                .is_some(),
+            "help topic {topic} must resolve to a real feature card"
+        );
+    }
+    for item in palette::all_commands() {
+        if matches!(item.action, palette::CommandAction::InsertOp(_)) {
+            continue;
+        }
+        let id = cards_view::feature_for_command(&item.action)
+            .ok_or_else(|| format!("menu command '{}' has no feature card mapping", item.title))?;
+        assert!(
+            clp_scenario::features::find(id)?.is_some(),
+            "menu command '{}' points to missing feature card {id}",
+            item.title
+        );
+    }
+    for id in ["abrir_recente", "limpar_recentes"] {
+        assert!(
+            clp_scenario::features::find(id)?.is_some(),
+            "inline menu command card {id} is missing"
+        );
+    }
     Ok(())
 }
 
@@ -3258,7 +3309,12 @@ fn cards_library_opens_from_ctrl_k_filters_and_opens_sheet() -> TestResult {
             .iter()
             .any(|t| t.contains("Contato NA (normalmente aberto)"))
     );
-    assert!(texts.iter().any(|t| t.contains("de 82 cartas")));
+    let total_cards = 64 + 18 + cards_view::feature_cards().len();
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains(&format!("de {total_cards} cartas")))
+    );
     click_containing(&mut app, &ctx, "Temporizador na energização")?;
     assert_eq!(
         app.cards.detail.as_ref().map(|detail| detail.card.clone()),
@@ -3285,7 +3341,11 @@ fn cards_library_opens_from_ctrl_k_filters_and_opens_sheet() -> TestResult {
         cards_view::CardFilter::Equipment(clp_scenario::equipment::EquipmentCategory::Sensor);
     let shapes = frame(&mut app, &ctx, vec![]);
     let texts = all_rendered_texts(&shapes);
-    assert!(texts.iter().any(|t| t.contains("6 de 82 cartas")));
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains(&format!("6 de {total_cards} cartas")))
+    );
     assert!(
         texts
             .iter()
@@ -3300,10 +3360,11 @@ fn cards_library_opens_from_ctrl_k_filters_and_opens_sheet() -> TestResult {
     app.cards.filter = cards_view::CardFilter::Features;
     let shapes = frame(&mut app, &ctx, vec![]);
     let texts = all_rendered_texts(&shapes);
+    assert!(texts.iter().any(|t| t.contains("Novo projeto")));
+    assert!(texts.iter().any(|t| t.contains("Salvar projeto")));
     assert!(
-        texts
-            .iter()
-            .any(|t| t.contains("cartas de botões e recursos do app estão em preparação"))
+        !texts.iter().any(|t| t.contains("em preparação")),
+        "feature cards are real content now"
     );
 
     frame(
@@ -3711,6 +3772,26 @@ fn render_card_screenshots() -> TestResult {
     ] {
         let mut app = Workbench::from_lesson("tank")?;
         app.open_equipment_card("valvula_solenoide", 0.0);
+        if dark {
+            app.theme = egui::ThemePreference::Dark;
+        }
+        let mut renderer = crate::capture::Renderer::new(1400, 880, dark)?;
+        let pixels = renderer.render(&mut app, 4)?;
+        let mut encoder = png::Encoder::new(
+            BufWriter::new(fs::File::create(folder.join(format!("{name}.png")))?),
+            1400,
+            880,
+        );
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header()?.write_image_data(pixels)?;
+    }
+    for (name, dark) in [
+        ("cartas-recurso-claro", false),
+        ("cartas-recurso-escuro", true),
+    ] {
+        let mut app = Workbench::from_lesson("tank")?;
+        app.open_feature_card("passo_scan", 0.0);
         if dark {
             app.theme = egui::ThemePreference::Dark;
         }

@@ -855,8 +855,6 @@ impl Workbench {
         let pressed = |key| ctx.input(|i| i.key_pressed(key));
         if pressed(Key::Escape) {
             self.show_shortcuts = false;
-            self.help_card = None;
-            self.help_tool = None;
             self.wiring_open = false;
             self.show_trail = false;
             self.challenge.open = false;

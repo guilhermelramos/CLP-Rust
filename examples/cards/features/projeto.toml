@@ -1,0 +1,86 @@
+# Cartas de recursos: menu Projeto.
+
+[[cards]]
+id = "trocar_perfil"
+name = "Perfil do CLP"
+category = "Projeto"
+summary = "Escolhe o perfil do CLP e converte o projeto para a nova marca ou norma."
+description = "O submenu Perfil do CLP lista os perfis prontos, como IEC, Siemens, SLC, Mitsubishi e CLIC. Ao escolher outro, a bancada converte o programa, os endereços das tags e a fiação para o dialeto e a memória do perfil escolhido. Se alguma instrução ou faixa de memória não existir no destino, a conversão é recusada e o projeto fica como estava. O mesmo menu aparece ao clicar no nome do perfil na barra de status."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Projeto > Perfil do CLP, clique no perfil da barra de status ou busque Converter perfil na paleta Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O projeto passa a usar o perfil escolhido, com instruções, endereços e fiação convertidos." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu e status", description = "Menu Projeto > Perfil do CLP, barra de status e paleta Ctrl+K." },
+]
+common_errors = [
+  "Trocar de perfil no meio de uma edição e não recompilar antes de rodar o programa.",
+  "Escolher um perfil sem a instrução usada no programa e ver a conversão ser recusada.",
+  "Achar que trocar o perfil muda só os nomes na tela: os endereços e a memória do CLP também mudam.",
+]
+
+[[cards]]
+id = "carregar_perfil_toml"
+name = "Carregar perfil TOML"
+category = "Projeto"
+summary = "Lê um perfil de CLP definido num arquivo TOML e aplica ao projeto."
+description = "Abre a janela de escolha de arquivo e carrega um perfil de CLP personalizado descrito em TOML. Depois de ler o arquivo, a bancada converte o projeto atual para esse perfil, como faz ao escolher um perfil pronto. Se o arquivo for inválido ou a conversão não couber, aparece o erro e o projeto continua no perfil anterior. O comando fica dentro de Projeto > Perfil do CLP."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Projeto > Perfil do CLP > Carregar perfil TOML… e escolha o arquivo." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O perfil do arquivo passa a valer no projeto, com o programa e os endereços convertidos." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Projeto > Perfil do CLP e paleta Ctrl+K." },
+  { name = "Formato", kind = "Arquivo", description = "Perfil TOML no formato aceito pelo clp-profiles." },
+]
+common_errors = [
+  "Editar o TOML com um campo obrigatório faltando e receber erro de leitura do perfil.",
+  "Carregar um perfil com bancos de memória menores do que os endereços já usados no projeto.",
+  "Procurar o arquivo carregado em Arquivo > Abrir: ele é um perfil, não um projeto.",
+]
+
+[[cards]]
+id = "validar_compilar"
+name = "Validar e compilar"
+category = "Projeto"
+summary = "Confere o programa e reinicia a simulação com o código atual."
+description = "Aplica o texto da aba Texto, se necessário, e compila o programa com o perfil, as tags e os UDTs do projeto. A bancada então cria uma nova simulação a partir desse programa e atualiza os diagnósticos e a referência cruzada. Se houver erro, ele aparece no log e nos diagnósticos sem substituir a simulação anterior. Use quando quiser garantir que o programa está válido antes de rodar ou depois de editar tags e UDTs."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Projeto > Validar e compilar ou busque o comando na paleta Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "Um programa válido reinicia a simulação e atualiza diagnósticos; um programa inválido registra o erro." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Projeto e paleta Ctrl+K." },
+]
+common_errors = [
+  "Achar que validar e compilar preserva os valores ao vivo da simulação anterior.",
+  "Ignorar um aviso de diagnóstico achando que ele impede a compilação: avisos não são erros.",
+  "Editar uma tag e não recompilar, esperando que o programa use o novo tipo imediatamente.",
+]
+
+[[cards]]
+id = "fiacao_planta"
+name = "Fiação da planta"
+category = "Projeto"
+summary = "Abre a janela para trocar o endereço do CLP ligado a cada porta da planta."
+description = "A janela Fiação da planta lista as portas da planta, como partida, parada e bomba, cada uma com o endereço do CLP. Você altera os endereços ou tags e clica em Aplicar fiação para atualizar o projeto. A bancada confere se o tipo de cada porta combina com a área do endereço, como entrada digital para sensor e saída analógica para atuador analógico. É útil ao montar um projeto livre ou ao adaptar a fiação de uma planta."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Projeto > Fiação da planta…, edite os campos e clique em Aplicar fiação." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A fiação do projeto passa a apontar para os endereços escolhidos e a planta usa esses sinais." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Projeto, janela Fiação da planta e paleta Ctrl+K." },
+]
+common_errors = [
+  "Fechar a janela sem clicar em Aplicar fiação e achar que a mudança entrou.",
+  "Ligar um sensor BOOL a um endereço analógico e ver o erro de tipo de fiação.",
+  "Usar o mesmo endereço em duas portas incompatíveis e a bancada recusar a fiação.",
+]

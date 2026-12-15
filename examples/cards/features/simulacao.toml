@@ -1,0 +1,240 @@
+# Cartas de recursos: menu Simulação e grupo de execução da barra.
+
+[[cards]]
+id = "executar"
+name = "Executar (RUN)"
+category = "Simulação"
+summary = "Coloca o CLP para rodar: ele lê as entradas, executa o programa e escreve as saídas, sem parar."
+description = "Coloca o CLP no modo RUN, em que a simulação repete o ciclo de varredura continuamente. Se o programa ainda não foi compilado ou mudou, a bancada compila antes de rodar e, havendo erro, não entra em RUN. A partir daí o tempo virtual avança, as saídas são atualizadas e a planta reage. O botão RUN fica aceso na chave de modo da barra."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Clique no botão RUN da barra, use Simulação > Modo RUN, pressione F5 ou busque Executar na paleta Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O modo passa a RUN, a simulação roda sem parar e o evento de troca de modo é registrado." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "F5." },
+  { name = "Onde fica", kind = "Barra e menu", description = "Chave RUN/STOP/PROG, menu Simulação e paleta Ctrl+K." },
+]
+common_errors = [
+  "Tentar rodar com um erro de compilação e achar que o botão RUN falhou.",
+  "Apertar RUN esperando que o programa seja apagado: ele só inicia a execução.",
+  "Confundir RUN com Passo: no RUN o CLP executa um scan atrás do outro sem esperar por você.",
+]
+
+[[cards]]
+id = "parar"
+name = "Parar (STOP)"
+category = "Simulação"
+summary = "Para o programa e desliga as saídas, como tirar o CLP de serviço."
+description = "Coloca o CLP no modo STOP. O programa deixa de ser executado e as saídas são desligadas, como acontece num CLP real parado. O programa e o projeto continuam intactos e você pode editá-los ou voltar ao RUN quando quiser. A troca de modo também entra no painel Eventos."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Clique no botão STOP da barra, use Simulação > Modo STOP, pressione F6 ou busque Parar na paleta Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O modo passa a STOP, a execução para e as saídas do CLP são desligadas." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "F6." },
+  { name = "Onde fica", kind = "Barra e menu", description = "Chave RUN/STOP/PROG, menu Simulação e paleta Ctrl+K." },
+]
+common_errors = [
+  "Achar que STOP apaga o programa ou as tags: ele só interrompe a execução.",
+  "Confundir STOP com Pausa: a Pausa mantém o CLP em RUN e congela o estado, enquanto STOP desliga as saídas.",
+  "Ver uma saída continuar ligada e esquecer que ela pode estar forçada mesmo com o CLP em STOP.",
+]
+
+[[cards]]
+id = "modo_program"
+name = "Modo PROGRAM (editar)"
+category = "Simulação"
+summary = "Coloca o CLP no modo de edição, sem executar o programa."
+description = "Coloca o CLP em PROGRAM, o modo em que o programa não roda e a edição fica liberada. Use para montar ou corrigir o Ladder com calma, sem a corrente verde mudando a cada scan. Ao apertar Passo ou Executar, a bancada sai do modo de edição e compila o programa. O modo atual aparece na barra de status e na chave de modo."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Clique no botão PROG da chave de modo, use Simulação > Modo PROGRAM ou busque na paleta Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O CLP para de executar o programa e permanece disponível para edição." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Barra e menu", description = "Chave RUN/STOP/PROG, menu Simulação e paleta Ctrl+K." },
+]
+common_errors = [
+  "Editar o programa em RUN e esperar que o CLP pare sozinho durante a edição.",
+  "Esquecer o CLP em PROGRAM e estranhar que a planta não reage ao apertar botões.",
+  "Achar que é preciso reabrir o projeto para voltar a rodar: basta usar RUN ou Passo.",
+]
+
+[[cards]]
+id = "pausar"
+name = "Pausar"
+category = "Simulação"
+summary = "Congela a simulação sem sair do modo RUN, para você olhar com calma."
+description = "Congela o tempo virtual mantendo o CLP no modo RUN. O estado atual da memória, das saídas e da planta fica parado para você inspecionar com calma. A barra de status mostra Pausa em âmbar e o botão da barra vira Retomar. Diferente de STOP, a Pausa não desliga as saídas."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Clique em Pausar na barra, use Simulação > Pausar, pressione Espaço ou busque na paleta Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A simulação para de avançar e permanece no estado em que estava." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Espaço alterna entre pausar e retomar quando o programa está em RUN." },
+  { name = "Onde fica", kind = "Barra e menu", description = "Barra de ferramentas, menu Simulação e paleta Ctrl+K." },
+]
+common_errors = [
+  "Confundir Pausa com STOP: a Pausa mantém as saídas como estão, o STOP desliga tudo.",
+  "Tentar pausar com o CLP em PROGRAM ou STOP e o botão estar desabilitado.",
+  "Apertar Espaço enquanto digita num campo de texto e não pausar a simulação.",
+]
+
+[[cards]]
+id = "retomar"
+name = "Retomar"
+category = "Simulação"
+summary = "Continua a simulação do ponto em que ela parou."
+description = "Volta a avançar o tempo virtual depois de uma Pausa, sem reiniciar o cenário. O CLP continua no estado em que estava e o botão da barra volta a mostrar Pausar. Se o CLP não estiver em RUN, o comando equivale a entrar em RUN. O botão aparece no lugar de Pausar enquanto a simulação está pausada."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Com a simulação pausada, clique em Retomar na barra, use Simulação > Retomar ou pressione Espaço." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A simulação volta a rodar do ponto exato em que foi pausada." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Espaço." },
+  { name = "Onde fica", kind = "Barra e menu", description = "Barra de ferramentas, menu Simulação e paleta Ctrl+K." },
+]
+common_errors = [
+  "Achar que Retomar reinicia o cenário do começo: para isso use Partida a quente, Partida a frio ou Reproduzir cenário.",
+  "Apertar Retomar com o CLP em STOP e esperar que ele continue de onde parou.",
+  "Confundir Retomar com Auto fases, que só continua a câmera lenta por fases.",
+]
+
+[[cards]]
+id = "velocidade"
+name = "Velocidade da simulação"
+category = "Simulação"
+summary = "Escolhe quão rápido o tempo virtual corre em relação ao relógio de verdade."
+description = "Define o multiplicador do tempo virtual: 0,1× deixa tudo em câmera lenta, 1× acompanha o tempo real, 10× acelera bastante e Máximo roda o mais rápido que a máquina permite. O período de scan configurado no projeto continua o mesmo; o que muda é quanto tempo real cada segundo simulado leva. A escolha fica na lista da barra e no menu Simulação > Velocidade. Timers e contadores continuam contando em tempo virtual."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Escolha um valor na lista de velocidade da barra ou use Simulação > Velocidade." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O ritmo do relógio virtual muda e, se o CLP estiver em RUN, a execução recomeça no novo ritmo." },
+]
+parameters = [
+  { name = "Opções", kind = "Lista", description = "0,1×, 1×, 10× e Máximo." },
+  { name = "Onde fica", kind = "Barra e menu", description = "Lista da barra, menu Simulação > Velocidade e paleta Ctrl+K." },
+]
+common_errors = [
+  "Achar que 10× faz um timer de 5 s disparar em 0,5 s: o tempo do CLP também é simulado, não é o relógio da parede.",
+  "Esperar que a velocidade máxima mostre todos os scans com precisão na tela: ela salta vários scans por quadro.",
+  "Confundir a velocidade com o Scan em câmera lenta, que para o scan em fases para depuração.",
+]
+
+[[cards]]
+id = "tempo_virtual"
+name = "Tempo virtual"
+category = "Simulação"
+summary = "Mostra quanto tempo simulado já passou, em minutos e segundos."
+description = "O relógio da barra mostra o tempo virtual acumulado da simulação no formato minutos, segundos e centésimos. Ele conta apenas o tempo simulado, não o tempo real em que a bancada ficou aberta. Ao reiniciar a simulação, o relógio volta ao zero. Passar o mouse sobre o relógio lembra que ele representa o tempo virtual."
+inputs = [
+  { name = "Como usar", kind = "Visualização", description = "Leia o relógio na barra de ferramentas antes dos botões de depuração." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O tempo simulado atual aparece atualizado durante a execução e parado na pausa." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Barra", description = "Barra de ferramentas; o comando também aparece na paleta Ctrl+K." },
+  { name = "Formato", kind = "Tempo", description = "Minutos, segundos e centésimos de segundo do tempo virtual." },
+]
+common_errors = [
+  "Comparar o relógio da barra com o relógio da parede e estranhar a diferença com a velocidade em 10×.",
+  "Achar que o tempo virtual zera ao pausar: ele só continua de onde parou.",
+  "Procurar o tempo virtual no arquivo do projeto: ele pertence à sessão de simulação.",
+]
+
+[[cards]]
+id = "partida_quente"
+name = "Partida a quente"
+category = "Simulação"
+summary = "Reinicia o CLP preservando os valores retidos em memória."
+description = "Reinicia a simulação como um ciclo de energia do CLP em que as memórias retentivas continuam guardadas. O cenário e o relógio voltam ao início, mas os valores marcados como retidos no cenário são preservados. A simulação fica parada em seguida e registra o evento Partida a quente. Use para testar como o programa retoma o processo depois de uma queda de energia."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Simulação > Partida a quente ou busque o comando na paleta Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A simulação reinicia mantendo os valores retidos e para até você mandar rodar." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Simulação e paleta Ctrl+K." },
+  { name = "Memória", kind = "Retenção", description = "Só os endereços marcados como retidos no cenário conservam o valor." },
+]
+common_errors = [
+  "Esperar que a partida a quente zere tudo: para zerar use a partida a frio.",
+  "Achar que a simulação já sai rodando depois da partida a quente.",
+  "Confundir o valor retido com o valor inicial da tag: a retenção preserva o que estava antes do reinício.",
+]
+
+[[cards]]
+id = "partida_fria"
+name = "Partida a frio"
+category = "Simulação"
+summary = "Reinicia o CLP do zero, com todos os valores iniciais."
+description = "Reinicia a simulação como a primeira energização de um CLP: o relógio volta ao início e todas as memórias recebem os valores iniciais. Nem as memórias retentivas conservam o valor anterior. A simulação fica parada em seguida e o evento Partida a frio entra no log. Use quando quiser repetir um teste do começo, sem resíduo da execução anterior."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Simulação > Partida a frio ou busque o comando na paleta Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O estado do CLP e da planta é zerado e a simulação para antes de rodar." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Simulação e paleta Ctrl+K." },
+  { name = "Memória", kind = "Inicialização", description = "Todas as memórias recebem os valores iniciais; retenção não vale." },
+]
+common_errors = [
+  "Contar com partida a frio para preservar uma memória retida: para isso use a partida a quente.",
+  "Reproduzir um cenário de aula e depois estranhar os eventos antigos que ficaram no estado.",
+  "Achar que partida a frio apaga o programa: ela só reinicia a simulação.",
+]
+
+[[cards]]
+id = "reproduzir_cenario"
+name = "Reproduzir cenário"
+category = "Simulação"
+summary = "Roda os eventos programados do cenário da aula desde o início."
+description = "Coloca o CLP em RUN e dispara os eventos do cenário da aula nos instantes definidos no projeto. Assim você assiste à sequência de partidas, paradas e falhas sem precisar clicar na planta. Durante a reprodução, o painel de monitores mostra o botão Encerrar reprodução. O comando fica disponível nas aulas e desafios, não em projetos livres."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Numa aula, use Simulação > Reproduzir cenário ou o botão Reproduzir cenário no monitor." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A simulação começa do zero e aplica os eventos do cenário automaticamente, registrando cada comando no log." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu e monitor", description = "Menu Simulação, cabeçalho do monitor e paleta Ctrl+K." },
+]
+common_errors = [
+  "Procurar o comando num projeto livre: ele só existe quando o projeto tem um cenário de aula.",
+  "Editar o programa e reproduzir sem recompilar antes, vendo o comportamento antigo.",
+  "Confundir Reproduzir cenário com o Modo exercício, que deixa o programa em branco para você montar.",
+]
+
+[[cards]]
+id = "retirar_falhas"
+name = "Retirar todas as falhas"
+category = "Simulação"
+summary = "Limpa todas as falhas injetadas na planta de uma vez."
+description = "Remove todas as falhas ativas nos componentes da planta, inclusive a queda de energia. A planta volta ao comportamento normal e cada remoção aparece no painel Eventos. O comando não mexe no programa nem nos forçamentos de E/S. Use quando terminar um teste de proteção e quiser voltar ao estado saudável."
+inputs = [
+  { name = "Como usar", kind = "Ação", description = "Use Simulação > Retirar todas as falhas ou busque o comando na paleta Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "Todas as falhas somem da planta e o aviso de falha na barra de status é atualizado." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Simulação, painel Falhas e paleta Ctrl+K." },
+]
+common_errors = [
+  "Confundir falhas com forçamentos: para soltar forçamentos use Liberar todas as forças.",
+  "Achar que retirar falhas reinicia o cenário: o tempo virtual e o estado atual continuam.",
+  "Deixar uma falha ativa e achar que o programa está com defeito.",
+]

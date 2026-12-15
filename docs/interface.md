@@ -75,6 +75,8 @@ Cada instrução da paleta e cada equipamento da planta têm uma carta no estilo
 
 A **Coleção de cartas** fica em **Aprender → Coleção de cartas** (ou **Ctrl+K → Abrir biblioteca de cartas**) e traz busca e filtro por categoria. O botão **Experimentar** abre o exemplo da carta num projeto novo editável no perfil ativo (com queda para IEC quando necessário). A ficha fecha pelo **×** ou **Esc**.
 
+Os botões da barra e os comandos dos menus também têm cartas na categoria **Botões e recursos do app**: cada carta explica o que o comando faz, como usar, o que muda, atalho, onde fica e erros comuns. Pressione **F1** com o mouse sobre um botão da barra (ou use o botão direito → **O que é isto?**) para abrir a carta daquele botão específico; nos comandos de menu e nos demais lugares, a carta correspondente está na coleção e na paleta **Ctrl+K**.
+
 ![Biblioteca de cartas, tema claro](images/cartas-biblioteca-claro.png)
 ![Biblioteca de cartas, tema escuro](images/cartas-biblioteca-escuro.png)
 ![Carta de instrução: contato NA (claro)](images/cartas-detalhe-claro.png)
@@ -83,6 +85,8 @@ A **Coleção de cartas** fica em **Aprender → Coleção de cartas** (ou **Ctr
 ![Aba Em cada marca: TON (escuro)](images/cartas-marcas-escuro.png)
 ![Carta de equipamento: válvula solenoide (claro)](images/cartas-equipamento-claro.png)
 ![Carta de equipamento: válvula solenoide (escuro)](images/cartas-equipamento-escuro.png)
+![Carta de recurso: comando Passo (claro)](images/cartas-recurso-claro.png)
+![Carta de recurso: comando Passo (escuro)](images/cartas-recurso-escuro.png)
 
 ## Tours guiados e mini-aulas
 

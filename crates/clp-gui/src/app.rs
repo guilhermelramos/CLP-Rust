@@ -132,9 +132,6 @@ pub struct Workbench {
     wiring_edit: BTreeMap<String, String>,
     wiring_open: bool,
     hover_tool: Option<menubar::Tool>,
-    help_card: Option<&'static str>,
-    /// The exact toolbar button behind `help_card`, when several buttons share a topic.
-    help_tool: Option<menubar::Tool>,
     additional_watch: BTreeSet<Address>,
     watch_input: String,
     plotted: BTreeSet<Address>,
@@ -244,8 +241,6 @@ impl Workbench {
             wiring_edit,
             wiring_open: false,
             hover_tool: None,
-            help_card: None,
-            help_tool: None,
             watch_input: String::new(),
             additional_watch: BTreeSet::new(),
             plotted: BTreeSet::new(),
@@ -1137,7 +1132,6 @@ impl Workbench {
         self.plant_zoom_ui(ui.ctx());
         self.tutorial_overlay(ui.ctx());
         self.diagnostics_window(ui.ctx());
-        self.help_card_window(ui.ctx());
         self.wiring_window(ui.ctx());
         self.edited();
         if self.hovered_address != self.next_hovered_address {
