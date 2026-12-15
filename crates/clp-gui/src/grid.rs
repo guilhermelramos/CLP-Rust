@@ -124,6 +124,7 @@ struct Grid<'a> {
     any_pulse: Cell<bool>,
     pulses: RefCell<&'a mut PulseTracker>,
     palette: Palette,
+    highlighted: &'a [Cursor],
 }
 
 fn wire_phase(a: Pos2, b: Pos2, time: f32, zoom: f32) -> f32 {
@@ -216,21 +217,25 @@ impl Grid<'_> {
             }
         });
         let hover = response.hovered();
-        if selected || hover || dropping {
+        let matched = !empty && self.highlighted.contains(c);
+        if selected || matched || hover || dropping {
             let p = self.palette;
             let color = if dropping {
                 p.live
             } else if selected {
                 p.blue
+            } else if matched {
+                p.amber
             } else {
                 p.line
             };
             let painter = self.ui.painter();
-            painter.rect_filled(rect, 5, color.gamma_multiply(0.07));
+            let alpha = if matched && !selected { 0.16 } else { 0.07 };
+            painter.rect_filled(rect, 5, color.gamma_multiply(alpha));
             painter.rect_stroke(
                 rect,
                 5,
-                Stroke::new(if selected { 1.5 } else { 1.0 }, color),
+                Stroke::new(if selected || matched { 1.6 } else { 1.0 }, color),
                 StrokeKind::Inside,
             );
         }
@@ -794,15 +799,27 @@ impl Grid<'_> {
     }
 }
 
+pub struct View<'a> {
+    pub online: bool,
+    pub zoom: f32,
+    pub highlighted: &'a [Cursor],
+    pub scroll_to_rung: Option<usize>,
+}
+
 pub fn show(
     ui: &mut Ui,
     editor: &Editor,
     sim: &Simulation,
     references: &CrossReference,
-    online: bool,
-    zoom: f32,
+    view: View<'_>,
     pulses: &mut PulseTracker,
 ) -> Option<Gesture> {
+    let View {
+        online,
+        zoom,
+        highlighted,
+        scroll_to_rung,
+    } = view;
     let mut event = None;
     let available = ui.available_width();
     let width = editor
@@ -830,10 +847,14 @@ pub fn show(
                 any_pulse: Cell::new(false),
                 pulses: RefCell::new(pulses),
                 palette: p,
+                highlighted,
             };
             for (i, rung) in editor.project.program.rungs.iter().enumerate() {
                 let h = series_size(&rung.elements).1 * 75.0 * zoom + 34.0;
                 let (_, rect) = grid.ui.allocate_space(vec2(width, h));
+                if scroll_to_rung == Some(i) {
+                    grid.ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                }
                 if grid.ui.is_rect_visible(rect) {
                     grid.rung(i, rect);
                 }
@@ -1176,6 +1197,211 @@ fn instruction_summary(op: &str) -> (&'static str, &'static str) {
     }
 }
 
+pub fn search(
+    diagram: &clp_ladder::Diagram,
+    profile: &clp_profiles::Profile,
+    tags: &std::collections::BTreeMap<String, String>,
+    query: &str,
+) -> Vec<Cursor> {
+    let needle = query.trim().to_ascii_uppercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for (rung_idx, rung) in diagram.rungs.iter().enumerate() {
+        let before = found.len();
+        search_series(
+            &rung.elements,
+            Cursor::root(rung_idx, 0),
+            profile,
+            tags,
+            &needle,
+            &mut found,
+        );
+        if found.len() == before && rung.comment.to_ascii_uppercase().contains(&needle) {
+            found.push(Cursor::root(rung_idx, 0));
+        }
+    }
+    found
+}
+
+fn search_series(
+    series: &[Element],
+    mut cursor: Cursor,
+    profile: &clp_profiles::Profile,
+    tags: &std::collections::BTreeMap<String, String>,
+    needle: &str,
+    found: &mut Vec<Cursor>,
+) {
+    for (i, element) in series.iter().enumerate() {
+        cursor.index = i;
+        match element {
+            Element::Block { op, args } => {
+                let mut matched = op.to_ascii_uppercase().contains(needle);
+                if !matched {
+                    for arg in args {
+                        if arg.to_ascii_uppercase().contains(needle) {
+                            matched = true;
+                            break;
+                        }
+                        if let Ok(addr) = resolve(profile, tags, arg) {
+                            let canonical = profile.format(addr);
+                            if canonical.to_ascii_uppercase().contains(needle) {
+                                matched = true;
+                                break;
+                            }
+                            if tags.iter().any(|(name, tok)| {
+                                tok.eq_ignore_ascii_case(&canonical)
+                                    && name.to_ascii_uppercase().contains(needle)
+                            }) {
+                                matched = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if matched {
+                    found.push(cursor.clone());
+                }
+            }
+            Element::Parallel(paths) => {
+                for (branch, path) in paths.iter().enumerate() {
+                    search_series(path, cursor.child(branch), profile, tags, needle, found);
+                }
+            }
+        }
+    }
+}
+
+pub fn minimap(
+    ui: &mut Ui,
+    editor: &Editor,
+    sim: &Simulation,
+    online: bool,
+    highlighted: &[Cursor],
+) -> Option<usize> {
+    let p = palette(ui);
+    let mut jump = None;
+    let map_w = ui.available_width().max(76.0);
+    let map_h = ui.available_height().max(80.0);
+    egui::Frame::NONE
+        .fill(p.surface)
+        .stroke(Stroke::new(1.0, p.line))
+        .inner_margin(egui::Margin::symmetric(5, 6))
+        .show(ui, |ui| {
+            ui.set_width((map_w - 12.0).max(64.0));
+            ui.set_min_height((map_h - 14.0).max(60.0));
+            ui.label(label("Mapa", 11.5, p.sub));
+            egui::ScrollArea::vertical()
+                .id_salt("ladder-minimap")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    let inner_w = ui.available_width().max(56.0);
+                    for (i, rung) in editor.project.program.rungs.iter().enumerate() {
+                        let (_, rows) = series_size(&rung.elements);
+                        let row_h = (rows * 16.0).clamp(18.0, 42.0);
+                        let (rect, response) =
+                            ui.allocate_exact_size(vec2(inner_w, row_h), Sense::click_and_drag());
+                        if response.clicked() || response.dragged() {
+                            jump = Some(i);
+                        }
+                        if ui.is_rect_visible(rect) {
+                            let painter = ui.painter();
+                            let selected = editor.selected.rung == i;
+                            let has_match = highlighted.iter().any(|c| c.rung == i);
+                            let bp = sim.plc.breakpoints.contains(&i);
+                            let network = sim
+                                .plc
+                                .program
+                                .networks
+                                .iter()
+                                .find(|n| n.source == i && n.visited);
+                            let rung_live = online
+                                && network
+                                    .is_some_and(|n| n.nodes.last().is_some_and(|nd| nd.powered));
+                            let fill = if selected {
+                                p.rung_selected
+                            } else if has_match {
+                                p.amber.gamma_multiply(0.20)
+                            } else {
+                                p.pale
+                            };
+                            let border = if selected {
+                                p.blue
+                            } else if has_match {
+                                p.amber
+                            } else if response.hovered() {
+                                p.sub
+                            } else {
+                                p.line
+                            };
+                            painter.rect_filled(rect, 3.0, fill);
+                            painter.rect_stroke(
+                                rect,
+                                3.0,
+                                Stroke::new(if selected || has_match { 1.2 } else { 0.8 }, border),
+                                StrokeKind::Inside,
+                            );
+                            if bp {
+                                painter.circle_filled(
+                                    pos2(rect.left() + 4.5, rect.center().y),
+                                    2.5,
+                                    p.red,
+                                );
+                            }
+                            painter.text(
+                                pos2(rect.left() + 10.0, rect.center().y),
+                                Align2::LEFT_CENTER,
+                                format!("{:02}", i + 1),
+                                FontId::monospace(9.5),
+                                if selected { p.blue } else { p.sub },
+                            );
+                            let rail_l = rect.left() + 26.0;
+                            let rail_r = rect.right() - 5.0;
+                            if rail_r > rail_l + 6.0 {
+                                let mid_y = rect.center().y;
+                                painter.line_segment(
+                                    [pos2(rail_l, mid_y), pos2(rail_r, mid_y)],
+                                    Stroke::new(1.0, if rung_live { p.live } else { p.line }),
+                                );
+                                let count = rung.elements.len().max(1);
+                                let span = rail_r - rail_l;
+                                let step = span / count as f32;
+                                for (idx, _) in rung.elements.iter().enumerate() {
+                                    let node_on = online
+                                        && network
+                                            .and_then(|n| n.nodes.get(idx))
+                                            .is_some_and(|n| n.powered);
+                                    let el_match = highlighted.iter().any(|c| {
+                                        c.rung == i && c.path.is_empty() && c.index == idx
+                                    });
+                                    let cx = rail_l + step * (idx as f32 + 0.5);
+                                    let bw = (step * 0.6).clamp(4.0, 12.0);
+                                    let pill = Rect::from_center_size(
+                                        pos2(cx, mid_y),
+                                        vec2(bw, (row_h * 0.42).clamp(6.0, 11.0)),
+                                    );
+                                    let color = if el_match {
+                                        p.amber
+                                    } else if node_on {
+                                        p.live
+                                    } else {
+                                        p.sub
+                                    };
+                                    painter.rect_filled(pill, 1.5, color);
+                                }
+                            }
+                        }
+                        response
+                            .on_hover_text(format!("Ir para a rede {:02}", i + 1))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    }
+                });
+        });
+    jump
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1202,7 +1428,19 @@ mod tests {
             };
             let mut out = ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    show(ui, editor, sim, references, online, 1.0, pulses);
+                    show(
+                        ui,
+                        editor,
+                        sim,
+                        references,
+                        View {
+                            online,
+                            zoom: 1.0,
+                            highlighted: &[],
+                            scroll_to_rung: None,
+                        },
+                        pulses,
+                    );
                 });
             });
             out.textures_delta.clear();
@@ -1472,6 +1710,29 @@ mod tests {
         let (after, delay_after) = run_grid(&ctx, &editor, &sim, &refs, true, 1.40, &mut pulses);
         assert_eq!(pulse_halos(&after), 0);
         assert!(delay_after > Duration::from_millis(100));
+        Ok(())
+    }
+
+    #[test]
+    fn search_matches_tags_canonical_addresses_branches_and_instructions()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let project = LESSONS
+            .iter()
+            .find(|l| l.id == "star_delta")
+            .ok_or("missing star_delta lesson")?
+            .project()?;
+        let by_tag = search(&project.program, &project.profile, &project.tags, "MAIN");
+        assert!(by_tag.len() >= 4, "expected MAIN in seal-in and coils");
+        assert!(
+            by_tag.iter().any(|c| !c.path.is_empty()),
+            "expected match inside parallel seal-in branch"
+        );
+        // Searching by canonical address resolves to the same usages as the tag.
+        let by_addr = search(&project.program, &project.profile, &project.tags, "%QX0.0");
+        assert_eq!(by_tag, by_addr);
+
+        let timers = search(&project.program, &project.profile, &project.tags, "TON");
+        assert!(!timers.is_empty());
         Ok(())
     }
 }

@@ -209,6 +209,7 @@ impl Workbench {
     pub(super) fn load(&mut self, project: Project, path: Option<PathBuf>) {
         if let Some(mut app) = self.record_result(Self::new(project)) {
             app.theme = self.theme;
+            app.show_minimap = self.show_minimap;
             if let Some(file) = path {
                 app.set_path(file);
             }
@@ -392,9 +393,28 @@ impl Workbench {
             self.block = None;
             self.comment = None;
             self.pending = None;
+            self.search_open = false;
             return;
         }
         if self.block.is_some() || self.comment.is_some() || self.pending.is_some() {
+            return;
+        }
+        if ctx.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                Key::F,
+            ))
+        }) {
+            if self.page != Page::Ladder {
+                if !self.commit_text() {
+                    return;
+                }
+                self.page = Page::Ladder;
+                self.source = self.editor.project.program.to_string();
+                self.wiring_edit = self.editor.project.wiring.clone();
+            }
+            self.search_open = true;
+            self.search_focus = true;
             return;
         }
         if mods.command && pressed(Key::S) {
