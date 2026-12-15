@@ -13,12 +13,14 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             Workbench::configure(&cc.egui_ctx);
+            let check_recovery = path.is_none();
             let mut app = if let Some(file) = path {
                 Workbench::from_path(file.into())?
             } else {
                 Workbench::from_lesson("tank")?
             };
             app.enable_progress_persistence();
+            app.enable_session_persistence(&cc.egui_ctx, check_recovery);
             Ok(Box::new(app))
         }),
     )

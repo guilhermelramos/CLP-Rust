@@ -125,6 +125,9 @@ impl Workbench {
                 if pref != self.theme {
                     self.theme = pref;
                     ui.ctx().set_theme(pref);
+                    if self.persistence {
+                        platform::save_theme(pref);
+                    }
                     ui.close();
                 }
             });
@@ -170,6 +173,9 @@ impl Workbench {
                 {
                     self.theme = next_theme;
                     ui.ctx().set_theme(next_theme);
+                    if self.persistence {
+                        platform::save_theme(next_theme);
+                    }
                 }
                 let mut selected = self.speed;
                 ComboBox::from_id_salt("rate")
@@ -264,9 +270,12 @@ impl Workbench {
             app.share = share;
             app.progress = self.progress.clone();
             app.progress_persist = self.progress_persist;
+            app.persistence = self.persistence;
+            app.recent_files = self.recent_files.clone();
             if let Some(file) = path {
                 app.set_path(file);
             }
+            app.clear_autosave_state();
             *self = app;
             true
         } else {
@@ -274,11 +283,83 @@ impl Workbench {
             false
         }
     }
+
+    pub(super) fn recovery_banner(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
+        let Some(label_text) = self.recovery.as_ref().map(|d| d.label.clone()) else {
+            return;
+        };
+        let mut restore = false;
+        let mut discard = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(label(
+                format!("Sessão anterior encontrada: {label_text} (rascunho não salvo)."),
+                13.5,
+                p.ink,
+            ));
+            if ui.add(button("Recuperar sessão", p.blue)).clicked() {
+                restore = true;
+            }
+            if ui.button("Descartar").clicked() {
+                discard = true;
+            }
+        });
+        if restore && let Some(draft) = self.recovery.take() {
+            let persistence = self.persistence;
+            let recent = self.recent_files.clone();
+            let theme = self.theme;
+            if let Some(mut app) = self.record_result(Self::new(draft.project)) {
+                app.theme = theme;
+                app.persistence = persistence;
+                app.recent_files = recent;
+                app.open_path = draft.origin;
+                // Mark as unsaved so the student is prompted to save the recovered draft.
+                app.saved = u64::MAX;
+                app.autosaved_notice = true;
+                app.log("Sessão anterior recuperada", false);
+                *self = app;
+            }
+        } else if discard {
+            self.recovery = None;
+            self.clear_autosave_state();
+            self.log("Rascunho anterior descartado", false);
+        }
+    }
+
     fn file_menu(&mut self, ui: &mut Ui) {
         if ui.button("Abrir projeto ou cenário…    Ctrl+O").clicked() {
             self.open();
             ui.close();
         }
+        ui.menu_button("Recentes", |ui| {
+            let recent = self.recent_files.clone();
+            if recent.is_empty() {
+                ui.add_enabled(false, egui::Button::new("Nenhum arquivo recente"));
+                return;
+            }
+            for path in recent {
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(ToOwned::to_owned)
+                    .unwrap_or_else(|| path.display().to_string());
+                let full = path.display().to_string();
+                if ui.button(name).on_hover_text(full).clicked() {
+                    if let Some(p) = self.record_result(Project::load(&path)) {
+                        self.request_open(p, Some(path));
+                    }
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui.button("Limpar recentes").clicked() {
+                self.recent_files.clear();
+                if self.persistence {
+                    platform::clear_recent();
+                }
+                ui.close();
+            }
+        });
         if ui.button("Salvar projeto    Ctrl+S").clicked() {
             self.save(false);
             ui.close();
@@ -391,7 +472,8 @@ impl Workbench {
                 .is_some()
         {
             self.saved = self.editor.revision;
-            platform::remember(&path);
+            self.record_recent(&path);
+            self.clear_autosave_state();
             self.log(format!("Projeto salvo em {}", path.display()), false);
             self.open_path = Some(path);
         }
@@ -435,6 +517,9 @@ impl Workbench {
             }
             if let Some((done, total)) = share {
                 ui.label(label(format!("GIF {done}/{total}"), 12.0, p.amber));
+            }
+            if self.autosaved_notice && self.dirty() {
+                ui.label(label("Rascunho salvo", 12.0, p.sub));
             }
             if let Some(notice) = self.last_notice.clone() {
                 if ui.small_button("×").clicked() {

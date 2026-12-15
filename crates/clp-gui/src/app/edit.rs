@@ -747,6 +747,7 @@ impl Workbench {
                                 }
                             }
                             Pending::Close => {
+                                self.clear_autosave_state();
                                 self.closing = true;
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                             }

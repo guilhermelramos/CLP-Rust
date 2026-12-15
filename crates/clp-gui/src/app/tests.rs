@@ -1031,3 +1031,48 @@ fn lesson_trail_stars_tiered_hints_and_fault_hunt_work() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn session_recovery_banner_and_recent_files_work() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let mut draft = LESSONS[0].project()?;
+    draft.program.rungs[0].comment = "Rascunho recuperado".into();
+    let origin = PathBuf::from("meu-projeto.ron");
+
+    // Discard path keeps current lesson intact.
+    app.offer_recovery(draft.clone(), Some(origin.clone()));
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "Descartar")?;
+    assert!(app.recovery.is_none());
+    assert!(!app.dirty());
+
+    // Restore path loads the draft, preserves origin, and marks the workbench dirty.
+    app.offer_recovery(draft.clone(), Some(origin.clone()));
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "Recuperar sessão")?;
+    assert!(app.recovery.is_none());
+    assert!(app.dirty());
+    assert_eq!(app.open_path, Some(origin));
+    assert_eq!(
+        app.editor.project.program.rungs[0].comment,
+        "Rascunho recuperado"
+    );
+
+    // Recent files track opened paths and serialize drafts cleanly.
+    let dir = std::env::temp_dir().join(format!("clpsim-gui-recent-{}", std::process::id()));
+    let _ = fs::create_dir_all(&dir);
+    let saved = dir.join("salvo.ron");
+    draft.save(&saved)?;
+    app.record_recent(&saved);
+    assert_eq!(app.recent_files.first(), Some(&saved));
+    let serialized = app.serialize_draft().ok_or("serialize_draft failed")?;
+    assert!(serialized.contains("Rascunho recuperado"));
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

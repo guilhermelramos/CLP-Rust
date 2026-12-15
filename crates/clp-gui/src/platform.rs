@@ -1,10 +1,20 @@
-//! Native dialogs and app directories are kept outside the editor.
+//! Native dialogs, app directories, and lightweight session persistence.
 use directories::ProjectDirs;
+use eframe::egui::ThemePreference;
 use std::{
     collections::BTreeMap,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
+
+const MAX_RECENT: usize = 8;
+
+/// Unsaved project snapshot stored by periodic autosave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionDraft {
+    pub ron: String,
+    pub origin: Option<PathBuf>,
+}
 
 /// Saved student progress across lessons (best stars 1..=3) and fault-hunt high score.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -110,6 +120,7 @@ pub fn background(task: impl FnOnce() + Send + 'static) {
 pub fn config_dir() -> Option<PathBuf> {
     directories().map(|dirs| dirs.config_dir().to_owned())
 }
+
 pub fn data_dir() -> Option<PathBuf> {
     directories().map(|dirs| dirs.data_dir().to_owned())
 }
@@ -126,12 +137,141 @@ fn dialog() -> rfd::FileDialog {
     dialog
 }
 
-pub fn remember(path: &std::path::Path) {
-    if let Some(config) = config_dir()
-        && let Some(parent) = path.parent().and_then(|p| p.to_str())
-        && fs::create_dir_all(&config).is_ok()
-    {
+pub fn remember(path: &Path) {
+    if let Some(config) = config_dir() {
+        remember_in(&config, path);
+    }
+}
+
+pub fn recent_files() -> Vec<PathBuf> {
+    config_dir()
+        .map(|config| recent_files_in(&config))
+        .unwrap_or_default()
+}
+
+pub fn clear_recent() {
+    if let Some(config) = config_dir() {
+        let _ = fs::remove_file(config.join("recent-files"));
+    }
+}
+
+pub fn save_autosave(ron: &str, origin: Option<&Path>) -> io::Result<()> {
+    let Some(data) = data_dir() else {
+        return Ok(());
+    };
+    save_autosave_in(&data, ron, origin)
+}
+
+pub fn load_autosave() -> Option<SessionDraft> {
+    let data = data_dir()?;
+    load_autosave_in(&data)
+}
+
+pub fn clear_autosave() {
+    if let Some(data) = data_dir() {
+        clear_autosave_in(&data);
+    }
+}
+
+pub fn save_theme(pref: ThemePreference) {
+    if let Some(config) = config_dir() {
+        save_theme_in(&config, pref);
+    }
+}
+
+pub fn load_theme() -> Option<ThemePreference> {
+    let config = config_dir()?;
+    load_theme_in(&config)
+}
+
+fn remember_in(config: &Path, path: &Path) {
+    if fs::create_dir_all(config).is_err() {
+        return;
+    }
+    if let Some(parent) = path.parent().and_then(|p| p.to_str()) {
         let _ = fs::write(config.join("last-directory"), parent);
+    }
+    if let Some(entry) = path.to_str() {
+        let mut items: Vec<String> = fs::read_to_string(config.join("recent-files"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && *line != entry)
+            .map(ToOwned::to_owned)
+            .collect();
+        items.insert(0, entry.to_owned());
+        items.truncate(MAX_RECENT);
+        let _ = fs::write(config.join("recent-files"), items.join("\n"));
+    }
+}
+
+fn recent_files_in(config: &Path) -> Vec<PathBuf> {
+    fs::read_to_string(config.join("recent-files"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+        .take(MAX_RECENT)
+        .collect()
+}
+
+fn save_autosave_in(data: &Path, ron: &str, origin: Option<&Path>) -> io::Result<()> {
+    fs::create_dir_all(data)?;
+    let target = data.join("autosave.ron");
+    let staging = data.join("autosave.ron.tmp");
+    fs::write(&staging, ron)?;
+    if target.exists() {
+        let _ = fs::remove_file(&target);
+    }
+    fs::rename(&staging, &target)?;
+    let origin_file = data.join("autosave-origin");
+    if let Some(path) = origin.and_then(|p| p.to_str()) {
+        fs::write(origin_file, path)?;
+    } else if origin_file.exists() {
+        let _ = fs::remove_file(origin_file);
+    }
+    Ok(())
+}
+
+fn load_autosave_in(data: &Path) -> Option<SessionDraft> {
+    let ron = fs::read_to_string(data.join("autosave.ron")).ok()?;
+    if ron.trim().is_empty() {
+        return None;
+    }
+    let origin = fs::read_to_string(data.join("autosave-origin"))
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    Some(SessionDraft { ron, origin })
+}
+
+fn clear_autosave_in(data: &Path) {
+    let _ = fs::remove_file(data.join("autosave.ron"));
+    let _ = fs::remove_file(data.join("autosave.ron.tmp"));
+    let _ = fs::remove_file(data.join("autosave-origin"));
+}
+
+fn save_theme_in(config: &Path, pref: ThemePreference) {
+    if fs::create_dir_all(config).is_err() {
+        return;
+    }
+    let tag = match pref {
+        ThemePreference::Light => "light",
+        ThemePreference::Dark => "dark",
+        ThemePreference::System => "system",
+    };
+    let _ = fs::write(config.join("theme"), tag);
+}
+
+fn load_theme_in(config: &Path) -> Option<ThemePreference> {
+    match fs::read_to_string(config.join("theme")).ok()?.trim() {
+        "light" => Some(ThemePreference::Light),
+        "dark" => Some(ThemePreference::Dark),
+        "system" => Some(ThemePreference::System),
+        _ => None,
     }
 }
 
@@ -179,14 +319,20 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    #[test]
-    fn progress_roundtrip_is_monotonic() -> std::io::Result<()> {
+    fn temp_dir(name: &str) -> PathBuf {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir =
-            std::env::temp_dir().join(format!("clpsim-progress-{}-{stamp}", std::process::id()));
+            std::env::temp_dir().join(format!("clpsim-{name}-{}-{stamp}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn progress_roundtrip_is_monotonic() -> std::io::Result<()> {
+        let dir = temp_dir("progress");
         let mut p = Progress::default();
         assert!(p.record_stars("motor", 2));
         assert!(!p.record_stars("motor", 1));
@@ -197,6 +343,51 @@ mod tests {
         let loaded = load_progress_in(&dir);
         assert_eq!(loaded, p);
         assert_eq!(loaded.total_stars(), 3);
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn remember_deduplicates_and_caps_recent_files() -> io::Result<()> {
+        let dir = temp_dir("recent");
+        let mut files = Vec::new();
+        for i in 0..10 {
+            let file = dir.join(format!("proj-{i}.ron"));
+            fs::write(&file, "demo")?;
+            remember_in(&dir, &file);
+            files.push(file);
+        }
+        // Re-opening an older file moves it to the top without duplicating.
+        remember_in(&dir, &files[2]);
+        let recent = recent_files_in(&dir);
+        assert_eq!(recent.len(), MAX_RECENT);
+        assert_eq!(recent[0], files[2]);
+        assert_eq!(recent[1], files[9]);
+        assert_eq!(recent.iter().filter(|p| **p == files[2]).count(), 1);
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn autosave_and_theme_roundtrip_and_clear() -> io::Result<()> {
+        let dir = temp_dir("autosave");
+        assert_eq!(load_autosave_in(&dir), None);
+        let origin = dir.join("tank.ron");
+        save_autosave_in(&dir, "(project: 1)", Some(&origin))?;
+        assert_eq!(
+            load_autosave_in(&dir),
+            Some(SessionDraft {
+                ron: "(project: 1)".into(),
+                origin: Some(origin),
+            })
+        );
+        clear_autosave_in(&dir);
+        assert_eq!(load_autosave_in(&dir), None);
+
+        save_theme_in(&dir, ThemePreference::Dark);
+        assert_eq!(load_theme_in(&dir), Some(ThemePreference::Dark));
+        save_theme_in(&dir, ThemePreference::System);
+        assert_eq!(load_theme_in(&dir), Some(ThemePreference::System));
         let _ = fs::remove_dir_all(&dir);
         Ok(())
     }
