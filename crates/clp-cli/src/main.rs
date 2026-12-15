@@ -279,7 +279,8 @@ fn challenge_command(
         clp_scenario::Project::load(&program)?
     } else {
         let mut project = starter;
-        project.program = fs::read_to_string(&program)?.parse()?;
+        let source = fs::read_to_string(&program)?;
+        project.program = Diagram::parse_for_profile(&source, &project.profile)?;
         project
     };
     let outcome = challenge.grade(&project, hint)?;
