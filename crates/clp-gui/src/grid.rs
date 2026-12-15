@@ -317,8 +317,15 @@ impl Grid<'_> {
         let stroke = Stroke::new(if on { 2.8 * z } else { 2.2 * z }, color);
         let name = args.first().map(String::as_str).unwrap_or("");
         let addr = resolve(&self.sim.profile, &self.sim.tags, name).ok();
+        let invalid_operand = !name.is_empty() && addr.is_none() && literal(name).is_none();
         let force = addr.and_then(|a| self.sim.plc.memory.forced(a)).is_some();
-        let title = if force { p.amber } else { color };
+        let title = if invalid_operand && simple(op) {
+            p.red
+        } else if force {
+            p.amber
+        } else {
+            color
+        };
         if simple(op) {
             self.wire(cell.left_center(), point(-12.0, 0.0), before);
             self.wire(point(12.0, 0.0), cell.right_center(), on);
@@ -379,6 +386,14 @@ impl Grid<'_> {
                     note,
                     FontId::monospace(11.5 * z),
                     if force { p.amber } else { p.sub },
+                );
+            } else if invalid_operand {
+                body.text(
+                    point(0.0, 23.5),
+                    Align2::CENTER_CENTER,
+                    "inválido",
+                    FontId::monospace(11.0 * z),
+                    p.red,
                 );
             }
         } else {
