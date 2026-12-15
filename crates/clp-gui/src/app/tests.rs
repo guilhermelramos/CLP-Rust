@@ -1872,23 +1872,274 @@ fn tags_and_properties_sidebar_edits_elements_and_creates_tags_inline() -> TestR
     click(&mut app, &ctx, "Criar tag")?;
     frame(&mut app, &ctx, vec![]);
     assert!(app.editor.project.tags.contains_key("LAMPADA_NOVA"));
+    let lamp_addr = app.editor.project.profile.address(
+        app.editor
+            .project
+            .tags
+            .get("LAMPADA_NOVA")
+            .ok_or("missing LAMPADA_NOVA")?,
+    )?;
+    assert_eq!(
+        lamp_addr.area,
+        Area::Output,
+        "inline tag for COIL must suggest an Output address, got {lamp_addr:?}"
+    );
     click(&mut app, &ctx, "Aplicar")?;
     assert!(app.block.is_none());
     assert_eq!(
         app.editor.selected.element(&app.editor.project.program),
         Some(&Element::block("COIL", ["LAMPADA_NOVA"]))
     );
+    assert!(app.recompile());
 
-    // 5. Next-free-address suggestion works across all 5 vendor profiles.
+    // 5. Tag metadata in Properties stays synchronized after Undo and Tags-tab edits,
+    //    while preserving unsaved edits when an unrelated project change occurs.
+    let mut meta_app = Workbench::from_lesson("motor")?;
+    meta_app.sidebar = Sidebar::Properties;
+    meta_app.editor.selected = Cursor::root(0, 0).child(0); // NO(START)
+    frame(&mut meta_app, &ctx, vec![]);
+    assert_eq!(meta_app.inspector_selected_tag_meta_for_test(), ("", ""));
+
+    // Save comment in Properties, then Undo immediately -> fields must revert and NOT re-apply.
+    meta_app.inspector_set_selected_tag_meta_for_test("TRUE", "Partida motor");
+    click(&mut meta_app, &ctx, "Salvar metadados da tag")?;
+    assert_eq!(
+        meta_app
+            .editor
+            .project
+            .tag_meta
+            .get("START")
+            .map(|m| (m.initial.as_deref(), m.comment.as_str())),
+        Some((Some("TRUE"), "Partida motor"))
+    );
+    meta_app.editor.history(true);
+    assert!(!meta_app.editor.project.tag_meta.contains_key("START"));
+    frame(&mut meta_app, &ctx, vec![]);
+    assert_eq!(
+        meta_app.inspector_selected_tag_meta_for_test(),
+        ("", ""),
+        "Undo must revert Properties tag metadata fields"
+    );
+    click(&mut meta_app, &ctx, "Salvar metadados da tag")?;
+    assert!(
+        !meta_app.editor.project.tag_meta.contains_key("START"),
+        "re-saving after Undo must not resurrect undone metadata"
+    );
+
+    // Editing the same tag via Tags tab (upsert_tag) refreshes Properties.
+    let start_addr = meta_app
+        .editor
+        .project
+        .tags
+        .get("START")
+        .cloned()
+        .ok_or("missing START tag")?;
+    meta_app
+        .upsert_tag("START", &start_addr, "FALSE", "Editada na aba Tags")
+        .map_err(|e| format!("upsert_tag failed: {e}"))?;
+    frame(&mut meta_app, &ctx, vec![]);
+    assert_eq!(
+        meta_app.inspector_selected_tag_meta_for_test(),
+        ("FALSE", "Editada na aba Tags")
+    );
+
+    // Unsaved edit in Properties survives an unrelated project revision bump (e.g. another tag).
+    meta_app.inspector_set_selected_tag_meta_for_test("FALSE", "Rascunho não salvo");
+    meta_app
+        .upsert_tag("OUTRA_TAG", "M0.7", "", "Outra tag")
+        .map_err(|e| format!("upsert_tag failed: {e}"))?;
+    frame(&mut meta_app, &ctx, vec![]);
+    assert_eq!(
+        meta_app.inspector_selected_tag_meta_for_test(),
+        ("FALSE", "Rascunho não salvo")
+    );
+
+    // 6. Next-free-address suggestion chooses compatible areas across all 5 vendor profiles
+    //    and compiles with the target instruction (plus L1 numeric/bit/REAL instructions).
     for id in ["iec", "siemens", "slc", "mitsubishi", "clic"] {
         let prof = Profile::builtin(id)?;
-        for op in ["NO", "TON", "CTU", "ADD", "SCALE_X"] {
-            let suggested =
-                inspector::suggest_next_free_address(op, &prof, &BTreeMap::new(), &BTreeSet::new());
-            assert!(
-                prof.address(&suggested).is_ok(),
-                "profile '{id}' op '{op}' suggested invalid address '{suggested}'"
+        let empty = BTreeMap::new();
+        let none_used = BTreeSet::new();
+
+        for op in ["COIL", "NOT_COIL", "SET", "RESET"] {
+            let suggested = inspector::suggest_next_free_address(op, &prof, &empty, &none_used);
+            let addr = prof.address(&suggested)?;
+            assert_eq!(
+                addr.area,
+                Area::Output,
+                "profile '{id}' op '{op}' must suggest Output, got '{suggested}'"
             );
+            let diag: Diagram = format!("{op}({suggested})").parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)
+                .map_err(|e| format!("profile '{id}' {op}({suggested}) failed to compile: {e}"))?;
+        }
+
+        // When all outputs are occupied, coils fall back to Marker (still writable BOOL).
+        let all_outputs: BTreeSet<Address> = (0..prof.memory.count(Area::Output))
+            .map(|i| Address::new(Area::Output, i))
+            .collect();
+        let fallback = inspector::suggest_next_free_address("COIL", &prof, &empty, &all_outputs);
+        assert_eq!(prof.address(&fallback)?.area, Area::Marker);
+        let diag: Diagram = format!("COIL({fallback})").parse()?;
+        clp_ladder::compile(&diag, &prof, &empty)?;
+
+        // Contacts, timers, counters, arithmetic, comparisons, and scaling compile with suggestion.
+        let compile_cases = [
+            ("NO", "NO({a}) COIL({a})"),
+            ("NC", "NC({a}) COIL({a})"),
+            ("P", "P({a}) COIL({a})"),
+            ("N", "N({a}) COIL({a})"),
+            ("SR", "SR({a}, FALSE)"),
+            ("RS", "RS({a}, FALSE)"),
+            ("TON", "TON({a}, T#1s)"),
+            ("TOF", "TOF({a}, T#1s)"),
+            ("TP", "TP({a}, T#1s)"),
+            ("CTU", "CTU({a}, 5)"),
+            ("CTD", "CTD({a}, 5)"),
+            ("ADD", "ADD(1, 2, {a})"),
+            ("SUB", "SUB(5, 2, {a})"),
+            ("MOVE", "MOVE(10, {a})"),
+            ("EQ", "EQ({a}, 0)"),
+            ("GT", "GT({a}, 0)"),
+        ];
+        for (op, template) in compile_cases {
+            if !prof.instructions.iter().any(|i| i == op) {
+                continue;
+            }
+            let suggested = inspector::suggest_next_free_address(op, &prof, &empty, &none_used);
+            let code = template.replace("{a}", &suggested);
+            let diag: Diagram = code.parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)
+                .map_err(|e| format!("profile '{id}' {code} failed to compile: {e}"))?;
+        }
+        if prof.instructions.iter().any(|i| i == "NORM_X") {
+            let suggested =
+                inspector::suggest_next_free_address("NORM_X", &prof, &empty, &none_used);
+            assert_eq!(prof.address(&suggested)?.area, Area::Real);
+            let diag: Diagram = format!("NORM_X(0.0, 50.0, 100.0, {suggested})").parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)?;
+        }
+        if prof.instructions.iter().any(|i| i == "SCALE_X") {
+            let suggested =
+                inspector::suggest_next_free_address("SCALE_X", &prof, &empty, &none_used);
+            assert_eq!(prof.address(&suggested)?.area, Area::Real);
+            let diag: Diagram = format!("SCALE_X(0.0, 0.5, 100.0, {suggested})").parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)?;
+        }
+        if prof.instructions.iter().any(|i| i == "PID") {
+            let out = inspector::suggest_next_free_address_for(
+                "PID",
+                "50.0, 40.0, 1.0, 0.1, 0.0, TRUE, 0.0, SAIDA",
+                Some(7),
+                &prof,
+                &empty,
+                &none_used,
+            );
+            assert_eq!(prof.address(&out)?.area, Area::Real);
+            let auto = inspector::suggest_next_free_address_for(
+                "PID",
+                "50.0, 40.0, 1.0, 0.1, 0.0, AUTO, 0.0, 0.0",
+                Some(5),
+                &prof,
+                &empty,
+                &none_used,
+            );
+            assert_eq!(prof.address(&auto)?.area.kind(), DataType::Bool);
+            let diag: Diagram =
+                format!("PID(50.0, 40.0, 1.0, 0.1, 0.0, {auto}, 0.0, {out})").parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)?;
+        }
+
+        // L1 instructions: verify expected DataType/Area AND actual compilation across profiles.
+        let l1_compile_cases = [
+            ("SQRT", "SQRT(9.0, {a})", Area::Real),
+            ("EXPT", "EXPT(2.0, 3.0, {a})", Area::Real),
+            ("ROUND", "ROUND(1.5, {a})", Area::Real),
+            ("TRUNC", "TRUNC(1.5, {a})", Area::Real),
+            ("CONV", "CONV(10, {a})", Area::Word),
+            ("LIMIT", "LIMIT(0, 5, 10, {a})", Area::Word),
+            ("MIN", "MIN(1, 2, {a})", Area::Word),
+            ("MAX", "MAX(1, 2, {a})", Area::Word),
+            ("TEST_BIT", "TEST_BIT({a}, 0)", Area::Word),
+            ("SET_BIT", "SET_BIT({a}, 0)", Area::Word),
+            ("RESET_BIT", "RESET_BIT({a}, 0)", Area::Word),
+            ("OUT_BIT", "OUT_BIT({a}, 0)", Area::Word),
+        ];
+        for (op, template, expected_area) in l1_compile_cases {
+            if !prof.instructions.iter().any(|i| i == op) {
+                continue;
+            }
+            let suggested = inspector::suggest_next_free_address(op, &prof, &empty, &none_used);
+            assert_eq!(
+                prof.address(&suggested)?.area,
+                expected_area,
+                "profile '{id}' op '{op}' must suggest {expected_area:?}, got '{suggested}'"
+            );
+            let code = template.replace("{a}", &suggested);
+            let diag: Diagram = code.parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)
+                .map_err(|e| format!("profile '{id}' {code} failed to compile: {e}"))?;
+        }
+        if prof.instructions.iter().any(|i| i == "ROUND") {
+            let round_dest = inspector::suggest_next_free_address_for(
+                "ROUND",
+                "1.5, DEST",
+                Some(1),
+                &prof,
+                &empty,
+                &none_used,
+            );
+            assert_eq!(prof.address(&round_dest)?.area, Area::Word);
+            let diag: Diagram = format!("ROUND(1.5, {round_dest})").parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)?;
+        }
+        if prof.instructions.iter().any(|i| i == "SEL") {
+            let sel_gate = inspector::suggest_next_free_address_for(
+                "SEL",
+                "CHAVE, 10, 20, DEST",
+                Some(0),
+                &prof,
+                &empty,
+                &none_used,
+            );
+            assert_eq!(prof.address(&sel_gate)?.area.kind(), DataType::Bool);
+            let sel_dest = inspector::suggest_next_free_address_for(
+                "SEL",
+                "TRUE, 10, 20, DEST",
+                Some(3),
+                &prof,
+                &empty,
+                &none_used,
+            );
+            assert_eq!(prof.address(&sel_dest)?.area, Area::Word);
+            let diag: Diagram = format!("SEL({sel_gate}, 10, 20, {sel_dest})").parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)?;
+            if prof.memory.count(Area::Real) > 0 {
+                let sel_real = inspector::suggest_next_free_address_for(
+                    "SEL",
+                    "TRUE, 1.5, 2.5, DEST",
+                    Some(3),
+                    &prof,
+                    &empty,
+                    &none_used,
+                );
+                assert_eq!(prof.address(&sel_real)?.area, Area::Real);
+                let diag: Diagram = format!("SEL({sel_gate}, 1.5, 2.5, {sel_real})").parse()?;
+                clp_ladder::compile(&diag, &prof, &empty)?;
+            }
+        }
+        if prof.memory.count(Area::Real) > 0 {
+            let add_real = inspector::suggest_next_free_address_for(
+                "ADD",
+                "1.5, 2.5, DEST",
+                Some(2),
+                &prof,
+                &empty,
+                &none_used,
+            );
+            assert_eq!(prof.address(&add_real)?.area, Area::Real);
+            let diag: Diagram = format!("ADD(1.5, 2.5, {add_real})").parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)?;
         }
     }
 

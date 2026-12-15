@@ -689,13 +689,13 @@ impl Workbench {
                             .color(p.red),
                     );
                 }
-                if let Some(candidate) = inspector::unknown_tag_candidate(
+                if let Some((arg_index, candidate)) = inspector::unknown_tag_candidate(
                     &block.op,
                     &block.args,
                     &self.editor.project.profile,
                     &self.editor.project.tags,
                 ) {
-                    self.inline_tag_creator_ui(ui, &block.op, &candidate);
+                    self.inline_tag_creator_ui(ui, &block.op, &block.args, arg_index, &candidate);
                 }
                 if !assist.suggestions.is_empty() {
                     ui.horizontal_wrapped(|ui| {

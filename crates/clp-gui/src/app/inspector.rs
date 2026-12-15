@@ -5,7 +5,6 @@ use clp_scenario::{TagMeta, parse_initial_value};
 #[derive(Default)]
 pub(super) struct InspectorState {
     synced_cursor: Cursor,
-    synced_revision: u64,
     synced_initialized: bool,
     synced_element: Option<Element>,
     synced_rung_comment: String,
@@ -18,6 +17,7 @@ pub(super) struct InspectorState {
     selected_tag_name: Option<String>,
     selected_tag_initial: String,
     selected_tag_comment: String,
+    synced_tag_meta: TagMeta,
     tag_filter: String,
     tag_name: String,
     tag_address: String,
@@ -67,14 +67,15 @@ pub(super) fn unknown_tag_candidate(
     args_text: &str,
     profile: &Profile,
     tags: &BTreeMap<String, String>,
-) -> Option<String> {
+) -> Option<(usize, String)> {
     if matches!(
         op,
         "LABEL" | "JMP" | "SUBROUTINE" | "CALL" | "FB" | "USE" | "RET" | "END"
     ) {
         return None;
     }
-    for raw in args_text.split(',').rev() {
+    let parts: Vec<&str> = args_text.split(',').collect();
+    for (idx, raw) in parts.into_iter().enumerate().rev() {
         let tok = raw.trim();
         if tok.is_empty()
             || !is_valid_tag_name(tok)
@@ -84,41 +85,182 @@ pub(super) fn unknown_tag_candidate(
         {
             continue;
         }
-        return Some(tok.to_owned());
+        return Some((idx, tok.to_owned()));
     }
     None
 }
 
-pub(super) fn suggest_next_free_address(
+fn preferred_areas(op: &str, arg_index: Option<usize>) -> &'static [Area] {
+    match op {
+        "COIL" | "NOT_COIL" | "SET" | "RESET" => &[Area::Output, Area::Marker],
+        "SR" | "RS" => match arg_index {
+            Some(1) => &[Area::Marker, Area::Input, Area::Output],
+            _ => &[Area::Marker, Area::Output],
+        },
+        "NO" | "NC" | "P" | "N" => &[Area::Marker, Area::Input, Area::Output],
+        "TON" | "TOF" | "TP" | "RTO" | "TONR" => match arg_index {
+            Some(1) => &[Area::Time],
+            Some(i) if i >= 2 => &[Area::Marker, Area::Input, Area::Output],
+            _ => &[Area::TimerQ],
+        },
+        "CTU" | "CTD" | "CTUD" => match arg_index {
+            Some(1) => &[Area::Word],
+            Some(i) if i >= 2 => &[Area::Marker, Area::Input, Area::Output],
+            _ => &[Area::CounterQ],
+        },
+        "PID" => match arg_index {
+            Some(5) => &[Area::Marker, Area::Input, Area::Output],
+            Some(7) | None => &[Area::Real, Area::AnalogOutput],
+            _ => &[Area::Real, Area::AnalogOutput, Area::AnalogInput],
+        },
+        "NORM_X" => match arg_index {
+            Some(3) | None => &[Area::Real, Area::AnalogOutput],
+            _ => &[
+                Area::Real,
+                Area::AnalogOutput,
+                Area::AnalogInput,
+                Area::Word,
+                Area::DWord,
+            ],
+        },
+        "SCALE_X" => match arg_index {
+            Some(1) | None => &[Area::Real, Area::AnalogOutput],
+            Some(3) => &[Area::Real, Area::AnalogOutput, Area::Word, Area::DWord],
+            _ => &[
+                Area::Real,
+                Area::AnalogOutput,
+                Area::AnalogInput,
+                Area::Word,
+                Area::DWord,
+            ],
+        },
+        "SQRT" | "EXPT" => &[Area::Real, Area::AnalogOutput],
+        "ROUND" | "TRUNC" => match arg_index {
+            Some(0) => &[Area::Real, Area::AnalogOutput, Area::AnalogInput],
+            Some(1) => &[Area::Word, Area::DWord, Area::Real, Area::AnalogOutput],
+            _ => &[Area::Real, Area::AnalogOutput],
+        },
+        "CONV" => match arg_index {
+            Some(0) => &[
+                Area::Word,
+                Area::Real,
+                Area::DWord,
+                Area::Time,
+                Area::AnalogInput,
+            ],
+            _ => &[
+                Area::Word,
+                Area::Real,
+                Area::DWord,
+                Area::Time,
+                Area::AnalogOutput,
+            ],
+        },
+        "LIMIT" | "MIN" | "MAX" => &[Area::Word, Area::DWord, Area::Real, Area::Time],
+        "SEL" => match arg_index {
+            Some(0) => &[Area::Marker, Area::Input, Area::Output],
+            _ => &[
+                Area::Word,
+                Area::DWord,
+                Area::Real,
+                Area::Time,
+                Area::Marker,
+                Area::Output,
+            ],
+        },
+        "TEST_BIT" | "SET_BIT" | "RESET_BIT" | "OUT_BIT" => &[Area::Word, Area::DWord],
+        "SHL" | "SHR" | "ROL" | "ROR" => match arg_index {
+            Some(1) => &[Area::Word],
+            _ => &[Area::Word, Area::DWord],
+        },
+        "MOD" | "AND" | "OR" | "XOR" | "NOT" => &[Area::Word, Area::DWord],
+        "ADD" | "SUB" | "MUL" | "DIV" | "NEG" | "ABS" => &[Area::Word, Area::DWord, Area::Real],
+        "MOVE" | "EQ" | "NE" => &[
+            Area::Word,
+            Area::DWord,
+            Area::Real,
+            Area::Time,
+            Area::Marker,
+            Area::Output,
+        ],
+        "GT" | "GE" | "LT" | "LE" => &[Area::Word, Area::DWord, Area::Real, Area::Time],
+        _ => &[Area::Marker, Area::Output, Area::Input],
+    }
+}
+
+fn infer_sibling_kind(
     op: &str,
+    args_text: &str,
+    arg_index: usize,
+    profile: &Profile,
+    tags: &BTreeMap<String, String>,
+) -> Option<DataType> {
+    let sibling_allowed = |idx: usize| -> bool {
+        if idx == arg_index {
+            return false;
+        }
+        match op {
+            "LIMIT" | "MIN" | "MAX" | "ADD" | "SUB" | "MUL" | "DIV" | "MOD" | "AND" | "OR"
+            | "XOR" | "NOT" | "NEG" | "ABS" | "MOVE" | "EQ" | "NE" | "GT" | "GE" | "LT" | "LE" => {
+                true
+            }
+            "SHL" | "SHR" | "ROL" | "ROR" => arg_index != 1 && idx != 1,
+            "SEL" => arg_index >= 1 && idx >= 1,
+            "NORM_X" => arg_index != 3 && idx != 3,
+            "SCALE_X" => arg_index != 1 && idx != 1,
+            _ => false,
+        }
+    };
+    for (idx, raw) in args_text.split(',').enumerate() {
+        if !sibling_allowed(idx) {
+            continue;
+        }
+        let tok = raw.trim();
+        if tok.is_empty() {
+            continue;
+        }
+        if let Some(val) = clp_ladder::literal(tok) {
+            return Some(val.kind());
+        }
+        if let Ok(addr) = resolve(profile, tags, tok) {
+            return Some(addr.area.kind());
+        }
+    }
+    None
+}
+
+pub(super) fn suggest_next_free_address_for(
+    op: &str,
+    args_text: &str,
+    arg_index: Option<usize>,
     profile: &Profile,
     tags: &BTreeMap<String, String>,
     used: &BTreeSet<Address>,
 ) -> String {
-    let preferred = match op {
-        "TON" | "TOF" | "TP" | "RTO" | "TONR" => Area::TimerQ,
-        "CTU" | "CTD" | "CTUD" => Area::CounterQ,
-        "NORM_X" | "SCALE_X" | "PID" => Area::Real,
-        "ADD" | "SUB" | "MUL" | "DIV" | "MOD" | "AND" | "OR" | "XOR" | "SHL" | "SHR" | "ROL"
-        | "ROR" | "NOT" | "NEG" | "ABS" | "MOVE" | "EQ" | "NE" | "GT" | "GE" | "LT" | "LE" => {
-            Area::Word
+    let base = preferred_areas(op, arg_index);
+    let mut candidates: Vec<Area> = Vec::with_capacity(base.len());
+    if let Some(idx) = arg_index
+        && let Some(kind) = infer_sibling_kind(op, args_text, idx, profile, tags)
+    {
+        for &area in base {
+            if area.kind() == kind {
+                candidates.push(area);
+            }
         }
-        _ => Area::Marker,
-    };
+    }
+    for &area in base {
+        if !candidates.contains(&area) {
+            candidates.push(area);
+        }
+    }
+
     let mut occupied: BTreeSet<Address> = used.clone();
     for token in tags.values() {
         if let Ok(addr) = profile.address(token) {
             occupied.insert(addr);
         }
     }
-    let candidates = [
-        preferred,
-        Area::Word,
-        Area::Marker,
-        Area::Output,
-        Area::Input,
-    ];
-    for area in candidates {
+    for &area in &candidates {
         let count = profile.memory.count(area);
         for idx in 0..count {
             let candidate = Address::new(area, idx);
@@ -127,12 +269,26 @@ pub(super) fn suggest_next_free_address(
             }
         }
     }
-    for area in candidates {
+    for &area in &candidates {
+        if profile.memory.count(area) > 0 {
+            return profile.format(Address::new(area, 0));
+        }
+    }
+    for area in [Area::Word, Area::Marker, Area::Output, Area::Input] {
         if profile.memory.count(area) > 0 {
             return profile.format(Address::new(area, 0));
         }
     }
     String::new()
+}
+
+pub(super) fn suggest_next_free_address(
+    op: &str,
+    profile: &Profile,
+    tags: &BTreeMap<String, String>,
+    used: &BTreeSet<Address>,
+) -> String {
+    suggest_next_free_address_for(op, "", None, profile, tags, used)
 }
 
 pub(super) fn tag_type_label(addr: Address) -> &'static str {
@@ -278,6 +434,8 @@ impl Workbench {
         &mut self,
         ui: &mut Ui,
         op: &str,
+        args_text: &str,
+        arg_index: usize,
         candidate: &str,
     ) -> Option<String> {
         let p = palette(ui);
@@ -289,8 +447,10 @@ impl Workbench {
                 .clicked()
             {
                 self.inspector.quick_tag_name = Some(candidate.to_owned());
-                self.inspector.quick_tag_address = suggest_next_free_address(
+                self.inspector.quick_tag_address = suggest_next_free_address_for(
                     op,
+                    args_text,
+                    Some(arg_index),
                     &self.editor.project.profile,
                     &self.editor.project.tags,
                     &self.sim.used,
@@ -754,16 +914,9 @@ impl Workbench {
     }
 
     fn sync_properties(&mut self) {
-        if self.inspector.synced_initialized
-            && self.inspector.synced_cursor == self.editor.selected
-            && self.inspector.synced_revision == self.editor.revision
-        {
-            return;
-        }
         let cursor_changed = !self.inspector.synced_initialized
             || self.inspector.synced_cursor != self.editor.selected;
         self.inspector.synced_cursor = self.editor.selected.clone();
-        self.inspector.synced_revision = self.editor.revision;
         self.inspector.synced_initialized = true;
         if cursor_changed {
             self.inspector.quick_tag_name = None;
@@ -819,18 +972,21 @@ impl Workbench {
                 .get(&primary_trimmed)
                 .cloned()
                 .unwrap_or_default();
-            if cursor_changed
+            let tag_changed = cursor_changed
                 || element_changed
-                || self.inspector.selected_tag_name.as_deref() != Some(primary_trimmed.as_str())
-            {
+                || self.inspector.selected_tag_name.as_deref() != Some(primary_trimmed.as_str());
+            let meta_changed = meta != self.inspector.synced_tag_meta;
+            if tag_changed || meta_changed {
                 self.inspector.selected_tag_name = Some(primary_trimmed);
-                self.inspector.selected_tag_initial = meta.initial.unwrap_or_default();
-                self.inspector.selected_tag_comment = meta.comment;
+                self.inspector.selected_tag_initial = meta.initial.clone().unwrap_or_default();
+                self.inspector.selected_tag_comment = meta.comment.clone();
             }
+            self.inspector.synced_tag_meta = meta;
         } else {
             self.inspector.selected_tag_name = None;
             self.inspector.selected_tag_initial.clear();
             self.inspector.selected_tag_comment.clear();
+            self.inspector.synced_tag_meta = TagMeta::default();
         }
     }
 
@@ -1102,13 +1258,13 @@ impl Workbench {
                             .color(p.red),
                     );
                 }
-                if let Some(candidate) = unknown_tag_candidate(
+                if let Some((arg_index, candidate)) = unknown_tag_candidate(
                     &op_now,
                     &combined,
                     &self.editor.project.profile,
                     &self.editor.project.tags,
                 ) && self
-                    .inline_tag_creator_ui(ui, &op_now, &candidate)
+                    .inline_tag_creator_ui(ui, &op_now, &combined, arg_index, &candidate)
                     .is_some()
                 {
                     apply_element = true;
@@ -1159,6 +1315,11 @@ impl Workbench {
                         && let [el] = r.elements.as_slice()
                     {
                         self.editor.insert(el.clone(), true);
+                        self.inspector.synced_element = self
+                            .editor
+                            .selected
+                            .element(&self.editor.project.program)
+                            .cloned();
                         self.source = self.editor.project.program.to_string();
                     }
                 }
@@ -1218,9 +1379,11 @@ impl Workbench {
                 let text = self.inspector.rung_comment.trim().to_owned();
                 self.editor.change(|proj, _| {
                     if let Some(r) = proj.program.rungs.get_mut(rung_index) {
-                        r.comment = text;
+                        r.comment = text.clone();
                     }
                 });
+                self.inspector.rung_comment = text.clone();
+                self.inspector.synced_rung_comment = text;
                 self.source = self.editor.project.program.to_string();
             }
         }
@@ -1280,6 +1443,16 @@ impl Workbench {
                 if let Err(err) = self.upsert_tag(&tag_name, &addr_str, &init, &comm) {
                     self.log(err, true);
                 } else {
+                    let saved = self
+                        .editor
+                        .project
+                        .tag_meta
+                        .get(&tag_name)
+                        .cloned()
+                        .unwrap_or_default();
+                    self.inspector.selected_tag_initial = saved.initial.clone().unwrap_or_default();
+                    self.inspector.selected_tag_comment = saved.comment.clone();
+                    self.inspector.synced_tag_meta = saved;
                     self.log(format!("Tag '{tag_name}' atualizada"), false);
                 }
             }
@@ -1299,5 +1472,23 @@ impl Workbench {
     #[cfg(test)]
     pub(super) fn inspector_set_primary_for_test(&mut self, primary: &str) {
         self.inspector.primary_operand = primary.to_owned();
+    }
+
+    #[cfg(test)]
+    pub(super) fn inspector_set_selected_tag_meta_for_test(
+        &mut self,
+        initial: &str,
+        comment: &str,
+    ) {
+        self.inspector.selected_tag_initial = initial.to_owned();
+        self.inspector.selected_tag_comment = comment.to_owned();
+    }
+
+    #[cfg(test)]
+    pub(super) fn inspector_selected_tag_meta_for_test(&self) -> (&str, &str) {
+        (
+            &self.inspector.selected_tag_initial,
+            &self.inspector.selected_tag_comment,
+        )
     }
 }
