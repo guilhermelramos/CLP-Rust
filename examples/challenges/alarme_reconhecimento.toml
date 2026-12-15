@@ -1,0 +1,206 @@
+title = "Desafio · Alarme com reconhecimento"
+statement = "Um sensor (a chave ALARM_IN) fecha quando a temperatura passa do limite. Ao fechar, a lâmpada LAMP acende e a buzina HORN toca. O botão ACK reconhece o alarme: a buzina cala, mas a lâmpada fica acesa enquanto o problema existir. Quando o problema some e o alarme já foi reconhecido, a lâmpada apaga. Se o problema some antes do reconhecimento, lâmpada e buzina continuam até alguém apertar ACK. Uma nova ocorrência faz a buzina tocar de novo."
+par_instructions = 11
+
+[[devices]]
+name = "alarm_in"
+kind = "switch"
+
+[[devices]]
+name = "ack"
+kind = { button = { form = "normally_open", latching = false } }
+
+[[devices]]
+name = "lamp"
+kind = "lamp"
+
+[[devices]]
+name = "horn"
+kind = "buzzer"
+
+
+[[requirements]]
+text = "Sem alarme, a lâmpada e a buzina ficam apagadas."
+hints = [
+  "Algo está ligado sem motivo.",
+  "As saídas só devem ligar quando ALARM_IN fecha.",
+  "NO(ALARM_IN) COIL(LAMP) é a base. Evite deixar uma saída ligada sem condição.",
+]
+duration_ms = 1500
+[[requirements.assertions]]
+kind = "always"
+expr = "!port.lamp && !port.horn"
+
+[[requirements]]
+text = "Quando ALARM_IN fecha, a lâmpada acende e a buzina toca."
+hints = [
+  "O alarme não avisa o operador.",
+  "As duas saídas respondem à entrada de alarme.",
+  "A lâmpada vale enquanto ALARM_IN estiver fechado. A buzina precisa de uma memória, para só calar com ACK.",
+]
+duration_ms = 2000
+[[requirements.events]]
+at_ms = 500
+action = "set"
+target = "alarm_in"
+value = true
+[[requirements.assertions]]
+kind = "at"
+at_ms = 1200
+expr = "port.lamp && port.horn"
+
+[[requirements]]
+text = "ACK cala a buzina, e a lâmpada continua acesa enquanto o alarme existir."
+hints = [
+  "O reconhecimento deve silenciar só a buzina.",
+  "Uma memória 'não reconhecido' liga a buzina, e ACK a limpa.",
+  "Memória: P(ALARM_IN) SET(M) e NO(ACK) RESET(M). Buzina: NO(M) COIL(HORN).",
+]
+duration_ms = 3500
+[[requirements.events]]
+at_ms = 500
+action = "set"
+target = "alarm_in"
+value = true
+[[requirements.events]]
+at_ms = 1500
+action = "set"
+target = "ack"
+value = true
+[[requirements.events]]
+at_ms = 1750
+action = "set"
+target = "ack"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 1400
+expr = "port.horn"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 2500
+expr = "!port.horn && port.lamp"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 3400
+expr = "!port.horn && port.lamp"
+
+[[requirements]]
+text = "Com o alarme já reconhecido, a lâmpada apaga quando o problema some, e a buzina não volta."
+hints = [
+  "Depois do reconhecimento, voltar ao normal apaga tudo.",
+  "A lâmpada vale (alarme fechado) OU (ainda não reconhecido).",
+  "{ NO(ALARM_IN) | NO(M) } COIL(LAMP).",
+]
+duration_ms = 4500
+[[requirements.events]]
+at_ms = 500
+action = "set"
+target = "alarm_in"
+value = true
+[[requirements.events]]
+at_ms = 1500
+action = "set"
+target = "ack"
+value = true
+[[requirements.events]]
+at_ms = 1750
+action = "set"
+target = "ack"
+value = false
+[[requirements.events]]
+at_ms = 2500
+action = "set"
+target = "alarm_in"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 2400
+expr = "port.lamp"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 3500
+expr = "!port.lamp && !port.horn"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 4400
+expr = "!port.lamp && !port.horn"
+
+[[requirements]]
+text = "Se o problema some antes do ACK, lâmpada e buzina continuam até o reconhecimento."
+hints = [
+  "O alarme que passou sem ser visto deve continuar sinalizado.",
+  "A memória 'não reconhecido' continua ligada mesmo sem ALARM_IN.",
+  "Só ACK limpa a memória: NO(ACK) RESET(M).",
+]
+duration_ms = 5000
+[[requirements.events]]
+at_ms = 500
+action = "set"
+target = "alarm_in"
+value = true
+[[requirements.events]]
+at_ms = 1500
+action = "set"
+target = "alarm_in"
+value = false
+[[requirements.events]]
+at_ms = 3000
+action = "set"
+target = "ack"
+value = true
+[[requirements.events]]
+at_ms = 3250
+action = "set"
+target = "ack"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 2500
+expr = "port.lamp && port.horn"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 3500
+expr = "!port.lamp && !port.horn"
+
+[[requirements]]
+text = "Uma nova ocorrência depois do reconhecimento faz a buzina tocar de novo."
+hints = [
+  "A buzina deve voltar a cada nova ocorrência.",
+  "A memória é ligada pela borda de subida de ALARM_IN, não pelo nível.",
+  "P(ALARM_IN) SET(M): o contato P conduz só no instante em que a entrada fecha.",
+]
+duration_ms = 6000
+[[requirements.events]]
+at_ms = 500
+action = "set"
+target = "alarm_in"
+value = true
+[[requirements.events]]
+at_ms = 1500
+action = "set"
+target = "ack"
+value = true
+[[requirements.events]]
+at_ms = 1750
+action = "set"
+target = "ack"
+value = false
+[[requirements.events]]
+at_ms = 2500
+action = "set"
+target = "alarm_in"
+value = false
+[[requirements.events]]
+at_ms = 3500
+action = "set"
+target = "alarm_in"
+value = true
+[[requirements.assertions]]
+kind = "at"
+at_ms = 3400
+expr = "!port.horn && !port.lamp"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 4500
+expr = "port.horn && port.lamp"

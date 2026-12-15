@@ -15,7 +15,7 @@ fn fits(id: &str, profile: &str) -> bool {
 
 #[test]
 fn every_challenge_parses_with_tiered_hints() -> Result<(), Error> {
-    assert!(CHALLENGES.len() >= 4);
+    assert_eq!(CHALLENGES.len(), 8);
     for c in CHALLENGES {
         let spec = c.spec()?;
         assert!(!spec.statement.is_empty(), "{}", c.id);
@@ -211,4 +211,106 @@ fn challenge_projects_keep_working_when_converted_between_profiles() -> Result<(
 #[test]
 fn unknown_ids_are_not_found() {
     assert!(Challenge::find("nao_existe").is_none());
+}
+
+fn failed(c: &Challenge, profile: &str, program: &str) -> Result<Vec<usize>, Error> {
+    let outcome = c.grade(&with_program(c, profile, program)?, 0)?;
+    assert!(outcome.error.is_none(), "{outcome:#?}");
+    Ok(outcome
+        .requirements
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !r.passed)
+        .map(|(i, _)| i)
+        .collect())
+}
+
+#[test]
+fn panel_challenges_start_with_the_devices_wired_and_tagged() -> Result<(), Error> {
+    for id in [
+        "reversao",
+        "partida_sequencial",
+        "alarme_reconhecimento",
+        "dosagem_tempo",
+    ] {
+        let c = challenge(id)?;
+        for (profile, _) in BUILTINS {
+            let starter = c.starter(profile)?;
+            let panel = starter
+                .panel
+                .as_ref()
+                .ok_or_else(|| Error::Invalid(id.into()))?;
+            assert!(!panel.elements.is_empty(), "{id}");
+            for port in panel.ports() {
+                assert!(
+                    starter.wiring.contains_key(&port.name),
+                    "{id}: {}",
+                    port.name
+                );
+                assert!(
+                    starter.tags.contains_key(&port.name.to_ascii_uppercase()),
+                    "{id}: {}",
+                    port.name
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn reversing_without_interlock_or_stop_fails_the_matching_requirements() -> Result<(), Error> {
+    let c = challenge("reversao")?;
+    let no_interlock = "{ NO(FWD) | NO(KM_FWD) } NO(STOP) COIL(KM_FWD)\n{ NO(REV) | NO(KM_REV) } NO(STOP) COIL(KM_REV)";
+    assert_eq!(failed(c, "siemens", no_interlock)?, [3, 4]);
+    let no_stop = "{ NO(FWD) | NO(KM_FWD) } NC(KM_REV) COIL(KM_FWD)\n{ NO(REV) | NO(KM_REV) } NC(KM_FWD) COIL(KM_REV)";
+    assert_eq!(failed(c, "mitsubishi", no_stop)?, [2]);
+    Ok(())
+}
+
+#[test]
+fn sequencing_needs_both_delays_and_a_stop_that_resets_them() -> Result<(), Error> {
+    let c = challenge("partida_sequencial")?;
+    let no_second_delay = "{ NO(START) | NO(MOTOR_A) } NO(STOP) COIL(MOTOR_A)\nNO(MOTOR_A) TON(T0, T#3s)\nNO(T0) COIL(MOTOR_B)\nNO(T0) COIL(MOTOR_C)";
+    assert_eq!(failed(c, "iec", no_second_delay)?, [1, 2, 4]);
+    let all_at_once = "{ NO(START) | NO(MOTOR_A) } NO(STOP) COIL(MOTOR_A)\nNO(MOTOR_A) COIL(MOTOR_B)\nNO(MOTOR_A) COIL(MOTOR_C)";
+    assert!(failed(c, "slc", all_at_once)?.contains(&0));
+    Ok(())
+}
+
+#[test]
+fn an_alarm_without_memory_cannot_hold_the_horn_until_the_acknowledge() -> Result<(), Error> {
+    let c = challenge("alarme_reconhecimento")?;
+    let no_memory = "NO(ALARM_IN) NC(ACK) COIL(HORN)\nNO(ALARM_IN) COIL(LAMP)";
+    let failures = failed(c, "iec", no_memory)?;
+    assert!(
+        failures.contains(&2) || failures.contains(&4),
+        "{failures:?}"
+    );
+    assert!(failures.contains(&4));
+    let no_edge = "NO(ALARM_IN) SET(%MX0.0)\nNO(ACK) RESET(%MX0.0)\nNO(%MX0.0) COIL(HORN)\n{ NO(ALARM_IN) | NO(%MX0.0) } COIL(LAMP)";
+    // Level-triggered memory re-arms while the alarm lasts, so the horn returns after the ACK.
+    assert!(failed(c, "iec", no_edge)?.contains(&2));
+    Ok(())
+}
+
+#[test]
+fn dosing_needs_one_time_per_selector_position_and_a_working_stop() -> Result<(), Error> {
+    let c = challenge("dosagem_tempo")?;
+    let only_first = "{ NO(START) | NO(BUSY) } NO(STOP) NC(T0) COIL(BUSY)\nNO(BUSY) NO(DOSE_1) TON(T0, T#2s)\nNO(BUSY) COIL(PUMP)";
+    let failures = failed(c, "iec", only_first)?;
+    assert!(failures.contains(&1) && failures.contains(&2) && !failures.contains(&0));
+    let no_stop = "{ NO(START) | NO(BUSY) } NC(T0) NC(T1) NC(T2) COIL(BUSY)\nNO(BUSY) NO(DOSE_1) TON(T0, T#2s)\nNO(BUSY) NO(DOSE_2) TON(T1, T#4s)\nNO(BUSY) NO(DOSE_3) TON(T2, T#6s)\nNO(BUSY) COIL(PUMP)";
+    assert_eq!(failed(c, "iec", no_stop)?, [4]);
+    Ok(())
+}
+
+#[test]
+fn a_panel_challenge_reports_missing_wiring_instead_of_passing() -> Result<(), Error> {
+    let c = challenge("reversao")?;
+    let mut project = c.solution("iec")?;
+    project.wiring.remove("km_rev");
+    let outcome = c.grade(&project, 0)?;
+    assert!(outcome.error.is_some() && !outcome.solved(), "{outcome:#?}");
+    Ok(())
 }

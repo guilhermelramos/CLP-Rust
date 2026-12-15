@@ -1,0 +1,189 @@
+title = "Desafio · Partida sequencial de três motores"
+statement = "Três motores de uma linha de transporte devem partir em sequência para não sobrecarregar a rede: START liga o motor A, três segundos depois liga o B, e mais três segundos depois liga o C. STOP é um botão normalmente fechado (lido com NO) e desliga os três de uma vez; uma nova partida recomeça a sequência do zero."
+par_instructions = 14
+
+[[devices]]
+name = "start"
+kind = { button = { form = "normally_open", latching = false } }
+
+[[devices]]
+name = "stop"
+kind = { button = { form = "normally_closed", latching = false } }
+
+[[devices]]
+name = "motor_a"
+kind = "motor"
+
+[[devices]]
+name = "motor_b"
+kind = "motor"
+
+[[devices]]
+name = "motor_c"
+kind = "motor"
+
+
+[[requirements]]
+text = "START liga só o motor A, e ele continua ligado depois de soltar o botão."
+hints = [
+  "A partida começa por um único motor.",
+  "O motor A precisa de selo, para continuar depois do pulso.",
+  "{ NO(START) | NO(MOTOR_A) } NO(STOP) COIL(MOTOR_A).",
+]
+duration_ms = 1500
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 900
+expr = "port.motor_a && !port.motor_b && !port.motor_c"
+
+[[requirements]]
+text = "O motor B liga 3 s depois do A, e o C ainda não."
+hints = [
+  "Falta uma espera entre os motores.",
+  "Um temporizador TON de 3 s, alimentado pelo motor A, libera o motor B.",
+  "NO(MOTOR_A) TON(T0, T#3s) e NO(T0) COIL(MOTOR_B).",
+]
+duration_ms = 4500
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 2500
+expr = "port.motor_a && !port.motor_b"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 3800
+expr = "port.motor_a && port.motor_b && !port.motor_c"
+
+[[requirements]]
+text = "O motor C liga 3 s depois do B, e os três seguem ligados."
+hints = [
+  "A segunda espera nasce da primeira.",
+  "Um segundo TON de 3 s, alimentado pelo fim do primeiro, libera o motor C.",
+  "NO(T0) TON(T1, T#3s) e NO(T1) COIL(MOTOR_C).",
+]
+duration_ms = 8000
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 5000
+expr = "port.motor_a && port.motor_b && !port.motor_c"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 7000
+expr = "port.motor_a && port.motor_b && port.motor_c"
+
+[[requirements]]
+text = "STOP desliga os três motores de uma vez, em qualquer momento da sequência."
+hints = [
+  "Os motores não param todos juntos.",
+  "Os motores B e C dependem do A: se A cair, os temporizadores zeram.",
+  "Ponha NO(STOP) em série com a rede do motor A. Sem A, T0 e T1 zeram e B e C caem.",
+]
+duration_ms = 5000
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.events]]
+at_ms = 4000
+action = "set"
+target = "stop"
+value = false
+[[requirements.events]]
+at_ms = 4250
+action = "set"
+target = "stop"
+value = true
+[[requirements.assertions]]
+kind = "at"
+at_ms = 3800
+expr = "port.motor_a && port.motor_b"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 4300
+expr = "!port.motor_a && !port.motor_b && !port.motor_c"
+
+[[requirements]]
+text = "Depois de parar, uma nova partida recomeça a sequência: só o A liga de início."
+hints = [
+  "Depois do STOP a sequência deve zerar.",
+  "Os temporizadores só zeram quando o motor A cai.",
+  "A rede de B e C deve depender de T0 e T1, que dependem de MOTOR_A.",
+]
+duration_ms = 9000
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.events]]
+at_ms = 4000
+action = "set"
+target = "stop"
+value = false
+[[requirements.events]]
+at_ms = 4250
+action = "set"
+target = "stop"
+value = true
+[[requirements.events]]
+at_ms = 5000
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 5250
+action = "set"
+target = "start"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 4600
+expr = "!port.motor_a"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 5800
+expr = "port.motor_a && !port.motor_b && !port.motor_c"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 8500
+expr = "port.motor_a && port.motor_b && !port.motor_c"
