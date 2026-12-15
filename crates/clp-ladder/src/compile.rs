@@ -1,3 +1,4 @@
+use crate::metrics::{ProgramMetrics, compute};
 use crate::{Access, CrossReference, Diagram, Element, Error, Tags};
 use clp_core::{Address, Network, Node, Operand, Operation, Program, Registry, Value};
 use clp_profiles::Profile;
@@ -9,6 +10,8 @@ pub struct Compiled {
     pub addresses: BTreeSet<Address>,
     /// Rungs that read or write each address.
     pub references: CrossReference,
+    /// Complexity and style metrics of the source diagram.
+    pub metrics: ProgramMetrics,
 }
 
 pub fn resolve(
@@ -114,6 +117,7 @@ pub fn compile_with(
         warnings: compiler.warnings,
         addresses: compiler.addresses,
         references: compiler.references,
+        metrics: compute(diagram, profile, tags),
     })
 }
 

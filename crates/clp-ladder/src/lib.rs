@@ -22,7 +22,9 @@ pub enum Element {
 
 mod compile;
 mod control;
+mod metrics;
 mod plcopen;
+pub use metrics::{ProgramMetrics, program_metrics};
 pub use plcopen::export_xml;
 mod text;
 mod xref;
