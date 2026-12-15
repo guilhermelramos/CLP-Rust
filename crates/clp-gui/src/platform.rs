@@ -67,7 +67,7 @@ pub fn save_progress(progress: &Progress) -> std::io::Result<()> {
 }
 
 pub(crate) fn load_progress_in(dir: &Path) -> Progress {
-    let Ok(text) = fs::read_to_string(dir.join("progress.txt")) else {
+    let Some(text) = read_with_backup(&dir.join("progress.txt")) else {
         return Progress::default();
     };
     let mut progress = Progress::default();
@@ -93,19 +93,79 @@ pub(crate) fn save_progress_in(dir: &Path, progress: &Progress) -> std::io::Resu
         out.push_str(&format!("lesson:{id}={stars}\n"));
     }
     out.push_str(&format!("hunt_best={}\n", progress.hunt_best));
-    let target = dir.join("progress.txt");
-    let staging = dir.join("progress.txt.tmp");
-    fs::write(&staging, out)?;
-    match fs::rename(&staging, &target) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            #[cfg(windows)]
-            if target.exists() {
-                fs::remove_file(&target)?;
-                return fs::rename(&staging, &target).or(Err(err));
+    write_atomic(&dir.join("progress.txt"), out)
+}
+
+fn sibling_with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+fn read_with_backup(path: &Path) -> Option<String> {
+    fs::read_to_string(path)
+        .or_else(|_| fs::read_to_string(sibling_with_suffix(path, ".bak")))
+        .ok()
+}
+
+fn remove_with_backup(path: &Path) {
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(sibling_with_suffix(path, ".tmp"));
+    let _ = fs::remove_file(sibling_with_suffix(path, ".bak"));
+}
+
+fn write_atomic(target: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    let staging = sibling_with_suffix(target, ".tmp");
+    let backup = sibling_with_suffix(target, ".bak");
+    if let Err(err) = fs::write(&staging, contents) {
+        let _ = fs::remove_file(&staging);
+        return Err(err);
+    }
+    replace_file_with(&staging, target, &backup, |from, to| fs::rename(from, to))
+}
+
+/// Replace `target` with `staging` without deleting `target` before the new file is in place.
+/// If direct rename fails (for example on Windows), move `target` to `backup` first, rename
+/// `staging` to `target`, and delete `backup` only after success; on failure, roll back.
+fn replace_file_with<F>(
+    staging: &Path,
+    target: &Path,
+    backup: &Path,
+    mut rename: F,
+) -> io::Result<()>
+where
+    F: FnMut(&Path, &Path) -> io::Result<()>,
+{
+    match rename(staging, target) {
+        Ok(()) => {
+            if backup.is_file() {
+                let _ = fs::remove_file(backup);
             }
-            let _ = fs::remove_file(&staging);
-            Err(err)
+            Ok(())
+        }
+        Err(first_err) => {
+            if !target.is_file() || !staging.is_file() {
+                let _ = fs::remove_file(staging);
+                return Err(first_err);
+            }
+            if backup.is_file() {
+                let _ = fs::remove_file(backup);
+            }
+            if rename(target, backup).is_err() {
+                let _ = fs::remove_file(staging);
+                return Err(first_err);
+            }
+            match rename(staging, target) {
+                Ok(()) => {
+                    let _ = fs::remove_file(backup);
+                    Ok(())
+                }
+                Err(second_err) => {
+                    let _ = rename(backup, target);
+                    let _ = fs::remove_file(staging);
+                    Err(second_err)
+                }
+            }
         }
     }
 }
@@ -230,44 +290,32 @@ pub(crate) fn save_autosave_in(
     pending_text: Option<&str>,
 ) -> io::Result<()> {
     fs::create_dir_all(data)?;
-    let target = data.join("autosave.ron");
-    let staging = data.join("autosave.ron.tmp");
-    fs::write(&staging, ron)?;
-    if target.exists() {
-        let _ = fs::remove_file(&target);
-    }
-    fs::rename(&staging, &target)?;
+    write_atomic(&data.join("autosave.ron"), ron)?;
     let origin_file = data.join("autosave-origin");
     if let Some(path) = origin.and_then(|p| p.to_str()) {
-        fs::write(origin_file, path)?;
-    } else if origin_file.exists() {
-        let _ = fs::remove_file(origin_file);
+        write_atomic(&origin_file, path)?;
+    } else {
+        remove_with_backup(&origin_file);
     }
     let source_file = data.join("autosave-source");
     if let Some(text) = pending_text {
-        let staging_src = data.join("autosave-source.tmp");
-        fs::write(&staging_src, text)?;
-        if source_file.exists() {
-            let _ = fs::remove_file(&source_file);
-        }
-        fs::rename(&staging_src, &source_file)?;
-    } else if source_file.exists() {
-        let _ = fs::remove_file(source_file);
+        write_atomic(&source_file, text)?;
+    } else {
+        remove_with_backup(&source_file);
     }
     Ok(())
 }
 
 pub(crate) fn load_autosave_in(data: &Path) -> Option<SessionDraft> {
-    let ron = fs::read_to_string(data.join("autosave.ron")).ok()?;
+    let ron = read_with_backup(&data.join("autosave.ron"))?;
     if ron.trim().is_empty() {
         return None;
     }
-    let origin = fs::read_to_string(data.join("autosave-origin"))
-        .ok()
+    let origin = read_with_backup(&data.join("autosave-origin"))
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
-    let pending_text = fs::read_to_string(data.join("autosave-source")).ok();
+    let pending_text = read_with_backup(&data.join("autosave-source"));
     Some(SessionDraft {
         ron,
         origin,
@@ -276,11 +324,9 @@ pub(crate) fn load_autosave_in(data: &Path) -> Option<SessionDraft> {
 }
 
 pub(crate) fn clear_autosave_in(data: &Path) {
-    let _ = fs::remove_file(data.join("autosave.ron"));
-    let _ = fs::remove_file(data.join("autosave.ron.tmp"));
-    let _ = fs::remove_file(data.join("autosave-origin"));
-    let _ = fs::remove_file(data.join("autosave-source"));
-    let _ = fs::remove_file(data.join("autosave-source.tmp"));
+    remove_with_backup(&data.join("autosave.ron"));
+    remove_with_backup(&data.join("autosave-origin"));
+    remove_with_backup(&data.join("autosave-source"));
 }
 
 fn save_theme_in(config: &Path, pref: ThemePreference) {
@@ -430,6 +476,99 @@ mod tests {
         assert_eq!(load_theme_in(&dir), Some(ThemePreference::Dark));
         save_theme_in(&dir, ThemePreference::System);
         assert_eq!(load_theme_in(&dir), Some(ThemePreference::System));
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn safe_replace_swaps_via_backup_and_preserves_target_on_rename_failures() -> io::Result<()> {
+        let dir = temp_dir("safe-replace");
+        let target = dir.join("progress.txt");
+        let staging = sibling_with_suffix(&target, ".tmp");
+        let backup = sibling_with_suffix(&target, ".bak");
+
+        // 1. Direct rename fails once (Windows-style overwrite error): backup swap succeeds and removes .bak.
+        fs::write(&target, "lesson:motor=2\nhunt_best=100\n")?;
+        fs::write(&staging, "lesson:motor=3\nhunt_best=250\n")?;
+        let mut first_failed = false;
+        replace_file_with(&staging, &target, &backup, |from, to| {
+            if !first_failed && from == staging && to == target {
+                first_failed = true;
+                return Err(io::Error::new(io::ErrorKind::AlreadyExists, "exists"));
+            }
+            fs::rename(from, to)
+        })?;
+        assert_eq!(
+            fs::read_to_string(&target)?,
+            "lesson:motor=3\nhunt_best=250\n"
+        );
+        assert!(!staging.exists());
+        assert!(!backup.exists());
+
+        // 2. Second rename (staging -> target) also fails: original target is rolled back intact.
+        fs::write(&staging, "lesson:motor=3\nlesson:tank=3\nhunt_best=500\n")?;
+        let res = replace_file_with(&staging, &target, &backup, |from, to| {
+            if from == staging && to == target {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "locked staging",
+                ));
+            }
+            fs::rename(from, to)
+        });
+        assert_eq!(
+            res.err().map(|e| e.kind()),
+            Some(io::ErrorKind::PermissionDenied)
+        );
+        assert_eq!(
+            fs::read_to_string(&target)?,
+            "lesson:motor=3\nhunt_best=250\n",
+            "existing progress must be restored when replacement fails"
+        );
+        assert!(!staging.exists());
+        assert!(!backup.exists());
+
+        // 3. Moving target to backup fails: target is never removed.
+        fs::write(&staging, "lesson:tank=1\n")?;
+        let res = replace_file_with(&staging, &target, &backup, |_from, _to| {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"))
+        });
+        assert_eq!(
+            res.err().map(|e| e.kind()),
+            Some(io::ErrorKind::PermissionDenied)
+        );
+        assert_eq!(
+            fs::read_to_string(&target)?,
+            "lesson:motor=3\nhunt_best=250\n"
+        );
+        assert!(!staging.exists());
+
+        // 4. Even if rollback fails after moving target -> backup, .bak stays on disk and load_progress recovers it.
+        fs::write(&staging, "corrupt")?;
+        let res = replace_file_with(&staging, &target, &backup, |from, to| {
+            if from == target && to == backup {
+                return fs::rename(from, to);
+            }
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "io fault"))
+        });
+        assert_eq!(
+            res.err().map(|e| e.kind()),
+            Some(io::ErrorKind::PermissionDenied)
+        );
+        assert!(!target.exists());
+        assert!(backup.is_file());
+        let recovered = load_progress_in(&dir);
+        assert_eq!(recovered.stars.get("motor"), Some(&3));
+        assert_eq!(recovered.hunt_best, 250);
+
+        // 5. Overwriting via save_progress_in leaves no .tmp/.bak files behind.
+        let mut updated = recovered;
+        updated.record_stars("tank", 2);
+        save_progress_in(&dir, &updated)?;
+        assert_eq!(load_progress_in(&dir), updated);
+        assert!(!staging.exists());
+        assert!(!backup.exists());
+
         let _ = fs::remove_dir_all(&dir);
         Ok(())
     }
