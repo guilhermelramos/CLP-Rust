@@ -446,30 +446,27 @@ impl Grid<'_> {
             [a, b],
             Stroke::new(lerp(1.6, 2.9, level), lerp_color(p.sub, p.live, level)),
         );
-        if level > 0.08 {
-            if powered
-                && self.online
-                && (b - a).length() > 0.5
-                && self
-                    .ui
-                    .is_rect_visible(Rect::from_two_pos(a, b).expand(2.0))
-            {
+        if level > 0.08
+            && (b - a).length() > 0.5
+            && self
+                .ui
+                .is_rect_visible(Rect::from_two_pos(a, b).expand(2.0))
+        {
+            if powered && self.online {
                 self.any_live_wire.set(true);
             }
-            if (b - a).length() > 0.5 {
-                // Global phase along the wire keeps dashes aligned across segments
-                // and flowing in the current direction. Paused mode skips repaints so it freezes.
-                let t = self.ui.input(|i| i.time) as f32;
-                let phase = wire_phase(a, b, t, self.zoom);
-                let alpha = (150.0 * level).round().clamp(0.0, 150.0) as u8;
-                painter.extend(egui::Shape::dashed_line_with_offset(
-                    &[a, b],
-                    Stroke::new(1.3 * self.zoom, Color32::from_white_alpha(alpha)),
-                    &[4.0 * self.zoom],
-                    &[10.0 * self.zoom],
-                    phase,
-                ));
-            }
+            // Global phase along the wire keeps dashes aligned across segments
+            // and flowing in the current direction. Paused mode skips repaints so it freezes.
+            let t = self.ui.input(|i| i.time) as f32;
+            let phase = wire_phase(a, b, t, self.zoom);
+            let alpha = (150.0 * level).round().clamp(0.0, 150.0) as u8;
+            painter.extend(egui::Shape::dashed_line_with_offset(
+                &[a, b],
+                Stroke::new(1.3 * self.zoom, Color32::from_white_alpha(alpha)),
+                &[4.0 * self.zoom],
+                &[10.0 * self.zoom],
+                phase,
+            ));
         }
     }
 
@@ -1623,14 +1620,19 @@ pub fn show(
         gesture: None,
         hovered: None,
     };
-    let available = ui.available_width();
-    let width = editor
+    // Measure nested branches once. Keep every height for scroll targets outside the clip.
+    let mut width = ui.available_width();
+    let heights: Vec<_> = editor
         .project
         .program
         .rungs
         .iter()
-        .map(|r| series_size(&r.elements).0 * 116.0 * zoom + 76.0)
-        .fold(available, f32::max);
+        .map(|rung| {
+            let (columns, rows) = series_size(&rung.elements);
+            width = width.max(columns * 116.0 * zoom + 76.0);
+            rows * 75.0 * zoom + 34.0
+        })
+        .collect();
     egui::ScrollArea::both()
         .id_salt("ladder")
         .auto_shrink([false; 2])
@@ -1687,8 +1689,7 @@ pub fn show(
                 palette: p,
                 highlighted,
             };
-            for (i, rung) in editor.project.program.rungs.iter().enumerate() {
-                let h = series_size(&rung.elements).1 * 75.0 * zoom + 34.0;
+            for (i, h) in heights.into_iter().enumerate() {
                 let (_, rect) = grid.ui.allocate_space(vec2(width, h));
                 if scroll_to_rung == Some(i) {
                     grid.ui.scroll_to_rect(rect, Some(egui::Align::Center));
@@ -2424,12 +2425,15 @@ pub fn minimap(
                     for (i, rung) in editor.project.program.rungs.iter().enumerate() {
                         let (_, rows) = series_size(&rung.elements);
                         let row_h = (rows * 16.0).clamp(18.0, 42.0);
-                        let (rect, response) =
-                            ui.allocate_exact_size(vec2(inner_w, row_h), Sense::click_and_drag());
-                        if response.clicked() || response.dragged() {
-                            jump = Some(i);
-                        }
+                        // Reserve space and stable IDs, but register only visible rows for input.
+                        let size = vec2(inner_w, row_h);
+                        let (id, slot) = ui.allocate_space(size);
+                        let rect = ui.layout().align_size_within_rect(size, slot);
                         if ui.is_rect_visible(rect) {
+                            let response = ui.interact(slot, id, Sense::click_and_drag());
+                            if response.clicked() || response.dragged() {
+                                jump = Some(i);
+                            }
                             let painter = ui.painter();
                             let selected = editor.selected.rung == i;
                             let has_match = highlighted.iter().any(|c| c.rung == i);
@@ -2515,10 +2519,10 @@ pub fn minimap(
                                     painter.rect_filled(pill, 1.5, color);
                                 }
                             }
+                            response
+                                .on_hover_text(format!("Ir para a rede {:02}", i + 1))
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
                         }
-                        response
-                            .on_hover_text(format!("Ir para a rede {:02}", i + 1))
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
                     }
                 });
         });
@@ -2531,6 +2535,110 @@ mod tests {
     use clp_core::{Mode, Value};
     use clp_scenario::LESSONS;
     use eframe::egui::{Context, RawInput, Shape};
+
+    /// Run explicitly in release mode. Force frames even when paused to compare
+    /// drawing cost, independently of the event loop, scan work and GPU.
+    #[test]
+    #[ignore = "manual redraw benchmark"]
+    fn redraw_200_rungs() -> Result<(), Box<dyn std::error::Error>> {
+        let mut project = LESSONS
+            .iter()
+            .find(|l| l.id == "motor")
+            .ok_or("motor")?
+            .project()?;
+        project.program = (0..200)
+            .map(|i| {
+                format!(
+                    "NC(START) NC(STOP) NC(THERMAL) NC(START) NC(STOP) COIL(M{}.{})",
+                    i / 8,
+                    i % 8
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            .parse()?;
+        let mut sim = Simulation::new(&project)?;
+        let refs =
+            clp_ladder::compile(&project.program, &project.profile, &project.tags)?.references;
+        let editor = Editor::new(project);
+        sim.mode(Mode::Run)?;
+        sim.tick(false)?;
+        assert_eq!(
+            sim.plc
+                .program
+                .networks
+                .iter()
+                .filter(|n| n.nodes.last().is_some_and(|node| node.powered))
+                .count(),
+            200
+        );
+        let ctx = Context::default();
+        let mut pulses = PulseTracker::default();
+        for paused in [false, true] {
+            if paused {
+                sim.plc.pause();
+            }
+            let mut times = Vec::new();
+            for frame in 0..1100 {
+                let start = std::time::Instant::now();
+                let raw = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 500.0))),
+                    time: Some((frame + if paused { 1100 } else { 0 }) as f64 / 30.0),
+                    ..Default::default()
+                };
+                let out = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        ui.horizontal_top(|ui| {
+                            ui.allocate_ui_with_layout(
+                                vec2(860.0, 470.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    show(
+                                        ui,
+                                        &editor,
+                                        &sim,
+                                        &refs,
+                                        View {
+                                            online: true,
+                                            zoom: 1.0,
+                                            highlighted: &[],
+                                            linked_hover: None,
+                                            scroll_to_rung: None,
+                                            active_phase: sim.plc.phase(),
+                                        },
+                                        &mut pulses,
+                                    );
+                                },
+                            );
+                            ui.vertical(|ui| {
+                                minimap(ui, &editor, &sim, true, &[]);
+                            });
+                        });
+                    });
+                });
+                if frame == 100 {
+                    assert!(!current_dashes(&out.shapes).is_empty());
+                    assert_eq!(
+                        out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+                            < Duration::from_millis(100),
+                        !paused
+                    );
+                }
+                drop(std::hint::black_box(
+                    ctx.tessellate(out.shapes, out.pixels_per_point),
+                ));
+                if frame >= 100 {
+                    times.push(start.elapsed().as_micros());
+                }
+            }
+            times.sort_unstable();
+            println!(
+                "paused={paused} median={} us p95={} us",
+                times[500], times[949]
+            );
+        }
+        Ok(())
+    }
 
     fn run_grid(
         ctx: &Context,
