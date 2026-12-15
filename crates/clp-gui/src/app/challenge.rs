@@ -72,6 +72,8 @@ pub(super) struct ChallengeScreen {
     hints: usize,
     graded: Option<Graded>,
     notice: Option<String>,
+    /// Challenge the open project was recognised as on the last frame, to notice when it changes.
+    followed: Option<usize>,
 }
 
 impl ChallengeScreen {
@@ -96,12 +98,32 @@ impl Workbench {
         identify(&self.editor.project)
     }
 
+    /// Pick a row of the list; a notice about another challenge no longer applies.
+    fn select_challenge(&mut self, index: usize) {
+        if self.challenge.selected != index {
+            self.challenge.selected = index;
+            self.challenge.notice = None;
+        }
+    }
+
+    /// Follow the open project: when it turns out to be another challenge (a saved file opened,
+    /// a recovered session), select that one instead of leaving the old row highlighted.
+    fn sync_challenge_selection(&mut self) {
+        let active = self.active_challenge();
+        if active != self.challenge.followed {
+            self.challenge.followed = active;
+            if let Some(index) = active {
+                self.select_challenge(index);
+            }
+        }
+    }
+
     /// Load the empty program, plant and wiring of a challenge, keeping the current profile.
     pub(super) fn open_challenge(&mut self, index: usize) {
         let Some(entry) = entries().get(index) else {
             return;
         };
-        self.challenge.selected = index;
+        self.select_challenge(index);
         self.challenge.notice = None;
         match entry
             .challenge
@@ -121,10 +143,12 @@ impl Workbench {
         let Some(index) = self.active_challenge() else {
             return;
         };
+        self.challenge.notice = None;
         if !self.commit_text() {
+            self.challenge.notice =
+                Some("O texto Ladder tem um erro. Corrija-o antes de avaliar.".into());
             return;
         }
-        self.challenge.notice = None;
         let entry = &entries()[index];
         match entry
             .challenge
@@ -193,6 +217,7 @@ impl Workbench {
     fn challenge_ui(&mut self, ui: &mut Ui) -> Option<Action> {
         let p = palette(ui);
         let all = entries();
+        self.sync_challenge_selection();
         let active = self.active_challenge();
         let earned = self.progress.challenge_total();
         let solved = self
@@ -247,7 +272,7 @@ impl Workbench {
                         ))
                         .min_size(vec2(ui.available_width(), 28.0));
                     if ui.add(row).clicked() {
-                        self.challenge.selected = index;
+                        self.select_challenge(index);
                     }
                 }
             });
@@ -628,6 +653,65 @@ mod tests {
         assert_eq!(carried.selected, index);
         assert_eq!(carried.hints, 0);
         assert!(carried.graded.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn selecting_another_row_clears_the_notice_of_the_previous_one() -> TestResult {
+        let mut app = iec_app()?;
+        app.change_profile(clp_profiles::Profile::builtin("clic")?);
+        app.saved = app.editor.revision;
+        app.open_challenge(index_of("semaforo")?);
+        assert!(app.challenge.notice.is_some());
+        app.select_challenge(index_of("semaforo")?);
+        assert!(app.challenge.notice.is_some(), "same row keeps its notice");
+        app.select_challenge(index_of("reversao")?);
+        assert!(app.challenge.notice.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn the_selection_follows_a_challenge_opened_from_a_saved_file() -> TestResult {
+        let mut app = iec_app()?;
+        app.challenge.selected = index_of("partida_direta")?;
+        app.sync_challenge_selection();
+        assert_eq!(
+            app.challenge.selected,
+            index_of("partida_direta")?,
+            "lesson: stays"
+        );
+
+        let wanted = index_of("dosagem_tempo")?;
+        let starter = entries()[wanted].challenge.starter("iec")?;
+        assert!(app.load(starter, None));
+        app.sync_challenge_selection();
+        assert_eq!(app.challenge.selected, wanted);
+        assert_eq!(app.challenge.followed, Some(wanted));
+
+        // Picking another row by hand is not undone on the next frame.
+        let other = index_of("reversao")?;
+        app.select_challenge(other);
+        app.sync_challenge_selection();
+        assert_eq!(app.challenge.selected, other);
+        Ok(())
+    }
+
+    #[test]
+    fn a_ladder_text_that_does_not_compile_is_reported_in_the_window() -> TestResult {
+        let mut app = iec_app()?;
+        app.open_challenge(index_of("partida_direta")?);
+        app.page = Page::Text;
+        app.source = "isto não é ladder".into();
+        app.grade_challenge();
+        assert!(app.challenge.graded.is_none());
+        let notice = app.challenge.notice.as_deref().ok_or("sem aviso")?;
+        assert!(notice.contains("Ladder"), "{notice}");
+
+        // Fixing the text clears the notice on the next grade.
+        app.source = app.editor.project.program.to_string();
+        app.grade_challenge();
+        assert!(app.challenge.notice.is_none());
+        assert!(app.challenge.graded.is_some());
         Ok(())
     }
 }
