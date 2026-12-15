@@ -30,12 +30,19 @@ O desenho parte do esquema elétrico. Os barramentos e as posições de contato 
 
 A janela tem oito menus (Arquivo, Editar, Exibir, Projeto, Simulação, Depurar, Aprender, Ajuda) e uma barra de ferramentas em cinco grupos: Arquivo, Editar, Simulação (chave **PROG/STOP/RUN**, Pausar/Retomar, velocidade e relógio virtual), Depuração (Passo, Breakpoint, Fases) e Exibição (Tema, Planta). Todo comando da barra também está num menu e na paleta **Ctrl+K**. A chave de modo funciona como a de um CLP real: um LED acende na posição ativa e **F5** leva a RUN.
 
-Cada botão tem ícone, nome curto (some em janelas estreitas) e uma dica com o nome, uma frase e o atalho. **F1** sobre um botão, ou o botão direito → *O que é isto?*, abre a ficha do recurso; fora da barra, **F1** abre os atalhos. A barra de estado mostra o modo com LED, o perfil do CLP, o scan e o período, o aviso âmbar **Forçamentos ativos (N)** (um clique abre *Observação e força*) e **Erros · Avisos** (um clique abre os diagnósticos).
+Cada botão tem ícone, nome curto (some em janelas estreitas) e uma dica com o nome, uma frase e o atalho (ou "sem atalho direto"). **F1** sobre um botão, ou o botão direito → *O que é isto?*, abre a ficha do recurso; fora da barra, **F1** abre os atalhos. A barra de estado mostra o modo com LED, o perfil do CLP, o scan e o período, o aviso âmbar **Forçamentos ativos (N)** (um clique abre *Observação e força*) e **Erros · Avisos** (um clique abre os diagnósticos).
 
 | Antes | Depois |
 |---|---|
 | ![Barra antiga (claro)](images/barra-antes-claro.png) | ![Barra nova (claro)](images/barra-depois-claro.png) |
 | ![Barra antiga (escuro)](images/barra-antes-escuro.png) | ![Barra nova (escuro)](images/barra-depois-escuro.png) |
+
+Dica aberta sobre um botão (nome, uma frase, atalho e o caminho para a ficha) e aviso de forçamento na barra de estado:
+
+| Claro | Escuro |
+|---|---|
+| ![Dica do botão Passo (claro)](images/barra-dica-claro.png) | ![Dica do botão Passo (escuro)](images/barra-dica-escuro.png) |
+| ![Forçamentos ativos (claro)](images/barra-forcamentos-claro.png) | ![Forçamentos ativos (escuro)](images/barra-forcamentos-escuro.png) |
 
 ![Barra compacta, só ícones (claro)](images/barra-compacta-claro.png)
 ![Barra compacta, só ícones (escuro)](images/barra-compacta-escuro.png)

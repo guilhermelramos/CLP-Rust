@@ -119,6 +119,31 @@ fn render_header_screenshots() -> TestResult {
         let name = format!("barra-{}-{w}.png", if dark { "escuro" } else { "claro" });
         snapshot_themed(&mut app, w, h, dark, &Path::new(&folder).join(name))?;
     }
+    // Open tool tip over "Passo" and the forces warning of the status bar.
+    for dark in [false, true] {
+        let tone = if dark { "escuro" } else { "claro" };
+        let mut app = Workbench::from_lesson("tank")?;
+        app.play_lesson();
+        while app.playing && app.sim.now_ms < 6000 {
+            app.scan(false);
+        }
+        if dark {
+            app.theme = egui::ThemePreference::Dark;
+        }
+        let tip = Path::new(&folder).join(format!("barra-dica-{tone}.png"));
+        snapshot_hover(
+            &mut app,
+            1400,
+            880,
+            dark,
+            Some(egui::pos2(950.0, 60.0)),
+            &tip,
+        )?;
+        let start = *app.sim.links.get("start").ok_or("missing start link")?;
+        app.force(start, Some(Value::Bool(true)));
+        let forced = Path::new(&folder).join(format!("barra-forcamentos-{tone}.png"));
+        snapshot_themed(&mut app, 1400, 880, dark, &forced)?;
+    }
     Ok(())
 }
 
@@ -156,8 +181,25 @@ fn snapshot(app: &mut Workbench, w: usize, h: usize, path: &Path) -> TestResult 
 }
 
 fn snapshot_themed(app: &mut Workbench, w: usize, h: usize, dark: bool, path: &Path) -> TestResult {
+    snapshot_hover(app, w, h, dark, None, path)
+}
+
+fn snapshot_hover(
+    app: &mut Workbench,
+    w: usize,
+    h: usize,
+    dark: bool,
+    hover: Option<egui::Pos2>,
+    path: &Path,
+) -> TestResult {
     let mut renderer = crate::capture::Renderer::new(w, h, dark)?;
-    let pixels = renderer.render(app, 4)?;
+    let passes = if let Some(pos) = hover {
+        renderer.hover(pos);
+        8
+    } else {
+        4
+    };
+    let pixels = renderer.render(app, passes)?;
     let mut encoder =
         png::Encoder::new(BufWriter::new(fs::File::create(path)?), w as u32, h as u32);
     encoder.set_color(png::ColorType::Rgb);
@@ -2909,13 +2951,94 @@ fn f1_over_a_toolbar_button_opens_its_help_card_and_elsewhere_the_shortcuts() ->
 }
 
 #[test]
-fn every_toolbar_tool_has_help_text_and_a_unique_topic_per_feature() {
+fn every_toolbar_tool_states_name_sentence_and_shortcut() {
+    let mut names = std::collections::BTreeSet::new();
     for tool in menubar::ALL_TOOLS {
         let help = tool.help();
-        assert!(!help.label.is_empty() && !help.name.is_empty() && !help.what.is_empty());
+        assert!(!help.label.is_empty() && !help.name.is_empty());
+        assert!(
+            help.what.ends_with('.') && help.what.len() > 20,
+            "{:?}: one full sentence expected",
+            tool
+        );
         assert!(!help.topic.is_empty());
+        // Shortcut line is always present, with the key or an explicit "none".
+        let line = help.shortcut_line();
+        assert!(line.starts_with("Atalho: ") && line.len() > "Atalho: ".len());
+        assert!(names.insert(help.name), "duplicate tool name {}", help.name);
+        // Every button resolves to a card (its own or the one of its topic).
         assert!(menubar::Tool::from_topic(help.topic).is_some());
     }
+    assert_eq!(
+        menubar::Tool::Theme.help().shortcut_line(),
+        "Atalho: sem atalho direto"
+    );
+    assert_eq!(menubar::Tool::Save.help().shortcut_line(), "Atalho: Ctrl+S");
+}
+
+#[test]
+fn f1_opens_the_card_of_the_exact_button_even_when_topics_are_shared() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let mut shapes = vec![];
+    for _ in 0..3 {
+        shapes = frame(&mut app, &ctx, vec![]);
+    }
+    // Buttons that share a topic with an earlier button must still show their own card.
+    for (label, tool) in [
+        ("Salvar", menubar::Tool::Save),
+        ("Abrir", menubar::Tool::Open),
+        ("Refazer", menubar::Tool::Redo),
+    ] {
+        let pos = text_center(&shapes, label).ok_or_else(|| format!("missing {label}"))?;
+        frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(pos),
+                key_event(Key::F1, true),
+                key_event(Key::F1, false),
+            ],
+        );
+        assert_eq!(app.help_tool, Some(tool), "F1 over {label}");
+        frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+        let shapes = frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+        assert!(
+            has_text(&shapes, tool.help().what),
+            "the card of {label} must show its own sentence"
+        );
+        frame(
+            &mut app,
+            &ctx,
+            vec![key_event(Key::Escape, true), key_event(Key::Escape, false)],
+        );
+        assert_eq!(app.help_tool, None);
+    }
+    // The generic hook (used by the card library) still resolves a bare topic.
+    app.open_help_card("run-stop");
+    assert_eq!(app.help_tool, None);
+    assert_eq!(app.help_card, Some("run-stop"));
+    Ok(())
+}
+
+#[test]
+fn properties_command_keeps_the_text_tab() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.page = Page::Text;
+    app.source = "BROKEN((((".into();
+    app.execute_command(
+        &ctx,
+        palette::CommandAction::Edit(palette::EditCmd::Properties),
+    );
+    assert!(app.page == Page::Text);
+    assert_eq!(app.source, "BROKEN((((");
+    assert!(app.is_pane_active(Pane::Properties));
+
+    Ok(())
 }
 
 #[test]

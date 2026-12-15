@@ -131,6 +131,8 @@ pub struct Workbench {
     wiring_open: bool,
     hover_tool: Option<menubar::Tool>,
     help_card: Option<&'static str>,
+    /// The exact toolbar button behind `help_card`, when several buttons share a topic.
+    help_tool: Option<menubar::Tool>,
     additional_watch: BTreeSet<Address>,
     watch_input: String,
     plotted: BTreeSet<Address>,
@@ -239,6 +241,7 @@ impl Workbench {
             wiring_open: false,
             hover_tool: None,
             help_card: None,
+            help_tool: None,
             watch_input: String::new(),
             additional_watch: BTreeSet::new(),
             plotted: BTreeSet::new(),

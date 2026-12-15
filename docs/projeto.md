@@ -16,7 +16,7 @@ Abra **Arquivo → Novo projeto…** ou pressione **Ctrl+N** (também disponíve
 
 ![Assistente Novo projeto com escolha de perfil e painel livre](images/novo-projeto.png)
 
-Use **Ctrl+S** para salvar o projeto completo em um arquivo `.ron` (perfil, programa Ladder, tags, metadados, UDTs, fiação e painel de dispositivos). Para compartilhar ou versionar apenas a lógica, use **Arquivo → Exportar programa .ld…** ou **Importar programa .ld…**.
+Use **Ctrl+S** para salvar o projeto completo em um arquivo `.ron` (perfil, programa Ladder, tags, metadados, UDTs, fiação e painel de dispositivos). Para compartilhar ou versionar apenas a lógica, use **Arquivo → Exportar → Programa .ld…** ou **Importar programa .ld…**.
 
 ---
 
@@ -114,7 +114,7 @@ Clicar em um item associado a uma rede ou linha leva diretamente à rede corresp
 
 ## Modo desafio
 
-Para treinar sem gabarito visível, abra **Simulação → Desafios**. Cada desafio entrega o enunciado, a lista de requisitos e um projeto com o programa em branco no perfil atualmente aberto. Ao clicar em **Avaliar**, o simulador executa cenários ocultos independentes de perfil e de nomes de tags, informando quais requisitos passaram, o instante da primeira falha e liberando **dicas progressivas** em três níveis para cada requisito pendente.
+Para treinar sem gabarito visível, abra **Aprender → Desafios**. Cada desafio entrega o enunciado, a lista de requisitos e um projeto com o programa em branco no perfil atualmente aberto. Ao clicar em **Avaliar**, o simulador executa cenários ocultos independentes de perfil e de nomes de tags, informando quais requisitos passaram, o instante da primeira falha e liberando **dicas progressivas** em três níveis para cada requisito pendente.
 
 | Desafio | Bancada | Foco técnico |
 | --- | --- | --- |

@@ -2,7 +2,7 @@
 
 ## Partida direta em cinco minutos
 
-Se o tutorial interativo estiver aberto, use **Pular tutorial** para seguir o roteiro abaixo. Para revê-lo depois, abra **Arquivo → Tutorial interativo**.
+Se o tutorial interativo estiver aberto, use **Pular tutorial** para seguir o roteiro abaixo. Para revê-lo depois, abra **Aprender → Tutorial interativo**.
 
 1. No seletor de aulas, escolha **Partida direta**. Clique em **Partida** na aba **Planta**. A saída `KM` continua ligada depois de soltar `START` porque o contato de realimentação mantém o caminho energizado.
 2. Clique em **Parada** e veja o selo cair. Abra **Diagrama de bits** para comparar a duração dos dois comandos e a saída.

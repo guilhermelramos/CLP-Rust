@@ -48,7 +48,7 @@ impl Workbench {
                 }
                 Pane::Io => {
                     ui.label(label("Entradas e saídas", 16.0, p.ink));
-                    // The pulse buttons live in the Planta panel; here only the held controls stay.
+                    // The pulse buttons live in the Planta panel; here the held controls (switches and sliders) stay.
                     self.io_rows(ui, true);
                     ui.collapsing("Outras entradas", |ui| {
                         let p = &self.sim.profile;
@@ -235,6 +235,16 @@ impl Workbench {
                                     if ui.checkbox(&mut bit, "").changed() {
                                         self.release_at.remove(name);
                                         self.control(name, Value::Bool(bit));
+                                    }
+                                } else if port.direction == Direction::Control
+                                    && let Value::Real(mut value) = field
+                                {
+                                    let max = if name == "setpoint" { 240.0 } else { 100.0 };
+                                    if ui
+                                        .add(egui::Slider::new(&mut value, 0.0..=max))
+                                        .changed()
+                                    {
+                                        self.control(name, Value::Real(value));
                                     }
                                 } else {
                                     let text = match field {

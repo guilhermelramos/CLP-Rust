@@ -204,14 +204,12 @@ impl Workbench {
             ui.set_max_width(270.0);
             ui.label(label(help.name, 13.5, p.ink));
             ui.label(RichText::new(help.what).size(13.0).color(p.ink));
-            if !help.shortcut.is_empty() {
-                ui.label(
-                    RichText::new(format!("Atalho: {}", help.shortcut))
-                        .monospace()
-                        .size(12.0)
-                        .color(p.sub),
-                );
-            }
+            ui.label(
+                RichText::new(help.shortcut_line())
+                    .monospace()
+                    .size(12.0)
+                    .color(p.sub),
+            );
             ui.label(
                 RichText::new("F1 ou botão direito: abre a ficha")
                     .size(11.5)
@@ -220,7 +218,7 @@ impl Workbench {
         });
         response.context_menu(|ui| {
             if ui.button("O que é isto?    F1").clicked() {
-                self.open_help_card(help.topic);
+                self.open_tool_card(tool);
                 ui.close();
             }
         });
@@ -846,6 +844,7 @@ impl Workbench {
         if pressed(Key::Escape) {
             self.show_shortcuts = false;
             self.help_card = None;
+            self.help_tool = None;
             self.wiring_open = false;
             self.show_trail = false;
             self.challenge.open = false;
@@ -923,7 +922,7 @@ impl Workbench {
         if pressed(Key::F1) {
             // Over a toolbar button F1 opens the card of that feature; elsewhere, the shortcut list.
             if let Some(tool) = self.hover_tool {
-                self.open_help_card(tool.help().topic);
+                self.open_tool_card(tool);
             } else {
                 self.show_shortcuts = true;
             }

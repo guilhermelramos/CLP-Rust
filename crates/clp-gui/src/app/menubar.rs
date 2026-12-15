@@ -45,6 +45,7 @@ pub(super) const ALL_TOOLS: [Tool; 17] = [
 ];
 
 /// What a toolbar button says about itself.
+#[derive(Clone, Copy)]
 pub(super) struct ToolHelp {
     /// Short label drawn next to the icon; hidden when the bar is compact.
     pub label: &'static str,
@@ -55,6 +56,17 @@ pub(super) struct ToolHelp {
     pub shortcut: &'static str,
     /// Identifier of the help card of this feature (see `open_help_card`).
     pub topic: &'static str,
+}
+
+impl ToolHelp {
+    /// The shortcut line of the tip and of the card: every button states it, even when absent.
+    pub(super) fn shortcut_line(&self) -> String {
+        if self.shortcut.is_empty() {
+            "Atalho: sem atalho direto".to_owned()
+        } else {
+            format!("Atalho: {}", self.shortcut)
+        }
+    }
 }
 
 impl Tool {
@@ -212,6 +224,13 @@ impl Workbench {
     /// the feature. The card library (`cards_view`) replaces the small fallback window.
     pub(super) fn open_help_card(&mut self, topic: &'static str) {
         self.help_card = Some(topic);
+        self.help_tool = None;
+    }
+
+    /// Opens the card of one exact toolbar button (buttons such as Salvar and Novo share a topic).
+    pub(super) fn open_tool_card(&mut self, tool: Tool) {
+        self.open_help_card(tool.help().topic);
+        self.help_tool = Some(tool);
     }
 
     /// Fallback window of the help hook: shows what the button already says about itself.
@@ -220,7 +239,7 @@ impl Workbench {
             return;
         };
         let mut open = true;
-        let tool = Tool::from_topic(topic);
+        let tool = self.help_tool.or_else(|| Tool::from_topic(topic));
         egui::Window::new("Ficha")
             .id(egui::Id::NULL.with("help-card"))
             .collapsible(false)
@@ -235,15 +254,13 @@ impl Workbench {
                         ui.label(label(help.name, 16.0, p.ink));
                         ui.add_space(4.0);
                         ui.label(RichText::new(help.what).size(14.0).color(p.ink));
-                        if !help.shortcut.is_empty() {
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new(format!("Atalho: {}", help.shortcut))
-                                    .monospace()
-                                    .size(12.5)
-                                    .color(p.sub),
-                            );
-                        }
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(help.shortcut_line())
+                                .monospace()
+                                .size(12.5)
+                                .color(p.sub),
+                        );
                     }
                     None => {
                         ui.label(RichText::new(topic).size(14.0).color(p.ink));
@@ -252,6 +269,7 @@ impl Workbench {
             });
         if !open {
             self.help_card = None;
+            self.help_tool = None;
         }
     }
 

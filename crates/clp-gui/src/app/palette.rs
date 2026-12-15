@@ -1164,6 +1164,11 @@ impl Workbench {
     }
 
     fn edit_command(&mut self, cmd: EditCmd) {
+        if cmd == EditCmd::Properties {
+            // Only reveals a panel: it must not leave the Texto tab nor depend on parsing it.
+            self.reveal(Pane::Properties);
+            return;
+        }
         if !self.commit_text() {
             return;
         }
@@ -1171,7 +1176,7 @@ impl Workbench {
         match cmd {
             EditCmd::Insert => self.new_block("NO"),
             EditCmd::EditElement => self.edit_selected(),
-            EditCmd::Properties => self.reveal(Pane::Properties),
+            EditCmd::Properties => {}
             EditCmd::RemoveElement => self.editor.remove(),
             EditCmd::MoveLeft => self.editor.shift(-1),
             EditCmd::MoveRight => self.editor.shift(1),
