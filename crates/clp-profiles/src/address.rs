@@ -2,6 +2,26 @@ use super::{Error, Profile, Syntax};
 use Area::*;
 use clp_core::{Address, Area, SYSTEM_BITS};
 
+/// Result of checking an operand as the user types it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressStatus {
+    /// Blank input: neither valid nor invalid yet.
+    Empty,
+    /// Prefix of at least one valid address for the profile.
+    Incomplete,
+    /// Complete address accepted by the profile.
+    Valid(Address),
+    /// Cannot become a valid address by typing more characters.
+    Invalid,
+}
+
+/// Incremental check plus deterministic autocomplete suggestions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressAssist {
+    pub status: AddressStatus,
+    pub suggestions: Vec<String>,
+}
+
 #[derive(Clone, Copy)]
 enum Numbering {
     Decimal,
@@ -134,25 +154,149 @@ impl Profile {
     }
 
     pub fn format(&self, address: Address) -> String {
-        let (base, suffix) = match address.area {
-            System => {
-                return SYSTEM_BITS
-                    .get(address.index)
-                    .copied()
-                    .unwrap_or("?")
-                    .into();
-            }
-            TimerIn => (TimerQ, ".IN"),
-            TimerPt => (TimerQ, ".PT"),
-            TimerEt => (TimerQ, ".ET"),
-            CounterCv => (CounterQ, ".CV"),
-            CounterDown => (CounterQ, ".QD"),
-            area => (area, ""),
-        };
+        if address.area == System {
+            return SYSTEM_BITS
+                .get(address.index)
+                .copied()
+                .unwrap_or("?")
+                .into();
+        }
+        let (base, suffix) = address_shape(address.area);
         let Some((prefix, notation)) = self.syntax.prefix(base) else {
             return "?".into();
         };
         format!("{prefix}{}{suffix}", notation.format(address.index))
+    }
+
+    /// Classifies an operand prefix without rejecting partial addresses.
+    pub fn check_address(&self, text: &str) -> AddressStatus {
+        let token = text.trim().to_ascii_uppercase();
+        if token.is_empty() {
+            return AddressStatus::Empty;
+        }
+        if let Ok(address) = self.address(&token) {
+            return AddressStatus::Valid(address);
+        }
+        let mut none = Vec::new();
+        if self.matches_address_prefix(&token, 0, &mut none) {
+            AddressStatus::Incomplete
+        } else {
+            AddressStatus::Invalid
+        }
+    }
+
+    /// Canonical addresses for the profile that start with `text`, in memory
+    /// order, capped at `limit`.
+    pub fn suggest_addresses(&self, text: &str, limit: usize) -> Vec<String> {
+        let token = text.trim().to_ascii_uppercase();
+        if token.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let mut suggestions = Vec::new();
+        self.matches_address_prefix(&token, limit, &mut suggestions);
+        suggestions
+    }
+
+    /// One-pass status and suggestions for autocomplete widgets.
+    pub fn assist_address(&self, text: &str, limit: usize) -> AddressAssist {
+        let token = text.trim().to_ascii_uppercase();
+        if token.is_empty() {
+            return AddressAssist {
+                status: AddressStatus::Empty,
+                suggestions: Vec::new(),
+            };
+        }
+        let mut suggestions = Vec::new();
+        let matched = self.matches_address_prefix(&token, limit, &mut suggestions);
+        let status = match self.address(&token) {
+            Ok(address) => AddressStatus::Valid(address),
+            Err(_) if matched => AddressStatus::Incomplete,
+            Err(_) => AddressStatus::Invalid,
+        };
+        AddressAssist {
+            status,
+            suggestions,
+        }
+    }
+
+    fn matches_address_prefix(&self, token: &str, limit: usize, out: &mut Vec<String>) -> bool {
+        let mut found = false;
+        for area in Area::ALL {
+            if area == System {
+                for &bit in &SYSTEM_BITS {
+                    if bit.starts_with(token) {
+                        found = true;
+                        if out.len() < limit {
+                            out.push(bit.to_string());
+                        }
+                        if out.len() >= limit {
+                            return true;
+                        }
+                    }
+                }
+                continue;
+            }
+            let count = self.memory.count(area);
+            if count == 0 {
+                continue;
+            }
+            let (base, suffix) = address_shape(area);
+            let Some((prefix, notation)) = self.syntax.prefix(base) else {
+                continue;
+            };
+            if !prefix.starts_with(token) && !token.starts_with(prefix) {
+                continue;
+            }
+            for index in 0..count {
+                let text = format!("{prefix}{}{suffix}", notation.format(index));
+                if text.starts_with(token) {
+                    found = true;
+                    if out.len() < limit {
+                        out.push(text);
+                    }
+                    if out.len() >= limit {
+                        return true;
+                    }
+                }
+            }
+        }
+        // Explicit field spellings accepted by `address`: T0.Q, C0.Q and C0.QU.
+        for (area, aliases) in [(TimerQ, &[".Q"][..]), (CounterQ, &[".Q", ".QU"][..])] {
+            let count = self.memory.count(area);
+            let Some((prefix, notation)) = self.syntax.prefix(area) else {
+                continue;
+            };
+            if count == 0 || (!prefix.starts_with(token) && !token.starts_with(prefix)) {
+                continue;
+            }
+            for index in 0..count {
+                let base = format!("{prefix}{}", notation.format(index));
+                for suffix in aliases {
+                    let text = format!("{base}{suffix}");
+                    if text.starts_with(token) {
+                        found = true;
+                        if out.len() < limit {
+                            out.push(text);
+                        }
+                        if out.len() >= limit {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        found
+    }
+}
+
+fn address_shape(area: Area) -> (Area, &'static str) {
+    match area {
+        TimerIn => (TimerQ, ".IN"),
+        TimerPt => (TimerQ, ".PT"),
+        TimerEt => (TimerQ, ".ET"),
+        CounterCv => (CounterQ, ".CV"),
+        CounterDown => (CounterQ, ".QD"),
+        area => (area, ""),
     }
 }
 
