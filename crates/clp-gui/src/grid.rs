@@ -1,12 +1,62 @@
 use crate::{Cursor, Editor, style::*};
-use clp_core::{Address, Area, Node, Operation, ProcessImage, Value};
+use clp_core::{Address, Area, Clock, Node, Operation, ProcessImage, Value};
 use clp_ladder::{CrossReference, Element, literal, resolve};
 use clp_scenario::Simulation;
 use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
     pos2, vec2,
 };
-use std::{cell::Cell, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    time::Duration,
+};
+
+const PULSE_DURATION_S: f64 = 0.30;
+
+#[derive(Clone, Copy)]
+struct PulseMark {
+    stamp: Clock,
+    value: Value,
+    started_at: f64,
+}
+
+#[derive(Default)]
+pub struct PulseTracker {
+    marks: BTreeMap<Address, PulseMark>,
+}
+
+impl PulseTracker {
+    pub fn clear(&mut self) {
+        self.marks.clear();
+    }
+
+    fn ratio(&mut self, memory: &clp_core::Memory, addr: Address, now: f64) -> Option<f32> {
+        let Some(stamp) = memory.last_change(addr) else {
+            self.marks.remove(&addr);
+            return None;
+        };
+        let value = memory.read(addr).ok()?;
+        let mark = self.marks.entry(addr).or_insert(PulseMark {
+            stamp,
+            value,
+            started_at: now,
+        });
+        if mark.stamp != stamp || mark.value != value {
+            *mark = PulseMark {
+                stamp,
+                value,
+                started_at: now,
+            };
+        }
+        let elapsed = now - mark.started_at;
+        if (0.0..PULSE_DURATION_S).contains(&elapsed) {
+            Some((elapsed / PULSE_DURATION_S) as f32)
+        } else {
+            None
+        }
+    }
+}
 
 pub enum Gesture {
     Select(Cursor),
@@ -71,6 +121,8 @@ struct Grid<'a> {
     zoom: f32,
     online: bool,
     any_live_wire: Cell<bool>,
+    any_pulse: Cell<bool>,
+    pulses: RefCell<&'a mut PulseTracker>,
     palette: Palette,
 }
 
@@ -329,12 +381,36 @@ impl Grid<'_> {
         if simple(op) {
             self.wire(cell.left_center(), point(-12.0, 0.0), before);
             self.wire(point(12.0, 0.0), cell.right_center(), on);
+            let symbol_box = Rect::from_center_size(center, vec2(27.0, 24.0) * z);
             if on {
-                painter.rect_filled(
-                    Rect::from_center_size(center, vec2(27.0, 24.0) * z),
-                    3,
-                    p.mint,
-                );
+                painter.rect_filled(symbol_box, 3, p.mint);
+            }
+            if self.online
+                && let Some(a) = addr
+            {
+                let now = self.ui.input(|i| i.time);
+                if let Some(ratio) = self.pulses.borrow_mut().ratio(&self.sim.plc.memory, a, now) {
+                    self.any_pulse.set(true);
+                    let strength = (1.0 - ratio).powi(2);
+                    let is_true = self
+                        .sim
+                        .plc
+                        .memory
+                        .read(a)
+                        .is_ok_and(|v| v.as_number() != 0.0);
+                    let pulse_color = if is_true { p.live } else { p.blue };
+                    let halo = symbol_box.expand((2.0 + 6.0 * ratio) * z);
+                    painter.rect_filled(halo, 5, pulse_color.gamma_multiply(0.24 * strength));
+                    painter.rect_stroke(
+                        halo,
+                        5,
+                        Stroke::new(
+                            (2.2 * strength + 0.6) * z,
+                            pulse_color.gamma_multiply(0.85 * strength),
+                        ),
+                        StrokeKind::Outside,
+                    );
+                }
             }
             if coil(op) {
                 for sign in [-1.0, 1.0] {
@@ -725,6 +801,7 @@ pub fn show(
     references: &CrossReference,
     online: bool,
     zoom: f32,
+    pulses: &mut PulseTracker,
 ) -> Option<Gesture> {
     let mut event = None;
     let available = ui.available_width();
@@ -750,6 +827,8 @@ pub fn show(
                 zoom,
                 online,
                 any_live_wire: Cell::new(false),
+                any_pulse: Cell::new(false),
+                pulses: RefCell::new(pulses),
                 palette: p,
             };
             for (i, rung) in editor.project.program.rungs.iter().enumerate() {
@@ -760,9 +839,10 @@ pub fn show(
                 }
             }
             if online
-                && grid.any_live_wire.get()
-                && !sim.plc.paused()
-                && sim.plc.breakpoint().is_none()
+                && (grid.any_pulse.get()
+                    || (grid.any_live_wire.get()
+                        && !sim.plc.paused()
+                        && sim.plc.breakpoint().is_none()))
             {
                 grid.ui
                     .ctx()
@@ -1110,6 +1190,7 @@ mod tests {
         references: &CrossReference,
         online: bool,
         time: f64,
+        pulses: &mut PulseTracker,
     ) -> (Vec<egui::epaint::ClippedShape>, Duration) {
         let mut shapes = Vec::new();
         let mut delay = Duration::MAX;
@@ -1121,7 +1202,7 @@ mod tests {
             };
             let mut out = ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    show(ui, editor, sim, references, online, 1.0);
+                    show(ui, editor, sim, references, online, 1.0, pulses);
                 });
             });
             out.textures_delta.clear();
@@ -1187,8 +1268,9 @@ mod tests {
         assert_eq!(sim.plant.signal("main")?, Value::Bool(true));
 
         let ctx = Context::default();
-        let (shapes_t0, delay_run) = run_grid(&ctx, &editor, &sim, &refs, true, 0.0);
-        let (shapes_t1, _) = run_grid(&ctx, &editor, &sim, &refs, true, 0.1);
+        let mut pulses = PulseTracker::default();
+        let (shapes_t0, delay_run) = run_grid(&ctx, &editor, &sim, &refs, true, 0.0, &mut pulses);
+        let (shapes_t1, _) = run_grid(&ctx, &editor, &sim, &refs, true, 0.1, &mut pulses);
         let dashes_t0 = current_dashes(&shapes_t0);
         let dashes_t1 = current_dashes(&shapes_t1);
 
@@ -1205,14 +1287,15 @@ mod tests {
             "RUN must schedule repaint for wire current animation"
         );
 
-        // Pausing freezes repaint requests while keeping energized state visible.
+        // Pausing freezes repaint requests once active pulses settle (> 300 ms).
         sim.plc.pause();
-        let (shapes_paused, delay_paused) = run_grid(&ctx, &editor, &sim, &refs, true, 0.1);
+        let (shapes_paused, delay_paused) =
+            run_grid(&ctx, &editor, &sim, &refs, true, 0.5, &mut pulses);
         assert!(!current_dashes(&shapes_paused).is_empty());
         assert!(delay_paused > Duration::from_millis(100));
 
         // Offline mode shows no current dashes.
-        let (shapes_off, _) = run_grid(&ctx, &editor, &sim, &refs, false, 0.1);
+        let (shapes_off, _) = run_grid(&ctx, &editor, &sim, &refs, false, 0.5, &mut pulses);
         assert!(current_dashes(&shapes_off).is_empty());
         Ok(())
     }
@@ -1244,7 +1327,8 @@ mod tests {
 
         let ctx = Context::default();
         crate::style::configure(&ctx);
-        let (shapes_on, _) = run_grid(&ctx, &editor, &sim, &refs, true, 0.2);
+        let mut pulses = PulseTracker::default();
+        let (shapes_on, _) = run_grid(&ctx, &editor, &sim, &refs, true, 0.2, &mut pulses);
         let texts: Vec<String> = shapes_on
             .iter()
             .filter_map(|item| match &item.shape {
@@ -1275,7 +1359,7 @@ mod tests {
         );
 
         // Offline mode does not render progress bars.
-        let (shapes_off, _) = run_grid(&ctx, &editor, &sim, &refs, false, 0.2);
+        let (shapes_off, _) = run_grid(&ctx, &editor, &sim, &refs, false, 0.2, &mut pulses);
         let offline_bars = shapes_off
             .iter()
             .filter(|item| {
@@ -1335,6 +1419,59 @@ mod tests {
             start_tip.writers.as_deref(),
             Some("Entrada de campo (planta / E/S)")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn state_change_pulses_for_300ms_and_then_settles() -> Result<(), Box<dyn std::error::Error>> {
+        let project = LESSONS
+            .iter()
+            .find(|l| l.id == "motor")
+            .ok_or("missing motor lesson")?
+            .project()?;
+        let editor = Editor::new(project.clone());
+        let mut sim = Simulation::new(&project)?;
+        let refs = CrossReference::default();
+        sim.mode(Mode::Run)?;
+        sim.plc.pause();
+
+        let ctx = Context::default();
+        crate::style::configure(&ctx);
+        let mut pulses = PulseTracker::default();
+        let pulse_halos = |shapes: &[egui::epaint::ClippedShape]| -> usize {
+            shapes
+                .iter()
+                .filter(|item| {
+                    matches!(
+                        &item.shape,
+                        Shape::Rect(r)
+                            if r.stroke_kind == StrokeKind::Outside && r.stroke.width > 0.5
+                    )
+                })
+                .count()
+        };
+
+        // Before any change, no pulse halos are drawn.
+        let (before, _) = run_grid(&ctx, &editor, &sim, &refs, true, 1.0, &mut pulses);
+        assert_eq!(pulse_halos(&before), 0);
+
+        // Forcing KM while paused stamps the change immediately and triggers a ~300 ms pulse.
+        let km = resolve(&sim.profile, &sim.tags, "KM")?;
+        sim.plc.memory.force(km, Some(Value::Bool(true)))?;
+        let (during, delay_during) = run_grid(&ctx, &editor, &sim, &refs, true, 1.05, &mut pulses);
+        assert!(
+            pulse_halos(&during) >= 2,
+            "expected pulse halos on KM contact and coil"
+        );
+        assert!(
+            delay_during <= Duration::from_millis(20),
+            "active pulse must schedule repaint even while paused"
+        );
+
+        // After 300 ms the pulse settles and stops requesting repaints.
+        let (after, delay_after) = run_grid(&ctx, &editor, &sim, &refs, true, 1.40, &mut pulses);
+        assert_eq!(pulse_halos(&after), 0);
+        assert!(delay_after > Duration::from_millis(100));
         Ok(())
     }
 }
