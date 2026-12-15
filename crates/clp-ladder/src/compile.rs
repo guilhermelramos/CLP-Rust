@@ -192,14 +192,14 @@ impl Compiler<'_> {
             .create(op, &operands)
             .map_err(|e| self.error(format!("{op}: {e}")))?;
         let written = block.writes();
+        for &addr in &written {
+            self.references.insert(addr, self.rung - 1, Access::Write);
+        }
         for operand in &operands {
             if let Operand::Ref(addr) = *operand {
                 // A written address that appears again among the operands,
                 // as in ADD(MW0, 1, MW0), is also read.
                 let uses = operands.iter().filter(|o| **o == *operand).count();
-                if written.contains(&addr) {
-                    self.references.insert(addr, self.rung - 1, Access::Write);
-                }
                 if !written.contains(&addr) || uses > 1 {
                     self.references.insert(addr, self.rung - 1, Access::Read);
                 }

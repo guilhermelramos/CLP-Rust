@@ -104,6 +104,34 @@ END()";
 }
 
 #[test]
+fn writes_reported_without_matching_operand_are_recorded() -> Result {
+    struct Implicit;
+    impl Instruction for Implicit {
+        fn execute(
+            &mut self,
+            _: &mut Context<'_>,
+            power: bool,
+        ) -> std::result::Result<bool, clp_core::Error> {
+            Ok(power)
+        }
+        fn writes(&self) -> Vec<Address> {
+            vec![at(Area::Output, 3)]
+        }
+    }
+    let mut registry = Registry::standard();
+    registry.register("PROBE", |_, _: &[Operand]| Ok(Box::new(Implicit)));
+    let mut profile = Profile::builtin("siemens")?;
+    profile.instructions.insert("PROBE".into());
+    let d = "PROBE(I0.0) COIL(Q0.4)".parse()?;
+    let x = compile_with(&d, &profile, &Tags::new(), &registry)?.references;
+    assert_eq!(x.readers(at(Area::Input, 0)), [0]);
+    assert_eq!(x.writers(at(Area::Output, 3)), [0]);
+    assert!(x.readers(at(Area::Output, 3)).is_empty());
+    assert_eq!(x.writers(at(Area::Output, 4)), [0]);
+    Ok(())
+}
+
+#[test]
 fn custom_instructions_default_to_reads() -> Result {
     struct Probe;
     impl Instruction for Probe {
