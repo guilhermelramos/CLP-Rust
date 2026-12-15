@@ -1,0 +1,376 @@
+# Cartas U4c: proteção, atuadores e sinalização (o que o CLP comanda).
+
+[[equipment]]
+id = "rele_termico"
+name = "Relé térmico (proteção de sobrecarga)"
+category = "protecao"
+summary = "Protege o motor contra sobrecarga e abre o circuito quando esquenta demais."
+description = "O relé térmico mede a corrente do motor e esquenta uma lâmina de metal. Se a corrente fica acima do ajuste por tempo demais, a lâmina se dobra e o contato de saída muda de estado. Esse contato avisa o CLP, e o programa desliga o contator antes que o motor queime. Depois do disparo, é preciso esperar o relé esfriar e rearmar."
+symbol = "F2 ou FR1; retângulo com símbolo térmico em série com o contator; contato 95-96 (NF) e 97-98 (NA)"
+industry = "Todo motor de partida direta tem relé térmico ou disjuntor-motor. Ele protege contra sobrecarga prolongada, mas não contra curto-circuito, que é função do fusível ou disjuntor."
+common_errors = [
+  "Ajustar a corrente do relé acima da corrente nominal do motor, retirando a proteção.",
+  "Ligar o contato de proteção como NA, perdendo a falha segura quando o fio rompe.",
+  "Rearmar o relé sem investigar a causa; ele vai disparar de novo.",
+]
+instructions = ["NO", "NC", "COIL"]
+plants = ["motor", "star_delta", "panel", "conveyor"]
+
+[[equipment.connection]]
+name = "Contato 95-96"
+kind = "Contato seco NF"
+description = "Fica fechado em condição normal e abre ao disparar."
+
+[[equipment.connection]]
+name = "Entrada do CLP"
+kind = "BOOL (%IX)"
+description = "Vale 1 com o motor protegido e 0 quando o relé dispara."
+
+[equipment.example]
+program = "{ NO(Start) | NO(KM) } NO(ThermalOk) COIL(KM)"
+tags = { Start = "%IX0.0", ThermalOk = "%IX0.1", KM = "%QX0.0" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Start = false, ThermalOk = true }
+outputs = { KM = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Start = true, ThermalOk = true }
+outputs = { KM = true }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { Start = false, ThermalOk = true }
+outputs = { KM = true }
+
+[[equipment.timing]]
+at_ms = 300
+inputs = { Start = false, ThermalOk = false }
+outputs = { KM = false }
+
+[[equipment]]
+id = "contator"
+name = "Contator"
+category = "atuador"
+summary = "Chave elétrica que liga e desliga cargas pesadas, como motores, comandada por uma bobina."
+description = "O contator tem uma bobina de comando e contatos de potência que suportam a corrente do motor. Quando a bobina recebe energia, um eletroímã fecha os contatos principais e a carga liga. A saída do CLP é fraca demais para alimentar o motor, então ela só energiza a bobina e o contator faz o trabalho pesado. Contatos auxiliares extras podem avisar o CLP de que o contator realmente fechou."
+symbol = "KM1, K1 ou -Q1; bobina A1-A2, contatos principais 1-2, 3-4, 5-6"
+industry = "É a peça central de qualquer partida de motor. Em partida estrela-triângulo, três contatores se revezam: rede, estrela e triângulo."
+common_errors = [
+  "Ligar a carga direto na saída do CLP em vez de usar o contator.",
+  "Acionar estrela e triângulo juntos, causando curto-circuito; o programa precisa de intertravamento.",
+  "Não ler o contato auxiliar de retorno e seguir o ciclo mesmo com o contator colado.",
+]
+instructions = ["COIL", "NO", "NC", "TON"]
+plants = ["motor", "star_delta", "panel", "conveyor", "tank", "elevator", "mixer", "gate", "pumps", "filling"]
+
+[[equipment.connection]]
+name = "Bobina A1-A2"
+kind = "Saída digital (%QX)"
+description = "A saída do CLP energiza a bobina em 24 V ou 220 V, conforme o modelo."
+
+[[equipment.connection]]
+name = "Contatos principais"
+kind = "Potência"
+description = "Ligam a fase do motor quando a bobina é energizada."
+
+[[equipment.connection]]
+name = "Contato auxiliar"
+kind = "BOOL (%IX)"
+description = "Opcional: confirma ao CLP que o contator fechou."
+
+[equipment.example]
+program = "NO(Start) NC(Other) COIL(KM)"
+tags = { Start = "%IX0.0", Other = "%IX0.1", KM = "%QX0.0" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Start = false, Other = false }
+outputs = { KM = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Start = true, Other = false }
+outputs = { KM = true }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { Start = true, Other = true }
+outputs = { KM = false }
+
+[[equipment]]
+id = "motor"
+name = "Motor elétrico trifásico"
+category = "atuador"
+summary = "Transforma energia elétrica em movimento; é a carga que a maioria das plantas aciona."
+description = "O motor trifásico de indução gira quando recebe três fases de energia. Ele não é ligado direto ao CLP: um contator fecha o circuito e um relé térmico o protege. Na partida, ele consome uma corrente muito maior que a nominal, por isso partidas suaves, como estrela-triângulo, reduzem o pico. A velocidade depende da frequência da rede, a menos que um inversor a varie."
+symbol = "M1 ou -M1; círculo com a letra M e três fases (M3~)"
+industry = "Esteiras, bombas, ventiladores e compressores usam motores trifásicos. Eles são a maior parte do consumo elétrico industrial."
+common_errors = [
+  "Inverter duas fases e ver o motor girar ao contrário.",
+  "Religar o motor logo depois de desligar; espere um tempo de repouso.",
+  "Ignorar a corrente de partida e dimensionar a proteção só pela corrente nominal.",
+]
+instructions = ["COIL", "NO", "NC", "TON"]
+plants = ["motor", "star_delta", "panel", "conveyor", "tank", "elevator", "mixer", "gate", "pumps", "filling"]
+
+[[equipment.connection]]
+name = "Fases L1, L2, L3"
+kind = "Potência trifásica"
+description = "Chegam pelos contatos principais do contator, passando pelo relé térmico."
+
+[[equipment.connection]]
+name = "Saída do CLP"
+kind = "BOOL (%QX)"
+description = "O CLP comanda apenas a bobina do contator, nunca o motor."
+
+[equipment.example]
+program = "{ NO(Start) | NO(Motor) } NO(StopOk) NO(ThermalOk) COIL(Motor)"
+tags = { Start = "%IX0.0", StopOk = "%IX0.1", ThermalOk = "%IX0.2", Motor = "%QX0.0" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Start = false, StopOk = true, ThermalOk = true }
+outputs = { Motor = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Start = true, StopOk = true, ThermalOk = true }
+outputs = { Motor = true }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { Start = false, StopOk = true, ThermalOk = true }
+outputs = { Motor = true }
+
+[[equipment.timing]]
+at_ms = 300
+inputs = { Start = false, StopOk = true, ThermalOk = false }
+outputs = { Motor = false }
+
+[[equipment]]
+id = "valvula_solenoide"
+name = "Válvula solenoide"
+category = "atuador"
+summary = "Válvula que abre ou fecha a passagem de líquido ou ar quando recebe energia na bobina."
+description = "A válvula solenoide usa uma bobina que, ao ser energizada, move um êmbolo e abre ou fecha a passagem. Em válvulas normalmente fechadas, o fluido só passa com a bobina ligada. Quando falta energia, uma mola devolve a válvula à posição de segurança. O CLP comanda a bobina por uma saída digital, às vezes por um relé de interface."
+symbol = "Y1 ou -Y1 (EV); quadrado com setas de fluxo e bobina lateral"
+industry = "Enchem tanques, dosam produtos em misturadores e comandam cilindros pneumáticos. Quando falta energia, válvulas normalmente fechadas isolam o processo."
+common_errors = [
+  "Ligar a bobina diretamente em uma saída sem verificar a corrente máxima.",
+  "Esquecer o diodo de proteção em bobinas de corrente contínua, gerando picos que danificam a saída.",
+  "Esperar que a válvula feche rápido: o fluido continua se movendo por alguns instantes.",
+]
+instructions = ["COIL", "SET", "RESET", "TON"]
+plants = ["tank", "mixer", "pneumatic", "conveyor", "filling"]
+
+[[equipment.connection]]
+name = "Bobina"
+kind = "Saída digital (%QX)"
+description = "Energizada, abre a válvula normalmente fechada."
+
+[[equipment.connection]]
+name = "Retorno"
+kind = "0 V"
+description = "A outra ponta da bobina vai ao comum da fonte."
+
+[equipment.example]
+program = "NO(Fill) TON(T1, T#200ms) COIL(Valve)"
+tags = { Fill = "%IX0.0", Valve = "%QX0.0" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Fill = false }
+outputs = { Valve = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Fill = true }
+outputs = { Valve = false }
+
+[[equipment.timing]]
+at_ms = 300
+inputs = { Fill = true }
+outputs = { Valve = true }
+
+[[equipment.timing]]
+at_ms = 400
+inputs = { Fill = false }
+outputs = { Valve = false }
+
+[[equipment]]
+id = "cilindro_pneumatico"
+name = "Cilindro pneumático"
+category = "atuador"
+summary = "Empurra ou puxa com ar comprimido, comandado por uma válvula."
+description = "O cilindro pneumático tem um êmbolo que se move dentro de um tubo quando o ar comprimido entra por um lado. Uma válvula solenoide decide por qual lado o ar entra. Dois sensores, um em cada extremo do curso, avisam o CLP se o cilindro está recuado ou avançado. O ar é rápido e barato, mas a posição só é conhecida nos extremos."
+symbol = "A1 ou -MB1; cilindro com êmbolo e haste, e válvula com duas bobinas Y1 e Y2"
+industry = "Empurram caixas, travam peças, abrem portas e fazem prensagens simples. É comum nas linhas de montagem."
+common_errors = [
+  "Acionar avanço e recuo ao mesmo tempo; o programa precisa de intertravamento.",
+  "Não esperar o sensor de fim de curso antes do próximo passo da sequência.",
+  "Esquecer que a válvula de uma bobina com mola volta sozinha ao perder energia.",
+]
+instructions = ["COIL", "NO", "NC", "SET", "RESET"]
+plants = ["pneumatic", "conveyor"]
+
+[[equipment.connection]]
+name = "Válvula de comando"
+kind = "Saída digital (%QX)"
+description = "Uma bobina para avançar e outra para recuar, ou uma só com mola."
+
+[[equipment.connection]]
+name = "Sensores de posição"
+kind = "BOOL (%IX), um por extremo"
+description = "Indicam cilindro recuado e cilindro avançado."
+
+[equipment.example]
+program = "{ NO(Go) | NO(Out) } NC(Front) COIL(Out)"
+tags = { Go = "%IX0.0", Front = "%IX0.1", Out = "%QX0.0" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Go = false, Front = false }
+outputs = { Out = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Go = true, Front = false }
+outputs = { Out = true }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { Go = false, Front = false }
+outputs = { Out = true }
+
+[[equipment.timing]]
+at_ms = 300
+inputs = { Go = false, Front = true }
+outputs = { Out = false }
+
+[[equipment]]
+id = "resistencia_aquecimento"
+name = "Resistência de aquecimento"
+category = "atuador"
+summary = "Esquenta ao ser energizada; usada em fornos e estufas."
+description = "A resistência de aquecimento transforma energia elétrica em calor. Ela é comandada por um contator ou por um relé de estado sólido, nunca direto pela saída do CLP. O controle é do tipo liga e desliga, ou por modulação de pulsos. Um sensor de temperatura informa o resultado e o programa decide quando ligar."
+symbol = "R1 ou -E1; retângulo em zigue-zague"
+industry = "Fornos, estufas, secadoras e banhos aquecidos. Controlam a temperatura ligando e desligando a resistência em torno do ponto desejado."
+common_errors = [
+  "Ligar sem proteção de superaquecimento, o que pode causar incêndio.",
+  "Ligar e desligar rápido demais perto do ponto desejado e desgastar o contator.",
+  "Esquecer que o forno continua quente depois de desligar a resistência.",
+]
+instructions = ["COIL", "NO", "NC", "PID"]
+plants = ["oven", "coldroom"]
+
+[[equipment.connection]]
+name = "Contator ou relé de estado sólido"
+kind = "Saída digital (%QX) ou analógica REAL (%QW)"
+description = "Liga a potência da resistência; no forno do clpsim a saída analógica dosa a potência."
+
+[[equipment.connection]]
+name = "Termostato ou sensor de temperatura"
+kind = "BOOL (%IX) ou REAL (%IW)"
+description = "Informa se está quente demais."
+
+[equipment.example]
+program = "NC(Hot) NO(Enable) COIL(Heater)"
+tags = { Hot = "%IX0.0", Enable = "%IX0.1", Heater = "%QX0.0" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Hot = false, Enable = false }
+outputs = { Heater = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Hot = false, Enable = true }
+outputs = { Heater = true }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { Hot = true, Enable = true }
+outputs = { Heater = false }
+
+[[equipment]]
+id = "lampada_sinaleira"
+name = "Lâmpada sinaleira"
+category = "sinalizacao"
+summary = "Luz do painel que mostra o estado da máquina, como ligado, parado ou falha."
+description = "A lâmpada sinaleira é uma luz no painel, hoje quase sempre de LED, que informa o estado da máquina. A cor segue uma convenção: verde para em operação, vermelho para parado ou falha, amarelo para atenção. Ela é ligada a uma saída digital do CLP. Uma lâmpada piscando chama mais atenção do que uma acesa."
+symbol = "H1 ou -H1; círculo com um X; verde, amarela, vermelha"
+industry = "Todo painel tem sinaleiras de máquina ligada, em falha e em emergência. O operador as vê antes de qualquer tela."
+common_errors = [
+  "Usar a cor errada: vermelho de operação normal confunde quem opera.",
+  "Ligar a lâmpada à saída do CLP sem verificar a tensão e a corrente.",
+  "Acender a lâmpada pela entrada em vez de pelo estado real da máquina.",
+]
+instructions = ["COIL", "NO", "NC", "TON"]
+plants = ["panel", "traffic", "gate", "pumps", "filling", "parking", "coldroom"]
+
+[[equipment.connection]]
+name = "Terminais"
+kind = "Saída digital (%QX)"
+description = "O CLP energiza a lâmpada; o outro terminal vai ao comum."
+
+[equipment.example]
+program = "NO(Running) COIL(Green)\nNC(Running) COIL(Red)"
+tags = { Running = "%IX0.0", Green = "%QX0.0", Red = "%QX0.1" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Running = false }
+outputs = { Green = false, Red = true }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Running = true }
+outputs = { Green = true, Red = false }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { Running = false }
+outputs = { Green = false, Red = true }
+
+[[equipment]]
+id = "buzina"
+name = "Buzina (alarme sonoro)"
+category = "sinalizacao"
+summary = "Emite som para avisar uma falha ou um perigo."
+description = "A buzina é um alarme sonoro ligado a uma saída digital. Ela avisa quando há falha, partida iminente ou perigo, mesmo se o operador não estiver olhando para o painel. Normalmente soa por alguns segundos ou até que alguém reconheça o alarme com um botão. Para não incomodar, o programa costuma limitar o tempo de som."
+symbol = "H2 ou HA1; semicírculo com ondas sonoras"
+industry = "Avisam antes da partida de uma esteira, soam em alarmes e acompanham o semáforo de pedestres."
+common_errors = [
+  "Deixar a buzina soar sem fim, sem botão de reconhecimento.",
+  "Soar o alarme por uma condição que já voltou ao normal.",
+  "Esquecer o tempo de aviso antes da partida da máquina.",
+]
+instructions = ["COIL", "TON", "SET", "RESET"]
+plants = ["panel"]
+
+[[equipment.connection]]
+name = "Terminais"
+kind = "Saída digital (%QX)"
+description = "O CLP energiza a buzina durante o alarme."
+
+[equipment.example]
+program = "NO(Fault) COIL(Horn)"
+tags = { Fault = "%IX0.0", Horn = "%QX0.0" }
+
+[[equipment.timing]]
+at_ms = 0
+inputs = { Fault = false }
+outputs = { Horn = false }
+
+[[equipment.timing]]
+at_ms = 100
+inputs = { Fault = true }
+outputs = { Horn = true }
+
+[[equipment.timing]]
+at_ms = 200
+inputs = { Fault = false }
+outputs = { Horn = false }
