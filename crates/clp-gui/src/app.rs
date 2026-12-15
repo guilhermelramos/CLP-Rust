@@ -1,5 +1,7 @@
 use crate::{Cursor, Editor, grid, platform, style::*};
-use clp_core::{Address, Area, DataType, Mode, Outcome, ProcessImage, Speed, Value};
+use clp_core::{
+    Address, Area, DataType, Mode, Outcome, PhaseOutcome, ProcessImage, ScanPhase, Speed, Value,
+};
 use clp_ladder::{Diagram, Element, resolve};
 use clp_plant::{Direction, Fault};
 use clp_profiles::{BUILTINS, Profile};
@@ -91,6 +93,7 @@ enum Storage {
 }
 
 const AUTOSAVE_SECONDS: f64 = 5.0;
+const SLOW_PHASE_SECONDS: f32 = 0.65;
 
 pub struct Workbench {
     editor: Editor,
@@ -160,6 +163,9 @@ pub struct Workbench {
     tutorial: Option<TutorialStep>,
     tutorial_persist: bool,
     tutorial_anchors: TutorialAnchors,
+    slow_scan: bool,
+    slow_auto: bool,
+    slow_elapsed: f32,
 }
 
 impl Workbench {
@@ -248,6 +254,9 @@ impl Workbench {
             tutorial: None,
             tutorial_persist: false,
             tutorial_anchors: TutorialAnchors::default(),
+            slow_scan: false,
+            slow_auto: false,
+            slow_elapsed: 0.0,
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -532,6 +541,7 @@ impl Workbench {
         }
         if self.compiled != Some(self.editor.revision) {
             self.playing = false;
+            self.slow_auto = false;
             self.demonstration = None;
             if self.sim.plc.mode() != Mode::Program {
                 let result = self.sim.mode(Mode::Program);
@@ -548,9 +558,17 @@ impl Workbench {
         }
         let result = self.sim.mode(mode);
         if self.record_result(result).is_some() {
-            self.playing = mode == Mode::Run;
-            if self.playing && self.speed == Speed::Paused {
-                self.speed = Speed::Normal;
+            if mode == Mode::Run && self.slow_scan {
+                self.playing = false;
+                self.slow_auto = true;
+                self.slow_elapsed = 0.0;
+                self.step_phase();
+            } else {
+                self.slow_auto = false;
+                self.playing = mode == Mode::Run;
+                if self.playing && self.speed == Speed::Paused {
+                    self.speed = Speed::Normal;
+                }
             }
             if mode == Mode::Run {
                 self.advance_tutorial(TutorialStep::Run);
@@ -561,8 +579,177 @@ impl Workbench {
     }
     fn pause(&mut self) {
         self.playing = false;
+        self.slow_auto = false;
         self.sim.plc.pause();
         self.log("Execução pausada", false);
+    }
+
+    pub(super) fn toggle_slow_scan(&mut self) {
+        self.slow_scan = !self.slow_scan;
+        self.slow_elapsed = 0.0;
+        if self.slow_scan {
+            self.playing = false;
+            self.slow_auto = false;
+            self.log("Modo câmera lenta ativado (passo por fase)", false);
+        } else {
+            self.slow_auto = false;
+            self.log("Modo câmera lenta desativado", false);
+        }
+    }
+
+    pub(super) fn step_phase(&mut self) {
+        if !self.commit_text() || (self.compiled != Some(self.editor.revision) && !self.recompile())
+        {
+            self.slow_auto = false;
+            return;
+        }
+        self.playing = false;
+        if self.sim.plc.mode() != Mode::Run {
+            let result = self.sim.mode(Mode::Run);
+            if self.record_result(result).is_none() {
+                self.slow_auto = false;
+                return;
+            }
+        }
+        if !self.sim.plant.powered() {
+            self.slow_auto = false;
+            return;
+        }
+        // Before starting a new phase-stepped scan, advance the plant and refresh field inputs.
+        if !self.sim.plc.phase_active() {
+            let t = self.sim.next_scan_ms;
+            let releases: Vec<_> = self
+                .release_at
+                .iter()
+                .filter(|(_, due)| **due <= t)
+                .map(|(name, _)| name.clone())
+                .collect();
+            for name in releases {
+                self.release_at.remove(&name);
+                let result = self.sim.plant.set_control(&name, Value::Bool(false));
+                self.record_result(result);
+            }
+            while self
+                .demonstration
+                .as_ref()
+                .and_then(VecDeque::front)
+                .is_some_and(|e| e.at_ms <= t)
+            {
+                if let Some(event) = self.demonstration.as_mut().and_then(VecDeque::pop_front) {
+                    let result = self.sim.scheduled_event(&event);
+                    self.record_result(result);
+                }
+            }
+            let step_ms = self.sim.plant.step_ms;
+            if step_ms > 0 {
+                let previous = self.sim.plant.time_ms;
+                while self
+                    .sim
+                    .plant
+                    .time_ms
+                    .checked_add(step_ms)
+                    .is_some_and(|next| next <= t)
+                {
+                    let res = self.sim.plant.step();
+                    if self.record_result(res).is_none() {
+                        self.slow_auto = false;
+                        return;
+                    }
+                }
+                if previous != self.sim.plant.time_ms {
+                    self.sim.state = self.sim.plant.state();
+                }
+                self.sim.now_ms = t;
+            }
+            let input_ports: Vec<(String, Address)> = self
+                .sim
+                .plant
+                .ports()
+                .iter()
+                .filter(|p| p.direction != Direction::Actuator)
+                .filter_map(|p| self.sim.links.get(p.name).map(|&a| (p.name.to_owned(), a)))
+                .collect();
+            for (name, addr) in input_ports {
+                if let Ok(val) = self.sim.plant.signal(&name) {
+                    let _ = self.sim.plc.memory.set_input(addr, val);
+                }
+            }
+        }
+        match self.sim.plc.step_phase() {
+            Ok(PhaseOutcome::Phase(ScanPhase::ReadInputs)) => {}
+            Ok(PhaseOutcome::Phase(ScanPhase::ExecuteRung(rung))) => {
+                self.scroll_to_rung = Some(rung);
+            }
+            Ok(PhaseOutcome::Phase(ScanPhase::WriteOutputs)) => {
+                let mut commands = BTreeMap::new();
+                for port in self.sim.plant.ports() {
+                    if port.direction == Direction::Actuator
+                        && let Some(&addr) = self.sim.links.get(port.name)
+                        && let Ok(val) = self.sim.plc.memory.field(addr)
+                    {
+                        commands.insert(port.name.to_owned(), val);
+                    }
+                }
+                let result = self.sim.plant.drive(&commands);
+                self.record_result(result);
+                self.sim.next_scan_ms = self
+                    .sim
+                    .next_scan_ms
+                    .saturating_add(self.sim.plc.timing.period_ms);
+                self.sample();
+                for (i, (address, message)) in [
+                    (clp_core::OVERFLOW, "Estouro numérico · $OVERFLOW"),
+                    (clp_core::DIV_ZERO, "Divisão por zero · $DIV0"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let active = matches!(self.sim.plc.memory.read(address), Ok(Value::Bool(true)));
+                    if active && !self.math_faults[i] {
+                        self.log(message, true);
+                    }
+                    self.math_faults[i] = active;
+                }
+                if self.demonstration.is_some()
+                    && self
+                        .editor
+                        .project
+                        .scenario()
+                        .is_ok_and(|s| self.sim.now_ms >= s.duration_ms)
+                {
+                    self.demonstration = None;
+                    self.slow_auto = false;
+                    self.log("Fim do cenário", false);
+                }
+            }
+            Ok(PhaseOutcome::Breakpoint(i)) => {
+                self.slow_auto = false;
+                self.log(format!("Ponto de parada na rede {}", i + 1), false);
+            }
+            Ok(PhaseOutcome::Idle) => {
+                self.slow_auto = false;
+            }
+            Err(e) => {
+                self.slow_auto = false;
+                self.log(e.to_string(), true);
+            }
+        }
+    }
+
+    pub(super) fn image_field_divergences(&self) -> Vec<(Address, Value, Value)> {
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for &a in self.history.keys().chain(self.sim.links.values()) {
+            if !seen.insert(a) || (!a.area.is_input() && !a.area.is_output()) {
+                continue;
+            }
+            if let (Ok(img), Ok(fld)) = (self.sim.plc.memory.read(a), self.sim.plc.memory.field(a))
+                && img != fld
+            {
+                out.push((a, img, fld));
+            }
+        }
+        out
     }
     fn step(&mut self) {
         if !self.commit_text() || (self.compiled != Some(self.editor.revision) && !self.recompile())
@@ -665,6 +852,16 @@ impl Workbench {
     }
     fn advance(&mut self, ctx: &egui::Context) {
         self.tick_autosave(ctx);
+        if self.slow_scan && self.slow_auto {
+            let dt = ctx.input(|i| i.stable_dt.clamp(0.0, 0.2));
+            self.slow_elapsed += dt;
+            if self.slow_elapsed >= SLOW_PHASE_SECONDS {
+                self.slow_elapsed = 0.0;
+                self.step_phase();
+            }
+            ctx.request_repaint_after(Duration::from_millis(40));
+            return;
+        }
         if !self.playing || self.speed == Speed::Paused {
             return;
         }
@@ -730,6 +927,15 @@ impl Workbench {
                         .inner_margin(Margin::symmetric(14, 6)),
                 )
                 .show(ui, |ui| self.recovery_banner(ui));
+        }
+        if self.slow_scan || self.sim.plc.phase_active() {
+            Panel::top("slow_scan")
+                .frame(
+                    Frame::NONE
+                        .fill(p.pale)
+                        .inner_margin(Margin::symmetric(14, 5)),
+                )
+                .show(ui, |ui| self.slow_scan_bar(ui));
         }
         Panel::bottom("status")
             .frame(

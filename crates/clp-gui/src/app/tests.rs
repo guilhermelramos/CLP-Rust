@@ -1201,3 +1201,68 @@ fn interactive_tutorial_guides_run_force_and_verify() -> TestResult {
     assert_eq!(app.tutorial, None);
     Ok(())
 }
+
+#[test]
+fn slow_scan_steps_phases_highlights_rung_and_shows_image_field_divergence() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+
+    // Activate slow-scan mode and hold START so rung 0 energizes KM in the output image.
+    click(&mut app, &ctx, "Fases")?;
+    assert!(app.slow_scan);
+    app.control("start", Value::Bool(true));
+
+    // Phase 1: ReadInputs.
+    click(&mut app, &ctx, "Próx. fase")?;
+    assert_eq!(app.sim.plc.phase(), Some(ScanPhase::ReadInputs));
+
+    // Phase 2: ExecuteRung(0) updates KM in image while field remains false.
+    click(&mut app, &ctx, "Próx. fase")?;
+    assert_eq!(app.sim.plc.phase(), Some(ScanPhase::ExecuteRung(0)));
+    let km = *app.sim.links.get("main").ok_or("missing main link")?;
+    assert_eq!(app.sim.plc.memory.read(km)?, Value::Bool(true));
+    assert_eq!(app.sim.plc.memory.field(km)?, Value::Bool(false));
+    assert!(
+        app.image_field_divergences()
+            .iter()
+            .any(|(a, _, _)| *a == km)
+    );
+
+    let mut shapes = vec![];
+    for _ in 0..2 {
+        shapes = frame(&mut app, &ctx, vec![]);
+    }
+    let has_text = |needle: &str| {
+        shapes.iter().any(|item| {
+            matches!(
+                &item.shape,
+                egui::Shape::Text(t) if t.galley.text().contains(needle)
+            )
+        })
+    };
+    assert!(has_text("FASE · EXECUTANDO"), "expected active rung badge");
+    assert!(
+        has_text("Imagem ≠ Campo"),
+        "expected divergence pill in bar"
+    );
+    assert!(
+        has_text("Img 1 ≠ Cmp 0"),
+        "expected divergence label on coil"
+    );
+
+    // Step remaining rungs until WriteOutputs publishes KM to the physical field.
+    let mut guard = 0;
+    while app.sim.plc.phase() != Some(ScanPhase::WriteOutputs) {
+        click(&mut app, &ctx, "Próx. fase")?;
+        guard += 1;
+        assert!(guard < 10, "scan should reach WriteOutputs");
+    }
+    assert_eq!(app.sim.plc.memory.field(km)?, Value::Bool(true));
+    assert_eq!(app.sim.plant.signal("main")?, Value::Bool(true));
+    assert!(app.image_field_divergences().is_empty());
+    Ok(())
+}
