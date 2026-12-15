@@ -37,9 +37,11 @@ fn approach(v: f64, setpoint: f64, tau: f64, dt: f64) -> f64 {
 
 mod gate;
 mod motion;
+mod parking;
 mod process;
 use gate::*;
 use motion::*;
+use parking::*;
 use process::*;
 
 pub(super) fn create(id: &str, rate: f64) -> Result<Box<dyn Plant>, Error> {
@@ -54,6 +56,7 @@ pub(super) fn create(id: &str, rate: f64) -> Result<Box<dyn Plant>, Error> {
         "mixer" => Box::new(Mixer::new(rate)),
         "oven" => Box::new(Oven::new(rate)),
         "gate" => Box::new(Gate::new(rate)),
+        "parking" => Box::new(Parking::new(rate)),
         _ => return Err(Error::Unknown(id.into())),
     })
 }

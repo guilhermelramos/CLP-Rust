@@ -35,7 +35,7 @@ macro_rules! lesson_tests {
 }
 lesson_tests!(
     motor, star_delta, panel, conveyor, traffic, tank, tank_pid, pneumatic, elevator, mixer, oven,
-    gate, diagnostic
+    gate, parking, diagnostic
 );
 
 #[test]
@@ -317,5 +317,41 @@ fn gate_that_ignores_the_photocell_is_caught_by_the_reversal_check() -> Result<(
             .iter()
             .any(|c| !c.passed && c.assertion.message.contains("reverta"))
     );
+    Ok(())
+}
+
+#[test]
+fn parking_that_ignores_the_counter_overflows_the_lot() -> Result<(), Error> {
+    let mut p = example("parking")?;
+    p.program = p
+        .program
+        .to_string()
+        .replace("NO(ENTRY_WAIT) NC(C0)", "NO(ENTRY_WAIT)")
+        .parse()?;
+    let report = verify(&p)?;
+    assert!(!report.passed());
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|c| !c.passed && c.assertion.message.contains("Nunca deixe entrar"))
+    );
+    Ok(())
+}
+
+#[test]
+fn parking_with_a_dead_entry_loop_never_shows_the_full_sign() -> Result<(), Error> {
+    let mut sim = Simulation::new(&example("parking")?)?;
+    sim.inject("entry_loop", Some(Fault::StuckLow))?;
+    sim.mode(Mode::Run)?;
+    for _ in 0..1600 {
+        sim.tick(false)?;
+    }
+    assert!(
+        sim.plant
+            .signal("full_sign")
+            .is_ok_and(|v| v.as_number() == 0.0)
+    );
+    assert!(sim.state.get("cars").is_some_and(|v| v.as_number() >= 4.0));
     Ok(())
 }

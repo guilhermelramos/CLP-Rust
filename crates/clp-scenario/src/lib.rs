@@ -327,5 +327,6 @@ pub const LESSONS: &[Lesson] = &[
     lesson!("mixer"),
     lesson!("oven"),
     lesson!("gate"),
+    lesson!("parking"),
     lesson!("diagnostic", "motor"),
 ];
