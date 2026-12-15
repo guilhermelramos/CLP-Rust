@@ -1128,3 +1128,76 @@ fn session_recovery_banner_and_recent_files_work() -> TestResult {
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[test]
+fn interactive_tutorial_guides_run_force_and_verify() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.start_tutorial();
+
+    let mut shapes = vec![];
+    for _ in 0..3 {
+        shapes = frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(app.tutorial, Some(TutorialStep::Run));
+    assert!(app.tutorial_anchors.run.is_some());
+    assert!(shapes.iter().any(|item| matches!(
+        &item.shape,
+        egui::Shape::Text(t) if t.galley.text().contains("1. Executar o programa")
+    )));
+
+    // Clicking Executar advances automatically to step 2 (Forçar) and opens Observação e força.
+    click(&mut app, &ctx, "Executar")?;
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(app.tutorial, Some(TutorialStep::Force));
+    assert!(app.dock == Dock::Watch);
+    assert!(app.tutorial_anchors.force_btn.is_some());
+
+    // Clicking Próximo advances to step 3 (Verificar) and opens Exercício.
+    click(&mut app, &ctx, "Próximo")?;
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(app.tutorial, Some(TutorialStep::Verify));
+    assert!(app.dock == Dock::Exercise);
+    assert!(app.tutorial_anchors.verify_btn.is_some());
+
+    // Clicking Verificar completes the tutorial automatically.
+    click(&mut app, &ctx, "Verificar")?;
+    assert_eq!(app.tutorial, None);
+
+    // Esc closes dialogs without dismissing the active tutorial.
+    app.start_tutorial();
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    assert_eq!(app.tutorial, Some(TutorialStep::Run));
+
+    // Clicking "Pular tutorial" dismisses immediately.
+    click(&mut app, &ctx, "Pular tutorial")?;
+    assert_eq!(app.tutorial, None);
+    Ok(())
+}

@@ -304,6 +304,18 @@ fn load_theme_in(config: &Path) -> Option<ThemePreference> {
     }
 }
 
+pub fn tutorial_seen() -> bool {
+    config_dir().is_some_and(|dir| dir.join("tutorial-seen").is_file())
+}
+
+pub fn mark_tutorial_seen() {
+    if let Some(config) = config_dir()
+        && fs::create_dir_all(&config).is_ok()
+    {
+        let _ = fs::write(config.join("tutorial-seen"), "1");
+    }
+}
+
 pub fn open() -> Option<PathBuf> {
     dialog()
         .set_title("Abrir projeto ou cenário")

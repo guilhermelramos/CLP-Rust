@@ -22,7 +22,9 @@ mod process;
 mod share;
 mod toolbar;
 mod trail;
+mod tutorial;
 use trail::{HuntSession, StarAward};
+use tutorial::{TutorialAnchors, TutorialStep};
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Page {
@@ -155,6 +157,9 @@ pub struct Workbench {
     autosaved_source: Option<String>,
     autosave_dirty_since: Option<f64>,
     autosaved_notice: bool,
+    tutorial: Option<TutorialStep>,
+    tutorial_persist: bool,
+    tutorial_anchors: TutorialAnchors,
 }
 
 impl Workbench {
@@ -240,6 +245,9 @@ impl Workbench {
             autosaved_source: None,
             autosave_dirty_since: None,
             autosaved_notice: false,
+            tutorial: None,
+            tutorial_persist: false,
+            tutorial_anchors: TutorialAnchors::default(),
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -544,6 +552,9 @@ impl Workbench {
             if self.playing && self.speed == Speed::Paused {
                 self.speed = Speed::Normal;
             }
+            if mode == Mode::Run {
+                self.advance_tutorial(TutorialStep::Run);
+            }
             self.budget_ms = 0.0;
             self.log(format!("Modo {}", mode_name(mode)), false);
         }
@@ -700,6 +711,7 @@ impl Workbench {
         self.shortcuts(ui.ctx());
         self.edited();
         self.next_hovered_address = None;
+        self.tutorial_anchors.clear();
         let p = palette(ui);
         let width = ui.available_width();
         let height = ui.available_height();
@@ -754,6 +766,7 @@ impl Workbench {
         self.dialogs(ui.ctx());
         self.command_palette_ui(ui.ctx());
         self.trail_window(ui.ctx());
+        self.tutorial_overlay(ui.ctx());
         self.edited();
         if self.hovered_address != self.next_hovered_address {
             self.hovered_address = self.next_hovered_address;
