@@ -114,6 +114,7 @@ fn remove_with_backup(path: &Path) {
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(sibling_with_suffix(path, ".tmp"));
     let _ = fs::remove_file(sibling_with_suffix(path, ".bak"));
+    let _ = fs::remove_file(sibling_with_suffix(path, ".old"));
 }
 
 fn write_atomic(target: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
@@ -133,9 +134,11 @@ where
     replace_file_with(&staging, target, &backup, rename)
 }
 
-/// Replace `target` with `staging` without deleting `target` before the new file is in place.
-/// If direct rename fails (for example on Windows), move `target` to `backup` first, rename
-/// `staging` to `target`, and delete `backup` only after success; on failure, roll back.
+/// Replace `target` with `staging` without deleting `target` or an existing `backup` before the
+/// new file is in place. If direct rename fails (for example on Windows), move `target` aside
+/// (using a separate `.old` slot if `backup` already exists so a pre-existing valid `.bak` is
+/// never removed before replacement succeeds), rename `staging` to `target`, and clean up backups
+/// only after success; on failure, roll back.
 fn replace_file_with<F>(
     staging: &Path,
     target: &Path,
@@ -145,10 +148,14 @@ fn replace_file_with<F>(
 where
     F: FnMut(&Path, &Path) -> io::Result<()>,
 {
+    let displaced_slot = sibling_with_suffix(target, ".old");
     match rename(staging, target) {
         Ok(()) => {
             if backup.is_file() {
                 let _ = fs::remove_file(backup);
+            }
+            if displaced_slot.is_file() {
+                let _ = fs::remove_file(&displaced_slot);
             }
             Ok(())
         }
@@ -157,20 +164,29 @@ where
                 let _ = fs::remove_file(staging);
                 return Err(first_err);
             }
-            if backup.is_file() {
-                let _ = fs::remove_file(backup);
-            }
-            if rename(target, backup).is_err() {
+            let preserve_existing_backup = backup.is_file();
+            let swap_slot = if preserve_existing_backup {
+                if displaced_slot.is_file() {
+                    let _ = fs::remove_file(&displaced_slot);
+                }
+                displaced_slot.as_path()
+            } else {
+                backup
+            };
+            if rename(target, swap_slot).is_err() {
                 let _ = fs::remove_file(staging);
                 return Err(first_err);
             }
             match rename(staging, target) {
                 Ok(()) => {
-                    let _ = fs::remove_file(backup);
+                    let _ = fs::remove_file(swap_slot);
+                    if preserve_existing_backup && backup.is_file() {
+                        let _ = fs::remove_file(backup);
+                    }
                     Ok(())
                 }
                 Err(second_err) => {
-                    let _ = rename(backup, target);
+                    let _ = rename(swap_slot, target);
                     let _ = fs::remove_file(staging);
                     Err(second_err)
                 }
@@ -404,18 +420,32 @@ where
     Ok(())
 }
 
+fn read_autosave_bundle(path: &Path) -> Option<SessionDraft> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| decode_autosave_draft(&raw))
+}
+
+fn is_valid_project_ron(draft: &SessionDraft) -> bool {
+    clp_scenario::Project::parse_ron(&draft.ron).is_ok()
+}
+
 pub(crate) fn load_autosave_in(data: &Path) -> Option<SessionDraft> {
     let bundle = data.join(AUTOSAVE_BUNDLE);
     let backup = sibling_with_suffix(&bundle, ".bak");
-    if let Some(draft) = fs::read_to_string(&bundle)
-        .ok()
-        .and_then(|raw| decode_autosave_draft(&raw))
-        .or_else(|| {
-            fs::read_to_string(&backup)
-                .ok()
-                .and_then(|raw| decode_autosave_draft(&raw))
-        })
+    let primary = read_autosave_bundle(&bundle);
+    if let Some(ref draft) = primary
+        && is_valid_project_ron(draft)
     {
+        return primary;
+    }
+    let fallback = read_autosave_bundle(&backup);
+    if let Some(ref draft) = fallback
+        && is_valid_project_ron(draft)
+    {
+        return fallback;
+    }
+    if let Some(draft) = primary.or(fallback) {
         return Some(draft);
     }
     if bundle.exists() || backup.exists() {
@@ -678,21 +708,31 @@ mod tests {
         let dir = temp_dir("autosave-atomic");
         let motor_origin = dir.join("motor.ron");
         let tank_origin = dir.join("tank.ron");
-        let motor_ron = "(name: \"motor\",\nversion: 1)\n";
-        let tank_ron = "(name: \"tank\",\nversion: 2)\n";
+        let motor_ron = clp_scenario::LESSONS
+            .iter()
+            .find(|lesson| lesson.id == "motor")
+            .and_then(|lesson| lesson.project().ok())
+            .and_then(|project| project.to_ron().ok())
+            .ok_or_else(|| io::Error::other("motor lesson RON"))?;
+        let tank_ron = clp_scenario::LESSONS
+            .iter()
+            .find(|lesson| lesson.id == "tank")
+            .and_then(|lesson| lesson.project().ok())
+            .and_then(|project| project.to_ron().ok())
+            .ok_or_else(|| io::Error::other("tank lesson RON"))?;
         let motor_draft = SessionDraft {
-            ron: motor_ron.into(),
+            ron: motor_ron.clone(),
             origin: Some(motor_origin.clone()),
             pending_text: Some("NO(START".into()),
         };
         let tank_draft = SessionDraft {
-            ron: tank_ron.into(),
+            ron: tank_ron.clone(),
             origin: Some(tank_origin.clone()),
             pending_text: Some("NO(LEVEL\r\nCOIL(PUMP)".into()),
         };
 
         // 1. Legacy three-file autosave is still readable before migration.
-        fs::write(dir.join("autosave.ron"), motor_ron)?;
+        fs::write(dir.join("autosave.ron"), &motor_ron)?;
         fs::write(
             dir.join("autosave-origin"),
             motor_origin.to_string_lossy().as_ref(),
@@ -704,11 +744,12 @@ mod tests {
         let bundle = dir.join(AUTOSAVE_BUNDLE);
         let staging = sibling_with_suffix(&bundle, ".tmp");
         let backup = sibling_with_suffix(&bundle, ".bak");
+        let displaced = sibling_with_suffix(&bundle, ".old");
         fs::create_dir(&staging)?;
         assert!(
             save_autosave_in(
                 &dir,
-                tank_ron,
+                &tank_ron,
                 Some(&tank_origin),
                 tank_draft.pending_text.as_deref()
             )
@@ -724,7 +765,7 @@ mod tests {
         // 3. Successful save publishes the unified bundle and removes legacy files.
         save_autosave_in(
             &dir,
-            motor_ron,
+            &motor_ron,
             Some(&motor_origin),
             motor_draft.pending_text.as_deref(),
         )?;
@@ -739,7 +780,7 @@ mod tests {
         assert!(
             save_autosave_in(
                 &dir,
-                tank_ron,
+                &tank_ron,
                 Some(&tank_origin),
                 tank_draft.pending_text.as_deref()
             )
@@ -751,7 +792,7 @@ mod tests {
         // 5. Mid-swap rename failure where rollback also fails keeps .bak with the full motor draft.
         let res = save_autosave_with(
             &dir,
-            tank_ron,
+            &tank_ron,
             Some(&tank_origin),
             tank_draft.pending_text.as_deref(),
             |from, to| {
@@ -770,36 +811,67 @@ mod tests {
             "backup recovery must restore the entire previous draft without mixing fields"
         );
 
-        // 6. Corrupt bundle alongside valid .bak falls back cleanly to the complete .bak draft.
+        // 6a. Truncated bundle alongside valid .bak falls back cleanly to the complete .bak draft.
         fs::write(&bundle, "clpsim-autosave-v1\nron:999\ntruncated")?;
         assert_eq!(load_autosave_in(&dir), Some(motor_draft.clone()));
 
-        // 7. Subsequent successful save replaces with tank (including multiline CRLF text) and cleans .bak.
+        // 6b. Denying all renames while primary is truncated must never delete the pre-existing valid .bak.
+        let res = save_autosave_with(
+            &dir,
+            &tank_ron,
+            Some(&tank_origin),
+            tank_draft.pending_text.as_deref(),
+            |_from, _to| Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied")),
+        );
+        assert!(res.is_err());
+        assert!(
+            backup.is_file(),
+            "pre-existing valid .bak must remain intact when rename fails"
+        );
+        assert_eq!(load_autosave_in(&dir), Some(motor_draft.clone()));
+
+        // 6c. Structurally valid bundle with invalid internal RON still falls back to the valid .bak.
+        let mut corrupt_tank_ron = tank_ron.clone();
+        corrupt_tank_ron.replace_range(..1, "!");
+        let corrupt_bundle = encode_autosave_draft(
+            &corrupt_tank_ron,
+            Some(&tank_origin),
+            tank_draft.pending_text.as_deref(),
+        );
+        fs::write(&bundle, corrupt_bundle)?;
+        assert_eq!(
+            load_autosave_in(&dir),
+            Some(motor_draft.clone()),
+            "invalid internal RON in primary must fall back to valid .bak without rejecting incomplete pending_text"
+        );
+
+        // 7. Subsequent successful save replaces with tank (including multiline CRLF text) and cleans backups.
         save_autosave_in(
             &dir,
-            tank_ron,
+            &tank_ron,
             Some(&tank_origin),
             tank_draft.pending_text.as_deref(),
         )?;
         assert_eq!(load_autosave_in(&dir), Some(tank_draft));
         assert!(!backup.exists());
+        assert!(!displaced.exists());
         assert!(!staging.exists());
 
         // 8. Empty pending_text (Some("")) stays distinct from None.
-        save_autosave_in(&dir, tank_ron, None, Some(""))?;
+        save_autosave_in(&dir, &tank_ron, None, Some(""))?;
         assert_eq!(
             load_autosave_in(&dir),
             Some(SessionDraft {
-                ron: tank_ron.into(),
+                ron: tank_ron.clone(),
                 origin: None,
                 pending_text: Some(String::new()),
             })
         );
-        save_autosave_in(&dir, tank_ron, None, None)?;
+        save_autosave_in(&dir, &tank_ron, None, None)?;
         assert_eq!(
             load_autosave_in(&dir),
             Some(SessionDraft {
-                ron: tank_ron.into(),
+                ron: tank_ron,
                 origin: None,
                 pending_text: None,
             })
