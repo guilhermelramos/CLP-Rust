@@ -25,7 +25,9 @@ mod control;
 mod plcopen;
 pub use plcopen::export_xml;
 mod text;
+mod xref;
 pub use compile::*;
+pub use xref::{Access, CrossReference, Reference, instance};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
