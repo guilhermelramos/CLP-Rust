@@ -17,6 +17,7 @@ use std::{
     time::Duration,
 };
 
+mod challenge;
 mod edit;
 mod inspector;
 mod monitor;
@@ -167,6 +168,7 @@ pub struct Workbench {
     progress: platform::Progress,
     progress_persist: bool,
     show_trail: bool,
+    challenge: challenge::ChallengeScreen,
     hint_level: usize,
     star_award: Option<StarAward>,
     verified_revision: Option<u64>,
@@ -273,6 +275,7 @@ impl Workbench {
             progress: platform::Progress::default(),
             progress_persist: false,
             show_trail: false,
+            challenge: challenge::ChallengeScreen::default(),
             hint_level: 0,
             star_award: None,
             verified_revision: None,
@@ -1129,6 +1132,7 @@ impl Workbench {
         self.dialogs(ui.ctx());
         self.command_palette_ui(ui.ctx());
         self.trail_window(ui.ctx());
+        self.challenge_window(ui.ctx());
         self.tutorial_overlay(ui.ctx());
         self.edited();
         if self.hovered_address != self.next_hovered_address {
