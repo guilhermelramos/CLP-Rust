@@ -39,7 +39,6 @@ fn decisions_do_not_call_stop_or_thermal_normally_closed() -> Result<()> {
 }
 
 #[test]
-#[ignore = "T-5: README.md está com a contagem antiga de testes"]
 fn readme_test_count_is_current() -> Result<()> {
     let text = repo_text("README.md")?;
     assert!(
@@ -89,7 +88,6 @@ fn schematic_symbols_match_lamps_and_analog_controls() -> Result<()> {
 }
 
 #[test]
-#[ignore = "T-7: DECISIONS diz que scan sozinho retoma o scan em fases, mas ele retorna Idle"]
 fn decisions_match_phase_scan_resume_behavior() -> Result<()> {
     let text = repo_text("DECISIONS.md")?;
     assert!(
@@ -100,7 +98,6 @@ fn decisions_match_phase_scan_resume_behavior() -> Result<()> {
 }
 
 #[test]
-#[ignore = "T-9: Partida a frio/quente não zera relógio virtual nem planta"]
 fn restart_resets_virtual_clock_and_plant() -> Result<()> {
     let project = lesson("tank")?;
     let mut sim = Simulation::new(&project)?;
