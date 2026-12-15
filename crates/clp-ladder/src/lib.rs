@@ -24,6 +24,7 @@ mod compile;
 mod control;
 mod diagnostics;
 mod metrics;
+mod mnemonics;
 mod plcopen;
 pub use metrics::{ProgramMetrics, program_metrics};
 pub use plcopen::export_xml;
@@ -31,6 +32,7 @@ mod text;
 mod xref;
 pub use compile::*;
 pub use diagnostics::{Diagnostic, Severity, diagnose};
+pub use mnemonics::{canonical_op, op_mnemonic};
 pub use xref::{Access, CrossReference, Reference, instance};
 
 #[derive(Debug, thiserror::Error)]

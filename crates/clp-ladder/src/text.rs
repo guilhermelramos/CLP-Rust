@@ -1,35 +1,60 @@
+use crate::mnemonics::{canonical_generic, canonical_op, op_mnemonic};
 use crate::{Diagram, Element, Error, Rung};
+use clp_profiles::Profile;
 use std::{
     fmt::{self, Write},
     str::FromStr,
 };
 
+impl Diagram {
+    /// Parse Ladder text using the mnemonics of `profile`. Canonical internal
+    /// names (`NO`, `COIL`...) stay accepted under every profile.
+    pub fn parse_for_profile(source: &str, profile: &Profile) -> Result<Self, Error> {
+        parse_text(source, Some(profile))
+    }
+
+    /// Format the diagram using the mnemonics of `profile`. The mapping is
+    /// lossless: parsing the result for the same profile returns `self`.
+    pub fn format_for_profile(&self, profile: &Profile) -> String {
+        let mut out = String::new();
+        if write_diagram(&mut out, self, &|op| op_mnemonic(profile, op)).is_err() {
+            out.clear();
+        }
+        out
+    }
+}
+
 impl FromStr for Diagram {
     type Err = Error;
     fn from_str(source: &str) -> Result<Self, Error> {
-        let mut diagram = Diagram::default();
-        for (row, line) in source.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            let (code, comment) = line.split_once("//").unwrap_or((line, ""));
-            let tokens = tokenize(code);
-            let mut parser = Parser {
-                tokens: &tokens,
-                line: row + 1,
-            };
-            let elements = parser.series(0)?;
-            if !parser.tokens.is_empty() {
-                return Err(parser.error("Delimitador sem abertura"));
-            }
-            diagram.rungs.push(Rung {
-                elements,
-                comment: comment.trim().to_string(),
-            });
-        }
-        Ok(diagram)
+        parse_text(source, None)
     }
+}
+
+fn parse_text(source: &str, profile: Option<&Profile>) -> Result<Diagram, Error> {
+    let mut diagram = Diagram::default();
+    for (row, line) in source.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (code, comment) = line.split_once("//").unwrap_or((line, ""));
+        let tokens = tokenize(code);
+        let mut parser = Parser {
+            tokens: &tokens,
+            line: row + 1,
+            profile,
+        };
+        let elements = parser.series(0)?;
+        if !parser.tokens.is_empty() {
+            return Err(parser.error("Delimitador sem abertura"));
+        }
+        diagram.rungs.push(Rung {
+            elements,
+            comment: comment.trim().to_string(),
+        });
+    }
+    Ok(diagram)
 }
 
 fn tokenize(s: &str) -> Vec<&str> {
@@ -55,6 +80,7 @@ fn tokenize(s: &str) -> Vec<&str> {
 struct Parser<'a> {
     tokens: &'a [&'a str],
     line: usize,
+    profile: Option<&'a Profile>,
 }
 
 impl Parser<'_> {
@@ -110,11 +136,10 @@ impl Parser<'_> {
                 }
                 elements.push(Element::Parallel(paths));
             } else {
-                let op = self.word()?.to_ascii_uppercase();
-                let op = match op.as_str() {
-                    "NA" => "NO".into(),
-                    "NF" => "NC".into(),
-                    _ => op,
+                let raw = self.word()?.to_ascii_uppercase();
+                let op = match self.profile {
+                    Some(profile) => canonical_op(profile, &raw),
+                    None => canonical_generic(&raw),
                 };
                 if !self.take("(") {
                     return Err(self.error("Esperado '('"));
@@ -140,36 +165,48 @@ impl Parser<'_> {
 
 impl fmt::Display for Diagram {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for rung in &self.rungs {
-            write_series(f, &rung.elements)?;
-            if !rung.comment.is_empty() || rung.elements.is_empty() {
-                if !rung.elements.is_empty() {
-                    f.write_char(' ')?;
-                }
-                write!(f, "// {}", rung.comment)?;
-            }
-            writeln!(f)?;
-        }
-        Ok(())
+        write_diagram(f, self, &|op| op.to_string())
     }
 }
 
-fn write_series(f: &mut fmt::Formatter<'_>, series: &[Element]) -> fmt::Result {
+fn write_diagram(
+    out: &mut impl Write,
+    diagram: &Diagram,
+    mnemonic: &impl Fn(&str) -> String,
+) -> fmt::Result {
+    for rung in &diagram.rungs {
+        write_series(out, &rung.elements, mnemonic)?;
+        if !rung.comment.is_empty() || rung.elements.is_empty() {
+            if !rung.elements.is_empty() {
+                out.write_char(' ')?;
+            }
+            write!(out, "// {}", rung.comment)?;
+        }
+        writeln!(out)?;
+    }
+    Ok(())
+}
+
+fn write_series(
+    out: &mut impl Write,
+    series: &[Element],
+    mnemonic: &impl Fn(&str) -> String,
+) -> fmt::Result {
     for (i, e) in series.iter().enumerate() {
         if i != 0 {
-            f.write_char(' ')?;
+            out.write_char(' ')?;
         }
         match e {
-            Element::Block { op, args } => write!(f, "{op}({})", args.join(", "))?,
+            Element::Block { op, args } => write!(out, "{}({})", mnemonic(op), args.join(", "))?,
             Element::Parallel(paths) => {
-                f.write_str("{ ")?;
+                out.write_str("{ ")?;
                 for (j, path) in paths.iter().enumerate() {
                     if j > 0 {
-                        f.write_str(" | ")?;
+                        out.write_str(" | ")?;
                     }
-                    write_series(f, path)?;
+                    write_series(out, path, mnemonic)?;
                 }
-                f.write_str(" }")?;
+                out.write_str(" }")?;
             }
         }
     }
