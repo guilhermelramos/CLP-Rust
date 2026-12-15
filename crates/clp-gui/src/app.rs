@@ -94,6 +94,12 @@ pub struct Workbench {
     theme: egui::ThemePreference,
     references: clp_ladder::CrossReference,
     pulses: grid::PulseTracker,
+    search_open: bool,
+    search_query: String,
+    search_focus: bool,
+    search_index: usize,
+    show_minimap: bool,
+    scroll_to_rung: Option<usize>,
 }
 
 impl Workbench {
@@ -151,6 +157,12 @@ impl Workbench {
             theme: egui::ThemePreference::Light,
             references,
             pulses: grid::PulseTracker::default(),
+            search_open: false,
+            search_query: String::new(),
+            search_focus: false,
+            search_index: 0,
+            show_minimap: true,
+            scroll_to_rung: None,
         };
         app.prepare_monitor();
         if let Some(error) = problem {

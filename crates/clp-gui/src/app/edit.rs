@@ -40,6 +40,21 @@ impl Workbench {
                             self.show_plant = !self.show_plant;
                         }
                         if width > 650.0 && self.page == Page::Ladder {
+                            if ui
+                                .selectable_label(self.show_minimap, "Mapa")
+                                .on_hover_text("Mostrar ou ocultar o minimapa")
+                                .clicked()
+                            {
+                                self.show_minimap = !self.show_minimap;
+                            }
+                            if ui
+                                .selectable_label(self.search_open, "Buscar")
+                                .on_hover_text("Buscar tag ou endereço (Ctrl+F)")
+                                .clicked()
+                            {
+                                self.search_open = !self.search_open;
+                                self.search_focus = self.search_open;
+                            }
                             if ui.small_button("+").on_hover_text("Ampliar").clicked() {
                                 self.zoom = (self.zoom + 0.1).min(1.8);
                             }
@@ -60,17 +75,69 @@ impl Workbench {
             });
         match self.page {
             Page::Ladder => {
+                let matches = if self.search_open {
+                    self.search_bar(ui)
+                } else {
+                    Vec::new()
+                };
                 let online =
                     self.compiled == Some(self.editor.revision) && self.sim.plc.mode() == Mode::Run;
-                if let Some(gesture) = grid::show(
-                    ui,
-                    &self.editor,
-                    &self.sim,
-                    &self.references,
+                let scroll_to = self.scroll_to_rung.take();
+                let show_map = self.show_minimap
+                    && ui.available_width() >= 480.0
+                    && !self.editor.project.program.rungs.is_empty();
+                let view = grid::View {
                     online,
-                    self.zoom,
-                    &mut self.pulses,
-                ) {
+                    zoom: self.zoom,
+                    highlighted: &matches,
+                    scroll_to_rung: scroll_to,
+                };
+                let gesture = if show_map {
+                    let map_w = 104.0;
+                    let total_h = ui.available_height();
+                    let grid_w = (ui.available_width() - map_w - 6.0).max(200.0);
+                    let mut out = None;
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.allocate_ui_with_layout(
+                            vec2(grid_w, total_h),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                out = grid::show(
+                                    ui,
+                                    &self.editor,
+                                    &self.sim,
+                                    &self.references,
+                                    view,
+                                    &mut self.pulses,
+                                );
+                            },
+                        );
+                        ui.allocate_ui_with_layout(
+                            vec2(map_w, total_h),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                if let Some(rung) =
+                                    grid::minimap(ui, &self.editor, &self.sim, online, &matches)
+                                {
+                                    self.editor.selected = Cursor::root(rung, 0);
+                                    self.scroll_to_rung = Some(rung);
+                                }
+                            },
+                        );
+                    });
+                    out
+                } else {
+                    grid::show(
+                        ui,
+                        &self.editor,
+                        &self.sim,
+                        &self.references,
+                        view,
+                        &mut self.pulses,
+                    )
+                };
+                if let Some(gesture) = gesture {
                     match gesture {
                         Gesture::Select(c) => self.editor.selected = c,
                         Gesture::Edit(c) => {
@@ -135,6 +202,98 @@ impl Workbench {
                     .inner
             }
         }
+    }
+
+    fn search_bar(&mut self, ui: &mut Ui) -> Vec<Cursor> {
+        let p = palette(ui);
+        let mut matches = Vec::new();
+        Frame::NONE
+            .fill(p.pale)
+            .inner_margin(Margin::symmetric(14, 5))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(label("Buscar", 12.5, p.ink));
+                    let field = ui.add(
+                        TextEdit::singleline(&mut self.search_query)
+                            .hint_text("Tag, endereço ou instrução…")
+                            .desired_width(210.0),
+                    );
+                    if self.search_focus {
+                        field.request_focus();
+                        self.search_focus = false;
+                    }
+                    matches = if self.search_query.trim().is_empty() {
+                        Vec::new()
+                    } else {
+                        grid::search(
+                            &self.editor.project.program,
+                            &self.sim.profile,
+                            &self.sim.tags,
+                            &self.search_query,
+                        )
+                    };
+                    if matches.is_empty() {
+                        self.search_index = 0;
+                    } else if self.search_index >= matches.len() {
+                        self.search_index %= matches.len();
+                    }
+                    let mut step: isize = 0;
+                    if field.changed() && !matches.is_empty() {
+                        self.search_index = 0;
+                        self.editor.selected = matches[0].clone();
+                        self.scroll_to_rung = Some(matches[0].rung);
+                    }
+                    let enter_pressed = (field.lost_focus() || field.has_focus())
+                        && ui.input(|i| i.key_pressed(Key::Enter));
+                    if enter_pressed {
+                        let shift = ui.input(|i| i.modifiers.shift);
+                        step = if shift { -1 } else { 1 };
+                        field.request_focus();
+                    }
+                    if ui
+                        .add_enabled(!matches.is_empty(), egui::Button::new("Anterior"))
+                        .on_hover_text("Shift+Enter")
+                        .clicked()
+                    {
+                        step = -1;
+                    }
+                    if ui
+                        .add_enabled(!matches.is_empty(), egui::Button::new("Próximo"))
+                        .on_hover_text("Enter")
+                        .clicked()
+                    {
+                        step = 1;
+                    }
+                    if step != 0 && !matches.is_empty() {
+                        let len = matches.len();
+                        self.search_index = if step > 0 {
+                            (self.search_index + 1) % len
+                        } else {
+                            (self.search_index + len - 1) % len
+                        };
+                        let target = matches[self.search_index].clone();
+                        self.scroll_to_rung = Some(target.rung);
+                        self.editor.selected = target;
+                    }
+                    if !self.search_query.trim().is_empty() {
+                        if matches.is_empty() {
+                            ui.label(RichText::new("Sem resultados").size(12.5).color(p.red));
+                        } else {
+                            let current = self.search_index + 1;
+                            ui.label(
+                                RichText::new(format!("{current} / {}", matches.len()))
+                                    .monospace()
+                                    .size(12.5)
+                                    .color(p.sub),
+                            );
+                        }
+                    }
+                    if ui.small_button("×").on_hover_text("Fechar (Esc)").clicked() {
+                        self.search_open = false;
+                    }
+                });
+            });
+        matches
     }
 
     fn tools(&mut self, ui: &mut Ui) {
@@ -592,7 +751,7 @@ impl Workbench {
                     ("I / N / O / T","Contato NA, NF, bobina ou TON"),("B / Shift+Del","Criar ou remover ramo"),
                     ("Enter / Del / F2","Editar, remover ou comentar"),("Ctrl+Enter / Ctrl+Del","Nova rede ou remover rede"),
                     ("Alt + setas","Mover elemento ou rede"),("Alt+Shift + cima/baixo","Reordenar ramo"),
-                    ("Ctrl+Z / Ctrl+Y","Desfazer ou refazer"),("Ctrl+O / Ctrl+S","Abrir ou salvar"),
+                    ("Ctrl+Z / Ctrl+Y","Desfazer ou refazer"),("Ctrl+F","Buscar tag ou endereço"),("Ctrl+O / Ctrl+S","Abrir ou salvar"),
                     ("Esc","Fechar diálogo"),
                 ]{ui.monospace(keys);ui.label(action);ui.end_row();}
             });

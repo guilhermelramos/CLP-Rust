@@ -542,3 +542,119 @@ fn operand_autocomplete_suggests_tags_addresses_and_flags_invalid() -> TestResul
     );
     Ok(())
 }
+
+#[test]
+fn ctrl_f_search_and_minimap_navigate_rungs() -> TestResult {
+    let mut app = Workbench::from_lesson("star_delta")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+
+    let key = |k, modifiers, pressed| egui::Event::Key {
+        key: k,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+
+    // Ctrl+F from Text tab with unparseable edits keeps Text tab open without losing text.
+    app.page = Page::Text;
+    app.source = "BROKEN((((".into();
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            key(Key::F, egui::Modifiers::COMMAND, true),
+            key(Key::F, egui::Modifiers::COMMAND, false),
+        ],
+    );
+    assert!(app.page == Page::Text);
+    assert_eq!(app.source, "BROKEN((((");
+
+    // Restoring valid text and pressing Ctrl+F commits and switches to Ladder with search open.
+    app.source = app.editor.project.program.to_string();
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            key(Key::F, egui::Modifiers::COMMAND, true),
+            key(Key::F, egui::Modifiers::COMMAND, false),
+        ],
+    );
+    assert!(app.page == Page::Ladder);
+    assert!(app.search_open);
+
+    // Typing into the focused search field and pressing Enter navigates to the next match.
+    frame(&mut app, &ctx, vec![egui::Event::Text("TON".into())]);
+    assert_eq!(app.search_query, "TON");
+    let first_rung = app.editor.selected.rung;
+    assert!(first_rung > 0, "expected initial match on a timer rung");
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            key(Key::Enter, egui::Modifiers::NONE, true),
+            key(Key::Enter, egui::Modifiers::NONE, false),
+        ],
+    );
+    assert_ne!(
+        app.editor.selected.rung, first_rung,
+        "expected Enter inside search field to advance to the next timer rung"
+    );
+
+    // Esc closes the search bar.
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            key(Key::Escape, egui::Modifiers::NONE, true),
+            key(Key::Escape, egui::Modifiers::NONE, false),
+        ],
+    );
+    assert!(!app.search_open);
+
+    // Minimap renders and clicking rung 03 jumps selection to rung index 2.
+    app.editor.selected = Cursor::root(0, 0);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let map_header = shapes
+        .iter()
+        .find_map(|item| match &item.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Mapa" => {
+                Some(t.visual_bounding_rect().left())
+            }
+            _ => None,
+        })
+        .ok_or("Missing minimap header")?;
+    let rung3 = shapes
+        .iter()
+        .find_map(|item| match &item.shape {
+            egui::Shape::Text(t)
+                if t.galley.text() == "03"
+                    && t.visual_bounding_rect().left() >= map_header - 4.0 =>
+            {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .ok_or("Missing rung 03 in minimap")?;
+    for pressed in [true, false] {
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(rung3),
+                egui::Event::PointerButton {
+                    pos: rung3,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    assert_eq!(app.editor.selected.rung, 2);
+    Ok(())
+}
