@@ -13,6 +13,9 @@ use std::{
 };
 
 const PULSE_DURATION_S: f64 = 0.30;
+const RISE_DURATION_S: f64 = 0.12;
+const FALL_DURATION_S: f64 = 0.18;
+const BAR_DURATION_S: f64 = 0.09;
 
 #[derive(Clone, Copy)]
 struct PulseMark {
@@ -21,14 +24,106 @@ struct PulseMark {
     started_at: f64,
 }
 
+#[derive(Clone, Copy)]
+struct SmoothValue {
+    current: f32,
+    start: f32,
+    target: f32,
+    started_at: f64,
+    duration: f64,
+    seen_gen: u64,
+}
+
+impl SmoothValue {
+    fn sample(&mut self, target: f32, now: f64, rise: f64, fall: f64, frame: u64) -> (f32, bool) {
+        self.seen_gen = frame;
+        if (self.target - target).abs() > 1e-4 {
+            self.start = self.current;
+            self.target = target;
+            self.started_at = now;
+            self.duration = if target > self.start { rise } else { fall };
+        }
+        if self.duration <= 0.0 || now < self.started_at {
+            self.current = self.target;
+            return (self.current, false);
+        }
+        let elapsed = now - self.started_at;
+        if elapsed >= self.duration {
+            self.current = self.target;
+            self.duration = 0.0;
+            (self.current, false)
+        } else {
+            let u = (elapsed / self.duration).clamp(0.0, 1.0) as f32;
+            // Cubic ease-out: snappy onset, gentle settle.
+            let eased = 1.0 - (1.0 - u).powi(3);
+            self.current = self.start + (self.target - self.start) * eased;
+            (self.current, true)
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct PulseTracker {
     marks: BTreeMap<Address, PulseMark>,
+    conduction: BTreeMap<u64, SmoothValue>,
+    bars: BTreeMap<u64, SmoothValue>,
+    frame_gen: u64,
 }
 
 impl PulseTracker {
     pub fn clear(&mut self) {
         self.marks.clear();
+        self.conduction.clear();
+        self.bars.clear();
+    }
+
+    fn clear_conduction(&mut self) {
+        self.conduction.clear();
+        self.bars.clear();
+    }
+
+    fn begin_frame(&mut self) {
+        self.frame_gen = self.frame_gen.wrapping_add(1);
+    }
+
+    fn prune_stale(&mut self) {
+        let frame = self.frame_gen;
+        if self.conduction.len() > 2048 {
+            self.conduction
+                .retain(|_, v| frame.wrapping_sub(v.seen_gen) <= 600);
+        }
+        if self.bars.len() > 512 {
+            self.bars
+                .retain(|_, v| frame.wrapping_sub(v.seen_gen) <= 600);
+        }
+    }
+
+    fn conduction_level(&mut self, key: u64, on: bool, now: f64) -> (f32, bool) {
+        let target = if on { 1.0 } else { 0.0 };
+        let frame = self.frame_gen;
+        let entry = self.conduction.entry(key).or_insert(SmoothValue {
+            current: target,
+            start: target,
+            target,
+            started_at: now,
+            duration: 0.0,
+            seen_gen: frame,
+        });
+        entry.sample(target, now, RISE_DURATION_S, FALL_DURATION_S, frame)
+    }
+
+    fn bar_ratio(&mut self, key: u64, target: f32, now: f64) -> (f32, bool) {
+        let target = target.clamp(0.0, 1.0);
+        let frame = self.frame_gen;
+        let entry = self.bars.entry(key).or_insert(SmoothValue {
+            current: target,
+            start: target,
+            target,
+            started_at: now,
+            duration: 0.0,
+            seen_gen: frame,
+        });
+        entry.sample(target, now, BAR_DURATION_S, BAR_DURATION_S, frame)
     }
 
     fn ratio(&mut self, memory: &clp_core::Memory, addr: Address, now: f64) -> Option<f32> {
@@ -58,6 +153,45 @@ impl PulseTracker {
     }
 }
 
+fn anim_key(cursor: &Cursor, slot: u8, extra: usize) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    let mix = |h: &mut u64, v: u64| {
+        *h ^= v;
+        *h = h.wrapping_mul(0x0100_0000_01b3);
+    };
+    mix(&mut h, cursor.rung as u64);
+    mix(&mut h, cursor.path.len() as u64);
+    for &(elem, branch) in &cursor.path {
+        mix(&mut h, elem as u64);
+        mix(&mut h, branch as u64);
+    }
+    mix(&mut h, cursor.index as u64);
+    mix(&mut h, u64::from(slot));
+    mix(&mut h, extra as u64);
+    h
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t.clamp(0.0, 1.0)
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    if t <= 0.0 {
+        return a;
+    }
+    if t >= 1.0 {
+        return b;
+    }
+    let [ar, ag, ab, aa] = a.to_srgba_unmultiplied();
+    let [br, bg, bb, ba] = b.to_srgba_unmultiplied();
+    let mix = |x: u8, y: u8| -> u8 {
+        (f32::from(x) + (f32::from(y) - f32::from(x)) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgba_unmultiplied(mix(ar, br), mix(ag, bg), mix(ab, bb), mix(aa, ba))
+}
+
 pub enum Gesture {
     Select(Cursor),
     Edit(Cursor),
@@ -71,6 +205,41 @@ pub enum Gesture {
     RemoveRung(usize),
 }
 
+fn block_width(op: &str) -> f32 {
+    if simple(op) {
+        1.0
+    } else if matches!(
+        op,
+        "LIMIT" | "MIN" | "MAX" | "SEL" | "NORM_X" | "SCALE_X" | "PID"
+    ) {
+        1.88
+    } else if matches!(
+        op,
+        "EQ" | "NE"
+            | "GT"
+            | "GE"
+            | "LT"
+            | "LE"
+            | "ADD"
+            | "SUB"
+            | "MUL"
+            | "DIV"
+            | "MOD"
+            | "EXPT"
+            | "AND"
+            | "OR"
+            | "XOR"
+            | "SHL"
+            | "SHR"
+            | "ROL"
+            | "ROR"
+    ) {
+        1.68
+    } else {
+        1.52
+    }
+}
+
 fn size(element: &Element) -> (f32, f32) {
     match element {
         Element::Parallel(paths) => {
@@ -82,8 +251,7 @@ fn size(element: &Element) -> (f32, f32) {
             }
             (width + 0.32, rows.max(1.0))
         }
-        Element::Block { op, .. } if !simple(op) => (1.48, 1.0),
-        _ => (1.0, 1.0),
+        Element::Block { op, .. } => (block_width(op), 1.0),
     }
 }
 fn series_size(series: &[Element]) -> (f32, f32) {
@@ -105,11 +273,92 @@ fn simple(op: &str) -> bool {
 fn coil(op: &str) -> bool {
     matches!(op, "COIL" | "NOT_COIL" | "SET" | "RESET")
 }
+fn flow_control(op: &str) -> bool {
+    matches!(
+        op,
+        "LABEL" | "JMP" | "SUBROUTINE" | "CALL" | "RET" | "END" | "FB" | "USE"
+    )
+}
 
-struct BlockProgress {
-    ratio: f32,
-    summary: String,
+fn fit_text(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        text.to_owned()
+    } else if max_chars <= 2 {
+        text.chars().take(max_chars).collect()
+    } else {
+        format!("{}…", text.chars().take(max_chars - 1).collect::<String>())
+    }
+}
+
+fn compact_value(value: Value) -> String {
+    match value {
+        Value::Bool(b) => if b { "1" } else { "0" }.into(),
+        Value::Int(v) => v.to_string(),
+        Value::DInt(v) => v.to_string(),
+        Value::Time(ms) => format!("{ms}ms"),
+        Value::Real(v) => {
+            let formatted = format!("{v:.2}");
+            let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
+            if trimmed == "-0" || trimmed.is_empty() {
+                "0".into()
+            } else {
+                trimmed.into()
+            }
+        }
+    }
+}
+
+fn compare_symbol(op: &str) -> Option<&'static str> {
+    Some(match op {
+        "EQ" => "=",
+        "NE" => "≠",
+        "GT" => ">",
+        "GE" => "≥",
+        "LT" => "<",
+        "LE" => "≤",
+        _ => return None,
+    })
+}
+
+fn binary_symbol(op: &str) -> Option<&'static str> {
+    Some(match op {
+        "ADD" => "+",
+        "SUB" => "−",
+        "MUL" => "×",
+        "DIV" => "÷",
+        "MOD" => "%",
+        "EXPT" => "^",
+        "AND" => "&",
+        "OR" => "|",
+        "XOR" => "⊕",
+        "SHL" => "<<",
+        "SHR" => ">>",
+        "ROL" => "ROL",
+        "ROR" => "ROR",
+        _ => return None,
+    })
+}
+
+fn bit_value_of(word: Value, bit_idx: Value) -> Option<(u32, u8)> {
+    let (bits, width) = match word {
+        Value::Int(v) => (u64::from(v as u16), 16_u32),
+        Value::DInt(v) => (u64::from(v as u32), 32_u32),
+        _ => return None,
+    };
+    let n = bit_idx.as_number();
+    if !(0.0..f64::from(width)).contains(&n) {
+        return None;
+    }
+    let idx = n as u32;
+    Some((idx, ((bits >> idx) & 1) as u8))
+}
+
+struct BlockLive {
+    expr: String,
+    live: String,
+    progress: Option<f32>,
     active: bool,
+    invalid: bool,
 }
 
 pub struct GridOutput {
@@ -130,6 +379,7 @@ struct Grid<'a> {
     active_phase: Option<ScanPhase>,
     any_live_wire: Cell<bool>,
     any_pulse: Cell<bool>,
+    any_smooth: Cell<bool>,
     pulses: RefCell<&'a mut PulseTracker>,
     palette: Palette,
     highlighted: &'a [Cursor],
@@ -149,24 +399,57 @@ fn wire_phase(a: Pos2, b: Pos2, time: f32, zoom: f32) -> f32 {
 }
 
 impl Grid<'_> {
-    fn wire(&self, a: Pos2, b: Pos2, powered: bool) {
-        let on = powered && self.online;
+    fn smooth_level(&self, key: u64, powered: bool) -> f32 {
+        if !self.online {
+            return 0.0;
+        }
+        let now = self.ui.input(|i| i.time);
+        let (level, animating) = self.pulses.borrow_mut().conduction_level(key, powered, now);
+        if animating {
+            self.any_smooth.set(true);
+        }
+        level
+    }
+
+    fn smooth_bar(&self, key: u64, ratio: f32) -> f32 {
+        if !self.online {
+            return 0.0;
+        }
+        let now = self.ui.input(|i| i.time);
+        let (smooth, animating) = self.pulses.borrow_mut().bar_ratio(key, ratio, now);
+        if animating {
+            self.any_smooth.set(true);
+        }
+        smooth
+    }
+
+    fn wire(&self, key: u64, a: Pos2, b: Pos2, powered: bool) {
+        let level = self.smooth_level(key, powered);
         let p = self.palette;
         let painter = self.ui.painter();
+        if level > 0.05 {
+            painter.line_segment(
+                [a, b],
+                Stroke::new(5.0 * self.zoom, p.live.gamma_multiply(0.16 * level)),
+            );
+        }
         painter.line_segment(
             [a, b],
-            Stroke::new(if on { 2.9 } else { 1.6 }, if on { p.live } else { p.sub }),
+            Stroke::new(lerp(1.6, 2.9, level), lerp_color(p.sub, p.live, level)),
         );
-        if on {
-            self.any_live_wire.set(true);
+        if level > 0.08 {
+            if powered && self.online {
+                self.any_live_wire.set(true);
+            }
             if (b - a).length() > 0.5 {
                 // Global phase along the wire keeps dashes aligned across segments
                 // and flowing in the current direction. Paused mode skips repaints so it freezes.
                 let t = self.ui.input(|i| i.time) as f32;
                 let phase = wire_phase(a, b, t, self.zoom);
+                let alpha = (150.0 * level).round().clamp(0.0, 150.0) as u8;
                 painter.extend(egui::Shape::dashed_line_with_offset(
                     &[a, b],
-                    Stroke::new(1.3 * self.zoom, Color32::from_white_alpha(150)),
+                    Stroke::new(1.3 * self.zoom, Color32::from_white_alpha(alpha)),
                     &[4.0 * self.zoom],
                     &[10.0 * self.zoom],
                     phase,
@@ -264,7 +547,12 @@ impl Grid<'_> {
         let mut power = initial;
         if series.is_empty() {
             let p = self.palette;
-            self.wire(pos2(x, y), rect.right_top() + vec2(0.0, 37.5 * z), false);
+            self.wire(
+                anim_key(&c, 9, 0),
+                pos2(x, y),
+                rect.right_top() + vec2(0.0, 37.5 * z),
+                false,
+            );
             let box_rect = Rect::from_center_size(pos2(x + 55.0 * z, y), vec2(96.0, 54.0) * z);
             self.target(&c, box_rect, true);
             self.ui
@@ -287,7 +575,7 @@ impl Grid<'_> {
             let width = w * 116.0 * z;
             if i + 1 == series.len() && matches!(element,Element::Block{op,..} if coil(op)) {
                 let next = (rect.right() - width).max(x);
-                self.wire(pos2(x, y), pos2(next, y), power);
+                self.wire(anim_key(&c, 3, 0), pos2(x, y), pos2(next, y), power);
                 x = next;
             }
             let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(width, 75.0 * z * h));
@@ -309,12 +597,20 @@ impl Grid<'_> {
                             StrokeKind::Inside,
                         );
                     }
-                    self.block(cell, op, args, power, on);
+                    self.block(&c, cell, op, args, power, on);
                     if response.hovered() {
                         if let Some(addr) = block_addr {
                             self.hovered = Some(addr);
                         }
-                        let tip = build_tooltip(op, args, self.sim, self.references, self.online);
+                        let tip = build_tooltip(
+                            op,
+                            args,
+                            self.sim,
+                            self.references,
+                            self.online,
+                            power,
+                            on,
+                        );
                         let pal = self.palette;
                         response.on_hover_ui(|ui| render_tooltip(ui, &tip, pal));
                     }
@@ -327,8 +623,8 @@ impl Grid<'_> {
                     let l = cell.left() + 12.0 * z;
                     let r = cell.right() - 12.0 * z;
                     let mut top = cell.top();
-                    self.wire(pos2(cell.left(), y), pos2(l, y), power);
-                    self.wire(pos2(r, y), pos2(cell.right(), y), on);
+                    self.wire(anim_key(&c, 4, 0), pos2(cell.left(), y), pos2(l, y), power);
+                    self.wire(anim_key(&c, 5, 0), pos2(r, y), pos2(cell.right(), y), on);
                     let branch_on: Vec<bool> = paths
                         .iter()
                         .enumerate()
@@ -355,9 +651,14 @@ impl Grid<'_> {
                             .unwrap_or_default();
                         let cy = top + 37.5 * z;
                         if j != 0 {
-                            self.wire(pos2(l, prev_cy), pos2(l, cy), power);
+                            self.wire(anim_key(&c, 6, j), pos2(l, prev_cy), pos2(l, cy), power);
                             let right_powered = branch_on[j..].iter().any(|&p| p);
-                            self.wire(pos2(r, cy), pos2(r, prev_cy), right_powered);
+                            self.wire(
+                                anim_key(&c, 7, j),
+                                pos2(r, cy),
+                                pos2(r, prev_cy),
+                                right_powered,
+                            );
                         }
                         self.series(path, right, c.child(j), branch, power);
                         prev_cy = cy;
@@ -368,16 +669,13 @@ impl Grid<'_> {
                         pos2(l + 9.0 * z, cell.bottom() - 10.0 * z),
                     );
                     self.target(&c, handle, false);
-                    for px in [l, r] {
+                    for (idx, (px, powered)) in [(l, power), (r, on)].into_iter().enumerate() {
                         let p = self.palette;
+                        let level = self.smooth_level(anim_key(&c, 11, idx), powered);
                         self.ui.painter().circle_filled(
                             pos2(px, y),
-                            3.7 * z,
-                            if (px == l && power) || (px == r && on) {
-                                p.live
-                            } else {
-                                p.sub
-                            },
+                            lerp(3.5, 4.1, level) * z,
+                            lerp_color(p.sub, p.live, level),
                         );
                     }
                 }
@@ -386,18 +684,33 @@ impl Grid<'_> {
             x += width;
         }
         if x < rect.right() {
-            self.wire(pos2(x, y), pos2(rect.right(), y), power);
+            self.wire(
+                anim_key(&c, 8, series.len()),
+                pos2(x, y),
+                pos2(rect.right(), y),
+                power,
+            );
         }
     }
 
-    fn block(&self, cell: Rect, op: &str, args: &[String], before: bool, on: bool) {
+    fn block(
+        &self,
+        cursor: &Cursor,
+        cell: Rect,
+        op: &str,
+        args: &[String],
+        before: bool,
+        on: bool,
+    ) {
         let z = self.zoom;
         let p = self.palette;
         let painter = self.ui.painter();
         let center = cell.center();
         let point = |x, y| center + vec2(x, y) * z;
-        let color = if on { p.live } else { p.ink };
-        let stroke = Stroke::new(if on { 2.8 * z } else { 2.2 * z }, color);
+        let before_level = self.smooth_level(anim_key(cursor, 12, 0), before);
+        let on_level = self.smooth_level(anim_key(cursor, 0, 0), on);
+        let color = lerp_color(p.ink, p.live, on_level);
+        let stroke = Stroke::new(lerp(2.2, 2.8, on_level) * z, color);
         let name = args.first().map(String::as_str).unwrap_or("");
         let addr = resolve(&self.sim.profile, &self.sim.tags, name).ok();
         let invalid_operand = !name.is_empty() && addr.is_none() && literal(name).is_none();
@@ -410,11 +723,21 @@ impl Grid<'_> {
             color
         };
         if simple(op) {
-            self.wire(cell.left_center(), point(-12.0, 0.0), before);
-            self.wire(point(12.0, 0.0), cell.right_center(), on);
+            self.wire(
+                anim_key(cursor, 1, 0),
+                cell.left_center(),
+                point(-12.0, 0.0),
+                before,
+            );
+            self.wire(
+                anim_key(cursor, 2, 0),
+                point(12.0, 0.0),
+                cell.right_center(),
+                on,
+            );
             let symbol_box = Rect::from_center_size(center, vec2(27.0, 24.0) * z);
-            if on {
-                painter.rect_filled(symbol_box, 3, p.mint);
+            if on_level > 0.02 {
+                painter.rect_filled(symbol_box, 3, p.mint.gamma_multiply(on_level));
             }
             if self.online
                 && let Some(a) = addr
@@ -526,45 +849,73 @@ impl Grid<'_> {
                 );
             }
         } else {
-            let body = cell.shrink2(vec2(12.0, 7.0) * z);
-            self.wire(cell.left_center(), body.left_center(), before);
-            self.wire(body.right_center(), cell.right_center(), on);
-            painter.rect_filled(body, 4, if on { p.mint } else { p.surface });
+            let body = cell.shrink2(vec2(10.0, 6.0) * z);
+            self.wire(
+                anim_key(cursor, 1, 0),
+                cell.left_center(),
+                body.left_center(),
+                before,
+            );
+            self.wire(
+                anim_key(cursor, 2, 0),
+                body.right_center(),
+                cell.right_center(),
+                on,
+            );
+            let live = self.block_live(op, args, before, on);
+            let border_color = if live.invalid {
+                p.red
+            } else {
+                lerp_color(p.line, p.live, on_level)
+            };
+            painter.rect_filled(body, 4, lerp_color(p.surface, p.mint, on_level));
             painter.rect_stroke(
                 body,
                 4,
-                Stroke::new(1.4 * z, if on { p.live } else { p.line }),
+                Stroke::new(lerp(1.4, 2.0, on_level) * z, border_color),
                 StrokeKind::Inside,
             );
+            // EN (left) and ENO/Q (right) pin indicators show live power flow across the block.
+            painter.circle_filled(
+                body.left_center(),
+                2.6 * z,
+                lerp_color(p.sub, p.live, before_level),
+            );
+            painter.circle_filled(
+                body.right_center(),
+                2.6 * z,
+                lerp_color(p.sub, p.live, on_level),
+            );
             let text = painter.with_clip_rect(body.shrink(2.0).intersect(painter.clip_rect()));
-            if let Some(prog) = self.block_progress(op, args) {
-                let (first, _) = self.details(args);
+            let title_color = if live.invalid { p.red } else { color };
+            if let Some(ratio) = live.progress {
+                let smooth_ratio = self.smooth_bar(anim_key(cursor, 10, 0), ratio);
                 text.text(
                     point(0.0, -20.5),
                     Align2::CENTER_CENTER,
                     op,
-                    bold(12.5 * z),
-                    color,
+                    bold(12.0 * z),
+                    title_color,
                 );
                 text.text(
-                    point(0.0, -5.5),
+                    point(0.0, -6.0),
                     Align2::CENTER_CENTER,
-                    first,
-                    FontId::monospace(11.0 * z),
+                    live.expr,
+                    FontId::monospace(10.5 * z),
                     p.ink,
                 );
                 let value_color = if on {
                     p.live
-                } else if prog.active {
+                } else if live.active {
                     p.blue
                 } else {
                     p.sub
                 };
                 text.text(
-                    point(0.0, 8.5),
+                    point(0.0, 8.0),
                     Align2::CENTER_CENTER,
-                    prog.summary,
-                    FontId::monospace(11.0 * z),
+                    live.live,
+                    FontId::monospace(10.5 * z),
                     value_color,
                 );
                 let track = Rect::from_min_max(
@@ -572,161 +923,410 @@ impl Grid<'_> {
                     pos2(body.right() - 8.0 * z, center.y + 23.5 * z),
                 );
                 painter.rect_filled(track, 3.0 * z, p.line.gamma_multiply(0.55));
-                if prog.ratio > 0.0 {
-                    let fill_w = (track.width() * prog.ratio).max(3.0 * z).min(track.width());
+                if smooth_ratio > 0.0 {
+                    let fill_w = (track.width() * smooth_ratio)
+                        .max(3.0 * z)
+                        .min(track.width());
                     let fill_rect = Rect::from_min_size(track.min, vec2(fill_w, track.height()));
                     painter.rect_filled(fill_rect, 3.0 * z, if on { p.live } else { p.blue });
                 }
-            } else {
+            } else if self.online && !live.live.is_empty() {
                 text.text(
-                    point(0.0, -22.0),
+                    point(0.0, -19.5),
                     Align2::CENTER_CENTER,
                     op,
                     bold(12.5 * z),
-                    color,
-                );
-                let (first, second) = self.details(args);
-                text.text(
-                    point(0.0, 0.0),
-                    Align2::CENTER_CENTER,
-                    first,
-                    FontId::monospace(11.5 * z),
-                    p.ink,
+                    title_color,
                 );
                 text.text(
-                    point(0.0, 21.0),
+                    point(0.0, -3.0),
                     Align2::CENTER_CENTER,
-                    second,
-                    FontId::monospace(11.5 * z),
-                    if on { p.live } else { p.sub },
+                    live.expr,
+                    FontId::monospace(10.5 * z),
+                    p.sub,
                 );
+                let pill = Rect::from_min_max(
+                    pos2(body.left() + 6.0 * z, center.y + 6.0 * z),
+                    pos2(body.right() - 6.0 * z, center.y + 24.0 * z),
+                );
+                let base_pill = if live.active {
+                    lerp_color(p.pale, p.blue, 0.12)
+                } else {
+                    p.pale
+                };
+                let pill_fill = lerp_color(base_pill, lerp_color(p.mint, p.live, 0.16), on_level);
+                painter.rect_filled(pill, 3.0 * z, pill_fill);
+                let live_color = if on {
+                    p.live
+                } else if live.active {
+                    p.ink
+                } else {
+                    p.sub
+                };
+                text.text(
+                    point(0.0, 15.0),
+                    Align2::CENTER_CENTER,
+                    live.live,
+                    FontId::monospace(10.8 * z),
+                    live_color,
+                );
+            } else {
+                text.text(
+                    point(0.0, if live.invalid { -19.0 } else { -13.0 }),
+                    Align2::CENTER_CENTER,
+                    op,
+                    bold(12.5 * z),
+                    title_color,
+                );
+                text.text(
+                    point(0.0, if live.invalid { 0.0 } else { 7.5 }),
+                    Align2::CENTER_CENTER,
+                    live.expr,
+                    FontId::monospace(11.0 * z),
+                    if live.invalid { p.red } else { p.ink },
+                );
+                if live.invalid {
+                    text.text(
+                        point(0.0, 18.5),
+                        Align2::CENTER_CENTER,
+                        "inválido",
+                        FontId::monospace(10.5 * z),
+                        p.red,
+                    );
+                }
             }
         }
     }
 
     fn operand_value(&self, token: &str) -> Option<Value> {
-        if let Ok(addr) = resolve(&self.sim.profile, &self.sim.tags, token) {
-            self.sim.plc.memory.read(addr).ok()
-        } else {
-            literal(token)
-        }
+        operand_value(self.sim, token)
     }
 
-    fn block_progress(&self, op: &str, args: &[String]) -> Option<BlockProgress> {
-        if !self.online {
-            return None;
+    fn has_invalid_operand(&self, op: &str, args: &[String]) -> bool {
+        if flow_control(op) {
+            return false;
         }
-        let instance = resolve(&self.sim.profile, &self.sim.tags, args.first()?).ok()?;
+        args.iter().any(|tok| {
+            !tok.is_empty()
+                && resolve(&self.sim.profile, &self.sim.tags, tok).is_err()
+                && literal(tok).is_none()
+        })
+    }
+
+    fn block_live(&self, op: &str, args: &[String], before: bool, on: bool) -> BlockLive {
+        let width = block_width(op);
+        let max_chars = if width >= 1.85 {
+            29
+        } else if width >= 1.65 {
+            25
+        } else {
+            22
+        };
+        let invalid = self.has_invalid_operand(op, args);
+        let expr = fit_text(&format_block_expr(op, args), max_chars);
+        if !self.online {
+            return BlockLive {
+                expr,
+                live: String::new(),
+                progress: None,
+                active: false,
+                invalid,
+            };
+        }
+
+        let val = |idx: usize| -> String {
+            args.get(idx)
+                .and_then(|tok| self.operand_value(tok))
+                .map(compact_value)
+                .unwrap_or_else(|| "?".into())
+        };
+
         match op {
             "TON" | "TOF" | "TP" | "RTO" | "TONR" => {
-                let Value::Time(et) = self
-                    .sim
-                    .plc
-                    .memory
-                    .read(Address::new(Area::TimerEt, instance.index))
-                    .ok()?
-                else {
-                    return None;
-                };
-                let pt = args
-                    .get(1)
-                    .and_then(|tok| self.operand_value(tok))
-                    .or_else(|| {
-                        self.sim
-                            .plc
-                            .memory
-                            .read(Address::new(Area::TimerPt, instance.index))
-                            .ok()
-                    })
-                    .and_then(|v| match v {
-                        Value::Time(ms) => Some(ms),
-                        _ => None,
-                    })
-                    .unwrap_or(0);
-                let ratio = if pt > 0 {
-                    (et as f32 / pt as f32).clamp(0.0, 1.0)
-                } else {
-                    f32::from(et > 0)
-                };
-                let summary = if pt > 0 {
-                    format!("{et}/{pt} ms")
-                } else {
-                    format!("ET = {et} ms")
-                };
-                Some(BlockProgress {
-                    ratio,
-                    summary,
-                    active: et > 0,
-                })
+                if let Some(instance) = args
+                    .first()
+                    .and_then(|t| resolve(&self.sim.profile, &self.sim.tags, t).ok())
+                    && let Ok(Value::Time(et)) = self
+                        .sim
+                        .plc
+                        .memory
+                        .read(Address::new(Area::TimerEt, instance.index))
+                {
+                    let pt = args
+                        .get(1)
+                        .and_then(|tok| self.operand_value(tok))
+                        .or_else(|| {
+                            self.sim
+                                .plc
+                                .memory
+                                .read(Address::new(Area::TimerPt, instance.index))
+                                .ok()
+                        })
+                        .and_then(|v| match v {
+                            Value::Time(ms) => Some(ms),
+                            _ => None,
+                        })
+                        .unwrap_or(0);
+                    let ratio = if pt > 0 {
+                        (et as f32 / pt as f32).clamp(0.0, 1.0)
+                    } else {
+                        f32::from(et > 0)
+                    };
+                    let summary = if pt > 0 {
+                        format!("{et}/{pt} ms")
+                    } else {
+                        format!("ET = {et} ms")
+                    };
+                    return BlockLive {
+                        expr,
+                        live: summary,
+                        progress: Some(ratio),
+                        active: et > 0,
+                        invalid,
+                    };
+                }
             }
             "CTU" | "CTD" | "CTUD" => {
-                let Value::Int(cv) = self
-                    .sim
-                    .plc
-                    .memory
-                    .read(Address::new(Area::CounterCv, instance.index))
-                    .ok()?
-                else {
-                    return None;
+                if let Some(instance) = args
+                    .first()
+                    .and_then(|t| resolve(&self.sim.profile, &self.sim.tags, t).ok())
+                    && let Ok(Value::Int(cv)) = self
+                        .sim
+                        .plc
+                        .memory
+                        .read(Address::new(Area::CounterCv, instance.index))
+                {
+                    let pv = args
+                        .get(1)
+                        .and_then(|tok| self.operand_value(tok))
+                        .and_then(|v| match v {
+                            Value::Int(n) => Some(i32::from(n)),
+                            Value::DInt(n) => Some(n),
+                            _ => None,
+                        })
+                        .unwrap_or(0);
+                    let ratio = if pv > 0 {
+                        (f32::from(cv.max(0)) / pv as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let summary = if pv > 0 {
+                        format!("CV {cv}/{pv}")
+                    } else {
+                        format!("CV = {cv}")
+                    };
+                    return BlockLive {
+                        expr,
+                        live: summary,
+                        progress: Some(ratio),
+                        active: cv > 0,
+                        invalid,
+                    };
+                }
+            }
+            _ if compare_symbol(op).is_some() => {
+                if let Some(sym) = compare_symbol(op)
+                    && args.len() >= 2
+                {
+                    let summary = format!("{} {sym} {} → {}", val(0), val(1), u8::from(on));
+                    return BlockLive {
+                        expr,
+                        live: fit_text(&summary, max_chars),
+                        progress: None,
+                        active: before,
+                        invalid,
+                    };
+                }
+            }
+            "MOVE" | "NEG" | "ABS" | "NOT" | "CONV" | "ROUND" | "TRUNC" | "SQRT" => {
+                if args.len() >= 2 {
+                    let summary = format!("{} → {}", val(0), val(1));
+                    return BlockLive {
+                        expr,
+                        live: fit_text(&summary, max_chars),
+                        progress: None,
+                        active: before,
+                        invalid,
+                    };
+                }
+            }
+            _ if binary_symbol(op).is_some() => {
+                if let Some(sym) = binary_symbol(op)
+                    && args.len() >= 3
+                {
+                    let summary = format!("{} {sym} {} → {}", val(0), val(1), val(2));
+                    return BlockLive {
+                        expr,
+                        live: fit_text(&summary, max_chars),
+                        progress: None,
+                        active: before,
+                        invalid,
+                    };
+                }
+            }
+            "LIMIT" if args.len() >= 4 => {
+                let summary = format!("[{}..{}] {} → {}", val(0), val(2), val(1), val(3));
+                return BlockLive {
+                    expr,
+                    live: fit_text(&summary, max_chars),
+                    progress: None,
+                    active: before,
+                    invalid,
                 };
-                let pv = args
-                    .get(1)
-                    .and_then(|tok| self.operand_value(tok))
-                    .and_then(|v| match v {
-                        Value::Int(n) => Some(i32::from(n)),
-                        Value::DInt(n) => Some(n),
-                        _ => None,
-                    })
-                    .unwrap_or(0);
-                let ratio = if pv > 0 {
-                    (f32::from(cv.max(0)) / pv as f32).clamp(0.0, 1.0)
+            }
+            "MIN" | "MAX" if args.len() >= 3 => {
+                let last = args.len() - 1;
+                let inputs = if last <= 3 {
+                    (0..last).map(val).collect::<Vec<_>>().join(", ")
+                } else {
+                    format!("{last} ent.")
+                };
+                let summary = format!("{inputs} → {}", val(last));
+                return BlockLive {
+                    expr,
+                    live: fit_text(&summary, max_chars),
+                    progress: None,
+                    active: before,
+                    invalid,
+                };
+            }
+            "SEL" if args.len() >= 4 => {
+                let summary = format!("G={} ({}|{}) → {}", val(0), val(1), val(2), val(3));
+                return BlockLive {
+                    expr,
+                    live: fit_text(&summary, max_chars),
+                    progress: None,
+                    active: before,
+                    invalid,
+                };
+            }
+            "NORM_X" | "SCALE_X" if args.len() >= 4 => {
+                let norm_val = if op == "NORM_X" {
+                    args.get(3).and_then(|t| self.operand_value(t))
+                } else {
+                    args.get(1).and_then(|t| self.operand_value(t))
+                };
+                let ratio = norm_val.map_or(0.0, |v| v.as_number().clamp(0.0, 1.0) as f32);
+                let summary = format!("{} → {}", val(1), val(3));
+                return BlockLive {
+                    expr,
+                    live: fit_text(&summary, max_chars),
+                    progress: Some(ratio),
+                    active: before,
+                    invalid,
+                };
+            }
+            "PID" if args.len() >= 8 => {
+                let low = args
+                    .get(8)
+                    .and_then(|t| self.operand_value(t))
+                    .map_or(0.0, Value::as_number);
+                let high = args
+                    .get(9)
+                    .and_then(|t| self.operand_value(t))
+                    .map_or(100.0, Value::as_number);
+                let out_num = args
+                    .get(7)
+                    .and_then(|t| self.operand_value(t))
+                    .map_or(0.0, Value::as_number);
+                let auto = args
+                    .get(5)
+                    .and_then(|t| self.operand_value(t))
+                    .is_none_or(|v| v.as_number() != 0.0);
+                let ratio = if high > low {
+                    ((out_num - low) / (high - low)).clamp(0.0, 1.0) as f32
                 } else {
                     0.0
                 };
-                let summary = if pv > 0 {
-                    format!("CV {cv}/{pv}")
-                } else {
-                    format!("CV = {cv}")
+                let suffix = if auto { "" } else { " M" };
+                let summary = format!("{} / {} → {}{suffix}", val(0), val(1), val(7));
+                return BlockLive {
+                    expr,
+                    live: fit_text(&summary, max_chars),
+                    progress: Some(ratio),
+                    active: before,
+                    invalid,
                 };
-                Some(BlockProgress {
-                    ratio,
-                    summary,
-                    active: cv > 0,
-                })
             }
-            _ => None,
+            "SR" | "RS" if args.len() >= 2 => {
+                let summary = format!("S={} R={} → Q={}", u8::from(before), val(1), val(0));
+                return BlockLive {
+                    expr,
+                    live: fit_text(&summary, max_chars),
+                    progress: None,
+                    active: on,
+                    invalid,
+                };
+            }
+            "TEST_BIT" | "SET_BIT" | "RESET_BIT" | "OUT_BIT" if args.len() >= 2 => {
+                let w = args.first().and_then(|t| self.operand_value(t));
+                let b = args.get(1).and_then(|t| self.operand_value(t));
+                let (summary, bit_on) = match (w, b) {
+                    (Some(wv), Some(bv)) => match bit_value_of(wv, bv) {
+                        Some((idx, bit)) => {
+                            (format!("b{idx} = {bit} ({})", compact_value(wv)), bit == 1)
+                        }
+                        None => (
+                            format!("{}[{}] ?", compact_value(wv), compact_value(bv)),
+                            false,
+                        ),
+                    },
+                    _ => (format!("{}[{}]", val(0), val(1)), false),
+                };
+                return BlockLive {
+                    expr,
+                    live: fit_text(&summary, max_chars),
+                    progress: None,
+                    active: before || bit_on,
+                    invalid,
+                };
+            }
+            "LABEL" | "JMP" | "CALL" | "RET" | "END" | "SUBROUTINE" => {
+                let summary = if on { "ativo".into() } else { String::new() };
+                return BlockLive {
+                    expr,
+                    live: summary,
+                    progress: None,
+                    active: on,
+                    invalid: false,
+                };
+            }
+            _ => {}
         }
-    }
 
-    fn details(&self, args: &[String]) -> (String, String) {
-        let input = args.join(", ");
-        let brief = if input.chars().count() > 19 {
-            format!("{}…", input.chars().take(17).collect::<String>())
-        } else {
-            input
-        };
-        if self.online {
-            for token in args {
-                if let Ok(a) = resolve(&self.sim.profile, &self.sim.tags, token) {
-                    let mut actual = a;
-                    let key = match a.area {
-                        Area::TimerQ => {
-                            actual.area = Area::TimerEt;
-                            "ET"
-                        }
-                        Area::CounterQ => {
-                            actual.area = Area::CounterCv;
-                            "CV"
-                        }
-                        _ => token,
-                    };
-                    if let Ok(v) = self.sim.plc.memory.read(actual) {
-                        return (brief, format!("{key} = {}", display(v)));
+        // Fallback for any custom/future block: show the first resolved operand value.
+        for token in args {
+            if let Ok(a) = resolve(&self.sim.profile, &self.sim.tags, token) {
+                let mut actual = a;
+                let key = match a.area {
+                    Area::TimerQ => {
+                        actual.area = Area::TimerEt;
+                        "ET"
                     }
+                    Area::CounterQ => {
+                        actual.area = Area::CounterCv;
+                        "CV"
+                    }
+                    _ => token,
+                };
+                if let Ok(v) = self.sim.plc.memory.read(actual) {
+                    return BlockLive {
+                        expr,
+                        live: fit_text(&format!("{key} = {}", compact_value(v)), max_chars),
+                        progress: None,
+                        active: before,
+                        invalid,
+                    };
                 }
             }
         }
-        (brief, String::new())
+        BlockLive {
+            expr,
+            live: String::new(),
+            progress: None,
+            active: false,
+            invalid,
+        }
     }
 
     fn rung(&mut self, number: usize, rect: Rect) {
@@ -925,6 +1525,11 @@ pub fn show(
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let p = palette(ui);
+            if !online {
+                pulses.clear_conduction();
+            } else {
+                pulses.begin_frame();
+            }
             let mut grid = Grid {
                 ui,
                 editor,
@@ -938,6 +1543,7 @@ pub fn show(
                 active_phase,
                 any_live_wire: Cell::new(false),
                 any_pulse: Cell::new(false),
+                any_smooth: Cell::new(false),
                 pulses: RefCell::new(pulses),
                 palette: p,
                 highlighted,
@@ -952,8 +1558,12 @@ pub fn show(
                     grid.rung(i, rect);
                 }
             }
+            if online {
+                grid.pulses.borrow_mut().prune_stale();
+            }
             if online
                 && (grid.any_pulse.get()
+                    || grid.any_smooth.get()
                     || (grid.any_live_wire.get()
                         && !sim.plc.paused()
                         && sim.plc.breakpoint().is_none()))
@@ -1060,6 +1670,49 @@ struct BlockTooltip {
     readers: Option<String>,
 }
 
+fn format_block_expr(op: &str, args: &[String]) -> String {
+    let arg = |idx: usize| args.get(idx).map(String::as_str).unwrap_or("");
+    if let Some(sym) = compare_symbol(op)
+        && args.len() >= 2
+    {
+        return format!("{} {sym} {}", arg(0), arg(1));
+    }
+    if let Some(sym) = binary_symbol(op)
+        && args.len() >= 3
+    {
+        return format!("{} {sym} {} → {}", arg(0), arg(1), arg(2));
+    }
+    match op {
+        "MOVE" | "NEG" | "ABS" | "NOT" | "CONV" | "ROUND" | "TRUNC" | "SQRT" if args.len() >= 2 => {
+            format!("{} → {}", arg(0), arg(1))
+        }
+        "LIMIT" if args.len() >= 4 => {
+            format!("[{}..{}] {} → {}", arg(0), arg(2), arg(1), arg(3))
+        }
+        "MIN" | "MAX" if args.len() >= 3 => {
+            let last = args.len() - 1;
+            let ins = args[..last].join(",");
+            format!("{ins} → {}", arg(last))
+        }
+        "SEL" if args.len() >= 4 => {
+            format!("{}? {}:{} → {}", arg(0), arg(1), arg(2), arg(3))
+        }
+        "NORM_X" | "SCALE_X" if args.len() >= 4 => {
+            format!("{} [{}..{}] → {}", arg(1), arg(0), arg(2), arg(3))
+        }
+        "PID" if args.len() >= 8 => {
+            format!("SP:{} PV:{} → {}", arg(0), arg(1), arg(7))
+        }
+        "SR" | "RS" if args.len() >= 2 => {
+            format!("{}, R:{}", arg(0), arg(1))
+        }
+        "TEST_BIT" | "SET_BIT" | "RESET_BIT" | "OUT_BIT" if args.len() >= 2 => {
+            format!("{}[{}]", arg(0), arg(1))
+        }
+        _ => args.join(", "),
+    }
+}
+
 fn operand_value(sim: &Simulation, token: &str) -> Option<Value> {
     if let Ok(addr) = resolve(&sim.profile, &sim.tags, token) {
         sim.plc.memory.read(addr).ok()
@@ -1082,6 +1735,8 @@ fn build_tooltip(
     sim: &Simulation,
     references: &CrossReference,
     online: bool,
+    before: bool,
+    on: bool,
 ) -> BlockTooltip {
     let (name, summary) = instruction_summary(op);
     let title = format!("{op} — {name}");
@@ -1099,6 +1754,14 @@ fn build_tooltip(
                 .rev()
                 .find_map(|tok| resolve(&sim.profile, &sim.tags, tok).ok())
         });
+
+    let push_arg = |lines: &mut Vec<(String, String)>, label: &str, idx: usize| {
+        if let Some(tok) = args.get(idx)
+            && let Some(v) = operand_value(sim, tok)
+        {
+            lines.push((format!("{label} ({tok})"), display(v)));
+        }
+    };
 
     if let Some(addr) = primary {
         let canonical = sim.profile.format(addr);
@@ -1119,8 +1782,34 @@ fn build_tooltip(
             forced = Some(format!("Forçado em {}", display(fval)));
         }
 
-        match op {
-            "TON" | "TOF" | "TP" | "RTO" | "TONR" => {
+        let w = references.writers(addr);
+        if !w.is_empty() {
+            let prefix = if w.len() == 1 {
+                "Escrito na rede"
+            } else {
+                "Escrito nas redes"
+            };
+            writers = Some(format!("{prefix} {}", format_rungs(&w)));
+        } else if addr.area.is_input() {
+            writers = Some("Entrada de campo (planta / E/S)".into());
+        } else if addr.area == Area::System {
+            writers = Some("Bit de sistema do CLP".into());
+        }
+
+        let r = references.readers(addr);
+        if !r.is_empty() {
+            let prefix = if r.len() == 1 {
+                "Lido na rede"
+            } else {
+                "Lido nas redes"
+            };
+            readers = Some(format!("{prefix} {}", format_rungs(&r)));
+        }
+    }
+
+    match op {
+        "TON" | "TOF" | "TP" | "RTO" | "TONR" => {
+            if let Some(addr) = primary {
                 let et = sim
                     .plc
                     .memory
@@ -1158,7 +1847,9 @@ fn build_tooltip(
                     }
                 }
             }
-            "CTU" | "CTD" | "CTUD" => {
+        }
+        "CTU" | "CTD" | "CTUD" => {
+            if let Some(addr) = primary {
                 let cv = sim
                     .plc
                     .memory
@@ -1190,41 +1881,116 @@ fn build_tooltip(
                     live_lines.push(("Saída Q".into(), display(q)));
                 }
             }
-            _ => {
-                if let Ok(val) = sim.plc.memory.read(addr) {
-                    live_lines.push(("Valor".into(), display(val)));
-                    if (addr.area.is_input() || addr.area.is_output())
-                        && let Ok(field) = sim.plc.memory.field(addr)
-                        && field != val
-                    {
-                        live_lines.push(("Campo".into(), display(field)));
-                    }
-                }
+        }
+        _ if compare_symbol(op).is_some() => {
+            push_arg(&mut live_lines, "Entrada A", 0);
+            push_arg(&mut live_lines, "Entrada B", 1);
+            if online {
+                live_lines.push((
+                    "Resultado".into(),
+                    if !before {
+                        "0 (EN desligado)".into()
+                    } else if on {
+                        "1 (verdadeiro)".into()
+                    } else {
+                        "0 (falso)".into()
+                    },
+                ));
             }
         }
-
-        let w = references.writers(addr);
-        if !w.is_empty() {
-            let prefix = if w.len() == 1 {
-                "Escrito na rede"
-            } else {
-                "Escrito nas redes"
-            };
-            writers = Some(format!("{prefix} {}", format_rungs(&w)));
-        } else if addr.area.is_input() {
-            writers = Some("Entrada de campo (planta / E/S)".into());
-        } else if addr.area == Area::System {
-            writers = Some("Bit de sistema do CLP".into());
+        "MOVE" | "NEG" | "ABS" | "NOT" | "CONV" | "ROUND" | "TRUNC" | "SQRT" => {
+            push_arg(&mut live_lines, "Entrada", 0);
+            push_arg(&mut live_lines, "Saída", 1);
+            if online {
+                live_lines.push((
+                    "EN / ENO".into(),
+                    format!("{} / {}", u8::from(before), u8::from(on)),
+                ));
+            }
         }
-
-        let r = references.readers(addr);
-        if !r.is_empty() {
-            let prefix = if r.len() == 1 {
-                "Lido na rede"
-            } else {
-                "Lido nas redes"
-            };
-            readers = Some(format!("{prefix} {}", format_rungs(&r)));
+        _ if binary_symbol(op).is_some() => {
+            push_arg(&mut live_lines, "Entrada A", 0);
+            push_arg(&mut live_lines, "Entrada B", 1);
+            push_arg(&mut live_lines, "Saída", 2);
+            if online {
+                live_lines.push((
+                    "EN / ENO".into(),
+                    format!("{} / {}", u8::from(before), u8::from(on)),
+                ));
+            }
+        }
+        "LIMIT" => {
+            push_arg(&mut live_lines, "Mínimo", 0);
+            push_arg(&mut live_lines, "Entrada", 1);
+            push_arg(&mut live_lines, "Máximo", 2);
+            push_arg(&mut live_lines, "Saída", 3);
+        }
+        "MIN" | "MAX" => {
+            if args.len() >= 3 {
+                let last = args.len() - 1;
+                for i in 0..last {
+                    push_arg(&mut live_lines, &format!("Entrada {}", i + 1), i);
+                }
+                push_arg(&mut live_lines, "Saída", last);
+            }
+        }
+        "SEL" => {
+            push_arg(&mut live_lines, "Seletor G", 0);
+            push_arg(&mut live_lines, "IN0", 1);
+            push_arg(&mut live_lines, "IN1", 2);
+            push_arg(&mut live_lines, "Saída", 3);
+        }
+        "NORM_X" | "SCALE_X" => {
+            push_arg(&mut live_lines, "Mínimo", 0);
+            push_arg(&mut live_lines, "Valor", 1);
+            push_arg(&mut live_lines, "Máximo", 2);
+            push_arg(&mut live_lines, "Saída", 3);
+        }
+        "PID" => {
+            push_arg(&mut live_lines, "Setpoint (SP)", 0);
+            push_arg(&mut live_lines, "Processo (PV)", 1);
+            if let Some(auto) = args.get(5).and_then(|t| operand_value(sim, t)) {
+                live_lines.push((
+                    "Modo".into(),
+                    if auto.as_number() != 0.0 {
+                        "Automático".into()
+                    } else {
+                        "Manual".into()
+                    },
+                ));
+            }
+            push_arg(&mut live_lines, "Saída", 7);
+        }
+        "SR" | "RS" => {
+            if online {
+                live_lines.push(("Entrada S".into(), u8::from(before).to_string()));
+            }
+            push_arg(&mut live_lines, "Reset R", 1);
+            push_arg(&mut live_lines, "Saída Q", 0);
+        }
+        "TEST_BIT" | "SET_BIT" | "RESET_BIT" | "OUT_BIT" => {
+            push_arg(&mut live_lines, "Palavra", 0);
+            push_arg(&mut live_lines, "Bit", 1);
+            if let (Some(w), Some(b)) = (
+                args.first().and_then(|t| operand_value(sim, t)),
+                args.get(1).and_then(|t| operand_value(sim, t)),
+            ) && let Some((idx, bit)) = bit_value_of(w, b)
+            {
+                live_lines.push((format!("Estado bit {idx}"), bit.to_string()));
+            }
+        }
+        _ => {
+            if let Some(addr) = primary
+                && let Ok(val) = sim.plc.memory.read(addr)
+            {
+                live_lines.push(("Valor".into(), display(val)));
+                if (addr.area.is_input() || addr.area.is_output())
+                    && let Ok(field) = sim.plc.memory.field(addr)
+                    && field != val
+                {
+                    live_lines.push(("Campo".into(), display(field)));
+                }
+            }
         }
     }
 
@@ -1344,6 +2110,49 @@ fn instruction_summary(op: &str) -> (&'static str, &'static str) {
         "NEG" | "ABS" => (
             "Operação numérica",
             "Transforma o valor e grava no destino.",
+        ),
+        "CONV" => (
+            "Conversão de tipo",
+            "Converte o valor numérico para o tipo do destino.",
+        ),
+        "ROUND" => (
+            "Arredondar",
+            "Arredonda o valor REAL para o inteiro mais próximo.",
+        ),
+        "TRUNC" => (
+            "Truncar",
+            "Descarta a parte decimal do valor REAL em direção a zero.",
+        ),
+        "LIMIT" => (
+            "Limitar faixa",
+            "Mantém a entrada entre o mínimo e o máximo no destino.",
+        ),
+        "MIN" => ("Mínimo", "Grava o menor valor entre as entradas."),
+        "MAX" => ("Máximo", "Grava o maior valor entre as entradas."),
+        "SEL" => (
+            "Seletor (MUX 2:1)",
+            "Copia IN0 quando G = 0 ou IN1 quando G = 1.",
+        ),
+        "SQRT" => ("Raiz quadrada", "Calcula √X e grava como REAL no destino."),
+        "EXPT" => (
+            "Potência",
+            "Calcula base elevada ao expoente e grava como REAL.",
+        ),
+        "TEST_BIT" => (
+            "Testar bit na palavra",
+            "Conduz quando o bit selecionado na palavra está em 1.",
+        ),
+        "SET_BIT" => (
+            "Ligar bit na palavra",
+            "Coloca o bit selecionado da palavra em 1 quando energizada.",
+        ),
+        "RESET_BIT" => (
+            "Desligar bit na palavra",
+            "Zera o bit selecionado da palavra quando energizada.",
+        ),
+        "OUT_BIT" => (
+            "Escrever bit na palavra",
+            "Grava a continuidade da rede no bit selecionado da palavra.",
         ),
         "LABEL" | "JMP" | "SUBROUTINE" | "CALL" | "RET" | "END" => (
             "Controle de fluxo",
@@ -1791,7 +2600,15 @@ mod tests {
         }
 
         // Timer block tooltip shows ET / PT, summary, and writer rung 02.
-        let ton_tip = build_tooltip("TON", &["T0".into(), "T#2s".into()], &sim, &refs, true);
+        let ton_tip = build_tooltip(
+            "TON",
+            &["T0".into(), "T#2s".into()],
+            &sim,
+            &refs,
+            true,
+            true,
+            false,
+        );
         assert!(ton_tip.title.starts_with("TON"));
         assert!(
             ton_tip
@@ -1804,7 +2621,7 @@ mod tests {
         assert_eq!(ton_tip.writers.as_deref(), Some("Escrito na rede 02"));
 
         // Contact reading MAIN points to writer rung 01 and live value 1.
-        let main_tip = build_tooltip("NO", &["MAIN".into()], &sim, &refs, true);
+        let main_tip = build_tooltip("NO", &["MAIN".into()], &sim, &refs, true, true, true);
         assert_eq!(main_tip.writers.as_deref(), Some("Escrito na rede 01"));
         assert!(
             main_tip
@@ -1814,7 +2631,7 @@ mod tests {
         );
 
         // Input contact without Ladder writer explains it comes from field I/O.
-        let start_tip = build_tooltip("NO", &["START".into()], &sim, &refs, true);
+        let start_tip = build_tooltip("NO", &["START".into()], &sim, &refs, true, true, true);
         assert_eq!(
             start_tip.writers.as_deref(),
             Some("Entrada de campo (planta / E/S)")
@@ -1895,6 +2712,343 @@ mod tests {
 
         let timers = search(&project.program, &project.profile, &project.tags, "TON");
         assert!(!timers.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn live_values_render_in_comparators_move_math_l1_and_analog_blocks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut project = LESSONS
+            .iter()
+            .find(|l| l.id == "motor")
+            .ok_or("missing motor lesson")?
+            .project()?;
+        project.program = [
+            "NO($ON) MOVE(12, MW0)",
+            "NO($ON) ADD(MW0, 8, MW1)",
+            "GT(MW1, 15) COIL(M0.0)",
+            "LT(MW1, 10) COIL(M0.1)",
+            "NO($ON) LIMIT(0, MW1, 18, MW2)",
+            "NO($ON) SEL(M0.0, 100, 200, MW3)",
+            "NO($ON) SET_BIT(MW4, 3)",
+            "NO($ON) NORM_X(0, MW1, 40, MR0)",
+        ]
+        .join("\n")
+        .parse()?;
+        let editor = Editor::new(project.clone());
+        let mut sim = Simulation::new(&project)?;
+        let refs =
+            clp_ladder::compile(&project.program, &project.profile, &project.tags)?.references;
+        sim.mode(Mode::Run)?;
+        sim.tick(false)?;
+
+        let ctx = Context::default();
+        crate::style::configure(&ctx);
+        let mut pulses = PulseTracker::default();
+        // Tall viewport ensures all 8 rungs are visible and rendered in one pass.
+        let mut shapes_on = Vec::new();
+        for _ in 0..3 {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(960.0, 1100.0))),
+                time: Some(0.2),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    show(
+                        ui,
+                        &editor,
+                        &sim,
+                        &refs,
+                        View {
+                            online: true,
+                            zoom: 1.0,
+                            highlighted: &[],
+                            linked_hover: None,
+                            scroll_to_rung: None,
+                            active_phase: sim.plc.phase(),
+                        },
+                        &mut pulses,
+                    );
+                });
+            });
+            out.textures_delta.clear();
+            shapes_on = out.shapes;
+        }
+        let texts: Vec<String> = shapes_on
+            .iter()
+            .filter_map(|item| match &item.shape {
+                Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+
+        assert!(
+            texts.iter().any(|t| t == "12 → 12"),
+            "expected MOVE live values, got {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t == "12 + 8 → 20"),
+            "expected ADD live values, got {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t == "20 > 15 → 1"),
+            "expected conducting GT live values, got {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t == "20 < 10 → 0"),
+            "expected non-conducting LT live values, got {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t == "[0..18] 20 → 18"),
+            "expected LIMIT live values, got {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t == "G=1 (100|200) → 200"),
+            "expected SEL live values, got {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t == "b3 = 1 (8)"),
+            "expected SET_BIT live values, got {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t == "20 → 0.5"),
+            "expected NORM_X live values, got {texts:?}"
+        );
+
+        // Tooltips also report all inputs and output for functional blocks.
+        let add_tip = build_tooltip(
+            "ADD",
+            &["MW0".into(), "8".into(), "MW1".into()],
+            &sim,
+            &refs,
+            true,
+            true,
+            true,
+        );
+        assert!(
+            add_tip
+                .live_lines
+                .iter()
+                .any(|(k, v)| k.starts_with("Entrada A") && v == "12")
+        );
+        assert!(
+            add_tip
+                .live_lines
+                .iter()
+                .any(|(k, v)| k.starts_with("Entrada B") && v == "8")
+        );
+        assert!(
+            add_tip
+                .live_lines
+                .iter()
+                .any(|(k, v)| k.starts_with("Saída") && v == "20")
+        );
+
+        let gt_tip = build_tooltip(
+            "GT",
+            &["MW1".into(), "15".into()],
+            &sim,
+            &refs,
+            true,
+            true,
+            true,
+        );
+        assert!(
+            gt_tip
+                .live_lines
+                .iter()
+                .any(|(k, v)| k == "Resultado" && v.contains("verdadeiro"))
+        );
+
+        // Offline mode omits live evaluation lines.
+        let (shapes_off, _) = run_grid(&ctx, &editor, &sim, &refs, false, 0.2, &mut pulses);
+        let texts_off: Vec<String> = shapes_off
+            .iter()
+            .filter_map(|item| match &item.shape {
+                Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !texts_off.iter().any(|t| t == "12 + 8 → 20"),
+            "offline mode must not display live math values"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pid_and_scale_blocks_render_live_values_and_progress_bars()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let project = LESSONS
+            .iter()
+            .find(|l| l.id == "oven")
+            .ok_or("missing oven lesson")?
+            .project()?;
+        let editor = Editor::new(project.clone());
+        let mut sim = Simulation::new(&project)?;
+        let refs =
+            clp_ladder::compile(&project.program, &project.profile, &project.tags)?.references;
+        sim.mode(Mode::Run)?;
+        for _ in 0..30 {
+            sim.tick(false)?;
+        }
+
+        let ctx = Context::default();
+        crate::style::configure(&ctx);
+        let mut pulses = PulseTracker::default();
+        let (shapes, _) = run_grid(&ctx, &editor, &sim, &refs, true, 0.2, &mut pulses);
+        let texts: Vec<String> = shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|t| t.contains(" / ") && t.contains(" → ")),
+            "expected PID live SP/PV -> OUT line, got {texts:?}"
+        );
+        let bars = shapes
+            .iter()
+            .filter(|item| {
+                matches!(
+                    &item.shape,
+                    Shape::Rect(r) if (r.fill == BLUE || r.fill == LIVE) && (r.rect.height() - 6.0).abs() < 0.5
+                )
+            })
+            .count();
+        assert!(
+            bars >= 2,
+            "expected progress bars on PID / NORM_X / SCALE_X, got {bars}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn conduction_animations_ease_smoothly_and_settle() {
+        let mut tracker = PulseTracker::default();
+        let key = anim_key(&Cursor::root(0, 0), 1, 0);
+
+        // Initial observation snaps directly to the current state without animation.
+        tracker.begin_frame();
+        let (v0, anim0) = tracker.conduction_level(key, false, 1.0);
+        assert_eq!(v0, 0.0);
+        assert!(!anim0);
+
+        // Turning on starts a 120 ms ease-out rise.
+        tracker.begin_frame();
+        let (v1, anim1) = tracker.conduction_level(key, true, 1.0);
+        assert_eq!(v1, 0.0);
+        assert!(anim1);
+
+        tracker.begin_frame();
+        let (mid_up, anim_up) = tracker.conduction_level(key, true, 1.06);
+        assert!(
+            mid_up > 0.5 && mid_up < 1.0,
+            "expected ease-out > 0.5 at halfway, got {mid_up}"
+        );
+        assert!(anim_up);
+
+        tracker.begin_frame();
+        let (done_up, anim_done) = tracker.conduction_level(key, true, 1.15);
+        assert_eq!(done_up, 1.0);
+        assert!(!anim_done);
+
+        // Turning off starts a 180 ms ease-out decay and settles cleanly.
+        tracker.begin_frame();
+        let (_, anim_fall0) = tracker.conduction_level(key, false, 2.0);
+        assert!(anim_fall0);
+        tracker.begin_frame();
+        let (mid_down, anim_down) = tracker.conduction_level(key, false, 2.09);
+        assert!(
+            mid_down > 0.0 && mid_down < 0.5,
+            "expected smooth fall < 0.5 at halfway, got {mid_down}"
+        );
+        assert!(anim_down);
+
+        // Interrupting mid-fall reverses smoothly from the current intermediate level.
+        tracker.begin_frame();
+        let (rev_start, anim_rev) = tracker.conduction_level(key, true, 2.09);
+        assert!((rev_start - mid_down).abs() < 1e-4);
+        assert!(anim_rev);
+
+        tracker.begin_frame();
+        let (rev_done, anim_rev_done) = tracker.conduction_level(key, true, 2.25);
+        assert_eq!(rev_done, 1.0);
+        assert!(!anim_rev_done);
+
+        // Progress bar smoothing also settles cleanly.
+        let bar_key = anim_key(&Cursor::root(0, 0), 10, 0);
+        tracker.begin_frame();
+        let (b0, ba0) = tracker.bar_ratio(bar_key, 0.2, 3.0);
+        assert!((b0 - 0.2).abs() < 1e-4 && !ba0);
+        tracker.begin_frame();
+        let (_, ba1) = tracker.bar_ratio(bar_key, 0.8, 3.0);
+        assert!(ba1);
+        tracker.begin_frame();
+        let (b_mid, ba_mid) = tracker.bar_ratio(bar_key, 0.8, 3.045);
+        assert!(b_mid > 0.5 && b_mid < 0.8 && ba_mid);
+        tracker.begin_frame();
+        let (b_done, ba_done) = tracker.bar_ratio(bar_key, 0.8, 3.12);
+        assert!((b_done - 0.8).abs() < 1e-4 && !ba_done);
+    }
+
+    #[test]
+    fn grid_renders_intermediate_wire_transition_and_settles_after_fall()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let project = LESSONS
+            .iter()
+            .find(|l| l.id == "motor")
+            .ok_or("missing motor lesson")?
+            .project()?;
+        let editor = Editor::new(project.clone());
+        let mut sim = Simulation::new(&project)?;
+        let refs = CrossReference::default();
+        sim.mode(Mode::Run)?;
+        sim.plant.set_control("start", Value::Bool(true))?;
+        sim.tick(false)?;
+        sim.plc.pause();
+
+        let ctx = Context::default();
+        crate::style::configure(&ctx);
+        let mut pulses = PulseTracker::default();
+
+        // Stabilize energized state at t = 1.0 (beyond 300ms pulse window once we settle).
+        let _ = run_grid(&ctx, &editor, &sim, &refs, true, 1.0, &mut pulses);
+
+        // Turn off START + STOP to drop conduction on the coil, then advance 1 scan while paused.
+        sim.plant.set_control("start", Value::Bool(false))?;
+        sim.plant.set_control("stop", Value::Bool(true))?;
+        sim.tick(true)?;
+
+        // Start fall at t = 2.0, sample halfway at t = 2.09 (inside 180 ms fall).
+        let _ = run_grid(&ctx, &editor, &sim, &refs, true, 2.0, &mut pulses);
+        let (mid_shapes, mid_delay) = run_grid(&ctx, &editor, &sim, &refs, true, 2.09, &mut pulses);
+        let has_blended_wire = mid_shapes.iter().any(|item| match item.shape {
+            Shape::LineSegment { stroke, .. } => {
+                stroke.width > 1.7
+                    && stroke.width < 2.8
+                    && stroke.color != LIVE
+                    && stroke.color != SUB
+            }
+            _ => false,
+        });
+        assert!(
+            has_blended_wire,
+            "expected smoothly interpolated wire width/color during fall transition"
+        );
+        assert!(
+            mid_delay <= Duration::from_millis(20),
+            "active conduction fade must request repaint"
+        );
+
+        // Once both the 180 ms conduction fall and 300 ms pulse complete, repaints stop.
+        let (_, settled_delay) = run_grid(&ctx, &editor, &sim, &refs, true, 2.45, &mut pulses);
+        assert!(
+            settled_delay > Duration::from_millis(100),
+            "paused grid should stop repainting once conduction fade settles"
+        );
         Ok(())
     }
 }
