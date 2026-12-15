@@ -125,7 +125,7 @@ impl Workbench {
                 if pref != self.theme {
                     self.theme = pref;
                     ui.ctx().set_theme(pref);
-                    if self.persistence {
+                    if self.is_platform_storage() {
                         platform::save_theme(pref);
                     }
                     ui.close();
@@ -173,7 +173,7 @@ impl Workbench {
                 {
                     self.theme = next_theme;
                     ui.ctx().set_theme(next_theme);
-                    if self.persistence {
+                    if self.is_platform_storage() {
                         platform::save_theme(next_theme);
                     }
                 }
@@ -270,8 +270,9 @@ impl Workbench {
             app.share = share;
             app.progress = self.progress.clone();
             app.progress_persist = self.progress_persist;
-            app.persistence = self.persistence;
+            app.storage = self.storage.clone();
             app.recent_files = self.recent_files.clone();
+            app.recovery = self.recovery.take();
             if let Some(file) = path {
                 app.set_path(file);
             }
@@ -305,14 +306,18 @@ impl Workbench {
             }
         });
         if restore && let Some(draft) = self.recovery.take() {
-            let persistence = self.persistence;
+            let storage = self.storage.clone();
             let recent = self.recent_files.clone();
             let theme = self.theme;
             if let Some(mut app) = self.record_result(Self::new(draft.project)) {
                 app.theme = theme;
-                app.persistence = persistence;
+                app.storage = storage;
                 app.recent_files = recent;
                 app.open_path = draft.origin;
+                if let Some(text) = draft.pending_text {
+                    app.source = text;
+                    app.page = Page::Text;
+                }
                 // Mark as unsaved so the student is prompted to save the recovered draft.
                 app.saved = u64::MAX;
                 app.autosaved_notice = true;
@@ -320,9 +325,7 @@ impl Workbench {
                 *self = app;
             }
         } else if discard {
-            self.recovery = None;
-            self.clear_autosave_state();
-            self.log("Rascunho anterior descartado", false);
+            self.discard_recovery();
         }
     }
 
@@ -354,7 +357,7 @@ impl Workbench {
             ui.separator();
             if ui.button("Limpar recentes").clicked() {
                 self.recent_files.clear();
-                if self.persistence {
+                if self.is_platform_storage() {
                     platform::clear_recent();
                 }
                 ui.close();

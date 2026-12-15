@@ -14,6 +14,7 @@ const MAX_RECENT: usize = 8;
 pub struct SessionDraft {
     pub ron: String,
     pub origin: Option<PathBuf>,
+    pub pending_text: Option<String>,
 }
 
 /// Saved student progress across lessons (best stars 1..=3) and fault-hunt high score.
@@ -155,11 +156,16 @@ pub fn clear_recent() {
     }
 }
 
-pub fn save_autosave(ron: &str, origin: Option<&Path>) -> io::Result<()> {
+pub fn save_autosave(
+    ron: &str,
+    origin: Option<&Path>,
+    pending_text: Option<&str>,
+) -> io::Result<bool> {
     let Some(data) = data_dir() else {
-        return Ok(());
+        return Ok(false);
     };
-    save_autosave_in(&data, ron, origin)
+    save_autosave_in(&data, ron, origin, pending_text)?;
+    Ok(true)
 }
 
 pub fn load_autosave() -> Option<SessionDraft> {
@@ -217,7 +223,12 @@ fn recent_files_in(config: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn save_autosave_in(data: &Path, ron: &str, origin: Option<&Path>) -> io::Result<()> {
+pub(crate) fn save_autosave_in(
+    data: &Path,
+    ron: &str,
+    origin: Option<&Path>,
+    pending_text: Option<&str>,
+) -> io::Result<()> {
     fs::create_dir_all(data)?;
     let target = data.join("autosave.ron");
     let staging = data.join("autosave.ron.tmp");
@@ -232,10 +243,21 @@ fn save_autosave_in(data: &Path, ron: &str, origin: Option<&Path>) -> io::Result
     } else if origin_file.exists() {
         let _ = fs::remove_file(origin_file);
     }
+    let source_file = data.join("autosave-source");
+    if let Some(text) = pending_text {
+        let staging_src = data.join("autosave-source.tmp");
+        fs::write(&staging_src, text)?;
+        if source_file.exists() {
+            let _ = fs::remove_file(&source_file);
+        }
+        fs::rename(&staging_src, &source_file)?;
+    } else if source_file.exists() {
+        let _ = fs::remove_file(source_file);
+    }
     Ok(())
 }
 
-fn load_autosave_in(data: &Path) -> Option<SessionDraft> {
+pub(crate) fn load_autosave_in(data: &Path) -> Option<SessionDraft> {
     let ron = fs::read_to_string(data.join("autosave.ron")).ok()?;
     if ron.trim().is_empty() {
         return None;
@@ -245,13 +267,20 @@ fn load_autosave_in(data: &Path) -> Option<SessionDraft> {
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
-    Some(SessionDraft { ron, origin })
+    let pending_text = fs::read_to_string(data.join("autosave-source")).ok();
+    Some(SessionDraft {
+        ron,
+        origin,
+        pending_text,
+    })
 }
 
-fn clear_autosave_in(data: &Path) {
+pub(crate) fn clear_autosave_in(data: &Path) {
     let _ = fs::remove_file(data.join("autosave.ron"));
     let _ = fs::remove_file(data.join("autosave.ron.tmp"));
     let _ = fs::remove_file(data.join("autosave-origin"));
+    let _ = fs::remove_file(data.join("autosave-source"));
+    let _ = fs::remove_file(data.join("autosave-source.tmp"));
 }
 
 fn save_theme_in(config: &Path, pref: ThemePreference) {
@@ -373,12 +402,13 @@ mod tests {
         let dir = temp_dir("autosave");
         assert_eq!(load_autosave_in(&dir), None);
         let origin = dir.join("tank.ron");
-        save_autosave_in(&dir, "(project: 1)", Some(&origin))?;
+        save_autosave_in(&dir, "(project: 1)", Some(&origin), Some("NO(A) COIL(B)"))?;
         assert_eq!(
             load_autosave_in(&dir),
             Some(SessionDraft {
                 ron: "(project: 1)".into(),
                 origin: Some(origin),
+                pending_text: Some("NO(A) COIL(B)".into()),
             })
         );
         clear_autosave_in(&dir);
