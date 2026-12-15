@@ -1,0 +1,473 @@
+# Cartas U4a: temporizadores.
+
+[[cards]]
+instruction = "TON"
+name = "Temporizador na energização (TON)"
+category = "timer"
+summary = "Liga a saída após a entrada ficar ativa pelo tempo ajustado."
+description = "O TON conta o tempo enquanto a entrada IN permanece em 1. Enquanto a contagem não alcança o preset PT, a saída Q fica em 0 e o tempo decorrido aparece em ET. Ao atingir PT, Q vai para 1 e permanece assim enquanto IN continuar ativa. Se IN cair antes do fim, a contagem zera e Q nunca liga."
+common_errors = [
+  "Achar que TON conta mesmo com a entrada IN em 0.",
+  "Trocar o preset PT por um número sem unidade de tempo, como 300 em vez de T#300ms.",
+  "Reutilizar a mesma instância T1 em outro temporizador; cada instância pertence a uma única instrução.",
+]
+
+[[cards.inputs]]
+name = "IN"
+kind = "BOOL"
+description = "Continuidade que habilita a contagem."
+
+[[cards.inputs]]
+name = "Reset"
+kind = "BOOL (opcional)"
+description = "Terceiro operando opcional que zera a contagem e a saída."
+
+[[cards.outputs]]
+name = "Q"
+kind = "BOOL"
+description = "Liga quando o tempo decorrido alcança PT."
+
+[[cards.outputs]]
+name = "ET"
+kind = "TIME"
+description = "Tempo decorrido desde a subida de IN, limitado a PT."
+
+[[cards.parameters]]
+name = "Instância"
+kind = "T0 ou timer do perfil"
+description = "Endereço da instância na área de timers."
+
+[[cards.parameters]]
+name = "PT"
+kind = "TIME"
+description = "Tempo de espera ajustado para ligar a saída."
+
+[cards.example]
+program = "NO(Start) TON(T1, T#300ms) COIL(Lamp)"
+tags = { Start = "%IX0.0", Lamp = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Start = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Start = true }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 400
+inputs = { Start = true }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 500
+inputs = { Start = false }
+outputs = { Lamp = false }
+
+[cards.profiles.iec]
+name = "TON"
+form = "NO(%IX0.0) TON(T0, T#5s)"
+
+[cards.profiles.siemens]
+name = "TON"
+form = "NO(I0.0) TON(T0, T#5s)"
+
+[cards.profiles.slc]
+name = "TON"
+form = "XIC(I:0/0) TON(T4:0, T#5s)"
+
+[cards.profiles.mitsubishi]
+name = "TON"
+form = "LD(X0) OUT T0 K10"
+
+[cards.profiles.clic]
+name = "TON"
+form = "NO(I1) TON(T1, T#5s)"
+
+[[cards]]
+instruction = "TOF"
+name = "Temporizador na desenergização (TOF)"
+category = "timer"
+summary = "Mantém a saída ligada por PT depois que a entrada cai."
+description = "O TOF liga a saída Q assim que a entrada IN recebe energia. Quando IN cai, o temporizador começa a contar e mantém Q em 1 até completar o preset PT. Se IN voltar a 1 antes do fim, a contagem é cancelada e Q continua ligado. Terminado o tempo com IN em 0, Q desliga e ET vai para PT."
+common_errors = [
+  "Usar TOF para atrasar a partida; ele liga a saída na hora e só atrasa o desligamento.",
+  "Esperar que a contagem continue com IN novamente em 1; a subida cancela o atraso de queda.",
+  "Reutilizar a mesma instância em outro temporizador.",
+]
+
+[[cards.inputs]]
+name = "IN"
+kind = "BOOL"
+description = "Continuidade que mantém a saída ligada ou inicia o atraso de queda."
+
+[[cards.inputs]]
+name = "Reset"
+kind = "BOOL (opcional)"
+description = "Terceiro operando opcional que zera a contagem e desliga Q."
+
+[[cards.outputs]]
+name = "Q"
+kind = "BOOL"
+description = "Liga com IN em 1 e desliga PT depois que IN cai."
+
+[[cards.outputs]]
+name = "ET"
+kind = "TIME"
+description = "Tempo decorrido desde a queda de IN."
+
+[[cards.parameters]]
+name = "Instância"
+kind = "T0 ou timer do perfil"
+description = "Endereço da instância na área de timers."
+
+[[cards.parameters]]
+name = "PT"
+kind = "TIME"
+description = "Tempo em que a saída permanece ligada após a queda."
+
+[cards.example]
+program = "NO(Start) TOF(T1, T#300ms) COIL(Lamp)"
+tags = { Start = "%IX0.0", Lamp = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Start = true }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Start = false }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 400
+inputs = { Start = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 500
+inputs = { Start = true }
+outputs = { Lamp = true }
+
+[cards.profiles.iec]
+name = "TOF"
+form = "NO(%IX0.0) TOF(T0, T#5s)"
+
+[cards.profiles.siemens]
+name = "TOF"
+form = "NO(I0.0) TOF(T0, T#5s)"
+
+[cards.profiles.slc]
+name = "TOF"
+form = "XIC(I:0/0) TOF(T4:0, T#5s)"
+
+[cards.profiles.mitsubishi]
+name = "TOF"
+form = "LD(X0) TOF(T0, T#5s)"
+
+[cards.profiles.clic]
+name = "TOF"
+form = "NO(I1) TOF(T1, T#5s)"
+
+[[cards]]
+instruction = "TP"
+name = "Temporizador de pulso (TP)"
+category = "timer"
+summary = "Gera um pulso de duração fixa PT na subida da entrada."
+description = "O TP dispara quando a entrada IN passa de 0 para 1. A saída Q fica em 1 durante exatamente o tempo PT, mesmo que IN caia antes. Durante o pulso, novos acionamentos de IN são ignorados. Depois que o tempo termina, é preciso esperar IN cair e subir novamente para um novo pulso."
+common_errors = [
+  "Achar que soltar a entrada desliga o pulso antes do tempo.",
+  "Tentar redisparar o TP durante o pulso sem esperar a entrada cair.",
+  "Confundir TP com TON: com IN sempre em 1, o TP solta a saída em PT e o TON continua ligado.",
+]
+
+[[cards.inputs]]
+name = "IN"
+kind = "BOOL"
+description = "Subida que dispara o pulso de duração PT."
+
+[[cards.inputs]]
+name = "Reset"
+kind = "BOOL (opcional)"
+description = "Terceiro operando opcional que cancela o pulso e zera a contagem."
+
+[[cards.outputs]]
+name = "Q"
+kind = "BOOL"
+description = "Liga durante PT a partir da subida de IN."
+
+[[cards.outputs]]
+name = "ET"
+kind = "TIME"
+description = "Tempo decorrido do pulso em andamento."
+
+[[cards.parameters]]
+name = "Instância"
+kind = "T0 ou timer do perfil"
+description = "Endereço da instância na área de timers."
+
+[[cards.parameters]]
+name = "PT"
+kind = "TIME"
+description = "Duração fixa do pulso."
+
+[cards.example]
+program = "NO(Start) TP(T1, T#300ms) COIL(Lamp)"
+tags = { Start = "%IX0.0", Lamp = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Start = true }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Start = true }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Start = true }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 400
+inputs = { Start = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 500
+inputs = { Start = true }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 800
+inputs = { Start = true }
+outputs = { Lamp = false }
+
+[cards.profiles.iec]
+name = "TP"
+form = "NO(%IX0.0) TP(T0, T#5s)"
+
+[cards.profiles.siemens]
+name = "TP"
+form = "NO(I0.0) TP(T0, T#5s)"
+
+[cards.profiles.slc]
+name = "TP"
+form = "XIC(I:0/0) TP(T4:0, T#5s)"
+
+[cards.profiles.mitsubishi]
+name = "TP"
+form = "LD(X0) TP(T0, T#5s)"
+
+[cards.profiles.clic]
+name = "TP"
+form = "NO(I1) TP(T1, T#5s)"
+
+[[cards]]
+instruction = "RTO"
+name = "Temporizador retentivo (RTO)"
+category = "timer"
+summary = "Acumula o tempo ativo e guarda o valor quando a entrada cai."
+description = "O RTO soma o tempo em que a entrada IN permanece em 1. Se IN cair antes de completar PT, a saída Q desliga mas o tempo já acumulado fica guardado em ET. Quando IN volta a 1, a contagem continua de onde parou. Ao atingir PT, Q liga e permanece em 1 mesmo se IN cair, até que um reset ou uma nova partida zere a instância."
+common_errors = [
+  "Usar RTO esperando que ele zere sozinho quando IN cai; o tempo fica retido até o reset.",
+  "Confundir o terceiro operando do RTO com o preset; ele é o reset opcional.",
+  "Repetir a mesma instância em outro temporizador.",
+]
+
+[[cards.inputs]]
+name = "IN"
+kind = "BOOL"
+description = "Habilita a acumulação do tempo enquanto está em 1."
+
+[[cards.inputs]]
+name = "Reset"
+kind = "BOOL (opcional)"
+description = "Terceiro operando opcional que zera ET e Q quando está em 1."
+
+[[cards.outputs]]
+name = "Q"
+kind = "BOOL"
+description = "Liga quando o tempo acumulado alcança PT."
+
+[[cards.outputs]]
+name = "ET"
+kind = "TIME"
+description = "Tempo acumulado, preservado nas pausas."
+
+[[cards.parameters]]
+name = "Instância"
+kind = "T0 ou timer do perfil"
+description = "Endereço da instância retentiva na área de timers."
+
+[[cards.parameters]]
+name = "PT"
+kind = "TIME"
+description = "Tempo total a acumular."
+
+[cards.example]
+program = "NO(Start) RTO(T1, T#200ms, Reset) COIL(Lamp)"
+tags = { Start = "%IX0.0", Reset = "%IX0.1", Lamp = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Start = false, Reset = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Start = true, Reset = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Start = false, Reset = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Start = true, Reset = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 400
+inputs = { Start = true, Reset = false }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 500
+inputs = { Start = false, Reset = false }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 600
+inputs = { Start = false, Reset = true }
+outputs = { Lamp = false }
+
+[cards.profiles.iec]
+name = "RTO"
+form = "NO(%IX0.0) RTO(T0, T#5s, %IX0.1)"
+
+[cards.profiles.siemens]
+name = "RTO"
+form = "NO(I0.0) RTO(T0, T#5s, I0.1)"
+
+[cards.profiles.slc]
+name = "RTO"
+form = "XIC(I:0/0) RTO(T4:0, T#5s, I:0/1)"
+
+[cards.profiles.mitsubishi]
+name = "RTO"
+form = "LD(X0) RTO(T0, T#5s, X1)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "TONR"
+name = "Temporizador retentivo com partida (TONR)"
+category = "timer"
+summary = "Acumula tempo ativo como o RTO, com reset explícito."
+description = "O TONR é o temporizador retentivo de partida do padrão IEC. Ele acumula o tempo em que IN fica em 1 e conserva o total em ET quando IN cai. Ao completar PT, Q liga e continua ligado até que o reset seja acionado. No clpsim, TONR e RTO compartilham o mesmo comportamento retentivo com reset opcional."
+common_errors = [
+  "Achar que o TONR zera quando IN cai; o tempo só zera com reset ou partida a frio.",
+  "Esquecer o terceiro operando de reset e deixar a saída ligada indefinidamente.",
+  "Reutilizar a mesma instância em outro temporizador.",
+]
+
+[[cards.inputs]]
+name = "IN"
+kind = "BOOL"
+description = "Habilita a acumulação do tempo enquanto está em 1."
+
+[[cards.inputs]]
+name = "Reset"
+kind = "BOOL (opcional)"
+description = "Terceiro operando opcional que zera ET e Q quando está em 1."
+
+[[cards.outputs]]
+name = "Q"
+kind = "BOOL"
+description = "Liga quando o tempo acumulado alcança PT."
+
+[[cards.outputs]]
+name = "ET"
+kind = "TIME"
+description = "Tempo acumulado, preservado nas pausas."
+
+[[cards.parameters]]
+name = "Instância"
+kind = "T0 ou timer do perfil"
+description = "Endereço da instância retentiva na área de timers."
+
+[[cards.parameters]]
+name = "PT"
+kind = "TIME"
+description = "Tempo total a acumular."
+
+[cards.example]
+program = "NO(Start) TONR(T1, T#200ms, Reset) COIL(Lamp)"
+tags = { Start = "%IX0.0", Reset = "%IX0.1", Lamp = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Start = false, Reset = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Start = true, Reset = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Start = false, Reset = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Start = true, Reset = false }
+outputs = { Lamp = false }
+
+[[cards.timing]]
+at_ms = 400
+inputs = { Start = true, Reset = false }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 500
+inputs = { Start = false, Reset = false }
+outputs = { Lamp = true }
+
+[[cards.timing]]
+at_ms = 600
+inputs = { Start = false, Reset = true }
+outputs = { Lamp = false }
+
+[cards.profiles.iec]
+name = "TONR"
+form = "NO(%IX0.0) TONR(T0, T#5s, %IX0.1)"
+
+[cards.profiles.siemens]
+name = "TONR"
+form = "NO(I0.0) TONR(T0, T#5s, I0.1)"
+
+[cards.profiles.slc]
+name = "TONR"
+form = "XIC(I:0/0) TONR(T4:0, T#5s, I:0/1)"
+
+[cards.profiles.mitsubishi]
+name = "TONR"
+form = "LD(X0) TONR(T0, T#5s, X1)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"

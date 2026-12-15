@@ -1,0 +1,826 @@
+# Cartas U4a: lógica bit a bit e operações em bits de palavras.
+
+[[cards]]
+instruction = "AND"
+name = "E bit a bit (AND)"
+category = "logic"
+summary = "Faz a operação lógica E entre os bits de dois valores."
+description = "AND combina dois operandos INT ou DINT bit a bit com a regra do E lógico. Um bit do resultado só fica em 1 quando os dois bits correspondentes das entradas estão em 1. A instrução grava o resultado no terceiro operando e não aceita REAL nem TIME. Ela só executa quando a rede chega energizada."
+common_errors = [
+  "Usar REAL ou TIME no AND; a operação é apenas para palavras inteiras INT ou DINT.",
+  "Confundir AND bit a bit com o contato em série, que combina condições booleanas.",
+  "Esquecer que o destino precisa ser do mesmo tipo das entradas.",
+]
+
+[[cards.inputs]]
+name = "A"
+kind = "INT ou DINT"
+description = "Primeira palavra da operação."
+
+[[cards.inputs]]
+name = "B"
+kind = "Mesmo tipo de A"
+description = "Segunda palavra da operação."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo de A"
+description = "Recebe os bits que estão em 1 nas duas entradas."
+
+[cards.example]
+program = "AND(A, B, Result)"
+tags = { A = "%MW0", B = "%MW1", Result = "%MW2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { A = 6, B = 3 }
+outputs = { Result = 2 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { A = 12, B = 10 }
+outputs = { Result = 8 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { A = 0, B = 5 }
+outputs = { Result = 0 }
+
+[cards.profiles.iec]
+name = "AND"
+form = "AND(%MW0, %MW1, %MW2)"
+
+[cards.profiles.siemens]
+name = "AND"
+form = "AND(MW0, MW1, MW2)"
+
+[cards.profiles.slc]
+name = "AND"
+form = "AND(N7:0, N7:1, N7:2)"
+
+[cards.profiles.mitsubishi]
+name = "AND"
+form = "AND(D0, D1, D2)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "OR"
+name = "OU bit a bit (OR)"
+category = "logic"
+summary = "Faz a operação lógica OU entre os bits de dois valores."
+description = "OR combina dois operandos INT ou DINT bit a bit com a regra do OU lógico. Um bit do resultado fica em 1 quando pelo menos uma das entradas tem 1 naquela posição. O resultado é gravado no terceiro operando, que deve ter o mesmo tipo. A operação não aceita REAL nem TIME e depende da continuidade da rede."
+common_errors = [
+  "Usar REAL ou TIME no OR.",
+  "Confundir OR bit a bit com um ramo paralelo no Ladder.",
+  "Achar que o resultado terá mais bits que o maior operando; ele respeita a largura de INT ou DINT.",
+]
+
+[[cards.inputs]]
+name = "A"
+kind = "INT ou DINT"
+description = "Primeira palavra da operação."
+
+[[cards.inputs]]
+name = "B"
+kind = "Mesmo tipo de A"
+description = "Segunda palavra da operação."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo de A"
+description = "Recebe os bits que estão em 1 em pelo menos uma entrada."
+
+[cards.example]
+program = "OR(A, B, Result)"
+tags = { A = "%MW0", B = "%MW1", Result = "%MW2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { A = 6, B = 3 }
+outputs = { Result = 7 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { A = 12, B = 10 }
+outputs = { Result = 14 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { A = 0, B = 5 }
+outputs = { Result = 5 }
+
+[cards.profiles.iec]
+name = "OR"
+form = "OR(%MW0, %MW1, %MW2)"
+
+[cards.profiles.siemens]
+name = "OR"
+form = "OR(MW0, MW1, MW2)"
+
+[cards.profiles.slc]
+name = "OR"
+form = "OR(N7:0, N7:1, N7:2)"
+
+[cards.profiles.mitsubishi]
+name = "OR"
+form = "OR(D0, D1, D2)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "XOR"
+name = "OU exclusivo bit a bit (XOR)"
+category = "logic"
+summary = "Deixa o bit em 1 quando as duas entradas diferem naquela posição."
+description = "XOR combina dois operandos INT ou DINT bit a bit com a regra do OU exclusivo. O bit do resultado fica em 1 somente quando os bits correspondentes das entradas são diferentes. Se as duas entradas tiverem o mesmo bit, o resultado fica em 0. A instrução grava no terceiro operando e não aceita REAL nem TIME."
+common_errors = [
+  "Usar REAL ou TIME no XOR.",
+  "Esperar que dois bits iguais em 1 resultem em 1; em XOR, 1 com 1 dá 0.",
+  "Esquecer que o destino precisa ter o mesmo tipo e ser gravável.",
+]
+
+[[cards.inputs]]
+name = "A"
+kind = "INT ou DINT"
+description = "Primeira palavra da operação."
+
+[[cards.inputs]]
+name = "B"
+kind = "Mesmo tipo de A"
+description = "Segunda palavra da operação."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo de A"
+description = "Recebe os bits que diferem entre A e B."
+
+[cards.example]
+program = "XOR(A, B, Result)"
+tags = { A = "%MW0", B = "%MW1", Result = "%MW2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { A = 6, B = 3 }
+outputs = { Result = 5 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { A = 12, B = 10 }
+outputs = { Result = 6 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { A = 5, B = 5 }
+outputs = { Result = 0 }
+
+[cards.profiles.iec]
+name = "XOR"
+form = "XOR(%MW0, %MW1, %MW2)"
+
+[cards.profiles.siemens]
+name = "XOR"
+form = "XOR(MW0, MW1, MW2)"
+
+[cards.profiles.slc]
+name = "XOR"
+form = "XOR(N7:0, N7:1, N7:2)"
+
+[cards.profiles.mitsubishi]
+name = "XOR"
+form = "XOR(D0, D1, D2)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "NOT"
+name = "Negação bit a bit (NOT)"
+category = "logic"
+summary = "Inverte todos os bits de uma palavra inteira."
+description = "NOT lê uma palavra INT ou DINT e grava no destino o valor com todos os bits invertidos. O 0 vira 1 e o 1 vira 0 em cada posição, por isso o resultado de inverter zero em INT é -1. A instrução é unária e recebe apenas a origem e o destino, ambos do mesmo tipo. Ela só age quando a rede chega energizada."
+common_errors = [
+  "Achar que NOT de 0 resulta em 0; a inversão de todos os bits de zero dá -1.",
+  "Passar REAL ou TIME para NOT.",
+  "Usar NOT como contato NF em uma condição; para um bit BOOL use o contato NC ou a bobina negada.",
+]
+
+[[cards.inputs]]
+name = "Valor"
+kind = "INT ou DINT"
+description = "Palavra cujos bits serão invertidos."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo da entrada"
+description = "Recebe a palavra com todos os bits invertidos."
+
+[cards.example]
+program = "NOT(A, Result)"
+tags = { A = "%MW0", Result = "%MW1" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { A = 0 }
+outputs = { Result = -1 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { A = 5 }
+outputs = { Result = -6 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { A = -1 }
+outputs = { Result = 0 }
+
+[cards.profiles.iec]
+name = "NOT"
+form = "NOT(%MW0, %MW1)"
+
+[cards.profiles.siemens]
+name = "NOT"
+form = "NOT(MW0, MW1)"
+
+[cards.profiles.slc]
+name = "NOT"
+form = "NOT(N7:0, N7:1)"
+
+[cards.profiles.mitsubishi]
+name = "NOT"
+form = "NOT(D0, D1)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "SHL"
+name = "Deslocar para a esquerda (SHL)"
+category = "logic"
+summary = "Desloca os bits de uma palavra para a esquerda, preenchendo com zeros."
+description = "SHL desloca os bits de uma palavra INT ou DINT para a esquerda pelo número de posições indicado. Os bits que saem pelo topo são descartados e as posições vazias à direita recebem zero. O resultado é gravado no terceiro operando, com o mesmo tipo da palavra. Se o deslocamento for maior ou igual à largura, o resultado vira zero."
+common_errors = [
+  "Achar que SHL preserva os bits que saem pela esquerda; eles são descartados.",
+  "Usar quantidade negativa; ela é rejeitada na compilação ou liga $OVERFLOW em tempo de execução.",
+  "Deslocar REAL ou TIME; a operação exige palavra INT ou DINT.",
+]
+
+[[cards.inputs]]
+name = "Valor"
+kind = "INT ou DINT"
+description = "Palavra cujos bits serão deslocados."
+
+[[cards.inputs]]
+name = "Posições"
+kind = "INT"
+description = "Quantidade de posições a deslocar."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo do valor"
+description = "Recebe a palavra deslocada com zeros à direita."
+
+[cards.example]
+program = "SHL(Value, Steps, Result)"
+tags = { Value = "%MW0", Steps = "%MW1", Result = "%MW2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Value = 1, Steps = 3 }
+outputs = { Result = 8 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Value = 3, Steps = 1 }
+outputs = { Result = 6 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Value = 1, Steps = 15 }
+outputs = { Result = -32768 }
+
+[cards.profiles.iec]
+name = "SHL"
+form = "SHL(%MW0, 3, %MW1)"
+
+[cards.profiles.siemens]
+name = "SHL"
+form = "SHL(MW0, 3, MW1)"
+
+[cards.profiles.slc]
+name = "SHL"
+form = "SHL(N7:0, 3, N7:1)"
+
+[cards.profiles.mitsubishi]
+name = "SHL"
+form = "SHL(D0, 3, D1)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "SHR"
+name = "Deslocar para a direita (SHR)"
+category = "logic"
+summary = "Desloca os bits de uma palavra para a direita, preenchendo com zeros."
+description = "SHR desloca os bits de uma palavra INT ou DINT para a direita pelo número de posições indicado. As posições vazias à esquerda recebem zero, então o deslocamento é lógico e não preserva o sinal. Os bits que saem pela direita são descartados e o resultado fica no terceiro operando. Um deslocamento maior ou igual à largura da palavra produz zero."
+common_errors = [
+  "Esperar que SHR de um número negativo continue negativo; ele preenche com zeros e vira positivo.",
+  "Usar quantidade negativa de posições.",
+  "Aplicar SHR em REAL ou TIME.",
+]
+
+[[cards.inputs]]
+name = "Valor"
+kind = "INT ou DINT"
+description = "Palavra cujos bits serão deslocados."
+
+[[cards.inputs]]
+name = "Posições"
+kind = "INT"
+description = "Quantidade de posições a deslocar."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo do valor"
+description = "Recebe a palavra deslocada com zeros à esquerda."
+
+[cards.example]
+program = "SHR(Value, Steps, Result)"
+tags = { Value = "%MW0", Steps = "%MW1", Result = "%MW2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Value = 8, Steps = 1 }
+outputs = { Result = 4 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Value = -1, Steps = 1 }
+outputs = { Result = 32767 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Value = 1, Steps = 1 }
+outputs = { Result = 0 }
+
+[cards.profiles.iec]
+name = "SHR"
+form = "SHR(%MW0, 1, %MW1)"
+
+[cards.profiles.siemens]
+name = "SHR"
+form = "SHR(MW0, 1, MW1)"
+
+[cards.profiles.slc]
+name = "SHR"
+form = "SHR(N7:0, 1, N7:1)"
+
+[cards.profiles.mitsubishi]
+name = "SHR"
+form = "SHR(D0, 1, D1)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "ROL"
+name = "Rotacionar para a esquerda (ROL)"
+category = "logic"
+summary = "Gira os bits de uma palavra para a esquerda, recolocando os que saem."
+description = "ROL gira os bits de uma palavra INT ou DINT para a esquerda. Os bits que saem pela extremidade esquerda voltam para as posições da direita, sem perda. A quantidade é reduzida ao resto da divisão pela largura da palavra, então girar 16 posições em INT devolve o valor original. O resultado é gravado no terceiro operando, do mesmo tipo da entrada."
+common_errors = [
+  "Confundir ROL com SHL; SHL descarta os bits que saem e ROL os traz de volta.",
+  "Usar quantidade negativa de posições.",
+  "Aplicar ROL em REAL ou TIME.",
+]
+
+[[cards.inputs]]
+name = "Valor"
+kind = "INT ou DINT"
+description = "Palavra cujos bits serão girados."
+
+[[cards.inputs]]
+name = "Posições"
+kind = "INT"
+description = "Quantidade de posições de giro para a esquerda."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo do valor"
+description = "Recebe a palavra girada para a esquerda."
+
+[cards.example]
+program = "ROL(Value, Steps, Result)"
+tags = { Value = "%MW0", Steps = "%MW1", Result = "%MW2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Value = 1, Steps = 1 }
+outputs = { Result = 2 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Value = -32768, Steps = 1 }
+outputs = { Result = 1 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Value = 16384, Steps = 1 }
+outputs = { Result = -32768 }
+
+[cards.profiles.iec]
+name = "ROL"
+form = "ROL(%MW0, 1, %MW1)"
+
+[cards.profiles.siemens]
+name = "ROL"
+form = "ROL(MW0, 1, MW1)"
+
+[cards.profiles.slc]
+name = "ROL"
+form = "ROL(N7:0, 1, N7:1)"
+
+[cards.profiles.mitsubishi]
+name = "ROL"
+form = "ROL(D0, 1, D1)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "ROR"
+name = "Rotacionar para a direita (ROR)"
+category = "logic"
+summary = "Gira os bits de uma palavra para a direita, recolocando os que saem."
+description = "ROR gira os bits de uma palavra INT ou DINT para a direita. Os bits que saem pela extremidade direita entram novamente pela esquerda, formando uma rotação circular. A quantidade é reduzida ao resto da largura da palavra, então girar 16 posições em INT não muda o valor. O resultado é gravado no terceiro operando, que precisa ter o mesmo tipo."
+common_errors = [
+  "Confundir ROR com SHR; SHR preenche com zeros e ROR traz os bits que saíram.",
+  "Usar quantidade negativa de posições.",
+  "Aplicar ROR em REAL ou TIME.",
+]
+
+[[cards.inputs]]
+name = "Valor"
+kind = "INT ou DINT"
+description = "Palavra cujos bits serão girados."
+
+[[cards.inputs]]
+name = "Posições"
+kind = "INT"
+description = "Quantidade de posições de giro para a direita."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo do valor"
+description = "Recebe a palavra girada para a direita."
+
+[cards.example]
+program = "ROR(Value, Steps, Result)"
+tags = { Value = "%MW0", Steps = "%MW1", Result = "%MW2" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Value = 1, Steps = 1 }
+outputs = { Result = -32768 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Value = 4, Steps = 1 }
+outputs = { Result = 2 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Value = 2, Steps = 1 }
+outputs = { Result = 1 }
+
+[cards.profiles.iec]
+name = "ROR"
+form = "ROR(%MW0, 1, %MW1)"
+
+[cards.profiles.siemens]
+name = "ROR"
+form = "ROR(MW0, 1, MW1)"
+
+[cards.profiles.slc]
+name = "ROR"
+form = "ROR(N7:0, 1, N7:1)"
+
+[cards.profiles.mitsubishi]
+name = "ROR"
+form = "ROR(D0, 1, D1)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "TEST_BIT"
+name = "Testar bit na palavra (TEST_BIT)"
+category = "logic"
+summary = "Conduz quando o bit selecionado de uma palavra está em 1."
+description = "TEST_BIT examina uma palavra INT ou DINT e um índice de bit de 0 a 15 ou de 0 a 31. O bit 0 é o menos significativo, e a instrução devolve continuidade verdadeira quando esse bit está em 1. Ela não altera a palavra e pode ser seguida por uma bobina ou outra instrução. A rede precisa estar energizada para que o teste resulte em continuidade."
+common_errors = [
+  "Contar o índice de bits a partir de 1; o primeiro bit é 0.",
+  "Passar índice fora da palavra, que gera erro na execução do scan.",
+  "Usar REAL ou TIME como palavra; TEST_BIT espera INT ou DINT.",
+]
+
+[[cards.inputs]]
+name = "Palavra"
+kind = "INT ou DINT"
+description = "Palavra onde o bit será examinado."
+
+[[cards.inputs]]
+name = "Bit"
+kind = "INT ou DINT"
+description = "Índice do bit, começando em 0 no menos significativo."
+
+[[cards.outputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Verdadeira quando o bit selecionado está em 1."
+
+[cards.example]
+program = "TEST_BIT(Flags, Bit) COIL(On)"
+tags = { Flags = "%MW0", Bit = "%MW1", On = "%QX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Flags = 5, Bit = 0 }
+outputs = { On = true }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Flags = 5, Bit = 1 }
+outputs = { On = false }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Flags = 5, Bit = 2 }
+outputs = { On = true }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Flags = 5, Bit = 4 }
+outputs = { On = false }
+
+[cards.profiles.iec]
+name = "TEST_BIT"
+form = "TEST_BIT(%MW0, 3)"
+
+[cards.profiles.siemens]
+name = "TEST_BIT"
+form = "TEST_BIT(MW0, 3)"
+
+[cards.profiles.slc]
+name = "TEST_BIT"
+form = "TEST_BIT(N7:0, 3)"
+
+[cards.profiles.mitsubishi]
+name = "TEST_BIT"
+form = "TEST_BIT(D0, 3)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "SET_BIT"
+name = "Ligar bit na palavra (SET_BIT)"
+category = "logic"
+summary = "Coloca o bit selecionado em 1 quando a rede conduz."
+description = "SET_BIT liga um bit específico de uma palavra INT ou DINT sem mexer nos outros bits. A operação só acontece quando a rede chega energizada; sem energia, a palavra continua como estava. O índice do bit começa em 0 no bit menos significativo e precisa caber na largura da palavra. A palavra de destino precisa aceitar escrita."
+common_errors = [
+  "Esperar que SET_BIT desligue o bit quando a rede perde energia; para isso use RESET_BIT ou OUT_BIT.",
+  "Informar bit fora de 0 a 15 em INT ou de 0 a 31 em DINT.",
+  "Apontar a palavra para uma entrada ou endereço somente leitura.",
+]
+
+[[cards.inputs]]
+name = "Palavra"
+kind = "INT ou DINT gravável"
+description = "Palavra que terá um bit ligado."
+
+[[cards.inputs]]
+name = "Bit"
+kind = "INT ou DINT"
+description = "Índice do bit a colocar em 1."
+
+[[cards.outputs]]
+name = "Palavra atualizada"
+kind = "Mesmo tipo da palavra"
+description = "A própria palavra com o bit selecionado em 1."
+
+[cards.example]
+program = "NO(Enable) SET_BIT(Flags, Bit)"
+tags = { Enable = "%IX0.0", Bit = "%MW1", Flags = "%MW0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Enable = false, Bit = 1 }
+outputs = { Flags = 0 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Enable = true, Bit = 1 }
+outputs = { Flags = 2 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Enable = false, Bit = 0 }
+outputs = { Flags = 2 }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Enable = true, Bit = 0 }
+outputs = { Flags = 3 }
+
+[cards.profiles.iec]
+name = "SET_BIT"
+form = "NO(%IX0.0) SET_BIT(%MW0, 3)"
+
+[cards.profiles.siemens]
+name = "SET_BIT"
+form = "NO(I0.0) SET_BIT(MW0, 3)"
+
+[cards.profiles.slc]
+name = "SET_BIT"
+form = "XIC(I:0/0) SET_BIT(N7:0, 3)"
+
+[cards.profiles.mitsubishi]
+name = "SET_BIT"
+form = "LD(X0) SET_BIT(D0, 3)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "RESET_BIT"
+name = "Desligar bit na palavra (RESET_BIT)"
+category = "logic"
+summary = "Zera o bit selecionado quando a rede conduz."
+description = "RESET_BIT coloca um bit específico de uma palavra INT ou DINT em 0, sem alterar os demais. Ele só escreve quando a rede chega energizada; sem energia, a palavra permanece igual. O índice 0 corresponde ao bit menos significativo e precisa estar dentro da largura do tipo. A palavra de destino precisa ser gravável."
+common_errors = [
+  "Usar RESET_BIT para ligar o bit; ele só zera.",
+  "Informar bit fora da faixa de 0 a 15 em INT ou de 0 a 31 em DINT.",
+  "Apontar a palavra para uma entrada ou endereço somente leitura.",
+]
+
+[[cards.inputs]]
+name = "Palavra"
+kind = "INT ou DINT gravável"
+description = "Palavra que terá um bit zerado."
+
+[[cards.inputs]]
+name = "Bit"
+kind = "INT ou DINT"
+description = "Índice do bit a colocar em 0."
+
+[[cards.outputs]]
+name = "Palavra atualizada"
+kind = "Mesmo tipo da palavra"
+description = "A própria palavra com o bit selecionado em 0."
+
+[cards.example]
+program = "NO(Enable) RESET_BIT(Flags, Bit)"
+initials = { Flags = 7 }
+tags = { Enable = "%IX0.0", Bit = "%MW1", Flags = "%MW0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Enable = false, Bit = 1 }
+outputs = { Flags = 7 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Enable = true, Bit = 1 }
+outputs = { Flags = 5 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Enable = false, Bit = 0 }
+outputs = { Flags = 5 }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Enable = true, Bit = 0 }
+outputs = { Flags = 4 }
+
+[cards.profiles.iec]
+name = "RESET_BIT"
+form = "NO(%IX0.0) RESET_BIT(%MW0, 3)"
+
+[cards.profiles.siemens]
+name = "RESET_BIT"
+form = "NO(I0.0) RESET_BIT(MW0, 3)"
+
+[cards.profiles.slc]
+name = "RESET_BIT"
+form = "XIC(I:0/0) RESET_BIT(N7:0, 3)"
+
+[cards.profiles.mitsubishi]
+name = "RESET_BIT"
+form = "LD(X0) RESET_BIT(D0, 3)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "OUT_BIT"
+name = "Escrever bit na palavra (OUT_BIT)"
+category = "logic"
+summary = "Copia a continuidade da rede para o bit selecionado da palavra."
+description = "OUT_BIT escreve no bit selecionado o mesmo estado de energia que chega à instrução. Com a rede energizada, o bit vai para 1; sem energia, vai para 0. Os outros bits da palavra são preservados e o índice 0 é o menos significativo. A instrução é limitada a palavras INT ou DINT graváveis e precisa de um índice dentro da largura."
+common_errors = [
+  "Confundir OUT_BIT com SET_BIT; OUT_BIT também zera o bit quando a rede perde energia.",
+  "Informar índice fora da palavra, causando erro no scan.",
+  "Usar REAL, TIME ou endereço somente leitura como palavra.",
+]
+
+[[cards.inputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Valor que será escrito no bit selecionado."
+
+[[cards.inputs]]
+name = "Bit"
+kind = "INT ou DINT"
+description = "Índice do bit a atualizar."
+
+[[cards.outputs]]
+name = "Palavra atualizada"
+kind = "INT ou DINT"
+description = "A própria palavra com o bit selecionado atualizado."
+
+[cards.example]
+program = "NO(Enable) OUT_BIT(Flags, Bit)"
+tags = { Enable = "%IX0.0", Bit = "%MW1", Flags = "%MW0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Enable = false, Bit = 1 }
+outputs = { Flags = 0 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Enable = true, Bit = 1 }
+outputs = { Flags = 2 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Enable = false, Bit = 1 }
+outputs = { Flags = 0 }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Enable = true, Bit = 0 }
+outputs = { Flags = 1 }
+
+[[cards.timing]]
+at_ms = 400
+inputs = { Enable = false, Bit = 0 }
+outputs = { Flags = 0 }
+
+[cards.profiles.iec]
+name = "OUT_BIT"
+form = "NO(%IX0.0) OUT_BIT(%MW0, 3)"
+
+[cards.profiles.siemens]
+name = "OUT_BIT"
+form = "NO(I0.0) OUT_BIT(MW0, 3)"
+
+[cards.profiles.slc]
+name = "OUT_BIT"
+form = "XIC(I:0/0) OUT_BIT(N7:0, 3)"
+
+[cards.profiles.mitsubishi]
+name = "OUT_BIT"
+form = "LD(X0) OUT_BIT(D0, 3)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"

@@ -1,5 +1,6 @@
 //! One time base for the headless runner, programming exercises and live GUI.
 mod assertions;
+pub mod cards;
 pub mod challenge;
 mod conversion;
 pub mod grade;

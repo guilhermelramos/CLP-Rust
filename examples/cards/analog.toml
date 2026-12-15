@@ -1,0 +1,257 @@
+# Cartas U4a: escala analógica e controle PID.
+
+[[cards]]
+instruction = "NORM_X"
+name = "Normalização (NORM_X)"
+category = "analog"
+summary = "Transforma um valor da faixa em uma fração de 0,0 a 1,0."
+description = "NORM_X recebe mínimo, valor, máximo e destino. Ela calcula quanto o valor está dentro da faixa e grava o resultado REAL no destino, onde o mínimo vira 0,0 e o máximo vira 1,0. Os limites e a entrada precisam ter o mesmo tipo numérico, como INT ou REAL. Se mínimo e máximo forem iguais, evita a divisão por zero gravando 0,0 e ligando $DIV0. A instrução não limita o resultado a 0,0 e 1,0 se o valor estiver fora dos extremos."
+common_errors = [
+  "Passar entrada REAL com limites INT; os três precisam combinar.",
+  "Inverter mínimo e máximo e obter uma fração negativa.",
+  "Esperar que valores fora da faixa sejam cortados automaticamente.",
+]
+
+[[cards.inputs]]
+name = "Mínimo"
+kind = "INT, DINT ou REAL"
+description = "Valor que corresponde à fração 0,0."
+
+[[cards.inputs]]
+name = "Valor"
+kind = "Mesmo tipo do mínimo"
+description = "Grandeza que será normalizada."
+
+[[cards.inputs]]
+name = "Máximo"
+kind = "Mesmo tipo do mínimo"
+description = "Valor que corresponde à fração 1,0."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "REAL"
+description = "Recebe a fração normalizada."
+
+[cards.example]
+program = "NORM_X(0, Raw, 100, Norm)"
+tags = { Raw = "%MW0", Norm = "%MR0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Raw = 25 }
+outputs = { Norm = 0.25 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Raw = 50 }
+outputs = { Norm = 0.5 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Raw = 100 }
+outputs = { Norm = 1.0 }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Raw = 0 }
+outputs = { Norm = 0.0 }
+
+[cards.profiles.iec]
+name = "NORM_X"
+form = "NORM_X(0, %MW0, 100, %MR0)"
+
+[cards.profiles.siemens]
+name = "NORM_X"
+form = "NORM_X(0, MW0, 100, MR0)"
+
+[cards.profiles.slc]
+name = "NORM_X"
+form = "NORM_X(0, N7:0, 100, F8:0)"
+
+[cards.profiles.mitsubishi]
+name = "NORM_X"
+form = "NORM_X(0, D0, 100, R0)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "SCALE_X"
+name = "Escala (SCALE_X)"
+category = "analog"
+summary = "Transforma uma fração de 0,0 a 1,0 em um valor de faixa."
+description = "SCALE_X recebe mínimo, fração, máximo e destino. Ela multiplica a fração REAL pela largura da faixa e soma o mínimo, gravando o valor no destino com o mesmo tipo dos limites. A entrada precisa ser REAL, enquanto limites e destino podem ser INT, DINT ou REAL. O resultado é arredondado quando o destino é inteiro. Se a fração estiver fora de 0,0 a 1,0, o valor pode sair da faixa e ligar $OVERFLOW quando não couber no destino."
+common_errors = [
+  "Passar entrada INT; a fração do SCALE_X precisa ser REAL.",
+  "Usar limites de tipos diferentes.",
+  "Inverter mínimo e máximo esperando limitar a saída.",
+]
+
+[[cards.inputs]]
+name = "Mínimo"
+kind = "INT, DINT ou REAL"
+description = "Valor gravado quando a fração é 0,0."
+
+[[cards.inputs]]
+name = "Fração"
+kind = "REAL"
+description = "Fator entre 0,0 e 1,0 que percorre a faixa."
+
+[[cards.inputs]]
+name = "Máximo"
+kind = "Mesmo tipo do mínimo"
+description = "Valor gravado quando a fração é 1,0."
+
+[[cards.outputs]]
+name = "Destino"
+kind = "Mesmo tipo dos limites"
+description = "Recebe o valor escalado na faixa."
+
+[cards.example]
+program = "SCALE_X(0, Norm, 1000, Raw)"
+tags = { Norm = "%MR0", Raw = "%MW0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Norm = 0.25 }
+outputs = { Raw = 250 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Norm = 0.5 }
+outputs = { Raw = 500 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Norm = 1.0 }
+outputs = { Raw = 1000 }
+
+[cards.profiles.iec]
+name = "SCALE_X"
+form = "SCALE_X(0, %MR0, 1000, %MW0)"
+
+[cards.profiles.siemens]
+name = "SCALE_X"
+form = "SCALE_X(0, MR0, 1000, MW0)"
+
+[cards.profiles.slc]
+name = "SCALE_X"
+form = "SCALE_X(0, F8:0, 1000, N7:0)"
+
+[cards.profiles.mitsubishi]
+name = "SCALE_X"
+form = "SCALE_X(0, R0, 1000, D0)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "PID"
+name = "Controlador PID"
+category = "analog"
+summary = "Calcula saída proporcional, integral e derivativa."
+description = "PID compara o setpoint SP com a medição PV e calcula uma saída entre mínimo e máximo. Os ganhos Kp, Ki e Kd ponderam as ações proporcional, integral e derivativa; a derivada atua sobre a medição para evitar impulso quando o setpoint muda. O operando Auto escolhe automático quando 1 ou manual quando 0; em manual a saída segue o valor Manual limitado à faixa. Sem os dois últimos operandos, os limites padrão são 0,0 e 100,0."
+common_errors = [
+  "Trocar a ordem de SP e PV: o erro é SP menos PV, não o contrário.",
+  "Passar Kp, Ki, Kd ou limites como INT em vez de REAL.",
+  "Dar faixa de limites invertida ou igual; o PID exige mínimo menor que máximo.",
+]
+
+[[cards.inputs]]
+name = "SP"
+kind = "REAL"
+description = "Setpoint, o valor desejado para o processo."
+
+[[cards.inputs]]
+name = "PV"
+kind = "REAL"
+description = "Medição atual do processo."
+
+[[cards.inputs]]
+name = "Auto"
+kind = "BOOL"
+description = "1 para controle automático; 0 para saída manual."
+
+[[cards.inputs]]
+name = "Manual"
+kind = "REAL"
+description = "Valor de saída usado quando Auto está em 0."
+
+[[cards.outputs]]
+name = "Saída"
+kind = "REAL"
+description = "Comando calculado entre mínimo e máximo."
+
+[[cards.parameters]]
+name = "Kp"
+kind = "REAL"
+description = "Ganho proporcional aplicado ao erro."
+
+[[cards.parameters]]
+name = "Ki"
+kind = "REAL"
+description = "Ganho integral que acumula o erro ao longo do tempo."
+
+[[cards.parameters]]
+name = "Kd"
+kind = "REAL"
+description = "Ganho derivativo aplicado à variação da medição."
+
+[[cards.parameters]]
+name = "Mínimo e máximo"
+kind = "REAL (opcional)"
+description = "Dois operandos finais opcionais; padrão 0,0 e 100,0."
+
+[cards.example]
+program = "PID(Sp, Pv, 2.0, 0.0, 0.0, Auto, Manual, Output)"
+tags = { Sp = "%MR0", Pv = "%MR1", Manual = "%MR2", Output = "%MR3", Auto = "%IX0.0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Sp = 50.0, Pv = 50.0, Auto = true, Manual = 0.0 }
+outputs = { Output = 0.0 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Sp = 50.0, Pv = 40.0, Auto = true, Manual = 0.0 }
+outputs = { Output = 20.0 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Sp = 70.0, Pv = 40.0, Auto = true, Manual = 0.0 }
+outputs = { Output = 60.0 }
+
+[[cards.timing]]
+at_ms = 300
+inputs = { Sp = 50.0, Pv = 100.0, Auto = true, Manual = 0.0 }
+outputs = { Output = 0.0 }
+
+[[cards.timing]]
+at_ms = 400
+inputs = { Sp = 50.0, Pv = 100.0, Auto = false, Manual = 37.0 }
+outputs = { Output = 37.0 }
+
+[cards.profiles.iec]
+name = "PID"
+form = "PID(%MR0, %MR1, 2.0, 0.1, 0.0, %IX0.0, 0.0, %MR2)"
+
+[cards.profiles.siemens]
+name = "PID"
+form = "PID(MR0, MR1, 2.0, 0.1, 0.0, I0.0, 0.0, MR2)"
+
+[cards.profiles.slc]
+name = "PID"
+form = "PID(F8:0, F8:1, 2.0, 0.1, 0.0, I:0/0, 0.0, F8:2)"
+
+[cards.profiles.mitsubishi]
+name = "PID"
+form = "PID(R0, R1, 2.0, 0.1, 0.0, X0, 0.0, R2)"
+
+[cards.profiles.clic]
+available = false
+name = "—"
+form = "Não disponível no WEG Clic02"
