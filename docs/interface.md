@@ -96,7 +96,7 @@ A primeira vez que o app abre ele pergunta como você quer começar; a escolha f
 | Tutorial na primeira abertura | sim | não |
 | Valores ao vivo no Ladder | sim, com o programa em RUN | sim, com o programa em RUN |
 
-Nada some de verdade: no Industrial as fichas continuam em **F1**, no botão direito e em **Aprender**, e o **?** das caixas de edição vira o menu de contexto. Projetos salvos não guardam o modo, então qualquer projeto abre nos dois.
+Nada some de verdade: no Industrial as fichas continuam em **F1**, no botão direito e em **Aprender**, e o **?** ao lado do seletor de instrução some (a ficha da instrução continua em **F1** e em **Aprender**). Projetos salvos não guardam o modo, então qualquer projeto abre nos dois.
 
 ![Modo Educativo (claro)](images/modo-educativo-claro.png)
 ![Modo Industrial (claro)](images/modo-industrial-claro.png)

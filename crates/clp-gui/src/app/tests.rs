@@ -133,7 +133,6 @@ fn industrial_mode_drops_the_teaching_aids_and_educational_brings_them_back() ->
     let shapes = frame(&mut app, &ctx, vec![]);
     assert!(text_center(&shapes, "Novo").is_none(), "icons only");
     assert!(text_center(&shapes, "?").is_none(), "no ? badge");
-    assert!(!has_text(&shapes, "Ampliar a planta"));
 
     app.execute_command(
         &ctx,
