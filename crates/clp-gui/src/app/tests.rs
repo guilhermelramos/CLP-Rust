@@ -3142,6 +3142,21 @@ fn feature_card_shows_real_command_art_titles_and_mostrar_na_tela() -> TestResul
             ..
         })
     ));
+    for card in clp_scenario::features::all()? {
+        assert!(
+            cards_view::feature_visual(&card.id).is_some(),
+            "feature card '{}' has no visual for its art/spotlight",
+            card.id
+        );
+    }
+    assert!(matches!(
+        cards_view::feature_visual("paleta_comandos"),
+        Some(cards_view::FeatureVisual::Menu {
+            menu: "Ajuda",
+            shortcut: "Ctrl+K",
+            ..
+        })
+    ));
     click(&mut app, &ctx, "Mostrar na tela")?;
     assert!(app.cards.detail.is_none());
     assert!(!app.cards.collection_open);
@@ -3171,6 +3186,22 @@ fn feature_card_shows_real_command_art_titles_and_mostrar_na_tela() -> TestResul
     let shapes = frame(&mut app, &ctx, vec![]);
     assert!(app.feature_rects.contains_key("Arquivo"));
     assert!(has_text(&shapes, "Salvar projeto como"));
+
+    // The inline help command (not in the palette command list) also has art and a spotlight.
+    app.cards.spotlight = None;
+    app.open_feature_card("paleta_comandos", 0.0);
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, "Mostrar na tela")?;
+    assert_eq!(
+        app.cards.spotlight.as_ref().map(|spot| spot.id.as_str()),
+        Some("paleta_comandos")
+    );
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(app.feature_rects.contains_key("Ajuda"));
+    assert!(has_text(
+        &shapes,
+        "Menu Ajuda · Paleta de comandos… · Ctrl+K"
+    ));
     Ok(())
 }
 

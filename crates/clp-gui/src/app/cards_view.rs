@@ -631,15 +631,16 @@ fn feature_visuals() -> &'static BTreeMap<String, FeatureVisual> {
                 },
             );
         }
-        for (id, title) in [
-            ("abrir_recente", "Abrir arquivo recente"),
-            ("limpar_recentes", "Limpar recentes"),
+        for (id, menu, title, shortcut) in [
+            ("abrir_recente", "Arquivo", "Abrir arquivo recente", ""),
+            ("limpar_recentes", "Arquivo", "Limpar recentes", ""),
+            ("paleta_comandos", "Ajuda", "Paleta de comandos…", "Ctrl+K"),
         ] {
             map.entry(id.to_owned())
                 .or_insert_with(|| FeatureVisual::Menu {
-                    menu: "Arquivo",
+                    menu,
                     title: title.to_owned(),
-                    shortcut: "",
+                    shortcut,
                 });
         }
         map
