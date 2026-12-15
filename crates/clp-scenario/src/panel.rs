@@ -1,0 +1,137 @@
+//! Editing a free I/O panel: devices come with addresses already picked from the profile.
+use super::{Error, FREE, IoElement, IoPanel, Project, Result};
+use clp_core::{Address, Area, DataType};
+use clp_ladder::{literal, resolve};
+use clp_plant::{Direction, PortSpec};
+use std::collections::BTreeSet;
+
+/// Where a signal lives in the PLC image: sensors and commands feed inputs, actuators read outputs.
+fn area_of(port: &PortSpec) -> Area {
+    match (port.direction, port.kind) {
+        (Direction::Actuator, DataType::Real) => Area::AnalogOutput,
+        (Direction::Actuator, _) => Area::Output,
+        (_, DataType::Real) => Area::AnalogInput,
+        _ => Area::Input,
+    }
+}
+
+impl Project {
+    fn panel_mut(&mut self) -> Result<&mut IoPanel> {
+        let free = self.scenario()?.plant == FREE;
+        match (&mut self.panel, free) {
+            (Some(panel), true) => Ok(panel),
+            _ => Err(Error::Invalid(
+                "O projeto não usa painel de E/S livre".into(),
+            )),
+        }
+    }
+
+    /// Addresses already wired, so a new device never lands on one in use.
+    fn wired(&self) -> BTreeSet<Address> {
+        self.wiring
+            .values()
+            .filter_map(|token| resolve(&self.profile, &self.tags, token).ok())
+            .collect()
+    }
+
+    /// Add a device, wire each of its signals to the first free address of the right area and
+    /// create a tag per signal. Returns `(signal, address)` pairs. Nothing changes on error.
+    pub fn add_io(&mut self, element: IoElement) -> Result<Vec<(String, String)>> {
+        let mut panel = self.panel_mut()?.clone();
+        panel.elements.push(element.clone());
+        panel.validate()?;
+        let mut taken = self.wired();
+        let mut wiring = self.wiring.clone();
+        let mut tags = self.tags.clone();
+        let mut assigned = vec![];
+        for port in element.ports() {
+            let tag = port.name.to_ascii_uppercase();
+            if literal(&tag).is_some() || self.profile.address(&tag).is_ok() {
+                return Err(Error::Invalid(format!(
+                    "O nome '{}' se confunde com um endereço ou valor do perfil; escolha outro",
+                    port.name
+                )));
+            }
+            let area = area_of(&port);
+            let capacity = match area {
+                Area::Input => self.profile.memory.inputs,
+                Area::Output => self.profile.memory.outputs,
+                Area::AnalogInput => self.profile.memory.analog_inputs,
+                _ => self.profile.memory.analog_outputs,
+            };
+            let address = (0..capacity)
+                .map(|index| Address::new(area, index))
+                .find(|a| !taken.contains(a))
+                .ok_or_else(|| {
+                    Error::Invalid(format!(
+                        "O perfil não tem mais endereços livres para '{}'",
+                        port.name
+                    ))
+                })?;
+            let token = self.profile.format(address);
+            taken.insert(address);
+            tags.entry(tag).or_insert_with(|| token.clone());
+            wiring.insert(port.name.clone(), token.clone());
+            assigned.push((port.name, token));
+        }
+        self.wiring = wiring;
+        self.tags = tags;
+        *self.panel_mut()? = panel;
+        Ok(assigned)
+    }
+
+    /// Remove a device with its wiring and the tags that still point at its addresses.
+    pub fn remove_io(&mut self, name: &str) -> Result<()> {
+        let panel = self.panel_mut()?;
+        let at = panel
+            .elements
+            .iter()
+            .position(|e| e.name == name)
+            .ok_or_else(|| Error::Invalid(format!("Dispositivo '{name}' não existe")))?;
+        let element = panel.elements.remove(at);
+        for port in element.ports() {
+            let tag = port.name.to_ascii_uppercase();
+            if let Some(token) = self.wiring.remove(&port.name)
+                && self.tags.get(&tag) == Some(&token)
+            {
+                self.tags.remove(&tag);
+            }
+        }
+        Ok(())
+    }
+
+    /// Point a signal at another address or tag, checking that it exists, fits the signal and is free.
+    pub fn rewire(&mut self, port: &str, token: &str) -> Result<()> {
+        let spec = self
+            .panel_mut()?
+            .ports()
+            .into_iter()
+            .find(|p| p.name == port)
+            .ok_or_else(|| Error::Invalid(format!("Sinal '{port}' não existe")))?;
+        let address = resolve(&self.profile, &self.tags, token)?;
+        let fits = address.area.kind() == spec.kind
+            && if spec.direction == Direction::Actuator {
+                address.area.is_output()
+            } else {
+                address.area.is_input()
+            };
+        if !fits {
+            return Err(Error::Invalid(format!(
+                "Fiação incompatível: {port} → {token}"
+            )));
+        }
+        let others: BTreeSet<_> = self
+            .wiring
+            .iter()
+            .filter(|(name, _)| name.as_str() != port)
+            .filter_map(|(_, t)| resolve(&self.profile, &self.tags, t).ok())
+            .collect();
+        if others.contains(&address) {
+            return Err(Error::Invalid(format!(
+                "{token} já está ligado a outro sinal"
+            )));
+        }
+        self.wiring.insert(port.into(), token.into());
+        Ok(())
+    }
+}
