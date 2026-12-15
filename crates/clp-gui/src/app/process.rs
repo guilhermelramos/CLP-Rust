@@ -275,7 +275,7 @@ fn caption(key: &str) -> &str {
         "start" => "Partida",
         "stop" => "Parada",
         "permit" => "Permissivo",
-        "estop" => "Emergência (NF)",
+        "estop" => "Emergência solta (NF)",
         "sel_manual" => "Seletora em Manual",
         "sel_auto" => "Seletora em Auto",
         "lamp_run" => "Sinaleiro verde",
