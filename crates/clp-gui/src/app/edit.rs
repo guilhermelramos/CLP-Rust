@@ -129,27 +129,19 @@ impl Workbench {
     }
 
     fn tools(&mut self, ui: &mut Ui) {
-        let p = palette(ui);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.spacing_mut().button_padding.x = 7.0;
-            for (title, op, hint) in [
-                ("NA", "NO", "Contato normalmente aberto  I"),
-                ("NF", "NC", "Contato normalmente fechado  N"),
-                ("P", "P", "Borda de subida"),
-                ("N", "N", "Borda de descida"),
-                ("( )", "COIL", "Bobina  O"),
-                ("(S)", "SET", "Memorizar"),
-                ("(R)", "RESET", "Desligar"),
+            for (accessible, op, hint) in [
+                ("Contato NA", "NO", "Contato normalmente aberto  I"),
+                ("Contato NF", "NC", "Contato normalmente fechado  N"),
+                ("Borda de subida P", "P", "Borda de subida"),
+                ("Borda de descida N", "N", "Borda de descida"),
+                ("Bobina", "COIL", "Bobina  O"),
+                ("Bobina SET", "SET", "Memorizar"),
+                ("Bobina RESET", "RESET", "Desligar"),
             ] {
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new(title).monospace().color(p.ink))
-                            .min_size(vec2(30.0, 27.0)),
-                    )
-                    .on_hover_text(hint)
-                    .clicked()
-                {
+                if palette_icon_button(ui, op, accessible, hint).clicked() {
                     self.new_block(op);
                 }
             }
@@ -540,6 +532,80 @@ impl Workbench {
             ui.label("Clique em um elemento para selecionar e arraste para mover. O menu de contexto permite editar. Clique na junção vertical para manipular o conjunto dos ramos.");
             ui.monospace("{ NO(START) | NO(KM) } NC(STOP) COIL(KM)");
         });
+    }
+}
+
+fn palette_icon_button(ui: &mut Ui, op: &str, accessible: &str, hint: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(42.0, 27.0), egui::Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), accessible));
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.style().interact(&response);
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            visuals.corner_radius,
+            visuals.bg_fill,
+            visuals.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+        if response.has_focus() {
+            painter.rect_stroke(
+                rect,
+                visuals.corner_radius,
+                ui.visuals().selection.stroke,
+                egui::StrokeKind::Outside,
+            );
+        }
+        draw_palette_symbol(painter, rect.center(), op, visuals.fg_stroke.color);
+    }
+    response
+        .on_hover_text(hint)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn draw_palette_symbol(painter: &egui::Painter, center: egui::Pos2, op: &str, color: Color32) {
+    let pt = |x, y| center + vec2(x, y);
+    let wire = Stroke::new(1.4, color);
+    let is_coil = matches!(op, "COIL" | "SET" | "RESET");
+    let lead = if is_coil { 7.6 } else { 6.5 };
+    painter.line_segment([pt(-14.5, 0.0), pt(-lead, 0.0)], wire);
+    painter.line_segment([pt(lead, 0.0), pt(14.5, 0.0)], wire);
+    if is_coil {
+        let stroke = Stroke::new(1.85, color);
+        for sign in [-1.0_f32, 1.0] {
+            let points = (0..=12)
+                .map(|i| {
+                    let angle = (i as f32 / 12.0 - 0.5) * 2.35;
+                    pt(sign * (3.5 + angle.cos() * 4.2), angle.sin() * 7.6)
+                })
+                .collect();
+            painter.add(egui::Shape::line(points, stroke));
+        }
+    } else {
+        let stroke = Stroke::new(1.95, color);
+        for x in [-6.5, 6.5] {
+            painter.line_segment([pt(x, -7.0), pt(x, 7.0)], stroke);
+        }
+        if op == "NC" {
+            painter.line_segment([pt(-4.8, 7.0), pt(4.8, -7.0)], Stroke::new(1.75, color));
+        }
+    }
+    let badge = match op {
+        "P" => "P",
+        "N" => "N",
+        "SET" => "S",
+        "RESET" => "R",
+        _ => "",
+    };
+    if !badge.is_empty() {
+        painter.text(
+            center,
+            egui::Align2::CENTER_CENTER,
+            badge,
+            bold(10.5),
+            color,
+        );
     }
 }
 
