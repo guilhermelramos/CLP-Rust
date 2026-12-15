@@ -84,3 +84,46 @@ fn failed_exercise_explains_failure_and_protects_input() -> Result {
     assert_eq!(Project::load(&project)?, attempt);
     Ok(())
 }
+
+#[test]
+fn run_shows_the_requested_hint_tier_only_for_failed_checks() -> Result {
+    let tmp = tempfile::tempdir()?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples");
+    let scenarios = tmp.path().join("scenarios");
+    let programs = tmp.path().join("programs");
+    fs::create_dir_all(&scenarios)?;
+    fs::create_dir_all(&programs)?;
+    fs::copy(
+        source.join("scenarios/motor.toml"),
+        scenarios.join("motor.toml"),
+    )?;
+    fs::write(programs.join("motor.ld"), "NO($OFF) COIL(KM)\n")?;
+    let run = |level: &str| {
+        cli()
+            .arg("run")
+            .arg(scenarios.join("motor.toml"))
+            .arg("--no-trace")
+            .args(["--hint", level])
+            .output()
+    };
+    let first = String::from_utf8(run("1")?.stdout)?;
+    assert!(first.contains("Dica 1: O motor deveria ligar"), "{first}");
+    let third = String::from_utf8(run("3")?.stdout)?;
+    assert!(
+        third.contains("Dica 3: Use NO(START) e NO(PERMIT)"),
+        "{third}"
+    );
+    let none = String::from_utf8(
+        cli()
+            .arg("run")
+            .arg(scenarios.join("motor.toml"))
+            .arg("--no-trace")
+            .output()?
+            .stdout,
+    )?;
+    assert!(!none.contains("Dica"));
+    Ok(())
+}

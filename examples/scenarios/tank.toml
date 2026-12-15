@@ -51,20 +51,24 @@ kind = "by"
 at_ms = 6000
 expr = "state.volume >= 80.0"
 message = "O nível físico não chegou a 80%."
+hints = ["O tanque devia encher até o nível alto.", "A bomba precisa ficar ligada desde START até o sensor HIGH.", "Dê selo à bomba: { NO(LOW) | NO(PUMP) } NC(HIGH) COIL(PUMP), habilitada por AUTO."]
 
 [[assertions]]
 kind = "at"
 at_ms = 5500
 expr = "!PUMP && VALVE"
 message = "Feche a bomba e abra a válvula."
+hints = ["Com o tanque cheio, a bomba para e o tanque esvazia.", "HIGH ativo desliga a bomba e a válvula abre.", "A válvula pode ser NO(AUTO) NC(PUMP) COIL(VALVE)."]
 
 [[assertions]]
 kind = "always"
 expr = "!(PUMP && VALVE)"
 message = "Evite descarga durante o enchimento."
+hints = ["Bomba e válvula nunca devem agir juntas.", "Uma saída precisa bloquear a outra.", "Use NC(PUMP) na rede da válvula."]
 
 [[assertions]]
 kind = "at"
 at_ms = 17300
 expr = "PUMP && !VALVE"
 message = "Reinicie quando o nível atingir 20%."
+hints = ["Depois de esvaziar, o ciclo deve recomeçar.", "O sensor LOW deve religar a bomba.", "O ramo NO(LOW) na rede da bomba reinicia o ciclo quando o nível cai a 20%."]

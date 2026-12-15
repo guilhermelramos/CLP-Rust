@@ -91,32 +91,38 @@ kind = "at"
 at_ms = 100
 expr = "Q0.0 == true"
 message = "Verifique o contato de partida e o permissivo."
+hints = ["O motor deveria ligar já no primeiro pulso de START.", "START e PERMIT precisam estar em série com a bobina KM.", "Use NO(START) e NO(PERMIT) antes de COIL(KM). O permissivo já começa ligado."]
 
 [[assertions]]
 kind = "at"
 at_ms = 900
 expr = "KM && RUNNING"
 message = "O selo deve manter o motor após a partida."
+hints = ["Ao soltar START o motor desliga cedo demais.", "A bobina precisa continuar ligada sozinha depois do pulso.", "Coloque NO(KM) em paralelo com NO(START) para formar o selo."]
 
 [[assertions]]
 kind = "at"
 at_ms = 1500
 expr = "!KM"
 message = "Use contato NF para o botão de parada."
+hints = ["STOP não desliga o motor como esperado.", "O botão de parada precisa cortar a bobina quando acionado.", "Ponha NC(STOP) em série com a bobina. O contato NF conduz até o botão ser acionado."]
 
 [[assertions]]
 kind = "at"
 at_ms = 2500
 expr = "KM"
 message = "O motor deve aceitar uma nova partida."
+hints = ["Depois de parar, o motor não volta a partir.", "Algo mantém KM bloqueado depois do STOP.", "O selo deve cair com STOP e START deve voltar a alimentar KM. Procure um SET sem RESET."]
 
 [[assertions]]
 kind = "always"
 expr = "!(KM && (STOP || THERMAL || !PERMIT))"
 message = "Revise o intertravamento de KM."
+hints = ["Algum caminho liga KM mesmo com uma proteção ativa.", "STOP, térmico e permissivo devem estar na mesma série do selo.", "Ponha NC(STOP), NO(PERMIT) e NC(THERMAL) depois do ramo START/KM e antes de COIL(KM)."]
 
 [[assertions]]
 kind = "at"
 at_ms = 4000
 expr = "!KM"
 message = "Evite a religação automática após a falha."
+hints = ["Depois da sobrecarga o motor volta sozinho.", "O selo não pode sobreviver quando o térmico abre a cadeia.", "Com NC(THERMAL) em série depois do ramo paralelo o selo cai na falha e só um novo START religa."]

@@ -12,6 +12,17 @@ pub struct Check {
     pub observed: Vec<String>,
 }
 
+impl Check {
+    /// Hint for a failed check at the given tier (0 is the vaguest); `None` when it passed.
+    pub fn hint(&self, level: usize) -> Option<&str> {
+        if self.passed {
+            None
+        } else {
+            self.assertion.hint(level)
+        }
+    }
+}
+
 impl std::fmt::Display for Check {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let result = if self.passed { "PASS" } else { "FAIL" };

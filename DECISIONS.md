@@ -49,6 +49,10 @@ Para criar um perfil com sintaxe existente, copie um TOML, altere os limites e a
 - PID usa ganhos paralelos, tempo em segundos e derivada sobre a variável medida. A integral avança até o limite, interrompe o acúmulo que aprofundaria a saturação e aceita a correção no sentido oposto. O modo manual limita a saída e rastreia a integral para a volta ao automático. Sem continuidade o bloco grava zero e descarta a amostra anterior.
 - O programa principal salta as declarações. A implementação associa parâmetros de FB por posição e compila uma cópia por instância, com estado próprio. As referências explícitas à memória são compartilhadas. O validador limita a profundidade de ramos a 32 níveis.
 
+## Dicas em níveis
+
+Cada asserção pode trazer `hints`, uma lista da dica mais vaga à mais próxima da solução. `Assertion::hint(nível)` começa em 0 e repete a última dica além do fim da lista. Sem `hints`, a `message` serve como dica única. Quem escolhe o nível é a interface, por exemplo subindo um nível a cada Verificar que falha (item I15). A CLI mostra o nível pedido em `clp-cli run --hint N`. As aulas motor, estrela-triângulo, tanque e painel já trazem os três níveis. As demais seguem só com a `message`.
+
 ## Reprodutibilidade
 
 O motor integra a planta em passos fixos e usa fluxos de ChaCha8 derivados da seed para variação física e ruído. As funções transcendentais da planta usam `libm`. O tempo real serve para cadenciar a UI e o servidor, nunca alimenta os timers. Em instantes coincidentes o motor integra o intervalo anterior, aplica os eventos na ordem do arquivo, executa o scan, avalia as asserções e registra a amostra.

@@ -85,18 +85,21 @@ fn failure_explains_first_time_values_and_deadline() -> Result<(), Error> {
             at_ms: None,
             expr: "!KM".into(),
             message: "indício".into(),
+            hints: vec![],
         },
         Assertion {
             kind: AssertionKind::By,
             at_ms: Some(95),
             expr: "KM".into(),
             message: "prazo".into(),
+            hints: vec![],
         },
         Assertion {
             kind: AssertionKind::At,
             at_ms: Some(108),
             expr: "KM && !START".into(),
             message: "pontual".into(),
+            hints: vec![],
         },
     ];
     let r = verify(&p)?;
@@ -246,5 +249,33 @@ fn panel_horn_blinks_only_while_the_emergency_is_latched() -> Result<(), Error> 
         sim.tick(false)?;
     }
     assert!(!horn(&sim));
+    Ok(())
+}
+
+#[test]
+fn failing_checks_give_tiered_hints_from_vague_to_close() -> Result<(), Error> {
+    let mut p = example("motor")?;
+    p.program = "COIL(KM)".parse()?;
+    let report = verify(&p)?;
+    let failed: Vec<_> = report.checks.iter().filter(|c| !c.passed).collect();
+    assert!(!failed.is_empty());
+    for check in failed {
+        let levels = check.assertion.hint_levels();
+        assert_eq!(levels, 3, "{}", check.assertion.expr);
+        let tiers: Vec<_> = (0..levels).filter_map(|n| check.hint(n)).collect();
+        assert_eq!(tiers.len(), 3);
+        assert_eq!(
+            check.hint(9),
+            check.hint(2),
+            "past the end repeats the closest"
+        );
+    }
+    let passed = report.checks.iter().find(|c| c.passed);
+    assert!(passed.is_none_or(|c| c.hint(0).is_none()));
+    // A message with no tiers still serves as the single hint.
+    let mut plain = p.scenarios[0].assertions[0].clone();
+    plain.hints.clear();
+    assert_eq!(plain.hint_levels(), 1);
+    assert_eq!(plain.hint(5), Some(plain.message.as_str()));
     Ok(())
 }
