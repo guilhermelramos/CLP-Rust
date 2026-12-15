@@ -301,6 +301,9 @@ impl Plc {
         self.last_cost_us = self.cost;
         self.clock.scans = self.clock.scans.saturating_add(1);
         self.clock.now_ms = self.clock.now_ms.saturating_add(self.timing.period_ms);
+        // Stamped with the clock at the end of the scan: the instant the
+        // change becomes visible to the outside world.
+        self.memory.observe(self.clock);
         Ok(Outcome::Complete)
     }
 }
