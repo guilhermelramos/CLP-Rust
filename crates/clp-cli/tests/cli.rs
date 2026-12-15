@@ -289,3 +289,61 @@ fn free_io_project_runs_and_exports_headless() -> Result {
     assert!(fs::read_to_string(project.with_extension("xml"))?.contains("%QX0.0"));
     Ok(())
 }
+
+#[test]
+fn challenge_lists_creates_the_starter_and_grades_a_program() -> Result {
+    let tmp = tempfile::tempdir()?;
+    let listed = cli().arg("challenge").output()?;
+    assert!(listed.status.success());
+    assert!(String::from_utf8(listed.stdout)?.contains("partida_direta"));
+
+    let starter = tmp.path().join("inicial.ron");
+    let created = cli()
+        .args([
+            "challenge",
+            "partida_direta",
+            "--profile",
+            "mitsubishi",
+            "--start",
+        ])
+        .arg(&starter)
+        .output()?;
+    assert!(created.status.success());
+    assert!(Project::load(&starter)?.program.rungs.is_empty());
+
+    let program = tmp.path().join("solucao.ld");
+    fs::write(
+        &program,
+        "{ NO(START) | NO(KM) } NC(STOP) NO(PERMIT) NC(THERMAL) COIL(KM)",
+    )?;
+    let graded = cli()
+        .args([
+            "challenge",
+            "partida_direta",
+            "--profile",
+            "siemens",
+            "--program",
+        ])
+        .arg(&program)
+        .output()?;
+    assert!(graded.status.success(), "{graded:?}");
+    assert!(String::from_utf8(graded.stdout)?.contains("3/3 estrelas"));
+
+    fs::write(&program, "NO(START) COIL(KM)")?;
+    let failed = cli()
+        .args([
+            "challenge",
+            "partida_direta",
+            "--profile",
+            "siemens",
+            "--hint",
+            "1",
+            "--program",
+        ])
+        .arg(&program)
+        .output()?;
+    assert!(!failed.status.success());
+    let text = String::from_utf8(failed.stdout)?;
+    assert!(text.contains("FALHA") && text.contains("Dica 1"), "{text}");
+    Ok(())
+}

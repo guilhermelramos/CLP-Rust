@@ -1,0 +1,129 @@
+title = "Desafio · Esteira com contagem"
+statement = "Comande uma esteira de seleção. START liga a esteira com selo e STOP desliga. O sensor DEFECT enxerga a peça com defeito, e a saída REJECT a desvia da esteira. O sensor EXIT passa pelas peças boas que chegam ao fim. Conte essas peças e pare a esteira sozinha quando 4 tiverem passado."
+base = "conveyor"
+par_instructions = 12
+
+[[requirements]]
+text = "Um pulso em START liga a esteira e ela segue ligada depois de soltar o botão."
+hints = [
+  "A esteira precisa partir com o botão START e continuar sozinha.",
+  "A saída BELT deve ter um selo: ela mesma mantém a bobina ligada.",
+  "{ NO(START) | NO(BELT) } NC(STOP) COIL(BELT).",
+]
+duration_ms = 1500
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 1000
+expr = "port.belt"
+
+[[requirements]]
+text = "STOP desliga a esteira e ela continua parada."
+hints = [
+  "A esteira não obedece à parada.",
+  "STOP precisa cortar a bobina da esteira, em série com o selo.",
+  "Ponha NC(STOP) depois do ramo { NO(START) | NO(BELT) }.",
+]
+duration_ms = 3000
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.events]]
+at_ms = 1500
+action = "set"
+target = "stop"
+value = true
+[[requirements.events]]
+at_ms = 1700
+action = "set"
+target = "stop"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 1000
+expr = "port.belt"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 1900
+expr = "!port.belt"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 2900
+expr = "!port.belt"
+
+[[requirements]]
+text = "A peça com defeito é desviada (REJECT) e as peças boas não."
+hints = [
+  "A peça com defeito passou direto, ou peças boas foram descartadas.",
+  "REJECT deve ligar só enquanto o sensor DEFECT enxerga a peça.",
+  "NO(DEFECT) COIL(REJECT).",
+]
+duration_ms = 7000
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.assertions]]
+kind = "by"
+at_ms = 6000
+expr = "state.rejected >= 1"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 7000
+expr = "state.rejected == 1 && state.accepted >= 2"
+
+[[requirements]]
+text = "A esteira conta as peças boas que passam por EXIT e para sozinha na 4ª, sem parar antes."
+hints = [
+  "A esteira não para sozinha, ou para cedo demais.",
+  "Um contador sobe a cada peça no sensor EXIT, e o resultado do contador corta a bobina da esteira.",
+  "NO(EXIT) CTU(C1, 4, STOP) e NC(C1.Q) em série com a bobina BELT.",
+]
+duration_ms = 11500
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 8000
+expr = "port.belt"
+[[requirements.assertions]]
+kind = "by"
+at_ms = 10000
+expr = "!port.belt"
+[[requirements.assertions]]
+kind = "always"
+expr = "state.accepted <= 4"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 11400
+expr = "!port.belt"

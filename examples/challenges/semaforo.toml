@@ -1,0 +1,108 @@
+title = "Desafio · Cruzamento com pedestre"
+statement = "Comande os semáforos das vias A e B e o sinal de travessia WALK. O ciclo normal é: verde A (3 s), amarelo A (1 s), verde B (3 s), amarelo B (1 s), e repete. O botão REQUEST do pedestre deve ser memorizado: ao fim do ciclo, ambas as vias ficam em vermelho por 2 s com WALK ligado, e então o ciclo recomeça."
+base = "traffic"
+par_instructions = 38
+
+[[requirements]]
+text = "O ciclo começa com a via A em verde e a via B em vermelho."
+hints = [
+  "Logo ao ligar, a via A deve estar livre.",
+  "Use uma variável de fase (um inteiro) que começa em 0, e ligue o verde de A quando a fase for 0.",
+  "EQ(PHASE, 0) COIL(GREEN_A) e EQ(PHASE, 0) COIL(RED_B), com PHASE guardando a etapa do ciclo.",
+]
+duration_ms = 1500
+[[requirements.assertions]]
+kind = "at"
+at_ms = 1000
+expr = "port.green_a && port.red_b && !port.red_a && !port.walk"
+
+[[requirements]]
+text = "Depois de 3 s de verde, a via A passa 1 s em amarelo, com a via B ainda em vermelho."
+hints = [
+  "O verde acaba depois de um tempo fixo, e o amarelo vem em seguida.",
+  "Um TON de 3 s na fase 0 avança a fase para 1, e a fase 1 acende o amarelo de A.",
+  "EQ(PHASE, 0) TON(T4:0, T#3s) MOVE(1, PHASE) e EQ(PHASE, 1) COIL(YELLOW_A).",
+]
+duration_ms = 4000
+[[requirements.assertions]]
+kind = "at"
+at_ms = 3500
+expr = "port.yellow_a && port.red_b && !port.green_a"
+
+[[requirements]]
+text = "Em seguida a via B abre (verde) com a via A em vermelho."
+hints = [
+  "Depois do amarelo de A, a vez é da via B.",
+  "A fase 2 acende o verde de B e o vermelho de A.",
+  "GE(PHASE, 2) COIL(RED_A) e EQ(PHASE, 2) COIL(GREEN_B).",
+]
+duration_ms = 6000
+[[requirements.assertions]]
+kind = "at"
+at_ms = 5000
+expr = "port.green_b && port.red_a && !port.green_a"
+
+[[requirements]]
+text = "Sem pedido de travessia, o ciclo volta direto ao verde de A e WALK nunca liga."
+hints = [
+  "Depois do amarelo de B o ciclo recomeça, se ninguém pediu para atravessar.",
+  "Na fase 4, sem pedido memorizado, volte a fase para 0 sem esperar.",
+  "EQ(PHASE, 4) NC(PENDING) MOVE(0, PHASE).",
+]
+duration_ms = 9500
+[[requirements.assertions]]
+kind = "at"
+at_ms = 8500
+expr = "port.green_a && port.red_b"
+[[requirements.assertions]]
+kind = "always"
+expr = "!port.walk"
+
+[[requirements]]
+text = "Um pedido de travessia, mesmo curto, é memorizado: ao fim do ciclo ambas as vias ficam vermelhas e WALK liga por 2 s."
+hints = [
+  "O botão só é apertado por um instante, então o pedido precisa ser lembrado.",
+  "Memorize o pedido com SET e use uma fase extra (4) de 2 s para a travessia.",
+  "NO(REQUEST) SET(PENDING); EQ(PHASE, 4) COIL(WALK); e ao fim RESET(PENDING).",
+]
+duration_ms = 11000
+[[requirements.events]]
+at_ms = 2000
+action = "set"
+target = "request"
+value = true
+[[requirements.events]]
+at_ms = 2150
+action = "set"
+target = "request"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 8500
+expr = "port.walk && port.red_a && port.red_b"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 10500
+expr = "!port.walk && port.green_a"
+
+[[requirements]]
+text = "Nunca há dois verdes ao mesmo tempo e WALK só liga com os dois vermelhos."
+hints = [
+  "Alguma combinação de luzes é perigosa.",
+  "Cada luz deve depender de uma só fase, que é única em cada instante.",
+  "Use uma fase única (PHASE) para decidir todas as luzes, e não flags soltas.",
+]
+duration_ms = 11000
+[[requirements.events]]
+at_ms = 2000
+action = "set"
+target = "request"
+value = true
+[[requirements.events]]
+at_ms = 2150
+action = "set"
+target = "request"
+value = false
+[[requirements.assertions]]
+kind = "always"
+expr = "!(port.green_a && port.green_b) && (!port.walk || (port.red_a && port.red_b)) && !state.conflict"

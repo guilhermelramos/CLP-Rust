@@ -1,0 +1,14 @@
+NO(REQUEST) SET(PENDING) // Memoriza pedido de travessia
+EQ(PHASE, 0) TON(T4:0, T#3s) MOVE(1, PHASE) // Fim do verde A
+EQ(PHASE, 1) TON(T4:1, T#1s) MOVE(2, PHASE) // Fim do amarelo A
+EQ(PHASE, 2) TON(T4:2, T#3s) MOVE(3, PHASE) // Fim do verde B
+EQ(PHASE, 3) TON(T4:3, T#1s) MOVE(4, PHASE) // Fim do amarelo B
+EQ(PHASE, 4) NC(PENDING) MOVE(0, PHASE) // Ciclo sem pedestre
+EQ(PHASE, 4) TON(T4:4, T#2s) RESET(PENDING) MOVE(0, PHASE) // Fim da travessia
+EQ(PHASE, 0) COIL(GREEN_A)
+EQ(PHASE, 1) COIL(YELLOW_A)
+GE(PHASE, 2) COIL(RED_A)
+EQ(PHASE, 2) COIL(GREEN_B)
+EQ(PHASE, 3) COIL(YELLOW_B)
+{ LT(PHASE, 2) | EQ(PHASE, 4) } COIL(RED_B)
+EQ(PHASE, 4) COIL(WALK)

@@ -1,0 +1,201 @@
+title = "Desafio · Partida direta de motor"
+statement = "Comande o contator KM de um motor com botão de partida (START), botão de parada (STOP), permissivo de processo (PERMIT, sempre ligado em operação normal) e relé térmico (THERMAL). Escreva o programa a partir de uma tela em branco e atenda a todos os requisitos."
+base = "motor"
+par_instructions = 8
+
+[[requirements]]
+text = "Um pulso em START liga o motor."
+hints = [
+  "O motor precisa reagir ao botão START.",
+  "A bobina de KM deve ser alimentada por um contato NA de START.",
+  "Use NO(START) COIL(KM). Ainda faltam proteções, mas é o começo.",
+]
+duration_ms = 600
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 200
+expr = "port.main"
+
+[[requirements]]
+text = "O motor continua ligado depois de soltar START (selo)."
+hints = [
+  "Ao soltar o botão o motor desliga cedo demais.",
+  "A bobina precisa se manter ligada sozinha depois do pulso.",
+  "Ponha NO(KM) em paralelo com NO(START): { NO(START) | NO(KM) }.",
+]
+duration_ms = 1200
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 900
+expr = "port.main && port.running"
+
+[[requirements]]
+text = "STOP desliga o motor, mesmo com START apertado (a parada tem prioridade)."
+hints = [
+  "O motor não obedece à parada, ou volta a ligar logo em seguida.",
+  "O contato de parada precisa estar em série, depois do ramo do selo.",
+  "Ponha NC(STOP) entre o ramo { NO(START) | NO(KM) } e a bobina.",
+]
+duration_ms = 2500
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.events]]
+at_ms = 1000
+action = "set"
+target = "stop"
+value = true
+[[requirements.events]]
+at_ms = 1000
+action = "set"
+target = "start"
+value = true
+[[requirements.assertions]]
+kind = "at"
+at_ms = 800
+expr = "port.main"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 1200
+expr = "!port.main"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 2000
+expr = "!port.main"
+
+[[requirements]]
+text = "Sem o permissivo PERMIT o motor não parte, e perder o permissivo desliga o motor."
+hints = [
+  "O motor ligou mesmo com o processo sem permissão.",
+  "PERMIT também precisa estar na série que alimenta a bobina.",
+  "Ponha NO(PERMIT) em série, junto de NC(STOP), antes de COIL(KM).",
+]
+duration_ms = 2500
+[[requirements.events]]
+at_ms = 50
+action = "set"
+target = "permit"
+value = false
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.events]]
+at_ms = 1000
+action = "set"
+target = "permit"
+value = true
+[[requirements.events]]
+at_ms = 1200
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 1400
+action = "set"
+target = "start"
+value = false
+[[requirements.events]]
+at_ms = 2000
+action = "set"
+target = "permit"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 800
+expr = "!port.main"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 1800
+expr = "port.main"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 2300
+expr = "!port.main"
+
+[[requirements]]
+text = "A sobrecarga (THERMAL) desliga o motor e ele não religa sozinho quando a falha some."
+hints = [
+  "Depois da sobrecarga o motor volta sozinho, ou nem desliga.",
+  "O térmico abre a cadeia de segurança, e o selo precisa cair junto.",
+  "Ponha NC(THERMAL) em série com a bobina, depois do ramo do selo. Só um novo START religa.",
+]
+duration_ms = 4000
+[[requirements.events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+[[requirements.events]]
+at_ms = 1000
+action = "fault"
+target = "thermal"
+fault = "overload"
+[[requirements.events]]
+at_ms = 1800
+action = "clear"
+target = "thermal"
+[[requirements.events]]
+at_ms = 3000
+action = "set"
+target = "start"
+value = true
+[[requirements.events]]
+at_ms = 3200
+action = "set"
+target = "start"
+value = false
+[[requirements.assertions]]
+kind = "at"
+at_ms = 800
+expr = "port.main"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 1400
+expr = "!port.main"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 2500
+expr = "!port.main"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 3800
+expr = "port.main"
