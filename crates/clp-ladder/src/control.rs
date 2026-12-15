@@ -1,6 +1,9 @@
 //! Split declarations from the main routine and bind FB pins before type checking.
 //! Each instance owns a separate copy of all stateful instructions.
-use crate::{Diagram, Element, Error, compile::identifier};
+use crate::{
+    Diagram, Element, Error,
+    compile::{identifier, literal},
+};
 use clp_profiles::Profile;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -119,6 +122,14 @@ impl Plan {
                             return Err(error(
                                 source,
                                 "Declaração aninhada ou nomes de parâmetros inválidos",
+                            ));
+                        }
+                        if op == "FB"
+                            && let Some(pin) = args.iter().skip(1).find(|v| literal(v).is_some())
+                        {
+                            return Err(error(
+                                source,
+                                format!("Pino de FB com nome reservado: {pin}"),
                             ));
                         }
                         open = Some((

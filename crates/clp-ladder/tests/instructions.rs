@@ -347,6 +347,26 @@ fn jump_call_return_and_fb_state() -> Result {
 }
 
 #[test]
+fn fb_rejects_literal_pin_names_but_accepts_literal_actuals() -> Result {
+    for pin in ["TRUE", "FALSE"] {
+        let program = format!("USE(U,F,{pin})\nFB(F,{pin})\nNO({pin}) COIL(Q0.0)\nEND()");
+        let error = Rig::new(&program)
+            .err()
+            .ok_or_else(|| format!("literal pin name {pin} must be rejected"))?;
+        assert!(
+            error.to_string().contains("nome reservado"),
+            "{pin}: {error}"
+        );
+    }
+    let mut rig =
+        Rig::new("USE(U,F,TRUE)\nFB(F,In)\nNO(In) COIL(Q0.0)\nNO(TRUE) COIL(Q0.1)\nEND()")?;
+    rig.tick(&[])?;
+    assert_eq!(rig.read("Q0.0")?, Value::Bool(true));
+    assert_eq!(rig.read("Q0.1")?, Value::Bool(true));
+    Ok(())
+}
+
+#[test]
 fn watchdog_is_latched_until_restart() -> Result {
     let mut rig = Rig::new("LABEL(back)\nNO(I0.0) JMP(back)\nCOIL(Q0.0)")?;
     rig.plc.timing.watchdog_us = 50;

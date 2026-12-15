@@ -173,7 +173,6 @@ fn pid_reenable_in_auto_matches_auto_without_stale_manual_tracking() -> Result<(
 }
 
 #[test]
-#[ignore = "T-12: pino de FB chamado TRUE/FALSE é aceito e substitui literais booleanos do corpo"]
 fn fb_pin_cannot_be_named_like_a_boolean_literal() -> Result<()> {
     let profile = Profile::builtin("siemens")?;
     let source = "USE(U,F,FALSE)\nFB(F,TRUE)\nNO(TRUE) COIL(Q0.0)\nEND()";
