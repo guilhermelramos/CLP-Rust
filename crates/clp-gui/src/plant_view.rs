@@ -1,11 +1,13 @@
 //! Vector equipment drawings, scaled uniformly in a 400 × 246 workspace.
 mod coldroom;
 mod command;
+mod equipment;
 mod faults;
 mod filling;
 mod free;
 mod free_editor;
 mod gate;
+mod labels;
 mod panel;
 mod parking;
 mod particles;
@@ -17,11 +19,55 @@ use eframe::egui::{
     Align2, Color32 as Color, Context, FontId, Id, Painter, Pos2, Rect, Sense, Shape, Stroke,
     StrokeKind, Ui, vec2,
 };
+pub use labels::{Info, LabelMode, PortInfo};
 use std::{cell::RefCell, f32::consts::TAU};
 pub use touch::{DrawReport, Touch};
 
 pub use command::{Contact, command_button};
 pub use free_editor::free_panel_editor;
+
+/// Width and height of the drawing workspace, in scene units.
+pub const WIDTH: f32 = 400.0;
+pub const HEIGHT: f32 = 246.0;
+/// Paper colour of the drawing board, the same in both themes.
+const BOARD: Color = Color::from_rgb(236, 244, 248);
+
+/// Where the drawing goes.
+#[derive(Debug, Clone, Copy, Default)]
+pub enum Placement {
+    /// Fill the width of the parent, with the height following the aspect ratio.
+    #[default]
+    Width,
+    /// Paint into `viewport` with the board's corner at `origin`, `scale` pixels per scene unit.
+    Free {
+        viewport: Rect,
+        origin: Pos2,
+        scale: f32,
+    },
+}
+
+/// Everything that changes how one plant is drawn.
+#[derive(Debug, Clone)]
+pub struct Options<'a> {
+    pub highlight: Option<&'a str>,
+    pub show_faults: bool,
+    pub placement: Placement,
+    /// Per-port tag, address and Ladder networks, for tooltips and labels.
+    pub info: Option<&'a Info>,
+    pub labels: LabelMode,
+}
+
+impl Default for Options<'_> {
+    fn default() -> Self {
+        Self {
+            highlight: None,
+            show_faults: true,
+            placement: Placement::Width,
+            info: None,
+            labels: LabelMode::Off,
+        }
+    }
+}
 
 const STEEL: Color = Color::from_rgb(128, 156, 174);
 const LIGHT: Color = Color::from_rgb(214, 228, 235);
@@ -50,28 +96,54 @@ pub fn draw_linked_with_faults(
     highlight: Option<&str>,
     show_faults: bool,
 ) -> DrawReport {
-    let w = ui.available_width();
-    let scale = w / 400.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(w, 246.0 * scale), Sense::hover());
+    let options = Options {
+        highlight,
+        show_faults,
+        ..Options::default()
+    };
+    draw_with(ui, id, sim, &options)
+}
+
+/// Draw the plant with every display option: placement, labels and hover details.
+pub fn draw_with(ui: &mut Ui, id: &str, sim: &Simulation, options: &Options<'_>) -> DrawReport {
+    let (rect, origin, scale) = match options.placement {
+        Placement::Width => {
+            let w = ui.available_width();
+            let scale = w / WIDTH;
+            let (rect, _) = ui.allocate_exact_size(vec2(w, HEIGHT * scale), Sense::hover());
+            (rect, rect.min, scale)
+        }
+        Placement::Free {
+            viewport,
+            origin,
+            scale,
+        } => (viewport, origin, scale),
+    };
     let s = Scene {
         ui,
         touches: RefCell::default(),
         hovered: RefCell::default(),
         inspected: RefCell::default(),
-        highlight,
+        highlight: options.highlight,
+        info: options.info,
+        labels: options.labels,
         ctx: ui.ctx().clone(),
         plant: id,
         p: ui.painter_at(rect),
         area: rect,
-        origin: rect.min,
+        origin,
         z: scale,
         sim,
     };
-    s.p.rect_filled(rect, 8, Color::from_rgb(236, 244, 248));
+    let board = Rect::from_min_size(origin, vec2(WIDTH, HEIGHT) * scale);
+    s.p.rect_filled(rect, 8, BOARD);
     for x in (10..400).step_by(16) {
         for y in (10..246).step_by(16) {
             s.dot(x as f32, y as f32, 0.85, LINE);
         }
+    }
+    if board != rect {
+        s.p.rect_stroke(board, 0, Stroke::new(1.0, LINE), StrokeKind::Outside);
     }
     match id {
         "tank" => s.tank(),
@@ -91,11 +163,12 @@ pub fn draw_linked_with_faults(
         clp_plant::FREE => s.free(),
         _ => s.text(200.0, 120.0, "Processo externo", 15.0, SUB),
     }
-    if show_faults {
+    if options.show_faults {
         s.faults();
     }
     s.zones();
     s.inspect_zones();
+    s.labels();
     DrawReport {
         touches: s.touches.into_inner(),
         hovered: s.hovered.into_inner(),
@@ -112,6 +185,8 @@ struct Scene<'a> {
     hovered: RefCell<Option<&'static str>>,
     inspected: RefCell<Option<&'static str>>,
     highlight: Option<&'a str>,
+    info: Option<&'a Info>,
+    labels: LabelMode,
     ctx: Context,
     plant: &'a str,
     p: Painter,

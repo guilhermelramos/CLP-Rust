@@ -5,7 +5,7 @@ use clp_scenario::{Error, Result};
 
 const FREE_LABEL: &str = "Painel de E/S livre";
 
-fn template(profile: &str, plant: &str) -> Result<Project> {
+pub(super) fn template(profile: &str, plant: &str) -> Result<Project> {
     let mut project = Project::free("", profile)?;
     if plant == FREE {
         return Ok(project);

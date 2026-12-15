@@ -24,6 +24,7 @@ mod inspector;
 mod monitor;
 mod new_project;
 mod palette;
+mod plant_zoom;
 mod process;
 #[cfg(not(target_arch = "wasm32"))]
 mod share;
@@ -179,6 +180,7 @@ pub struct Workbench {
     progress_persist: bool,
     show_trail: bool,
     challenge: challenge::ChallengeScreen,
+    plant_zoom: plant_zoom::PlantZoom,
     hint_level: usize,
     star_award: Option<StarAward>,
     verified_revision: Option<u64>,
@@ -289,6 +291,7 @@ impl Workbench {
             progress_persist: false,
             show_trail: false,
             challenge: challenge::ChallengeScreen::default(),
+            plant_zoom: plant_zoom::PlantZoom::default(),
             hint_level: 0,
             star_award: None,
             verified_revision: None,
@@ -1150,6 +1153,7 @@ impl Workbench {
         self.command_palette_ui(ui.ctx());
         self.trail_window(ui.ctx());
         self.challenge_window(ui.ctx());
+        self.plant_zoom_ui(ui.ctx());
         self.tutorial_overlay(ui.ctx());
         self.diagnostics_window(ui.ctx());
         self.edited();

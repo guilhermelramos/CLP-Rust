@@ -1457,13 +1457,28 @@ impl Grid<'_> {
                 p.blue,
             );
         }
+        // The hovered tag or plant equipment is used by this network.
+        let linked = !executing
+            && self.linked_hover.is_some_and(|target| {
+                self.references
+                    .in_rung(number)
+                    .any(|(address, _)| same_instance(address, target))
+            });
+        if linked {
+            painter.rect_filled(rect, 0, p.blue.gamma_multiply(0.07));
+            painter.rect_filled(
+                Rect::from_min_size(rect.min, vec2(4.5, rect.height())),
+                0,
+                p.blue,
+            );
+        }
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), 27.0));
         painter.rect_filled(
             head,
             0,
             if stopped {
                 p.rung_stopped
-            } else if executing {
+            } else if executing || linked {
                 p.blue.gamma_multiply(0.22)
             } else if selected {
                 p.rung_selected

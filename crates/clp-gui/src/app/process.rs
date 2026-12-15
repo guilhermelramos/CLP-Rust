@@ -1,5 +1,5 @@
 use super::*;
-use crate::plant_view::{self, Touch};
+use crate::plant_view::{self, LabelMode, Placement};
 
 impl Workbench {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
@@ -27,54 +27,30 @@ impl Workbench {
             .id_salt("process")
             .show(ui, |ui| match self.sidebar {
                 Sidebar::Plant => {
-                    let mut touches = Vec::new();
-                    let mut hovered_port = None;
-                    let mut inspected_port = None;
-                    let highlight_port = self.hovered_address.and_then(|target| {
-                        self.sim
-                            .links
-                            .iter()
-                            .find(|(_, a)| grid::same_instance(**a, target))
-                            .map(|(k, _)| k.clone())
-                    });
-                    if let Ok(s) = self.editor.project.scenario() {
+                    if let Ok((name, plant)) = self
+                        .editor
+                        .project
+                        .scenario()
+                        .map(|s| (s.name.to_string(), s.plant.to_string()))
+                    {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(label(&s.name, 16.0, p.ink));
+                            ui.label(label(&name, 16.0, p.ink));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui
+                                    .button("Ampliar")
+                                    .on_hover_text(
+                                        "Abre a planta em janela maior, com zoom e rótulos",
+                                    )
+                                    .clicked()
+                                {
+                                    self.plant_zoom_toggle();
+                                }
                                 if !self.sim.plant.powered() {
                                     ui.label(label("Sem energia", 12.0, p.red));
                                 }
                             });
                         });
-                        let report = plant_view::draw_linked_with_faults(
-                            ui,
-                            &s.plant,
-                            &self.sim,
-                            highlight_port.as_deref(),
-                            self.hunt.active.is_none(),
-                        );
-                        touches = report.touches;
-                        hovered_port = report.hovered;
-                        inspected_port = report.inspected;
-                    }
-                    if let Some(port) = hovered_port
-                        && let Some(&addr) = self.sim.links.get(port)
-                    {
-                        self.next_hovered_address = Some(addr);
-                    }
-                    if let Some(port) = inspected_port
-                        && let Some(&addr) = self.sim.links.get(port)
-                    {
-                        self.jump_to_address(addr);
-                    }
-                    for touch in touches {
-                        match touch {
-                            Touch::Press(name) => self.press(name),
-                            Touch::Set(name, value) => {
-                                self.release_at.remove(name);
-                                self.control(name, value);
-                            }
-                        }
+                        self.plant_canvas(ui, &plant, Placement::Width, LabelMode::Off);
                     }
                     self.controls(ui);
                     if self.editor.project.panel.is_some()
@@ -135,13 +111,13 @@ impl Workbench {
     }
 
     /// Momentary pushbutton: on now, released 180 ms of virtual time later.
-    fn press(&mut self, name: &str) {
+    pub(super) fn press(&mut self, name: &str) {
         self.control(name, Value::Bool(true));
         self.release_at
             .insert(name.into(), self.sim.next_scan_ms.saturating_add(180));
     }
 
-    fn controls(&mut self, ui: &mut Ui) {
+    pub(super) fn controls(&mut self, ui: &mut Ui) {
         if self.editor.project.panel.is_some() {
             return; // the free panel operates its own devices, with their contact form and latching
         }
