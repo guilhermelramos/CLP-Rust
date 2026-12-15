@@ -1,0 +1,323 @@
+use super::*;
+use crate::plant_view;
+
+impl Workbench {
+    pub(super) fn sidebar(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let faults = self.sim.plant.faults().len();
+            for (id, title) in [
+                (Sidebar::Plant, "Planta"),
+                (Sidebar::Io, "E/S"),
+                (Sidebar::Faults, "Falhas"),
+            ] {
+                if tab(ui, self.sidebar == id, title) {
+                    self.sidebar = id;
+                }
+            }
+            if faults > 0 {
+                ui.label(label(format!("{faults} ativa(s)"), 12.0, RED));
+            }
+        });
+        ui.separator();
+        ScrollArea::vertical()
+            .auto_shrink([false; 2])
+            .id_salt("process")
+            .show(ui, |ui| match self.sidebar {
+                Sidebar::Plant => {
+                    if let Ok(s) = self.editor.project.scenario() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(label(&s.name, 16.0, INK));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if !self.sim.plant.powered() {
+                                    ui.label(label("Sem energia", 12.0, RED));
+                                }
+                            });
+                        });
+                        plant_view::draw(ui, &s.plant, &self.sim);
+                    }
+                    self.controls(ui);
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.label(label("Sinais de campo", 13.0, SUB));
+                    self.io_rows(ui, false);
+                }
+                Sidebar::Io => {
+                    ui.label(label("Entradas e saídas", 16.0, INK));
+                    self.controls(ui);
+                    self.io_rows(ui, true);
+                    ui.collapsing("Outras entradas", |ui| {
+                        let p = &self.sim.profile;
+                        let inputs: Vec<_> = p
+                            .memory
+                            .addresses()
+                            .filter(|a| {
+                                a.area.is_input() && !self.sim.links.values().any(|v| v == a)
+                            })
+                            .collect();
+                        for a in inputs {
+                            ui.horizontal(|ui| {
+                                ui.monospace(self.sim.profile.format(a));
+                                if let Ok(mut v) = self.sim.plc.memory.field(a) {
+                                    let changed = match &mut v {
+                                        Value::Bool(bit) => ui.checkbox(bit, "").changed(),
+                                        Value::Real(val) => {
+                                            ui.add(egui::Slider::new(val, 0.0..=100.0)).changed()
+                                        }
+                                        _ => false,
+                                    };
+                                    if changed {
+                                        let result = self.sim.input(a, v);
+                                        self.record_result(result);
+                                    }
+                                }
+                            });
+                        }
+                    });
+                }
+                Sidebar::Faults => self.faults(ui),
+            });
+    }
+
+    pub(super) fn control(&mut self, name: &str, v: Value) {
+        let result = self.sim.plant.set_control(name, v);
+        if self.record_result(result).is_some() {
+            self.log(format!("{} = {}", caption(name), display(v)), false);
+        }
+    }
+
+    fn controls(&mut self, ui: &mut Ui) {
+        let ports = self.sim.plant.ports().to_vec();
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            for p in &ports {
+                if p.direction != Direction::Control || p.kind() != DataType::Bool {
+                    continue;
+                }
+                let name = p.name;
+                let mut on = self.sim.plant.controls().get(name) == Some(&Value::Bool(true));
+                if matches!(name, "permit" | "automatic") {
+                    if ui.checkbox(&mut on, caption(name)).changed() {
+                        self.control(name, Value::Bool(on));
+                    }
+                } else {
+                    let color = if on {
+                        AMBER
+                    } else if name == "stop" {
+                        RED
+                    } else {
+                        LIVE
+                    };
+                    let r = ui.add(button(caption(name), color)).on_hover_text(
+                        "Comando momentâneo de 180 ms. Use a aba E/S para manter acionado.",
+                    );
+                    if r.clicked() {
+                        self.control(name, Value::Bool(true));
+                        self.release_at
+                            .insert(name.into(), self.sim.next_scan_ms.saturating_add(180));
+                    }
+                }
+            }
+        });
+        for p in ports
+            .iter()
+            .filter(|p| p.direction == Direction::Control && p.kind() == DataType::Real)
+        {
+            if let Some(Value::Real(mut value)) = self.sim.plant.controls().get(p.name).copied() {
+                let max = if p.name == "setpoint" { 240.0 } else { 100.0 };
+                if ui
+                    .add(egui::Slider::new(&mut value, 0.0..=max).text(caption(p.name)))
+                    .changed()
+                {
+                    self.control(p.name, Value::Real(value));
+                }
+            }
+        }
+    }
+
+    fn io_rows(&mut self, ui: &mut Ui, details: bool) {
+        let ports = self.sim.plant.ports().to_vec();
+        for port in ports {
+            if !details && port.direction == Direction::Control {
+                continue;
+            }
+            let name = port.name;
+            let Some(&addr) = self.sim.links.get(name) else {
+                continue;
+            };
+            let Ok(field) = self.sim.plant.signal(name) else {
+                continue;
+            };
+            let forced = self.sim.plc.memory.forced(addr);
+            let fault = self.sim.plant.faults().get(name).copied();
+            ui.push_id(name, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    led(
+                        ui,
+                        field.as_number() != 0.0,
+                        if fault.is_some() { RED } else { LIVE },
+                    );
+                    ui.label(RichText::new(caption(name)).size(14.5));
+                    ui.label(
+                        RichText::new(self.sim.profile.format(addr))
+                            .monospace()
+                            .color(SUB)
+                            .size(12.0),
+                    );
+                    if forced.is_some() {
+                        ui.label(label("F", 12.0, AMBER));
+                    }
+                    if let Some(f) = fault {
+                        ui.label(label(f.label(), 11.0, RED));
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if port.direction == Direction::Control
+                            && let Value::Bool(mut bit) = field
+                        {
+                            if ui.checkbox(&mut bit, "").changed() {
+                                self.release_at.remove(name);
+                                self.control(name, Value::Bool(bit));
+                            }
+                        } else {
+                            let text = match field {
+                                Value::Bool(true) => "Ligado".into(),
+                                Value::Bool(false) => "Desligado".into(),
+                                _ => display(field),
+                            };
+                            ui.label(label(
+                                text,
+                                12.0,
+                                if field.as_number() != 0.0 { LIVE } else { SUB },
+                            ));
+                        }
+                    });
+                });
+                if details && let Ok(v) = self.sim.plc.memory.read(addr) {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(format!("CLP {}", display(v))).color(SUB));
+                        self.force_buttons(ui, addr, v);
+                    });
+                    ui.separator();
+                }
+            });
+        }
+    }
+
+    fn fault(&mut self, name: &str, fault: Option<Fault>) {
+        let result = self.sim.inject(name, fault);
+        if self.record_result(result).is_some() {
+            self.log(
+                format!(
+                    "{} · {}",
+                    caption(name),
+                    fault.map_or("falha retirada", Fault::label)
+                ),
+                fault.is_some(),
+            );
+            if fault.is_none() && self.sim.plant.faults().is_empty() {
+                self.last_notice = None;
+            }
+        }
+    }
+
+    fn faults(&mut self, ui: &mut Ui) {
+        ui.label(label("Injeção de falhas", 16.0, INK));
+        ui.label("Escolha o componente e observe a resposta do programa.");
+        let mut power = !self.sim.plant.powered();
+        if ui.checkbox(&mut power, "Queda de energia").changed() {
+            self.fault("power", power.then_some(Fault::PowerLoss));
+        }
+        ui.separator();
+        for port in self.sim.plant.ports().to_vec() {
+            let name = port.name;
+            let current = self.sim.plant.faults().get(name).copied();
+            let mut next = current;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(caption(name));
+                ComboBox::from_id_salt(("fault", name))
+                    .selected_text(
+                        RichText::new(current.map_or("Normal", Fault::label))
+                            .color(if current.is_some() { RED } else { SUB }),
+                    )
+                    .width(172.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut next, None, "Normal");
+                        for f in Fault::PORT_FAULTS {
+                            if f.allowed(&port) {
+                                ui.selectable_value(&mut next, Some(f), f.label());
+                            }
+                        }
+                    });
+            });
+            if next != current {
+                self.fault(name, next);
+            }
+        }
+        if ui.button("Retirar todas as falhas").clicked() {
+            for name in self.sim.plant.faults().keys().cloned().collect::<Vec<_>>() {
+                self.fault(&name, None);
+            }
+        }
+    }
+}
+
+fn caption(key: &str) -> &str {
+    match key {
+        "start" => "Partida",
+        "stop" => "Parada",
+        "permit" => "Permissivo",
+        "power" => "Energia",
+        "running" => "Em movimento",
+        "thermal" => "Relé térmico",
+        "main" => "Contator principal",
+        "star" => "Estrela",
+        "delta" => "Triângulo",
+        "entry" => "Entrada",
+        "defective" => "Defeito",
+        "exit" => "Saída",
+        "belt" => "Correia",
+        "reject" => "Rejeito",
+        "request" => "Pedir travessia",
+        "red_a" => "Vermelho A",
+        "red_b" => "Vermelho B",
+        "yellow_a" => "Amarelo A",
+        "yellow_b" => "Amarelo B",
+        "green_a" => "Verde A",
+        "green_b" => "Verde B",
+        "walk" => "Travessia",
+        "low" => "Nível baixo",
+        "high" => "Nível alto",
+        "level" => "Nível (%)",
+        "pump" => "Bomba",
+        "valve" => "Válvula",
+        "speed" => "Velocidade (%)",
+        "a_in" => "A recuado",
+        "b_in" => "B recuado",
+        "a_out" => "A avançado",
+        "b_out" => "B avançado",
+        "extend_a" => "Avançar A",
+        "extend_b" => "Avançar B",
+        "call1" => "1º andar",
+        "call2" => "2º andar",
+        "call3" => "3º andar",
+        "floor1" => "Posição 1",
+        "floor2" => "Posição 2",
+        "floor3" => "Posição 3",
+        "position" => "Posição",
+        "up" => "Subida",
+        "down" => "Descida",
+        "open" => "Porta",
+        "empty" => "Vazio",
+        "full" => "Cheio",
+        "dose_done" => "Dose completa",
+        "dose_a" => "Dosar A",
+        "dose_b" => "Dosar B",
+        "mix" => "Misturar",
+        "drain" => "Descarga",
+        "automatic" => "Automático",
+        "manual" => "Potência manual",
+        "setpoint" => "Referência (°C)",
+        "temperature" => "Temperatura (°C)",
+        "heat" => "Aquecimento (%)",
+        _ => key,
+    }
+}

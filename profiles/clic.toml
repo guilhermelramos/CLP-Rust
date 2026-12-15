@@ -1,0 +1,22 @@
+name = "WEG Clic02 (didático)"
+syntax = "clic"
+timer_resolution_ms = 100
+watchdog_us = 5000
+instructions = [
+  "NO", "NC", "P", "N", "COIL", "NOT_COIL", "SET", "RESET", "SR",
+  "RS", "TON", "TOF", "TP", "CTU", "CTD", "EQ", "NE", "GT",
+  "GE", "LT", "LE", "ADD", "SUB", "MOVE",
+]
+
+[memory]
+inputs = 8
+outputs = 4
+analog_inputs = 2
+analog_outputs = 0
+markers = 32
+words = 16
+dwords = 0
+reals = 0
+times = 8
+timers = 8
+counters = 8

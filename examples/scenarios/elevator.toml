@@ -1,0 +1,97 @@
+name = "Elevador de três andares"
+description = "Memorize as chamadas e controle subida, descida e abertura no patamar. Não mova a cabine com o comando de abertura ativo."
+profile = "siemens"
+plant = "elevator"
+program = "../programs/elevator.ld"
+seed = 42
+duration_ms = 11500
+scan_ms = 10
+step_ms = 5
+
+[variation]
+spread = 0.05
+
+[wiring]
+call1 = "I0.0"
+call2 = "I0.1"
+call3 = "I0.2"
+floor1 = "I0.3"
+floor2 = "I0.4"
+floor3 = "I0.5"
+position = "AI0"
+up = "Q0.0"
+down = "Q0.1"
+open = "Q0.2"
+
+[tags]
+CALL_1 = "I0.0"
+CALL_2 = "I0.1"
+CALL_3 = "I0.2"
+FLOOR_1 = "I0.3"
+FLOOR_2 = "I0.4"
+FLOOR_3 = "I0.5"
+POSITION = "AI0"
+UP = "Q0.0"
+DOWN = "Q0.1"
+OPEN = "Q0.2"
+ERROR = "MR0"
+TARGET = "MR1"
+
+[[events]]
+at_ms = 800
+action = "set"
+target = "call3"
+value = true
+
+[[events]]
+at_ms = 1000
+action = "set"
+target = "call3"
+value = false
+
+[[events]]
+at_ms = 5500
+action = "set"
+target = "call2"
+value = true
+
+[[events]]
+at_ms = 5750
+action = "set"
+target = "call2"
+value = false
+
+[[events]]
+at_ms = 8400
+action = "set"
+target = "call1"
+value = true
+
+[[events]]
+at_ms = 8600
+action = "set"
+target = "call1"
+value = false
+
+[[assertions]]
+kind = "at"
+at_ms = 5000
+expr = "FLOOR_3 && OPEN"
+message = "Atenda a chamada do terceiro andar."
+
+[[assertions]]
+kind = "at"
+at_ms = 8100
+expr = "FLOOR_2 && OPEN"
+message = "Pare no andar intermediário."
+
+[[assertions]]
+kind = "at"
+at_ms = 11000
+expr = "FLOOR_1 && OPEN"
+message = "Retorne ao primeiro andar."
+
+[[assertions]]
+kind = "always"
+expr = "!(UP && DOWN) && !(OPEN && (UP || DOWN)) && !state.conflict"
+message = "Revise os intertravamentos de direção e porta."

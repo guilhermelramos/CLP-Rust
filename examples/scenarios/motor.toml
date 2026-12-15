@@ -1,0 +1,122 @@
+name = "Partida direta"
+description = "Mantenha KM ligado após soltar START. STOP, perda do permissivo ou sobrecarga devem desligar o motor. A parada tem prioridade."
+profile = "siemens"
+plant = "motor"
+program = "../programs/motor.ld"
+seed = 42
+duration_ms = 5000
+scan_ms = 10
+step_ms = 5
+
+[variation]
+spread = 0.08
+
+[wiring]
+start = "I0.0"
+stop = "I0.1"
+thermal = "I0.2"
+running = "I0.3"
+permit = "I0.4"
+main = "Q0.0"
+
+[tags]
+START = "I0.0"
+STOP = "I0.1"
+THERMAL = "I0.2"
+RUNNING = "I0.3"
+PERMIT = "I0.4"
+KM = "Q0.0"
+
+[[events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+
+[[events]]
+at_ms = 1500
+action = "set"
+target = "stop"
+value = true
+
+[[events]]
+at_ms = 1800
+action = "set"
+target = "stop"
+value = false
+
+[[events]]
+at_ms = 2000
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 2200
+action = "set"
+target = "start"
+value = false
+
+[[events]]
+at_ms = 3000
+action = "fault"
+target = "thermal"
+fault = "overload"
+
+[[events]]
+at_ms = 4000
+action = "clear"
+target = "thermal"
+
+[[events]]
+at_ms = 4200
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 4200
+action = "set"
+target = "stop"
+value = true
+
+[[assertions]]
+kind = "at"
+at_ms = 100
+expr = "Q0.0 == true"
+message = "Verifique o contato de partida e o permissivo."
+
+[[assertions]]
+kind = "at"
+at_ms = 900
+expr = "KM && RUNNING"
+message = "O selo deve manter o motor após a partida."
+
+[[assertions]]
+kind = "at"
+at_ms = 1500
+expr = "!KM"
+message = "Use contato NF para o botão de parada."
+
+[[assertions]]
+kind = "at"
+at_ms = 2500
+expr = "KM"
+message = "O motor deve aceitar uma nova partida."
+
+[[assertions]]
+kind = "always"
+expr = "!(KM && (STOP || THERMAL || !PERMIT))"
+message = "Revise o intertravamento de KM."
+
+[[assertions]]
+kind = "at"
+at_ms = 4000
+expr = "!KM"
+message = "Evite a religação automática após a falha."

@@ -1,0 +1,222 @@
+use clp_core::{Address, Area, Mode, ProcessImage, Value};
+use clp_plant::Fault;
+use clp_profiles::Profile;
+use clp_scenario::{
+    Assertion, AssertionKind, Error, LESSONS, Project, Scenario, Simulation, run, verify,
+};
+use std::path::Path;
+
+fn example(id: &str) -> Result<Project, Error> {
+    Project::load(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("examples")
+            .join("scenarios")
+            .join(format!("{id}.toml")),
+    )
+}
+macro_rules! lesson_tests {
+    ($($name:ident),*)=>{$(
+        #[test]
+        fn $name()->Result<(),Error>{
+            let p=example(stringify!($name))?;
+            let report=verify(&p)?;
+            assert!(!report.checks.is_empty());
+            assert!(report.passed(),"{:#?}",report.checks);
+            let lesson=LESSONS.iter().find(|e|e.id==stringify!($name)).ok_or_else(||Error::Invalid("Exemplo não empacotado".into()))?;
+            assert_eq!(p,lesson.project()?);
+            let encoded=p.to_ron()?.replace('\n',"\r\n");
+            assert_eq!(p,Project::parse_ron(&encoded)?);
+            assert_eq!(*p.scenario()?,Scenario::parse(&lesson.scenario.replace('\n',"\r\n"))?);
+            Ok(())
+        }
+    )*};
+}
+lesson_tests!(
+    motor, star_delta, conveyor, traffic, tank, tank_pid, pneumatic, elevator, mixer, oven,
+    diagnostic
+);
+
+#[test]
+fn replay_trace_has_stable_order_lf_and_seed() -> Result<(), Error> {
+    let mut p = example("oven")?;
+    let (mut a, mut b) = (vec![], vec![]);
+    let r = run(&p, &mut a)?;
+    assert_eq!(r, run(&p, &mut b)?);
+    assert_eq!(a, b);
+    // Same reference bytes are required on the Windows and Arch CI jobs.
+    let digest = a.iter().fold(0xcbf29ce484222325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+    });
+    assert_eq!(digest, 0x3685d922223a2a6d);
+    assert!(!a.contains(&b'\r'));
+    assert_eq!(
+        a.iter().filter(|&&c| c == b'\n').count() as u64,
+        r.samples + 1
+    );
+    let header = String::from_utf8_lossy(&a[..a.iter().position(|&c| c == b'\n').unwrap_or(0)]);
+    for column in [
+        "time_ms",
+        "Q0.0",
+        "MW0",
+        "T0.ET",
+        "C0.CV",
+        "tag.TEMP",
+        "port.heat",
+        "state.actual_temp",
+        "$FIRST",
+    ] {
+        assert!(header.split(',').any(|s| s == column), "{column}");
+    }
+    p.scenarios[0].seed += 1;
+    b.clear();
+    run(&p, &mut b)?;
+    assert_ne!(a, b);
+    Ok(())
+}
+
+#[test]
+fn failure_explains_first_time_values_and_deadline() -> Result<(), Error> {
+    let mut p = example("motor")?;
+    p.scenarios[0].assertions = vec![
+        Assertion {
+            kind: AssertionKind::Always,
+            at_ms: None,
+            expr: "!KM".into(),
+            message: "indício".into(),
+        },
+        Assertion {
+            kind: AssertionKind::By,
+            at_ms: Some(95),
+            expr: "KM".into(),
+            message: "prazo".into(),
+        },
+        Assertion {
+            kind: AssertionKind::At,
+            at_ms: Some(108),
+            expr: "KM && !START".into(),
+            message: "pontual".into(),
+        },
+    ];
+    let r = verify(&p)?;
+    assert!(!r.passed());
+    assert_eq!(
+        r.checks.iter().map(|c| c.time_ms).collect::<Vec<_>>(),
+        [100, 95, 108]
+    );
+    assert!(r.checks[0].to_string().contains("KM=true"));
+    assert!(r.checks[0].to_string().contains("indício"));
+    p.scenarios[0].assertions[0].expr = "START || BAD_ADDRESS".into();
+    assert!(verify(&p).is_err());
+    Ok(())
+}
+
+#[test]
+fn exercise_rejects_empty_submission_for_every_lesson() -> Result<(), Error> {
+    for lesson in LESSONS {
+        let mut p = lesson.project()?;
+        p.program.rungs.clear();
+        assert!(!verify(&p)?.passed(), "{}", lesson.id);
+    }
+    Ok(())
+}
+
+#[test]
+fn one_diagram_can_drive_the_same_plant_on_a_different_profile() -> Result<(), Error> {
+    let mut p = example("motor")?;
+    let target = Profile::builtin("mitsubishi")?;
+    for token in p.wiring.values_mut().chain(p.tags.values_mut()) {
+        *token = target.format(p.profile.address(token)?);
+    }
+    p.profile = target;
+    p.scenarios[0].assertions[0].expr = "Y0".into();
+    assert!(verify(&p)?.passed());
+    p.wiring.insert("thermal".into(), "Y1".into());
+    assert!(Simulation::new(&p).is_err());
+    Ok(())
+}
+
+#[test]
+fn plant_ticks_independently_and_freezes_at_breakpoints() -> Result<(), Error> {
+    let mut sim = Simulation::new(&example("conveyor")?)?;
+    sim.mode(Mode::Run)?;
+    sim.tick(false)?;
+    sim.plc.breakpoints.insert(0);
+    sim.tick(false)?;
+    assert_eq!(sim.now_ms, 20);
+    assert_eq!(sim.plant.time_ms, 14);
+    sim.tick(false)?;
+    assert_eq!(sim.plant.time_ms, 14);
+    sim.tick(true)?;
+    assert_eq!(sim.plc.clock.scans, 2);
+    sim.tick(true)?;
+    assert_eq!(sim.plant.time_ms, 35);
+    Ok(())
+}
+
+#[test]
+fn interruption_and_recovery_retains_configured_word() -> Result<(), Error> {
+    let mut p = example("motor")?;
+    p.scenarios[0].retain.push("MW1".into());
+    let mut sim = Simulation::new(&p)?;
+    sim.mode(Mode::Run)?;
+    let a = Address::new(Area::Word, 1);
+    let b = Address::new(Area::Word, 2);
+    sim.plc.memory.write(a, Value::Int(2))?;
+    sim.plc.memory.write(b, Value::Int(3))?;
+    sim.inject("power", Some(Fault::PowerLoss))?;
+    sim.tick(false)?;
+    assert_eq!(sim.plc.mode(), Mode::Stop);
+    sim.inject("power", None)?;
+    assert_eq!(sim.plc.mode(), Mode::Run);
+    assert_eq!(sim.plc.memory.read(a)?, Value::Int(2));
+    assert_eq!(sim.plc.memory.read(b)?, Value::Int(0));
+    Ok(())
+}
+
+#[test]
+fn convert_the_whole_lesson_and_replay_in_each_dialect() -> Result<(), Error> {
+    let mut project = example("motor")?;
+    project.scenarios[0].events[0].target = "I0.0".into();
+    project.scenarios[0].retain.push("M0.2".into());
+    project.scenarios[0].assertions[0].expr = "Q0.0==true && (I0.0||KM)".into();
+    project.program =
+        "{ NO(I0.0) | NO(Q0.0) } NC(STOP) NO(PERMIT) NC(THERMAL) COIL(Q0.0)".parse()?;
+    for (id, _) in clp_profiles::BUILTINS {
+        let converted = project.converted(Profile::builtin(id)?)?;
+        assert!(verify(&converted)?.passed(), "{id}");
+        assert_eq!(converted, Project::parse_ron(&converted.to_ron()?)?);
+        if *id == "mitsubishi" {
+            let s = converted.scenario()?;
+            assert_eq!(s.events[0].target, "X0");
+            assert_eq!(s.assertions[0].expr, "Y0==true && (X0||KM)");
+            assert_eq!(s.retain, ["M2"]);
+            assert_eq!(converted.tags["KM"], "Y0");
+        }
+    }
+    assert_eq!(project.tags["KM"], "Q0.0");
+    assert!(
+        example("oven")?
+            .converted(Profile::builtin("clic")?)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn conversion_preserves_labels_and_fb_formals() -> Result<(), Error> {
+    let mut project = example("motor")?;
+    project.program =
+        "LABEL(T0)\nUSE(C0,MyBlock,I1.0,Q0.0)\nFB(MyBlock,T0,result)\nNO(T0) COIL(result)\nEND()"
+            .parse()?;
+    let converted = project.converted(Profile::builtin("slc")?)?;
+    let source = converted.program.to_string();
+    assert!(
+        source.contains("USE(C0, MyBlock, I:0/8, O:0/0)"),
+        "{source}"
+    );
+    assert!(source.contains("NO(T0) COIL(result)"));
+    assert!(source.contains("LABEL(T0)"));
+    Ok(())
+}

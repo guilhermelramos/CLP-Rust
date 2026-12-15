@@ -1,0 +1,70 @@
+name = "Tanque liga-desliga"
+description = "Encha com a bomba de 20% a 80% e só então abra a válvula. Repita o ciclo com histerese enquanto o comando estiver habilitado."
+profile = "siemens"
+plant = "tank"
+program = "../programs/tank.ld"
+seed = 42
+duration_ms = 18000
+scan_ms = 20
+step_ms = 5
+
+[variation]
+spread = 0.03
+noise = 0.12
+drift_per_s = 0.002
+
+[wiring]
+start = "I0.0"
+stop = "I0.1"
+low = "I0.2"
+high = "I0.3"
+level = "AI0"
+pump = "Q0.0"
+valve = "Q0.1"
+speed = "AQ0"
+
+[tags]
+START = "I0.0"
+STOP = "I0.1"
+LOW = "I0.2"
+HIGH = "I0.3"
+LEVEL = "AI0"
+PUMP = "Q0.0"
+VALVE = "Q0.1"
+SPEED = "AQ0"
+AUTO = "M0.0"
+
+[[events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+
+[[assertions]]
+kind = "by"
+at_ms = 6000
+expr = "state.volume >= 80.0"
+message = "O nível físico não chegou a 80%."
+
+[[assertions]]
+kind = "at"
+at_ms = 5500
+expr = "!PUMP && VALVE"
+message = "Feche a bomba e abra a válvula."
+
+[[assertions]]
+kind = "always"
+expr = "!(PUMP && VALVE)"
+message = "Evite descarga durante o enchimento."
+
+[[assertions]]
+kind = "at"
+at_ms = 17300
+expr = "PUMP && !VALVE"
+message = "Reinicie quando o nível atingir 20%."

@@ -1,0 +1,24 @@
+[package]
+name = "clp-ladder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+time = { version = "0.3", features = ["formatting"] }
+serde.workspace = true
+thiserror.workspace = true
+clp-core.workspace = true
+clp-profiles.workspace = true
+
+[dev-dependencies]
+roxmltree = "0.21"
+proptest = { version = "1.11", default-features = false, features = ["std"] }
+criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "scan"
+harness = false

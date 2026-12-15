@@ -1,0 +1,548 @@
+use crate::{Cursor, Editor, style::*};
+use clp_core::{Area, Node, Operation, ProcessImage};
+use clp_ladder::{Element, resolve};
+use clp_scenario::Simulation;
+use eframe::egui::{
+    self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+};
+
+pub enum Gesture {
+    Select(Cursor),
+    Edit(Cursor),
+    Insert(Cursor),
+    Delete(Cursor),
+    Branch(Cursor),
+    Move(Cursor, Cursor),
+    Breakpoint(usize),
+    Comment(usize),
+    AddRung,
+    RemoveRung(usize),
+}
+
+fn size(element: &Element) -> (f32, f32) {
+    match element {
+        Element::Parallel(paths) => {
+            let (mut width, mut rows) = (1.0_f32, 0.0);
+            for path in paths {
+                let dim = series_size(path);
+                width = width.max(dim.0);
+                rows += dim.1;
+            }
+            (width + 0.32, rows.max(1.0))
+        }
+        Element::Block { op, .. } if !simple(op) => (1.48, 1.0),
+        _ => (1.0, 1.0),
+    }
+}
+fn series_size(series: &[Element]) -> (f32, f32) {
+    let (mut columns, mut rows) = (0.0_f32, 1.0_f32);
+    for el in series {
+        let (w, h) = size(el);
+        columns += w;
+        rows = rows.max(h);
+    }
+    (columns.max(1.0), rows)
+}
+
+fn simple(op: &str) -> bool {
+    matches!(
+        op,
+        "NO" | "NC" | "P" | "N" | "COIL" | "NOT_COIL" | "SET" | "RESET"
+    )
+}
+fn coil(op: &str) -> bool {
+    matches!(op, "COIL" | "NOT_COIL" | "SET" | "RESET")
+}
+
+struct Grid<'a> {
+    ui: &'a mut Ui,
+    editor: &'a Editor,
+    sim: &'a Simulation,
+    event: Option<Gesture>,
+    zoom: f32,
+    online: bool,
+}
+
+impl Grid<'_> {
+    fn wire(&self, a: Pos2, b: Pos2, powered: bool) {
+        let on = powered && self.online;
+        self.ui.painter().line_segment(
+            [a, b],
+            Stroke::new(if on { 2.9 } else { 1.6 }, if on { LIVE } else { SUB }),
+        );
+    }
+
+    fn target(&mut self, c: &Cursor, rect: Rect, empty: bool) -> bool {
+        let response = self.ui.interact(
+            rect,
+            self.ui.make_persistent_id(("grid", c)),
+            Sense::click_and_drag(),
+        );
+        let selected = &self.editor.selected == c;
+        if !empty {
+            response.dnd_set_drag_payload(c.clone());
+        }
+        let dropping = response
+            .dnd_hover_payload::<Cursor>()
+            .is_some_and(|source| source.as_ref() != c);
+        if let Some(source) = response.dnd_release_payload::<Cursor>() {
+            self.event = Some(Gesture::Move((*source).clone(), c.clone()));
+        } else if response.double_clicked() {
+            self.event = Some(if empty {
+                Gesture::Insert(c.clone())
+            } else {
+                Gesture::Edit(c.clone())
+            });
+        } else if response.clicked() {
+            self.event = Some(if empty {
+                Gesture::Insert(c.clone())
+            } else {
+                Gesture::Select(c.clone())
+            });
+        }
+        if response.dragged() {
+            self.ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        response.context_menu(|ui| {
+            if !empty && ui.button("Editar elemento").clicked() {
+                self.event = Some(Gesture::Edit(c.clone()));
+                ui.close();
+            }
+            if ui.button("Inserir elemento").clicked() {
+                self.event = Some(Gesture::Insert(c.clone()));
+                ui.close();
+            }
+            if ui.button("Criar ramo").clicked() {
+                self.event = Some(Gesture::Branch(c.clone()));
+                ui.close();
+            }
+            if !empty && ui.button("Remover elemento").clicked() {
+                self.event = Some(Gesture::Delete(c.clone()));
+                ui.close();
+            }
+        });
+        let hover = response.hovered();
+        if selected || hover || dropping {
+            let color = if dropping {
+                LIVE
+            } else if selected {
+                BLUE
+            } else {
+                LINE
+            };
+            let painter = self.ui.painter();
+            painter.rect_filled(rect, 5, color.gamma_multiply(0.07));
+            painter.rect_stroke(
+                rect,
+                5,
+                Stroke::new(if selected { 1.5 } else { 1.0 }, color),
+                StrokeKind::Inside,
+            );
+        }
+        hover
+    }
+
+    fn series(
+        &mut self,
+        series: &[Element],
+        nodes: &[Node],
+        mut c: Cursor,
+        rect: Rect,
+        initial: bool,
+    ) {
+        let z = self.zoom;
+        let mut x = rect.left();
+        let y = rect.top() + 37.5 * z;
+        let mut power = initial;
+        if series.is_empty() {
+            self.wire(pos2(x, y), rect.right_top() + vec2(0.0, 37.5 * z), false);
+            let box_rect = Rect::from_center_size(pos2(x + 55.0 * z, y), vec2(96.0, 54.0) * z);
+            self.target(&c, box_rect, true);
+            self.ui.painter().rect_filled(box_rect.shrink(3.0), 4, PALE);
+            self.ui.painter().text(
+                box_rect.center(),
+                Align2::CENTER_CENTER,
+                "+ Inserir",
+                bold(12.0 * z),
+                BLUE,
+            );
+            return;
+        }
+        for (i, element) in series.iter().enumerate() {
+            c.index = i;
+            let node = nodes.get(i);
+            let on = node.is_some_and(|n| n.powered) && self.online;
+            let (w, h) = size(element);
+            let width = w * 116.0 * z;
+            if i + 1 == series.len() && matches!(element,Element::Block{op,..} if coil(op)) {
+                let next = (rect.right() - width).max(x);
+                self.wire(pos2(x, y), pos2(next, y), power);
+                x = next;
+            }
+            let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(width, 75.0 * z * h));
+            match element {
+                Element::Block { op, args } => {
+                    self.target(&c, cell.shrink2(vec2(4.0, 3.0) * z), false);
+                    self.block(cell, op, args, power, on);
+                }
+                Element::Parallel(paths) => {
+                    let live_paths = node.and_then(|n| match &n.operation {
+                        Operation::Parallel(children) => Some(children),
+                        _ => None,
+                    });
+                    let l = cell.left() + 12.0 * z;
+                    let r = cell.right() - 12.0 * z;
+                    let mut top = cell.top();
+                    self.wire(pos2(cell.left(), y), pos2(l, y), power);
+                    self.wire(pos2(r, y), pos2(cell.right(), y), on);
+                    for (j, path) in paths.iter().enumerate() {
+                        let bottom = top + 75.0 * z * series_size(path).1;
+                        let branch = Rect::from_min_max(pos2(l, top), pos2(r, bottom));
+                        let right = live_paths
+                            .and_then(|p| p.get(j))
+                            .map(Vec::as_slice)
+                            .unwrap_or_default();
+                        let cy = top + 37.5 * z;
+                        if j != 0 {
+                            self.wire(pos2(l, y), pos2(l, cy), power);
+                            self.wire(pos2(r, y), pos2(r, cy), on);
+                        }
+                        self.series(path, right, c.child(j), branch, power);
+                        top = bottom;
+                    }
+                    let handle = Rect::from_min_max(
+                        pos2(l - 9.0 * z, cell.top() + 10.0 * z),
+                        pos2(l + 9.0 * z, cell.bottom() - 10.0 * z),
+                    );
+                    self.target(&c, handle, false);
+                    for px in [l, r] {
+                        self.ui.painter().circle_filled(
+                            pos2(px, y),
+                            3.7 * z,
+                            if (px == l && power) || (px == r && on) {
+                                LIVE
+                            } else {
+                                SUB
+                            },
+                        );
+                    }
+                }
+            }
+            power = on;
+            x += width;
+        }
+        if x < rect.right() {
+            self.wire(pos2(x, y), pos2(rect.right(), y), power);
+        }
+    }
+
+    fn block(&self, cell: Rect, op: &str, args: &[String], before: bool, on: bool) {
+        let z = self.zoom;
+        let painter = self.ui.painter();
+        let center = cell.center();
+        let point = |x, y| center + vec2(x, y) * z;
+        let color = if on { LIVE } else { INK };
+        let stroke = Stroke::new(if on { 2.8 * z } else { 2.2 * z }, color);
+        let name = args.first().map(String::as_str).unwrap_or("");
+        let addr = resolve(&self.sim.profile, &self.sim.tags, name).ok();
+        let force = addr.and_then(|a| self.sim.plc.memory.forced(a)).is_some();
+        let title = if force { AMBER } else { color };
+        if simple(op) {
+            self.wire(cell.left_center(), point(-12.0, 0.0), before);
+            self.wire(point(12.0, 0.0), cell.right_center(), on);
+            if on {
+                painter.rect_filled(
+                    Rect::from_center_size(center, vec2(27.0, 24.0) * z),
+                    3,
+                    MINT,
+                );
+            }
+            if coil(op) {
+                for sign in [-1.0, 1.0] {
+                    let points = (0..=16)
+                        .map(|i| {
+                            let angle = (i as f32 / 16.0 - 0.5) * 2.45;
+                            point(sign * (6.0 + angle.cos() * 7.5), angle.sin() * 13.0)
+                        })
+                        .collect();
+                    painter.add(egui::Shape::line(points, stroke));
+                }
+            } else {
+                for x in [-12.0, 12.0] {
+                    painter.line_segment([point(x, -11.0), point(x, 11.0)], stroke);
+                }
+            }
+            if matches!(op, "NC" | "NOT_COIL") {
+                painter.line_segment([point(-9.0, 11.0), point(9.0, -11.0)], stroke);
+            }
+            let symbol = match op {
+                "P" => "P",
+                "N" => "N",
+                "SET" => "S",
+                "RESET" => "R",
+                _ => "",
+            };
+            painter.text(center, Align2::CENTER_CENTER, symbol, bold(13.0 * z), color);
+            let body = painter.with_clip_rect(cell.intersect(painter.clip_rect()));
+            body.text(
+                point(0.0, -23.5),
+                Align2::CENTER_CENTER,
+                name,
+                bold(12.5 * z),
+                title,
+            );
+            if let Some(a) = addr {
+                let token = self.sim.profile.format(a);
+                let value = self.sim.plc.memory.read(a).map(display).unwrap_or_default();
+                let note = if force {
+                    format!("F {token} = {value}")
+                } else if self.online {
+                    format!("{token} = {value}")
+                } else {
+                    token
+                };
+                body.text(
+                    point(0.0, 23.5),
+                    Align2::CENTER_CENTER,
+                    note,
+                    FontId::monospace(11.5 * z),
+                    if force { AMBER } else { SUB },
+                );
+            }
+        } else {
+            let body = cell.shrink2(vec2(12.0, 7.0) * z);
+            self.wire(cell.left_center(), body.left_center(), before);
+            self.wire(body.right_center(), cell.right_center(), on);
+            painter.rect_filled(body, 4, if on { MINT } else { WHITE });
+            painter.rect_stroke(
+                body,
+                4,
+                Stroke::new(1.4 * z, if on { LIVE } else { LINE }),
+                StrokeKind::Inside,
+            );
+            let text = painter.with_clip_rect(body.shrink(2.0).intersect(painter.clip_rect()));
+            text.text(
+                point(0.0, -22.0),
+                Align2::CENTER_CENTER,
+                op,
+                bold(12.5 * z),
+                color,
+            );
+            let (first, second) = self.details(args);
+            text.text(
+                point(0.0, 0.0),
+                Align2::CENTER_CENTER,
+                first,
+                FontId::monospace(11.5 * z),
+                INK,
+            );
+            text.text(
+                point(0.0, 21.0),
+                Align2::CENTER_CENTER,
+                second,
+                FontId::monospace(11.5 * z),
+                if on { LIVE } else { SUB },
+            );
+        }
+    }
+
+    fn details(&self, args: &[String]) -> (String, String) {
+        let input = args.join(", ");
+        let brief = if input.chars().count() > 19 {
+            format!("{}…", input.chars().take(17).collect::<String>())
+        } else {
+            input
+        };
+        if self.online {
+            for token in args {
+                if let Ok(a) = resolve(&self.sim.profile, &self.sim.tags, token) {
+                    let mut actual = a;
+                    let key = match a.area {
+                        Area::TimerQ => {
+                            actual.area = Area::TimerEt;
+                            "ET"
+                        }
+                        Area::CounterQ => {
+                            actual.area = Area::CounterCv;
+                            "CV"
+                        }
+                        _ => token,
+                    };
+                    if let Ok(v) = self.sim.plc.memory.read(actual) {
+                        return (brief, format!("{key} = {}", display(v)));
+                    }
+                }
+            }
+        }
+        (brief, String::new())
+    }
+
+    fn rung(&mut self, number: usize, rect: Rect) {
+        let z = self.zoom;
+        let rung = &self.editor.project.program.rungs[number];
+        let selected = self.editor.selected.rung == number;
+        let bp = self.sim.plc.breakpoints.contains(&number);
+        let stopped = self.sim.plc.breakpoint() == Some(number);
+        let x = rect.left() + 55.0;
+        let right = rect.right() - 20.0;
+        let body = Rect::from_min_max(pos2(x, rect.top() + 29.0), pos2(right, rect.bottom() - 5.0));
+        let painter = self.ui.painter().clone();
+        let head = Rect::from_min_size(rect.min, vec2(rect.width(), 27.0));
+        painter.rect_filled(
+            head,
+            0,
+            if stopped {
+                Color32::from_rgb(255, 230, 196)
+            } else if selected {
+                Color32::from_rgb(226, 239, 249)
+            } else {
+                PALE
+            },
+        );
+        let marker = Rect::from_min_size(head.min, vec2(48.0, head.height()));
+        let hit = self
+            .ui
+            .interact(
+                marker,
+                self.ui.make_persistent_id(("stop", number)),
+                Sense::click(),
+            )
+            .on_hover_text("Alternar ponto de parada (F9)");
+        if hit.clicked() {
+            self.event = Some(Gesture::Breakpoint(number));
+        }
+        painter.circle_filled(
+            marker.left_center() + vec2(12.0, 0.0),
+            5.0,
+            if bp { RED } else { LINE },
+        );
+        painter.text(
+            marker.right_center(),
+            Align2::RIGHT_CENTER,
+            format!("{:02}", number + 1),
+            FontId::monospace(13.0),
+            if selected { BLUE } else { SUB },
+        );
+        let title =
+            Rect::from_min_max(pos2(x + 6.0, head.top()), pos2(right - 20.0, head.bottom()));
+        let response = self
+            .ui
+            .interact(
+                title,
+                self.ui.make_persistent_id(("rung", number)),
+                Sense::click(),
+            )
+            .on_hover_text("Clique duplo para editar o comentário");
+        if response.double_clicked() {
+            self.event = Some(Gesture::Comment(number));
+        } else if response.clicked() {
+            self.event = Some(Gesture::Select(Cursor::root(number, 0)));
+        }
+        let comment = if rung.comment.is_empty() {
+            "Adicionar comentário…"
+        } else {
+            &rung.comment
+        };
+        painter
+            .with_clip_rect(title.intersect(painter.clip_rect()))
+            .text(
+                title.left_center(),
+                Align2::LEFT_CENTER,
+                comment,
+                FontId::proportional(14.0),
+                if rung.comment.is_empty() { SUB } else { INK },
+            );
+        response.context_menu(|ui| {
+            if ui.button("Editar comentário").clicked() {
+                self.event = Some(Gesture::Comment(number));
+                ui.close();
+            }
+            if ui.button("Remover rede").clicked() {
+                self.event = Some(Gesture::RemoveRung(number));
+                ui.close();
+            }
+        });
+        for px in [x, right] {
+            painter.line_segment(
+                [pos2(px, body.top() + 3.0), pos2(px, body.bottom() - 4.0)],
+                Stroke::new(3.0 * z, INK),
+            );
+        }
+        let network = self
+            .sim
+            .plc
+            .program
+            .networks
+            .iter()
+            .find(|n| n.source == number && n.visited);
+        let nodes = if self.online {
+            network.map_or(&[][..], |n| n.nodes.as_slice())
+        } else {
+            &[]
+        };
+        self.series(
+            &rung.elements,
+            nodes,
+            Cursor::root(number, 0),
+            body,
+            self.online && network.is_some(),
+        );
+    }
+}
+
+pub fn show(
+    ui: &mut Ui,
+    editor: &Editor,
+    sim: &Simulation,
+    online: bool,
+    zoom: f32,
+) -> Option<Gesture> {
+    let mut event = None;
+    let available = ui.available_width();
+    let width = editor
+        .project
+        .program
+        .rungs
+        .iter()
+        .map(|r| series_size(&r.elements).0 * 116.0 * zoom + 76.0)
+        .fold(available, f32::max);
+    egui::ScrollArea::both()
+        .id_salt("ladder")
+        .auto_shrink([false; 2])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let mut grid = Grid {
+                ui,
+                editor,
+                sim,
+                event: None,
+                zoom,
+                online,
+            };
+            for (i, rung) in editor.project.program.rungs.iter().enumerate() {
+                let h = series_size(&rung.elements).1 * 75.0 * zoom + 34.0;
+                let (_, rect) = grid.ui.allocate_space(vec2(width, h));
+                if grid.ui.is_rect_visible(rect) {
+                    grid.rung(i, rect);
+                }
+            }
+            grid.ui.add_space(10.0);
+            grid.ui.horizontal(|ui| {
+                ui.add_space(47.0);
+                if ui
+                    .button("+ Nova rede")
+                    .on_hover_text("Ctrl + Enter")
+                    .clicked()
+                {
+                    grid.event = Some(Gesture::AddRung);
+                }
+                ui.label(
+                    egui::RichText::new("Clique duplo para editar. Arraste para mover.")
+                        .color(SUB)
+                        .size(13.0),
+                );
+            });
+            event = grid.event;
+        });
+    event
+}

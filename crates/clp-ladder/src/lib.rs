@@ -1,0 +1,49 @@
+//! Lossless editable Ladder model and compiler.
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+pub type Tags = BTreeMap<String, String>;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Diagram {
+    pub rungs: Vec<Rung>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Rung {
+    pub elements: Vec<Element>,
+    pub comment: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Element {
+    Block { op: String, args: Vec<String> },
+    Parallel(Vec<Vec<Element>>),
+}
+
+mod compile;
+mod control;
+mod plcopen;
+pub use plcopen::export_xml;
+mod text;
+pub use compile::*;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("Linha {line}: {reason}")]
+    Syntax { line: usize, reason: String },
+    #[error("Rede {rung}: {reason}")]
+    Compile { rung: usize, reason: String },
+    #[error("Tag inválida: {0}")]
+    Tag(String),
+    #[error("PLCopen XML: {0}")]
+    Export(String),
+}
+
+impl Element {
+    pub fn block(op: impl Into<String>, args: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::Block {
+            op: op.into(),
+            args: args.into_iter().map(Into::into).collect(),
+        }
+    }
+}

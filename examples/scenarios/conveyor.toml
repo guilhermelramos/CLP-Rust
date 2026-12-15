@@ -1,0 +1,67 @@
+name = "Esteira de seleção"
+description = "Ligue a esteira com selo. Conte entradas em C0, saídas em C1 e use o sensor de defeito para rejeitar a cada terceira peça."
+profile = "mitsubishi"
+plant = "conveyor"
+program = "../programs/conveyor.ld"
+seed = 42
+duration_ms = 11500
+scan_ms = 20
+step_ms = 7
+
+[variation]
+spread = 0.06
+
+[wiring]
+start = "X0"
+stop = "X1"
+entry = "X2"
+defective = "X3"
+exit = "X4"
+thermal = "X5"
+belt = "Y0"
+reject = "Y1"
+
+[tags]
+START = "X0"
+STOP = "X1"
+ENTRY = "X2"
+DEFECT = "X3"
+EXIT = "X4"
+THERMAL = "X5"
+BELT = "Y0"
+REJECT = "Y1"
+
+[[events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+
+[[assertions]]
+kind = "by"
+at_ms = 10000
+expr = "C0.CV >= 5"
+message = "Cheque a contagem por borda de entrada."
+
+[[assertions]]
+kind = "by"
+at_ms = 7500
+expr = "state.rejected >= 1"
+message = "A peça defeituosa passou sem desvio."
+
+[[assertions]]
+kind = "by"
+at_ms = 11500
+expr = "C1.CV >= 4 && state.accepted >= 4"
+message = "Não descarte peças boas."
+
+[[assertions]]
+kind = "always"
+expr = "C1.CV <= C0.CV"
+message = "Há mais saídas do que entradas."

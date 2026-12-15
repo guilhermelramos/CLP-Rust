@@ -1,0 +1,78 @@
+name = "Cruzamento com pedestre"
+description = "Alterne os verdes das vias A e B, com 3 s de verde e 1 s de amarelo. Memorize o pedido e reserve 2 s com ambos os vermelhos para a travessia."
+profile = "slc"
+plant = "traffic"
+program = "../programs/traffic.ld"
+seed = 42
+duration_ms = 11000
+scan_ms = 10
+step_ms = 5
+
+[wiring]
+request = "I:0/0"
+red_a = "O:0/0"
+yellow_a = "O:0/1"
+green_a = "O:0/2"
+red_b = "O:0/3"
+yellow_b = "O:0/4"
+green_b = "O:0/5"
+walk = "O:0/6"
+
+[tags]
+REQUEST = "I:0/0"
+RED_A = "O:0/0"
+YELLOW_A = "O:0/1"
+GREEN_A = "O:0/2"
+RED_B = "O:0/3"
+YELLOW_B = "O:0/4"
+GREEN_B = "O:0/5"
+WALK = "O:0/6"
+PHASE = "N7:0"
+PENDING = "B3:0/0"
+
+[[events]]
+at_ms = 2000
+action = "set"
+target = "request"
+value = true
+
+[[events]]
+at_ms = 2150
+action = "set"
+target = "request"
+value = false
+
+[[assertions]]
+kind = "at"
+at_ms = 1000
+expr = "GREEN_A && RED_B"
+message = "Inicie com a via A liberada."
+
+[[assertions]]
+kind = "at"
+at_ms = 3500
+expr = "YELLOW_A && RED_B"
+message = "Mantenha o amarelo de transição."
+
+[[assertions]]
+kind = "at"
+at_ms = 5000
+expr = "GREEN_B && RED_A"
+message = "Libere a via B."
+
+[[assertions]]
+kind = "at"
+at_ms = 8500
+expr = "WALK && RED_A && RED_B"
+message = "Memorize o pedido do pedestre."
+
+[[assertions]]
+kind = "at"
+at_ms = 10500
+expr = "!WALK && GREEN_A"
+message = "Retome o ciclo."
+
+[[assertions]]
+kind = "always"
+expr = "!(GREEN_A && GREEN_B) && (!WALK || (RED_A && RED_B)) && !state.conflict"
+message = "Sinais em conflito no cruzamento."

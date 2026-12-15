@@ -1,0 +1,333 @@
+use crate::{
+    Address, Area, Clock, Context, Error, Flow, Instruction, Layout, Memory, Mode, ProcessImage,
+    Value,
+};
+use std::collections::BTreeSet;
+
+pub enum Operation {
+    Block(Box<dyn Instruction>),
+    Parallel(Vec<Vec<Node>>),
+}
+
+pub struct Node {
+    pub operation: Operation,
+    pub powered: bool,
+}
+
+impl Node {
+    pub fn new(operation: Operation) -> Self {
+        Self {
+            operation,
+            powered: false,
+        }
+    }
+    fn reset(&mut self, cold: bool) {
+        self.powered = false;
+        match &mut self.operation {
+            Operation::Block(block) => block.restart(cold),
+            Operation::Parallel(paths) => {
+                for child in paths.iter_mut().flatten() {
+                    child.reset(cold);
+                }
+            }
+        }
+    }
+}
+
+pub struct Network {
+    pub nodes: Vec<Node>,
+    pub source: usize,
+    pub powered: bool,
+    pub visited: bool,
+}
+
+#[derive(Default)]
+pub struct Program {
+    pub networks: Vec<Network>,
+    pub main_len: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timing {
+    pub period_ms: u64,
+    pub resolution_ms: u64,
+    pub watchdog_us: u64,
+}
+
+impl Timing {
+    fn validate(self) -> Result<(), Error> {
+        if self.period_ms == 0 || self.resolution_ms == 0 || self.watchdog_us == 0 {
+            return Err(Error::Invalid("Os tempos devem ser positivos".into()));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Speed {
+    Paused,
+    Slow,
+    Normal,
+    Fast,
+    Max,
+}
+
+impl Speed {
+    /// Tenths of real-time speed. Unlimited mode has a per-frame budget in the UI.
+    pub fn tenths(self) -> Option<u32> {
+        match self {
+            Self::Paused => Some(0),
+            Self::Slow => Some(1),
+            Self::Normal => Some(10),
+            Self::Fast => Some(100),
+            Self::Max => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Idle,
+    Breakpoint(usize),
+    Complete,
+}
+
+/// Execution is resumable at network boundaries. No input resampling or time
+/// advancement occurs while a scan is suspended.
+pub struct Plc {
+    pub memory: Memory,
+    pub program: Program,
+    pub clock: Clock,
+    pub timing: Timing,
+    pub breakpoints: BTreeSet<usize>,
+    pub last_cost_us: u64,
+    mode: Mode,
+    fault: Option<String>,
+    paused: bool,
+    first: bool,
+    pc: usize,
+    suspended: bool,
+    stack: Vec<usize>,
+    cost: u64,
+}
+
+impl Plc {
+    pub fn new(layout: &Layout, program: Program, timing: Timing) -> Result<Self, Error> {
+        timing.validate()?;
+        Ok(Self {
+            memory: Memory::new(layout),
+            program,
+            timing,
+            clock: Clock::default(),
+            breakpoints: BTreeSet::new(),
+            mode: Mode::Stop,
+            fault: None,
+            paused: false,
+            first: true,
+            pc: 0,
+            suspended: false,
+            stack: Vec::new(),
+            cost: 0,
+            last_cost_us: 0,
+        })
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+    pub fn fault(&self) -> Option<&str> {
+        self.fault.as_deref()
+    }
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+    pub fn pause(&mut self) {
+        self.paused = true;
+    }
+    pub fn breakpoint(&self) -> Option<usize> {
+        if !self.suspended {
+            return None;
+        }
+        self.program.networks.get(self.pc).map(|n| n.source)
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) -> Result<(), Error> {
+        if mode == Mode::Run
+            && let Some(reason) = &self.fault
+        {
+            return Err(Error::Invalid(format!(
+                "Reinicie o CLP após a falha: {reason}"
+            )));
+        }
+        if mode != Mode::Run {
+            self.suspended = false;
+            self.stack.clear();
+            self.memory.publish(false);
+        } else if self.mode != Mode::Run {
+            self.first = true;
+        }
+        self.mode = mode;
+        self.paused = false;
+        Ok(())
+    }
+
+    pub fn restart(&mut self, cold: bool) {
+        self.mode = Mode::Stop;
+        self.paused = false;
+        self.suspended = false;
+        self.first = true;
+        self.fault = None;
+        self.clock = Clock::default();
+        self.last_cost_us = 0;
+        self.stack.clear();
+        self.memory.reset(cold);
+        for network in &mut self.program.networks {
+            network.powered = false;
+            network.visited = false;
+            for node in &mut network.nodes {
+                node.reset(cold);
+            }
+        }
+    }
+
+    pub fn scan(&mut self) -> Result<Outcome, Error> {
+        if self.mode != Mode::Run || self.paused {
+            return Ok(Outcome::Idle);
+        }
+        self.execute(false)
+    }
+
+    pub fn step(&mut self) -> Result<Outcome, Error> {
+        if self.mode == Mode::Program {
+            return Err(Error::Invalid(
+                "Saia do modo PROGRAM para dar um passo".into(),
+            ));
+        }
+        self.set_mode(Mode::Run)?;
+        let result = self.execute(true);
+        self.paused = true;
+        result
+    }
+
+    fn execute(&mut self, stepping: bool) -> Result<Outcome, Error> {
+        let result = self.run(stepping);
+        if let Err(error) = &result {
+            self.last_cost_us = self.cost;
+            self.fault = Some(error.to_string());
+            self.mode = Mode::Stop;
+            self.suspended = false;
+            self.memory.publish(false);
+        }
+        result
+    }
+
+    fn begin(&mut self) -> Result<(), Error> {
+        self.memory.capture();
+        self.pc = 0;
+        self.cost = 0;
+        self.stack.clear();
+        for n in &mut self.program.networks {
+            n.visited = false;
+        }
+        let t = self.clock.now_ms;
+        for (index, v) in [
+            self.first,
+            true,
+            false,
+            t % 100 < 50,
+            t % 500 < 250,
+            t % 1000 < 500,
+            false,
+            false,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.memory
+                .write(Address::new(Area::System, index), Value::Bool(v))?;
+        }
+        Ok(())
+    }
+
+    fn run(&mut self, stepping: bool) -> Result<Outcome, Error> {
+        self.timing.validate()?;
+        if !self.suspended {
+            self.begin()?;
+        }
+        while !self.stack.is_empty() || self.pc < self.program.main_len {
+            let n = self
+                .program
+                .networks
+                .get_mut(self.pc)
+                .ok_or_else(|| Error::Invalid("Desvio fora do programa".into()))?;
+            if !stepping && !self.suspended && self.breakpoints.contains(&n.source) {
+                self.suspended = true;
+                self.paused = true;
+                return Ok(Outcome::Breakpoint(n.source));
+            }
+            self.suspended = false;
+            // One microsecond per dispatch (including a network header).
+            self.cost = self.cost.saturating_add(1);
+            let mut ctx = Context {
+                memory: &mut self.memory,
+                clock: self.clock,
+                flow: Flow::Next,
+                period_ms: self.timing.period_ms,
+                resolution_ms: self.timing.resolution_ms,
+            };
+            n.powered = series(&mut n.nodes, &mut ctx, true, &mut self.cost)?;
+            n.visited = true;
+            if self.cost > self.timing.watchdog_us {
+                return Err(Error::Watchdog {
+                    rung: n.source + 1,
+                    limit_us: self.timing.watchdog_us,
+                });
+            }
+            self.pc = match ctx.flow {
+                Flow::Next => self.pc + 1,
+                Flow::Jump(target) => target,
+                Flow::Call(target) => {
+                    if self.stack.len() >= 128 {
+                        return Err(Error::Invalid("Pilha de chamadas excedida".into()));
+                    }
+                    self.stack.push(self.pc + 1);
+                    target
+                }
+                Flow::Return => self.stack.pop().unwrap_or(self.program.main_len),
+            };
+        }
+        self.memory.publish(true);
+        self.first = false;
+        self.last_cost_us = self.cost;
+        self.clock.scans = self.clock.scans.saturating_add(1);
+        self.clock.now_ms = self.clock.now_ms.saturating_add(self.timing.period_ms);
+        Ok(Outcome::Complete)
+    }
+}
+
+fn series(
+    nodes: &mut [Node],
+    ctx: &mut Context<'_>,
+    mut power: bool,
+    cost: &mut u64,
+) -> Result<bool, Error> {
+    for node in nodes {
+        *cost = cost.saturating_add(1);
+        power = match &mut node.operation {
+            Operation::Block(block) => block.execute(ctx, power)?,
+            Operation::Parallel(paths) => {
+                let mut joined = false;
+                for path in paths {
+                    // No short circuit: edge detectors and timers in every path must update.
+                    joined |= series(path, ctx, power, cost)?;
+                }
+                joined
+            }
+        };
+        node.powered = power;
+        if ctx.flow != Flow::Next {
+            break;
+        }
+    }
+    Ok(power)
+}

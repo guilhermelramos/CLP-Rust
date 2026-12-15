@@ -1,0 +1,8 @@
+NO($FIRST) MOVE(1.0, TARGET) // Inicialização no térreo
+NO(CALL_1) MOVE(1.0, TARGET)
+NO(CALL_2) MOVE(2.0, TARGET)
+NO(CALL_3) MOVE(3.0, TARGET)
+SUB(TARGET, POSITION, ERROR) // Distância até a parada
+GT(ERROR, 0.02) NC(DOWN) COIL(UP)
+LT(ERROR, -0.02) NC(UP) COIL(DOWN)
+NC(UP) NC(DOWN) { NO(FLOOR_1) | NO(FLOOR_2) | NO(FLOOR_3) } COIL(OPEN) // Abertura no patamar

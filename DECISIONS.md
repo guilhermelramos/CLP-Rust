@@ -1,0 +1,69 @@
+# Decisões técnicas do clpsim
+
+## Objetivo e perfis
+
+O simulador usa um modelo didático comum inspirado na IEC 61131-3. As diferenças entre perfis se concentram em sintaxe, recursos, limites e resolução. Os arquivos TOML fornecem os parâmetros completos. Não há emulação de firmware, barramento, rack, remanência de fabricante, protocolos proprietários ou formato de projeto comercial.
+
+| Área | [IEC](profiles/iec.toml) | [S7](profiles/siemens.toml) | [SLC](profiles/slc.toml) | [FX](profiles/mitsubishi.toml) | [Clic](profiles/clic.toml) |
+| --- | --- | --- | --- | --- | --- |
+| Primeira entrada | %IX0.0 | I0.0 | I:0/0 | X0 | I1 |
+| Primeira saída | %QX0.0 | Q0.0 | O:0/0 | Y0 | Q1 |
+| Primeira marca | %MX0.0 | M0.0 | B3:0/0 | M0 | M1 |
+| INT | %MW0 | MW0 | N7:0 | D0 | W1 |
+| DINT | %MD0 | MD0 | L9:0 | DD0 | indisponível |
+| REAL | %MR0 | MR0 | F8:0 | R0 | indisponível |
+| TIME | %MT0 | MT0 | ST10:0 | TM0 | TM1 |
+| Entrada analógica | %IW0 | AI0 | I:1.0 | AI0 | AI1 |
+| Saída analógica | %QW0 | AQ0 | O:1.0 | AO0 | indisponível |
+| Timer e contador | T0 e C0 | T0 e C0 | T4:0 e C5:0 | T0 e C0 | T1 e C1 |
+| Resolução | 1 ms | 1 ms | 10 ms | 10 ms | 100 ms |
+| Watchdog | 50 ms | 50 ms | 50 ms | 50 ms | 5 ms |
+
+- **IEC genérico** usa bits por byte e extensões `%MR` e `%MT`. O analógico usa REAL mesmo com a grafia `%IW` e `%QW`.
+- **Siemens** usa I, Q e M por byte. As áreas MW, MD, MR e MT são vetores tipados independentes. O número seleciona o elemento, sem sobreposição entre bytes, words e dwords. Não há DB ou OB.
+- **SLC 500** usa grupos de 16 bits. Os arquivos numéricos e os nomes de analógicos foram simplificados. ST10 representa tempo em ms. T4 e C5 adotam campos comuns ao simulador, em vez de uma estrutura binária de arquivo SLC.
+- **Mitsubishi FX** numera X e Y em octal, de modo que X10 é a nona entrada. As demais áreas usam decimal. DD, R, TM, AI e AO são bancos separados. Os timers seguem uma única resolução.
+- **WEG Clic02** começa em 1, com 8 entradas e 4 saídas digitais, 2 entradas analógicas, 32 marcas e um subconjunto de instruções. As faixas e os nomes foram escolhidos para exercícios de pequeno porte.
+- A conversão mantém área e índice. Ela reescreve endereços do diagrama, símbolos, fiação, retenção, eventos e asserções. Um limite incompatível ou instrução ausente impede a troca. A resolução do destino pode afetar tempos. Rode as asserções após converter.
+
+Para criar um perfil com sintaxe existente, copie um TOML, altere os limites e a lista de instruções e carregue-o pela GUI ou pelo caminho no cenário. Uma sintaxe nova requer um mapeamento em `clp-profiles`. O núcleo permanece independente das grafias.
+
+## Modelo de execução
+
+1. Em RUN, o CLP captura as entradas e atualiza os bits de sistema. As redes seguem a ordem do programa. Cada ramo recebe a continuidade da junção anterior. Todos são avaliados para atualizar estados de borda e tempo, e a saída da junção é o OU dos resultados.
+2. Escritas ficam visíveis na imagem às instruções seguintes. A última bobina normal ou negada vence e uma duplicata gera aviso. Bobinas SET e RESET só escrevem quando energizadas. O forçamento de E/S prevalece na leitura e na publicação.
+3. A publicação das saídas e o avanço do relógio ocorrem ao final do scan. STOP e PROGRAM desenergizam as saídas de campo. A pausa mantém o estado. Um ponto de parada suspende a execução antes da rede, preservando a captura e a pilha. Um passo completa o scan mesmo se houver outros pontos de parada.
+4. O relógio do CLP soma `period_ms` por scan concluído. A velocidade afeta apenas quantos scans são solicitados por quadro. O watchdog cobra 1 µs por cabeçalho de rede e por elemento despachado, inclusive junção. Ao fim da rede, ultrapassar o limite trava STOP até um reinício. A pilha de chamadas admite 128 níveis.
+5. `$FIRST` vale no primeiro scan após a entrada em RUN. `$ON` e `$OFF` são constantes. `$CLK10`, `$CLK2` e `$CLK1` são ondas quadradas inicialmente altas de 10, 2 e 1 Hz. A imagem amostra o clock virtual na abertura do scan. `$OVERFLOW` e `$DIV0` são limpos na abertura e acumulam ocorrências até o fim do scan.
+6. STOP → RUN mantém as forças. Uma partida a quente zera o relógio, a pilha e os estados transitórios, preserva as forças e a memória indicada em `retain`. A partida a frio também limpa valores retentivos e forças. E/S e bits de sistema não aceitam retenção. Na queda de energia, o processo físico continua, o CLP reinicia a quente e retoma o modo anterior quando a alimentação volta.
+
+## Instruções
+
+- P e N memorizam o valor do operando mesmo sem continuidade à esquerda. O valor anterior inicial é falso. O estado pertence à ocorrência da instrução. SR é dominante em SET e RS em reset.
+- Os timers medem tempo virtual inteiro, truncado à resolução do perfil. A primeira amostra ativa parte de ET zero. O reset opcional tem prioridade e PT é relido a cada chamada. TON volta a zero com IN falso. TOF inicia na queda, cancela com nova subida e permanece vencido até outro ciclo. TP ignora novas subidas enquanto o pulso está ativo.
+- RTO e TONR são sinônimos. Somam os intervalos habilitados e preservam ET durante pausas de IN. ET exibido é limitado a PT. Marcar um campo de timer ou contador como retentivo abrange a instância inteira. RTO recupera ET retido na partida a quente. Os temporizadores comuns reiniciam a contagem ao serem chamados.
+- A contagem é por borda de subida com CV de 16 bits. Reset precede carga. Subida e descida simultâneas de CTUD se anulam. CTD carrega PV por `load`. A contagem continua além de PV até saturar nos limites de INT.
+- INT e DINT têm sinal e saturam em excesso de faixa. REAL usa `f32` finito. Overflow aritmético acende `$OVERFLOW`. DIV e MOD por zero gravam zero e ativam `$DIV0`. DIV inteira trunca para zero. Deslocamentos são lógicos e zeram a partir da largura da palavra. Rotações usam o resto pela largura. Um deslocamento negativo literal é inválido e um valor negativo em execução gera zero e overflow.
+- NORM_X e SCALE_X permitem extrapolar a faixa. Limites iguais na normalização produzem zero e `$DIV0`. Destinos inteiros arredondam ao mais próximo, com empates para longe de zero.
+- PID usa ganhos paralelos, tempo em segundos e derivada sobre a variável medida. A integral avança até o limite, interrompe o acúmulo que aprofundaria a saturação e aceita a correção no sentido oposto. O modo manual limita a saída e rastreia a integral para a volta ao automático. Sem continuidade o bloco grava zero e descarta a amostra anterior.
+- O programa principal salta as declarações. A implementação associa parâmetros de FB por posição e compila uma cópia por instância, com estado próprio. As referências explícitas à memória são compartilhadas. O validador limita a profundidade de ramos a 32 níveis.
+
+## Reprodutibilidade
+
+O motor integra a planta em passos fixos e usa fluxos de ChaCha8 derivados da seed para variação física e ruído. As funções transcendentais da planta usam `libm`. O tempo real serve para cadenciar a UI e o servidor, nunca alimenta os timers. Em instantes coincidentes o motor integra o intervalo anterior, aplica os eventos na ordem do arquivo, executa o scan, avalia as asserções e registra a amostra.
+
+A CLI verifica também instantes de evento, passos da planta, prazos e fim do roteiro entre scans. O CSV tem uma linha por instante de scan, começando em zero, com LF, ordenação estável, ponto decimal e colunas de imagem, símbolos, portas e estado físico. O [teste do forno](crates/clp-scenario/tests/lessons.rs) compara o arquivo completo por hash fixo nos dois jobs de CI, verifica a repetição da seed e a mudança com outra seed.
+
+## Bibliotecas e extensibilidade
+
+O workspace usa Rust 2024. `thiserror` define os erros das bibliotecas e `anyhow` fica no binário da CLI. A interface usa egui via eframe com Glow, `egui_plot` e o seletor `rfd` sobre portal XDG no Linux. `directories` fornece as pastas de configuração e dados. A fonte DejaVu Sans Bold acompanha a [licença](crates/clp-gui/assets/LICENSE-DejaVu.txt).
+
+| Dependência adicional | Justificativa |
+| --- | --- |
+| `tokio` | Executa o servidor `tokio-modbus`, temporização, sockets e encerramento por Ctrl+C |
+| `time` | Formata o instante UTC obrigatório do cabeçalho PLCopen XML, isolado da simulação |
+| `tempfile` | Permite substituir o arquivo de destino após completar a gravação na mesma pasta, inclusive no Windows |
+| `roxmltree` | Nos testes, inspeciona conexões e variáveis do XML produzido |
+| `png` | Nos testes, codifica as capturas de tela das malhas egui renderizadas em CPU |
+
+Uma instrução nova implementa `Instruction` e uma fábrica registrada com `Registry::register`. Use `compile_with` e habilite o nome no TOML. O [teste de extensão](crates/clp-ladder/tests/scan.rs) exemplifica a API. Para uma nova planta, implemente `Plant`, crie um `Engine::new` e passe-o a `Simulation::with_plant`. O catálogo de modelos e o desenho na GUI servem para distribuí-la como aula.

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-labelledby="title desc">
+  <title id="title">clpsim · Laboratório de automação</title>
+  <desc id="desc">Programação Ladder, processos virtuais e diagnóstico de falhas. Diagrama de um circuito de selo energizado em verde sobre fundo azul escuro.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#102B3E"/><stop offset="1" stop-color="#1B465C"/></linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#B9CEDA" opacity=".12"/></pattern>
+  </defs>
+  <rect width="1280" height="360" rx="20" fill="url(#bg)"/>
+  <rect width="1280" height="360" rx="20" fill="url(#grid)"/>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="64" y="68" fill="#56E0BB" font-size="14" letter-spacing="4">LABORATÓRIO DE AUTOMAÇÃO</text>
+    <text x="60" y="155" fill="#F4FAFD" font-size="78" font-weight="700" letter-spacing="-3">clpsim</text>
+    <text x="64" y="204" fill="#C9DBE6" font-size="23">Programe. Simule. Entenda o processo.</text>
+    <text x="64" y="246" fill="#9CB9CA" font-size="17">Ladder · Plantas virtuais · Diagnóstico de falhas</text>
+    <rect x="64" y="282" width="216" height="30" rx="15" fill="#244F60"/>
+    <text x="172" y="302" text-anchor="middle" font-size="13" fill="#8EE8D0">RUST  /  WINDOWS + LINUX</text>
+  </g>
+  <g fill="none" stroke="#56E0BB" stroke-width="3" stroke-linejoin="round">
+    <path d="M704 104V276 M1192 104V276 M704 148H786 M812 148H852V236H812 M786 236H748V148 M748 148V236 M852 148H942 M968 148H1076 M1124 148H1192"/>
+    <path d="M786 132V164 M812 132V164 M786 220V252 M812 220V252 M942 132V164 M968 132V164 M937 171L973 125"/>
+    <path d="M1088 132C1073 140 1073 156 1088 164 M1112 132C1127 140 1127 156 1112 164"/>
+    <circle cx="748" cy="148" r="4" fill="#56E0BB"/><circle cx="852" cy="148" r="4" fill="#56E0BB"/>
+  </g>
+  <g font-family="Consolas, monospace" font-size="14" fill="#E0F5ED" text-anchor="middle">
+    <text x="799" y="116">START</text><text x="799" y="213">KM</text><text x="955" y="116">STOP</text><text x="1100" y="116">KM</text>
+    <text x="799" y="188" fill="#97B6C7" font-size="12">I0.0</text><text x="955" y="188" fill="#97B6C7" font-size="12">I0.1</text><text x="1100" y="188" fill="#97B6C7" font-size="12">Q0.0</text>
+    <text x="946" y="306" fill="#8EE8D0" font-size="12">● RUN    SCAN 10 ms    TEMPO VIRTUAL</text>
+  </g>
+</svg>

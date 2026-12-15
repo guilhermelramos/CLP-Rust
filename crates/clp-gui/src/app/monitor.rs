@@ -1,0 +1,445 @@
+use super::*;
+use eframe::egui::{Align2, FontId, Sense, pos2};
+use egui_plot::{Line, Plot};
+
+const COLORS: [Color32; 5] = [BLUE, LIVE, AMBER, Color32::from_rgb(119, 72, 169), RED];
+
+impl Workbench {
+    pub(super) fn prepare_monitor(&mut self) {
+        let mut watch = self.sim.monitored();
+        self.additional_watch
+            .retain(|a| self.sim.profile.memory.contains(*a));
+        watch.extend(&self.additional_watch);
+        self.history = watch.iter().map(|a| (*a, VecDeque::new())).collect();
+        self.plotted.retain(|a| watch.contains(a));
+        if self.plotted.is_empty() {
+            self.plotted.extend(
+                watch
+                    .iter()
+                    .copied()
+                    .filter(|a| {
+                        matches!(
+                            a.area,
+                            Area::AnalogInput
+                                | Area::AnalogOutput
+                                | Area::CounterCv
+                                | Area::TimerEt
+                        )
+                    })
+                    .take(3),
+            );
+            if self.plotted.is_empty() {
+                self.plotted
+                    .extend(watch.iter().filter(|a| a.area == Area::Output).take(3));
+            }
+        }
+        if self.history.keys().all(|a| a.area.kind() == DataType::Bool) {
+            self.dock = Dock::Bits;
+        }
+    }
+
+    pub(super) fn sample(&mut self) {
+        let t = self.sim.now_ms as f64 / 1000.0;
+        for (address, history) in &mut self.history {
+            if let Ok(v) = self.sim.plc.memory.read(*address) {
+                history.push_back([t, v.as_number()]);
+                if history.len() > 1500 {
+                    history.pop_front();
+                }
+            }
+        }
+    }
+
+    pub(super) fn monitor(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for (tab_id, title) in [
+                (Dock::Trend, "Tendências"),
+                (Dock::Bits, "Diagrama de bits"),
+                (Dock::Watch, "Observação e força"),
+                (Dock::Events, "Eventos"),
+                (Dock::Exercise, "Exercício"),
+            ] {
+                if tab(ui, self.dock == tab_id, title) {
+                    self.dock = tab_id;
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if self.demonstration.is_some() {
+                    if ui.button("Encerrar reprodução").clicked() {
+                        self.demonstration = None;
+                        self.pause();
+                    }
+                } else if ui.button("Reproduzir cenário").clicked() {
+                    self.play_lesson();
+                }
+                if self.dock == Dock::Trend || self.dock == Dock::Bits {
+                    ui.label(RichText::new("Tempo em segundos").size(13.0).color(SUB));
+                }
+            });
+        });
+        ui.separator();
+        match self.dock {
+            Dock::Trend => self.trend(ui),
+            Dock::Bits => self.bits(ui),
+            Dock::Watch => self.watch(ui),
+            Dock::Events => {
+                ScrollArea::vertical().id_salt("events").show(ui, |ui| {
+                    for entry in &self.logs {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("{:>8.3} s", entry.at as f64 / 1000.0))
+                                    .monospace()
+                                    .color(SUB),
+                            );
+                            ui.label(RichText::new(&entry.text).color(if entry.warning {
+                                RED
+                            } else {
+                                INK
+                            }));
+                        });
+                    }
+                });
+            }
+            Dock::Exercise => self.exercise_ui(ui),
+        }
+    }
+
+    fn trend(&mut self, ui: &mut Ui) {
+        let h = ui.available_height().max(45.0);
+        let w = (ui.available_width() - 260.0).max(100.0);
+        ui.horizontal_top(|ui| {
+            Plot::new(("trend", self.editor.project.active, self.compiled))
+                .width(w)
+                .height(h)
+                .include_y(0.0)
+                .allow_scroll(false)
+                .allow_zoom(false)
+                .allow_drag(false)
+                .y_grid_spacer(egui_plot::uniform_grid_spacer(|grid| {
+                    let span = (grid.bounds.1 - grid.bounds.0).abs().max(0.001);
+                    let unit = 10.0_f64.powf((span / 4.0).log10().floor());
+                    let base = if span / unit > 20.0 {
+                        5.0
+                    } else if span / unit > 8.0 {
+                        2.0
+                    } else {
+                        1.0
+                    };
+                    [unit * base, unit * base * 2.0, unit * base * 4.0]
+                }))
+                .grid_spacing(18.0..=110.0)
+                .grid_color(LINE)
+                .show_background(false)
+                .show(ui, |plot| {
+                    for (i, a) in self.plotted.iter().enumerate() {
+                        if let Some(data) = self.history.get(a) {
+                            let points: Vec<[f64; 2]> = data.iter().copied().collect();
+                            plot.line(
+                                Line::new(self.sim.profile.format(*a), points)
+                                    .width(2.3)
+                                    .color(COLORS[i % COLORS.len()]),
+                            );
+                        }
+                    }
+                });
+            ui.separator();
+            ui.vertical(|ui| {
+                ui.set_min_width(210.0);
+                ui.menu_button("Selecionar sinais", |ui| {
+                    ScrollArea::vertical()
+                        .id_salt("channels")
+                        .max_height(240.0)
+                        .show(ui, |ui| {
+                            for &addr in self.history.keys() {
+                                let mut checked = self.plotted.contains(&addr);
+                                if ui
+                                    .checkbox(&mut checked, self.address_label(addr))
+                                    .changed()
+                                {
+                                    if checked {
+                                        self.plotted.insert(addr);
+                                    } else {
+                                        self.plotted.remove(&addr);
+                                    }
+                                }
+                            }
+                        });
+                });
+                ScrollArea::vertical()
+                    .id_salt("legend")
+                    .max_height((h - 35.0).max(20.0))
+                    .show(ui, |ui| {
+                        for (i, &addr) in self.plotted.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                led(ui, true, COLORS[i % COLORS.len()]);
+                                ui.label(self.address_label(addr));
+                                if let Ok(v) = self.sim.plc.memory.read(addr) {
+                                    ui.monospace(display(v));
+                                }
+                            });
+                        }
+                    });
+            });
+        });
+    }
+
+    fn bits(&self, ui: &mut Ui) {
+        let end = (self.sim.now_ms as f32 / 1000.0).max(5.0);
+        let start = (end - 15.0).max(0.0);
+        ScrollArea::vertical().id_salt("bits").show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            let mut first = true;
+            for (&a, history) in &self.history {
+                if a.area.kind() != DataType::Bool {
+                    continue;
+                }
+                let (r, _) = ui.allocate_exact_size(
+                    vec2(ui.available_width(), if first { 45.0 } else { 26.0 }),
+                    Sense::hover(),
+                );
+                let l = r.left() + 190.0;
+                let width = (r.right() - l - 16.0).max(1.0);
+                let x = |t: f32| l + width * (t - start) / (end - start);
+                let p = ui.painter();
+                for i in 0..=8 {
+                    let t = start + (end - start) * i as f32 / 8.0;
+                    p.vline(x(t), r.y_range(), Stroke::new(0.6, LINE));
+                    if first {
+                        p.text(
+                            pos2(x(t), r.top()),
+                            Align2::CENTER_TOP,
+                            format!("{t:.1}"),
+                            FontId::monospace(11.5),
+                            SUB,
+                        );
+                    }
+                }
+                first = false;
+                p.text(
+                    pos2(r.left() + 5.0, r.bottom() - 13.0),
+                    Align2::LEFT_CENTER,
+                    self.address_label(a),
+                    FontId::monospace(12.0),
+                    INK,
+                );
+                let mut prev = None;
+                let mut points = vec![];
+                for &[t, v] in history {
+                    let now = pos2(x(t as f32).max(l), r.bottom() - 4.0 - 16.0 * v as f32);
+                    if let Some(y) = prev {
+                        points.push(pos2(now.x, y));
+                    }
+                    prev = Some(now.y);
+                    points.push(now);
+                }
+                if points.len() > 1 {
+                    p.add(egui::Shape::line(
+                        points,
+                        Stroke::new(2.0, if a.area.is_output() { LIVE } else { BLUE }),
+                    ));
+                }
+            }
+        });
+    }
+
+    pub(super) fn address_label(&self, addr: Address) -> String {
+        let id = self.sim.profile.format(addr);
+        if let Some((name, _)) = self.sim.tags.iter().find(|(_, v)| **v == id) {
+            format!("{name}  {id}")
+        } else {
+            id
+        }
+    }
+
+    fn watch(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let field = ui.add(
+                TextEdit::singleline(&mut self.watch_input)
+                    .hint_text("Endereço ou símbolo")
+                    .desired_width(160.0),
+            );
+            if ui.button("Observar").clicked()
+                || (field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+            {
+                let result = resolve(&self.sim.profile, &self.sim.tags, self.watch_input.trim());
+                if let Some(a) = self.record_result(result) {
+                    self.history.entry(a).or_default();
+                    self.additional_watch.insert(a);
+                    self.watch_input.clear();
+                }
+            }
+            if ui.button("Liberar todas as forças").clicked() {
+                let active: Vec<_> = self
+                    .sim
+                    .profile
+                    .memory
+                    .addresses()
+                    .filter(|&a| self.sim.plc.memory.forced(a).is_some())
+                    .collect();
+                for address in active {
+                    self.force(address, None);
+                }
+            }
+        });
+        ScrollArea::vertical().id_salt("watch").show(ui, |ui| {
+            egui::Grid::new("watch-grid")
+                .num_columns(6)
+                .min_col_width(90.0)
+                .striped(true)
+                .show(ui, |ui| {
+                    for title in [
+                        "Variável",
+                        "Tipo",
+                        "Imagem",
+                        "Campo",
+                        "Forçamento",
+                        "Gráfico",
+                    ] {
+                        ui.label(label(title, 12.0, SUB));
+                    }
+                    ui.end_row();
+                    let list: Vec<_> = self.history.keys().copied().collect();
+                    for a in list {
+                        let Ok(value) = self.sim.plc.memory.read(a) else {
+                            continue;
+                        };
+                        ui.monospace(self.address_label(a));
+                        ui.label(format!("{:?}", a.area.kind()).to_uppercase());
+                        ui.monospace(display(value));
+                        ui.monospace(
+                            self.sim
+                                .plc
+                                .memory
+                                .field(a)
+                                .map_or_else(|_| "—".into(), display),
+                        );
+                        ui.horizontal(|ui| self.force_buttons(ui, a, value));
+                        let mut selected = self.plotted.contains(&a);
+                        if ui.checkbox(&mut selected, "").changed() {
+                            if selected {
+                                self.plotted.insert(a);
+                            } else {
+                                self.plotted.remove(&a);
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+    }
+
+    pub(super) fn force_buttons(&mut self, ui: &mut Ui, a: Address, value: Value) {
+        let forced = self.sim.plc.memory.forced(a);
+        if !a.area.is_output() && !a.area.is_input() {
+            ui.label("—");
+            return;
+        }
+        ui.push_id(a, |ui| {
+            if let Some(v) = forced {
+                ui.label(label(format!("F {}", display(v)), 12.0, AMBER));
+            }
+            match value {
+                Value::Bool(_) => {
+                    for bit in [false, true] {
+                        if ui.small_button(if bit { "1" } else { "0" }).clicked() {
+                            self.force(a, Some(Value::Bool(bit)));
+                        }
+                    }
+                }
+                Value::Real(mut v) => {
+                    let id = ui.scope_id().with("analog");
+                    if let Some(current) = ui.data(|d| d.get_temp::<f32>(id)) {
+                        v = current;
+                    }
+                    if ui.add(egui::DragValue::new(&mut v).speed(0.25)).changed() {
+                        ui.data_mut(|d| d.insert_temp(id, v));
+                    }
+                    if ui.small_button("Forçar").clicked() {
+                        self.force(a, Some(Value::Real(v)));
+                    }
+                }
+                _ => {}
+            }
+            if forced.is_some() && ui.small_button("Liberar").clicked() {
+                self.force(a, None);
+            }
+        });
+    }
+
+    fn force(&mut self, a: Address, value: Option<Value>) {
+        let result = self.sim.plc.memory.force(a, value);
+        if self.record_result(result).is_some() {
+            self.log(
+                format!(
+                    "{} · {}",
+                    self.address_label(a),
+                    value.map_or_else(
+                        || "forçamento removido".into(),
+                        |v| format!("forçado em {}", display(v))
+                    )
+                ),
+                false,
+            );
+        }
+    }
+
+    pub(super) fn exercise_toggle(&mut self) {
+        if let Some((original, path)) = self.exercise.take() {
+            self.open_path = path;
+            self.editor.change(|p, c| {
+                *p = original;
+                *c = Cursor::default();
+            });
+        } else {
+            if !self.commit_text() {
+                return;
+            }
+            self.exercise = Some((self.editor.project.clone(), self.open_path.take()));
+            self.editor.change(|p, c| {
+                p.program = Diagram::default();
+                *c = Cursor::default();
+            });
+        }
+        self.page = Page::Ladder;
+        self.recompile();
+        self.mode(Mode::Program);
+        self.dock = Dock::Exercise;
+    }
+
+    fn exercise_ui(&mut self, ui: &mut Ui) {
+        ScrollArea::vertical().id_salt("exercise").show(ui, |ui| {
+            if let Ok(s) = self.editor.project.scenario() {
+                ui.label(&s.description);
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button(if self.exercise.is_some() {
+                        "Restaurar programa original"
+                    } else {
+                        "Começar com programa em branco"
+                    })
+                    .clicked()
+                {
+                    self.exercise_toggle();
+                }
+                if ui.add(button("Verificar", LIVE)).clicked() && self.commit_text() {
+                    let result = clp_scenario::verify(&self.editor.project);
+                    self.report = self.record_result(result);
+                }
+                if let Some(report) = &self.report {
+                    let good = report.checks.iter().filter(|c| c.passed).count();
+                    ui.label(label(
+                        format!("{good} de {} verificações passaram", report.checks.len()),
+                        13.0,
+                        if report.passed() { LIVE } else { RED },
+                    ));
+                }
+            });
+            if let Some(report) = &self.report {
+                for c in &report.checks {
+                    ui.colored_label(if c.passed { LIVE } else { RED }, c.to_string());
+                }
+            }
+        });
+    }
+}

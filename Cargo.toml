@@ -1,0 +1,31 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[workspace.dependencies]
+clp-plant = { path = "crates/clp-plant" }
+clp-scenario = { path = "crates/clp-scenario" }
+ron = "0.12.3"
+clp-profiles = { path = "crates/clp-profiles" }
+toml = "1"
+anyhow = "1"
+clp-core = { path = "crates/clp-core" }
+clp-ladder = { path = "crates/clp-ladder" }
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+clap = { version = "4", features = ["derive"] }
+
+[profile.dev]
+debug = 1

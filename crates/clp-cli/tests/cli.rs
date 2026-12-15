@@ -1,0 +1,86 @@
+use clp_scenario::{LESSONS, Project};
+use std::{error::Error, fs, path::Path, process::Command};
+
+type Result = std::result::Result<(), Box<dyn Error>>;
+
+fn cli() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_clp-cli"))
+}
+
+#[test]
+fn demos_use_the_same_four_scans() -> Result {
+    for (id, address) in [("siemens", "Q0.0"), ("mitsubishi", "Y0")] {
+        let result = cli().args(["demo", "--profile", id]).output()?;
+        assert!(result.status.success());
+        assert_eq!(
+            String::from_utf8(result.stdout)?
+                .lines()
+                .collect::<Vec<_>>(),
+            [
+                format!("scan,START,STOP,{address}"),
+                "1,1,0,1".into(),
+                "2,0,0,1".into(),
+                "3,0,1,0".into(),
+                "4,1,1,0".into()
+            ]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn conversion_export_and_csv_work_outside_the_source_tree() -> Result {
+    let tmp = tempfile::tempdir()?;
+    let scenario = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("scenarios")
+        .join("motor.toml");
+    let project = tmp.path().join("motor convertido.ron");
+    let result = cli()
+        .current_dir(tmp.path())
+        .arg("convert")
+        .arg(scenario)
+        .args(["--profile", "mitsubishi", "-o"])
+        .arg(&project)
+        .output()?;
+    assert!(result.status.success(), "{result:?}");
+    let result = cli()
+        .current_dir(tmp.path())
+        .arg("run")
+        .arg(&project)
+        .output()?;
+    assert!(result.status.success(), "{result:?}");
+    let csv = fs::read_to_string(project.with_extension("csv"))?;
+    assert!(csv.starts_with("time_ms,scan,powered,X0,X1,"));
+    assert_eq!(csv.lines().count(), 502);
+    assert!(!csv.contains('\r'));
+    let result = cli().arg("export").arg(&project).output()?;
+    assert!(result.status.success(), "{result:?}");
+    assert!(fs::read_to_string(project.with_extension("xml"))?.contains("%QX0.0"));
+    Ok(())
+}
+
+#[test]
+fn failed_exercise_explains_failure_and_protects_input() -> Result {
+    let tmp = tempfile::tempdir()?;
+    let project = tmp.path().join("tentativa.ron");
+    let mut attempt = LESSONS[0].project()?;
+    attempt.program = Default::default();
+    attempt.save(&project)?;
+    let result = cli().arg("run").arg(&project).arg("--no-trace").output()?;
+    assert!(!result.status.success());
+    let stdout = String::from_utf8(result.stdout)?;
+    assert!(stdout.contains("FAIL") && stdout.contains("Q0.0=false"));
+    assert!(!project.with_extension("csv").exists());
+    let result = cli()
+        .arg("run")
+        .arg(&project)
+        .arg("--trace")
+        .arg(&project)
+        .output()?;
+    assert!(!result.status.success());
+    assert_eq!(Project::load(&project)?, attempt);
+    Ok(())
+}

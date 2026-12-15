@@ -1,0 +1,355 @@
+use super::*;
+use egui::{
+    ColorImage, Context, ImageData, RawInput, Rect, TextureId,
+    epaint::{Primitive, Vertex},
+    pos2,
+};
+use std::{error::Error, io::BufWriter, path::Path};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+fn viewport(width: usize, height: usize) -> RawInput {
+    RawInput {
+        screen_rect: Some(Rect::from_min_size(
+            pos2(0.0, 0.0),
+            vec2(width as f32, height as f32),
+        )),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn all_views_render_without_a_display() -> TestResult {
+    for lesson in LESSONS {
+        let mut app = Workbench::new(lesson.project()?)?;
+        let ctx = Context::default();
+        Workbench::configure(&ctx);
+        app.play_lesson();
+        for _ in 0..55 {
+            app.scan(false);
+        }
+        for (page, side, dock) in [
+            (Page::Ladder, Sidebar::Plant, Dock::Trend),
+            (Page::Symbols, Sidebar::Io, Dock::Watch),
+            (Page::Text, Sidebar::Faults, Dock::Events),
+            (Page::Ladder, Sidebar::Plant, Dock::Bits),
+            (Page::Ladder, Sidebar::Plant, Dock::Exercise),
+        ] {
+            app.page = page;
+            app.sidebar = side;
+            app.dock = dock;
+            let mut frame = ctx.run_ui(viewport(920, 620), |ui| app.show(ui));
+            frame.textures_delta.clear();
+            assert!(frame.shapes.len() > 25);
+            assert!(
+                !ctx.tessellate(frame.shapes, frame.pixels_per_point)
+                    .is_empty()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn structural_edits_restore_nested_branches_and_history() -> TestResult {
+    let mut e = Editor::new(LESSONS[0].project()?);
+    let initial = e.project.program.clone();
+    e.selected = Cursor::root(0, 1);
+    e.branch();
+    e.insert(Element::block("NO", ["START"]), false);
+    e.shift_branch(-1);
+    e.shift_branch(1);
+    let nested = e.project.program.clone();
+    e.remove_branch();
+    assert_eq!(e.project.program, initial);
+    e.history(true);
+    assert_eq!(e.project.program, nested);
+    e.history(false);
+    assert_eq!(e.project.program, initial);
+    e.add_rung();
+    e.drag(Cursor::root(0, 1), Cursor::root(1, 0));
+    assert_eq!(e.project.program.rungs[1].elements.len(), 1);
+    let before = e.project.clone();
+    e.drag(Cursor::root(0, 0), Cursor::root(0, 0).child(0));
+    assert_eq!(e.project, before);
+    e.shift_rung(-1);
+    e.delete_rung();
+    assert_eq!(e.project.program.rungs.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn breakpoints_recompile_and_exercise_mode() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    app.toggle_breakpoint(0);
+    app.scan(false);
+    assert_eq!(app.sim.plc.breakpoint(), Some(0));
+    app.step();
+    assert_eq!(app.sim.plc.clock.scans, 1);
+    app.exercise_toggle();
+    assert!(app.editor.project.program.rungs.is_empty());
+    assert!(!clp_scenario::verify(&app.editor.project)?.passed());
+    app.exercise_toggle();
+    assert!(clp_scenario::verify(&app.editor.project)?.passed());
+    app.page = Page::Text;
+    app.source = "NO(BAD) COIL(KM)".to_owned();
+    app.mode(Mode::Run);
+    assert_eq!(app.sim.plc.mode(), Mode::Program);
+    assert!(app.last_notice.is_some());
+    Ok(())
+}
+
+#[test]
+fn render_documentation() -> TestResult {
+    let Some(folder) = std::env::var_os("CLPSIM_SCREENSHOTS") else {
+        return Ok(());
+    };
+    fs::create_dir_all(&folder)?;
+    for (id, at, dock, w, h) in [
+        ("tank", 10_500, Dock::Trend, 1400, 880),
+        ("star_delta", 3300, Dock::Bits, 1400, 880),
+        ("oven", 24_000, Dock::Trend, 1400, 880),
+        ("conveyor", 4700, Dock::Watch, 920, 620),
+    ] {
+        let mut app = Workbench::from_lesson(id)?;
+        app.play_lesson();
+        while app.playing && app.sim.now_ms < at {
+            app.scan(false);
+        }
+        app.dock = dock;
+        snapshot(
+            &mut app,
+            w,
+            h,
+            &Path::new(&folder).join(format!("{id}.png")),
+        )?;
+    }
+    Ok(())
+}
+
+// Minimal CPU renderer for the same clipped, pre-multiplied meshes that
+// eframe sends to the GPU. This also works in CI without a display server.
+fn snapshot(app: &mut Workbench, w: usize, h: usize, path: &Path) -> TestResult {
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let mut textures = BTreeMap::<TextureId, ColorImage>::new();
+    let mut pixels = vec![255_u8; w * h * 3];
+    for pass in 0..4 {
+        let mut frame = ctx.run_ui(viewport(w, h), |ui| app.show(ui));
+        for (&id, changes) in &frame.textures_delta.set {
+            for delta in changes {
+                let ImageData::Color(ref image) = delta.image;
+                if let Some([x, y]) = delta.pos {
+                    let target = textures
+                        .get_mut(&id)
+                        .ok_or("texture patch before allocation")?;
+                    for j in 0..image.height() {
+                        for i in 0..image.width() {
+                            target[(x + i, y + j)] = image[(i, j)];
+                        }
+                    }
+                } else {
+                    textures.insert(id, image.as_ref().clone());
+                }
+            }
+        }
+        frame.textures_delta.clear();
+        let meshes = ctx.tessellate(frame.shapes, frame.pixels_per_point);
+        if pass < 3 {
+            continue;
+        }
+        for part in meshes {
+            let Primitive::Mesh(mesh) = part.primitive else {
+                continue;
+            };
+            let texture = textures.get(&mesh.texture_id).ok_or("missing texture")?;
+            let clip = part.clip_rect.intersect(Rect::from_min_size(
+                pos2(0.0, 0.0),
+                vec2(w as f32, h as f32),
+            ));
+            for triangle in mesh.indices.as_chunks::<3>().0 {
+                let v = |i: usize| mesh.vertices[triangle[i] as usize];
+                raster(&mut pixels, w, [v(0), v(1), v(2)], clip, texture);
+            }
+        }
+    }
+    let mut encoder =
+        png::Encoder::new(BufWriter::new(fs::File::create(path)?), w as u32, h as u32);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header()?.write_image_data(&pixels)?;
+    Ok(())
+}
+
+fn raster(
+    pixels: &mut [u8],
+    width: usize,
+    [a, b, c]: [Vertex; 3],
+    clip: Rect,
+    texture: &ColorImage,
+) {
+    let bounds = Rect::from_points(&[a.pos, b.pos, c.pos]).intersect(clip);
+    if !bounds.is_positive() {
+        return;
+    }
+    let (u, v) = (b.pos - a.pos, c.pos - a.pos);
+    let cross = |a: egui::Vec2, b: egui::Vec2| a.x * b.y - a.y * b.x;
+    let divisor = cross(u, v);
+    if divisor.abs() < 1e-5 {
+        return;
+    }
+    for y in bounds.top().floor() as usize..bounds.bottom().ceil() as usize {
+        for x in bounds.left().floor() as usize..bounds.right().ceil() as usize {
+            let p = pos2(x as f32 + 0.5, y as f32 + 0.5) - a.pos;
+            let (t, r) = (cross(p, v) / divisor, cross(u, p) / divisor);
+            let s = 1.0 - t - r;
+            if s < -0.00001 || r < -0.00001 || t < -0.00001 {
+                continue;
+            }
+            let uv = a.uv + (b.uv - a.uv) * t + (c.uv - a.uv) * r;
+            let tx = ((uv.x * texture.width() as f32) as usize).min(texture.width() - 1);
+            let ty = ((uv.y * texture.height() as f32) as usize).min(texture.height() - 1);
+            let tex = texture[(tx, ty)];
+            let sample = |i: usize| {
+                (s * a.color[i] as f32 + t * b.color[i] as f32 + r * c.color[i] as f32)
+                    * tex[i] as f32
+                    / 255.0
+            };
+            let alpha = 1.0 - sample(3) / 255.0;
+            let offset = (x + y * width) * 3;
+            for (i, value) in pixels[offset..offset + 3].iter_mut().enumerate() {
+                *value = (sample(i) + *value as f32 * alpha).round() as u8;
+            }
+        }
+    }
+}
+
+fn frame(
+    app: &mut Workbench,
+    ctx: &Context,
+    events: Vec<egui::Event>,
+) -> Vec<egui::epaint::ClippedShape> {
+    let mut raw = viewport(1400, 880);
+    raw.events = events;
+    let mut output = ctx.run_ui(raw, |ui| app.show(ui));
+    output.textures_delta.clear();
+    output.shapes
+}
+
+fn click(app: &mut Workbench, ctx: &Context, title: &str) -> TestResult {
+    let pos = frame(app, ctx, vec![])
+        .iter()
+        .find_map(|item| {
+            if let egui::Shape::Text(text) = &item.shape
+                && text.galley.text() == title
+            {
+                Some(text.visual_bounding_rect().center())
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| format!("Missing widget {title}"))?;
+    for pressed in [true, false] {
+        frame(
+            app,
+            ctx,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn pointer_and_keyboard_interact_with_real_widgets() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "Partida")?;
+    app.scan(false);
+    assert_eq!(app.sim.plant.signal("pump")?, Value::Bool(true));
+    click(&mut app, &ctx, "Pausa")?;
+    assert!(app.sim.plc.paused());
+    click(&mut app, &ctx, "Passo")?;
+    assert_eq!(app.sim.plc.clock.scans, 2);
+    click(&mut app, &ctx, "Executar")?;
+    assert!(app.playing);
+    click(&mut app, &ctx, "+ Ramo")?;
+    assert_eq!(app.sim.plc.mode(), Mode::Program);
+    assert!(app.editor.can_undo());
+    click(&mut app, &ctx, "Desfazer")?;
+    assert!(app.editor.can_redo());
+    let key = |pressed| egui::Event::Key {
+        key: Key::F5,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(&mut app, &ctx, vec![key(true), key(false)]);
+    assert!(app.playing);
+    click(&mut app, &ctx, "Exercício")?;
+    click(&mut app, &ctx, "Começar com programa em branco")?;
+    click(&mut app, &ctx, "Verificar")?;
+    assert!(app.report.as_ref().is_some_and(|r| !r.passed()));
+    Ok(())
+}
+
+#[test]
+fn reopening_incomplete_work_disables_run_until_repaired() -> TestResult {
+    let mut project = LESSONS[0].project()?;
+    let good = project.program.clone();
+    project.program = "NO(UNDEFINED) COIL(KM)".parse()?;
+    let mut app = Workbench::new(Project::parse_ron(&project.to_ron()?)?)?;
+    assert!(!app.playing);
+    assert_eq!(app.sim.plc.mode(), Mode::Program);
+    assert_eq!(app.editor.project.program, project.program);
+    app.mode(Mode::Run);
+    assert!(!app.playing);
+    app.editor.change(|p, _| p.program = good);
+    app.mode(Mode::Run);
+    assert!(app.playing);
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    Ok(())
+}
+
+#[test]
+fn dirty_state_tracks_undo_and_exercise_has_its_own_file() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    app.open_path = Some(PathBuf::from("base.ron"));
+    app.editor.add_rung();
+    assert!(app.dirty());
+    let first = app.editor.revision;
+    app.editor.history(true);
+    assert!(!app.dirty());
+    app.editor.add_rung();
+    assert_ne!(first, app.editor.revision);
+    app.exercise_toggle();
+    assert_eq!(app.open_path, None);
+    app.exercise_toggle();
+    assert_eq!(app.open_path, Some(PathBuf::from("base.ron")));
+    Ok(())
+}
+
+#[test]
+fn sustained_math_faults_do_not_flood_the_log() -> TestResult {
+    let mut project = LESSONS[0].project()?;
+    project.program = "DIV(1,0,MW0)\nADD(32767,1,MW1)".parse()?;
+    let mut app = Workbench::new(project)?;
+    for _ in 0..20 {
+        app.scan(false);
+    }
+    assert!(app.playing);
+    assert_eq!(app.logs.iter().filter(|log| log.warning).count(), 2);
+    Ok(())
+}

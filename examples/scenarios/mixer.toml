@@ -1,0 +1,82 @@
+name = "Misturador por batelada"
+description = "Dose A até 30%, complete com B até 80%, misture por 2 s e descarregue até o sensor de vazio."
+profile = "mitsubishi"
+plant = "mixer"
+program = "../programs/mixer.ld"
+seed = 42
+duration_ms = 9000
+scan_ms = 10
+step_ms = 5
+
+[variation]
+spread = 0.04
+
+[wiring]
+start = "X0"
+empty = "X1"
+dose_done = "X2"
+full = "X3"
+level = "AI0"
+dose_a = "Y0"
+dose_b = "Y1"
+mix = "Y2"
+drain = "Y3"
+
+[tags]
+START = "X0"
+EMPTY = "X1"
+DOSE_DONE = "X2"
+FULL = "X3"
+LEVEL = "AI0"
+DOSE_A = "Y0"
+DOSE_B = "Y1"
+MIX = "Y2"
+DRAIN = "Y3"
+PHASE = "D0"
+
+[[events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+
+[[assertions]]
+kind = "at"
+at_ms = 500
+expr = "DOSE_A && !DOSE_B"
+message = "Inicie com a dosagem A."
+
+[[assertions]]
+kind = "at"
+at_ms = 2000
+expr = "DOSE_B && !DOSE_A"
+message = "Passe para a dosagem B."
+
+[[assertions]]
+kind = "at"
+at_ms = 4400
+expr = "FULL && MIX"
+message = "Mantenha a mistura por 2 s."
+
+[[assertions]]
+kind = "at"
+at_ms = 6200
+expr = "DRAIN && !MIX"
+message = "Descarregue após a mistura."
+
+[[assertions]]
+kind = "always"
+expr = "!(DOSE_A && DOSE_B) && !(DRAIN && (DOSE_A || DOSE_B || MIX))"
+message = "Não sobreponha etapas."
+
+[[assertions]]
+kind = "at"
+at_ms = 8800
+expr = "state.cycles == 1 && EMPTY"
+message = "Conclua o lote com o misturador vazio."

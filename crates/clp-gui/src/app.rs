@@ -1,0 +1,467 @@
+use crate::{Cursor, Editor, grid, platform, style::*};
+use clp_core::{Address, Area, DataType, Mode, Outcome, ProcessImage, Speed, Value};
+use clp_ladder::{Diagram, Element, resolve};
+use clp_plant::{Direction, Fault};
+use clp_profiles::{BUILTINS, Profile};
+use clp_scenario::{Event, LESSONS, Project, Report, Simulation};
+use eframe::egui::{
+    self, Align, Color32, ComboBox, Frame, Key, Layout, Margin, Panel, RichText, ScrollArea,
+    Stroke, TextEdit, Ui, vec2,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    fs,
+    path::PathBuf,
+    time::Duration,
+};
+
+mod edit;
+mod monitor;
+mod process;
+mod toolbar;
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Page {
+    Ladder,
+    Text,
+    Symbols,
+}
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Dock {
+    Trend,
+    Bits,
+    Watch,
+    Events,
+    Exercise,
+}
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Sidebar {
+    Plant,
+    Io,
+    Faults,
+}
+
+struct BlockDialog {
+    op: String,
+    args: String,
+    replace: bool,
+}
+struct Entry {
+    at: u64,
+    text: String,
+    warning: bool,
+}
+
+enum Pending {
+    Open(Box<Project>, Option<PathBuf>),
+    Close,
+}
+
+pub struct Workbench {
+    editor: Editor,
+    sim: Simulation,
+    compiled: Option<u64>,
+    saved: u64,
+    speed: Speed,
+    budget_ms: f64,
+    playing: bool,
+    last_notice: Option<String>,
+    logs: VecDeque<Entry>,
+    page: Page,
+    sidebar: Sidebar,
+    dock: Dock,
+    show_plant: bool,
+    zoom: f32,
+    show_shortcuts: bool,
+    comment: Option<(usize, String)>,
+    block: Option<BlockDialog>,
+    source: String,
+    symbol_name: String,
+    symbol_address: String,
+    wiring_edit: BTreeMap<String, String>,
+    additional_watch: BTreeSet<Address>,
+    watch_input: String,
+    plotted: BTreeSet<Address>,
+    history: BTreeMap<Address, VecDeque<[f64; 2]>>,
+    release_at: BTreeMap<String, u64>,
+    demonstration: Option<VecDeque<Event>>,
+    exercise: Option<(Project, Option<PathBuf>)>,
+    report: Option<Report>,
+    open_path: Option<PathBuf>,
+    pending: Option<Pending>,
+    closing: bool,
+    math_faults: [bool; 2],
+}
+
+impl Workbench {
+    pub fn new(project: Project) -> clp_scenario::Result<Self> {
+        let (mut sim, problem) = match Simulation::new(&project) {
+            Ok(sim) => (sim, None),
+            // A saved draft can contain a branch awaiting its second contact.
+            // Keep the editable program intact and inhibit execution until it compiles.
+            Err(clp_scenario::Error::Ladder(e)) => {
+                let mut draft = project.clone();
+                draft.program = Diagram::default();
+                (Simulation::new(&draft)?, Some(e.to_string()))
+            }
+            Err(e) => return Err(e),
+        };
+        let ready = problem.is_none();
+        sim.mode(if ready { Mode::Run } else { Mode::Program })?;
+        let wiring_edit = project.wiring.clone();
+        let source = project.program.to_string();
+        let mut app = Self {
+            editor: Editor::new(project),
+            sim,
+            compiled: ready.then_some(0),
+            saved: 0,
+            speed: Speed::Normal,
+            budget_ms: 0.0,
+            playing: ready,
+            page: Page::Ladder,
+            sidebar: Sidebar::Plant,
+            dock: Dock::Trend,
+            show_plant: true,
+            show_shortcuts: false,
+            zoom: 1.0,
+            comment: None,
+            block: None,
+            source,
+            symbol_name: String::new(),
+            symbol_address: String::new(),
+            wiring_edit,
+            watch_input: String::new(),
+            additional_watch: BTreeSet::new(),
+            plotted: BTreeSet::new(),
+            history: BTreeMap::new(),
+            release_at: BTreeMap::new(),
+            logs: VecDeque::new(),
+            last_notice: None,
+            demonstration: None,
+            exercise: None,
+            report: None,
+            open_path: None,
+            pending: None,
+            closing: false,
+            math_faults: [false; 2],
+        };
+        app.prepare_monitor();
+        if let Some(error) = problem {
+            app.log(format!("Rascunho em PROGRAM · {error}"), true);
+        } else {
+            app.log("Programa carregado", false);
+        }
+        for message in app.sim.warnings.clone() {
+            app.log(message, true);
+        }
+        Ok(app)
+    }
+
+    pub fn from_path(path: PathBuf) -> clp_scenario::Result<Self> {
+        let mut app = Self::new(Project::load(&path)?)?;
+        app.set_path(path);
+        Ok(app)
+    }
+
+    fn set_path(&mut self, path: PathBuf) {
+        platform::remember(&path);
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ron"))
+        {
+            self.open_path = Some(path);
+        }
+    }
+
+    pub fn configure(ctx: &egui::Context) {
+        crate::style::configure(ctx);
+    }
+    pub fn from_lesson(id: &str) -> clp_scenario::Result<Self> {
+        let lesson = LESSONS
+            .iter()
+            .find(|l| l.id == id)
+            .ok_or_else(|| clp_scenario::Error::Invalid(format!("Aula desconhecida: {id}")))?;
+        Self::new(lesson.project()?)
+    }
+
+    fn record_result<T, E: std::fmt::Display>(&mut self, result: Result<T, E>) -> Option<T> {
+        match result {
+            Ok(v) => Some(v),
+            Err(e) => {
+                self.log(e.to_string(), true);
+                None
+            }
+        }
+    }
+
+    fn log(&mut self, text: impl Into<String>, warning: bool) {
+        let text = text.into();
+        if warning {
+            self.last_notice = Some(text.clone());
+        }
+        self.logs.push_front(Entry {
+            at: self.sim.now_ms,
+            text,
+            warning,
+        });
+        self.logs.truncate(300);
+    }
+
+    fn reset_monitor(&mut self) {
+        self.history.clear();
+        self.math_faults = [false; 2];
+        self.release_at.clear();
+        self.budget_ms = 0.0;
+        self.demonstration = None;
+        self.report = None;
+        self.last_notice = None;
+    }
+
+    fn recompile(&mut self) -> bool {
+        if !self.commit_text() {
+            return false;
+        }
+        let Ok(mut sim) =
+            Simulation::new(&self.editor.project).map_err(|e| self.log(e.to_string(), true))
+        else {
+            return false;
+        };
+        sim.plc.breakpoints = self.sim.plc.breakpoints.clone();
+        self.sim = sim;
+        self.compiled = Some(self.editor.revision);
+        self.reset_monitor();
+        self.prepare_monitor();
+        self.log("Programa compilado", false);
+        for warning in self.sim.warnings.clone() {
+            self.log(warning, true);
+        }
+        true
+    }
+    fn edited(&mut self) {
+        if self.compiled != Some(self.editor.revision) {
+            self.playing = false;
+            self.demonstration = None;
+            self.report = None;
+            if self.sim.plc.mode() != Mode::Program {
+                let result = self.sim.mode(Mode::Program);
+                self.record_result(result);
+            }
+        }
+    }
+    fn mode(&mut self, mode: Mode) {
+        if mode == Mode::Run
+            && (!self.commit_text()
+                || (self.compiled != Some(self.editor.revision) && !self.recompile()))
+        {
+            return;
+        }
+        let result = self.sim.mode(mode);
+        if self.record_result(result).is_some() {
+            self.playing = mode == Mode::Run;
+            if self.playing && self.speed == Speed::Paused {
+                self.speed = Speed::Normal;
+            }
+            self.budget_ms = 0.0;
+            self.log(format!("Modo {}", mode_name(mode)), false);
+        }
+    }
+    fn pause(&mut self) {
+        self.playing = false;
+        self.sim.plc.pause();
+        self.log("Execução pausada", false);
+    }
+    fn step(&mut self) {
+        if !self.commit_text() || (self.compiled != Some(self.editor.revision) && !self.recompile())
+        {
+            return;
+        }
+        if self.sim.plc.mode() == Mode::Program {
+            self.mode(Mode::Stop);
+        }
+        self.playing = false;
+        self.scan(true);
+    }
+    fn play_lesson(&mut self) {
+        if !self.recompile() {
+            return;
+        }
+        if let Ok(s) = self.editor.project.scenario() {
+            let mut events = s.events.clone();
+            events.sort_by_key(|e| e.at_ms);
+            self.demonstration = Some(events.into());
+            self.mode(Mode::Run);
+            self.log("Reprodução do cenário iniciada", false);
+        }
+    }
+    fn scan(&mut self, step: bool) {
+        let t = self.sim.next_scan_ms;
+        let releases: Vec<_> = self
+            .release_at
+            .iter()
+            .filter(|(_, at)| **at <= t)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for name in releases {
+            self.release_at.remove(&name);
+            self.control(&name, Value::Bool(false));
+        }
+        while let Some(event) = self
+            .demonstration
+            .as_mut()
+            .and_then(|events| events.pop_front_if(|e| e.at_ms <= t))
+        {
+            let result = self.sim.scheduled_event(&event);
+            if self.record_result(result).is_none() {
+                self.playing = false;
+                self.demonstration = None;
+                return;
+            }
+            self.log(
+                format!(
+                    "{} · {}",
+                    event.target,
+                    match event.action {
+                        clp_scenario::Action::Set => "comando do cenário",
+                        clp_scenario::Action::Force => "forçamento",
+                        clp_scenario::Action::Release => "forçamento removido",
+                        clp_scenario::Action::Clear => "falha removida",
+                        clp_scenario::Action::Fault => event.fault.map_or("falha", Fault::label),
+                    }
+                ),
+                false,
+            );
+        }
+        match self.sim.tick(step) {
+            Ok(Outcome::Breakpoint(i)) => {
+                self.playing = false;
+                self.log(format!("Ponto de parada na rede {}", i + 1), false);
+            }
+            Ok(_) => {
+                self.sample();
+                for (i, (address, message)) in [
+                    (clp_core::OVERFLOW, "Estouro numérico · $OVERFLOW"),
+                    (clp_core::DIV_ZERO, "Divisão por zero · $DIV0"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let active = matches!(self.sim.plc.memory.read(address), Ok(Value::Bool(true)));
+                    if active && !self.math_faults[i] {
+                        self.log(message, true);
+                    }
+                    self.math_faults[i] = active;
+                }
+                if self.demonstration.is_some()
+                    && self
+                        .editor
+                        .project
+                        .scenario()
+                        .is_ok_and(|s| self.sim.now_ms >= s.duration_ms)
+                {
+                    self.demonstration = None;
+                    self.pause();
+                    self.log("Fim do cenário", false);
+                }
+            }
+            Err(e) => {
+                self.playing = false;
+                self.log(e.to_string(), true);
+            }
+        }
+    }
+    fn advance(&mut self, ctx: &egui::Context) {
+        if !self.playing || self.speed == Speed::Paused {
+            return;
+        }
+        let dt = ctx.input(|i| i.stable_dt.min(0.2));
+        let period = self.sim.plc.timing.period_ms as f64;
+        let count = if let Some(rate) = self.speed.tenths() {
+            self.budget_ms += f64::from(dt) * 100.0 * f64::from(rate);
+            let n = (self.budget_ms / period).floor().min(400.0);
+            self.budget_ms -= n * period;
+            n as usize
+        } else {
+            400
+        };
+        for _ in 0..count {
+            if !self.playing {
+                break;
+            }
+            self.scan(false);
+        }
+        ctx.request_repaint_after(Duration::from_millis(if self.speed == Speed::Max {
+            1
+        } else {
+            16
+        }));
+    }
+
+    pub fn show(&mut self, ui: &mut Ui) {
+        if !self.closing && self.dirty() && ui.ctx().input(|i| i.viewport().close_requested()) {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.pending = Some(Pending::Close);
+        }
+        self.shortcuts(ui.ctx());
+        self.edited();
+        let width = ui.available_width();
+        let height = ui.available_height();
+        Panel::top("header")
+            .frame(Frame::NONE.fill(INK).inner_margin(Margin::symmetric(14, 9)))
+            .show(ui, |ui| self.header(ui));
+        Panel::bottom("status")
+            .frame(
+                Frame::NONE
+                    .fill(PALE)
+                    .inner_margin(Margin::symmetric(12, 3)),
+            )
+            .show(ui, |ui| self.status(ui));
+        Panel::bottom("monitor")
+            .resizable(true)
+            .default_size((height * 0.26).round())
+            .size_range(120.0..=height.max(300.0) * 0.60)
+            .frame(
+                Frame::NONE
+                    .fill(WHITE)
+                    .inner_margin(Margin::symmetric(13, 6)),
+            )
+            .show(ui, |ui| self.monitor(ui));
+        if self.show_plant && width >= 720.0 {
+            let side = (width * 0.32).clamp(300.0, 530.0);
+            Panel::right("plant")
+                .default_size(side)
+                .size_range(290.0..=width * 0.60)
+                .frame(
+                    Frame::NONE
+                        .fill(WHITE)
+                        .inner_margin(Margin::symmetric(14, 9)),
+                )
+                .show(ui, |ui| self.sidebar(ui));
+        }
+        egui::CentralPanel::default()
+            .frame(Frame::NONE.fill(PAPER))
+            .show(ui, |ui| self.editor_ui(ui));
+        self.dialogs(ui.ctx());
+        self.edited();
+    }
+}
+
+impl eframe::App for Workbench {
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.advance(ctx);
+    }
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.show(ui);
+    }
+}
+
+fn mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Run => "RUN",
+        Mode::Stop => "STOP",
+        Mode::Program => "PROGRAM",
+    }
+}
+
+#[cfg(test)]
+mod tests;

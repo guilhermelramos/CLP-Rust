@@ -1,0 +1,127 @@
+# Referência de programação
+
+## Redes e operandos
+
+Use uma rede por linha. Cada elemento tem nome, parênteses e argumentos separados por vírgulas. A continuidade elétrica passa da esquerda para a direita. Delimite caminhos paralelos com chaves e separe-os por `|`. Uma linha que começa por `//` é uma rede de comentário. A serialização padroniza espaços, mnemônicos e quebras de linha, preservando estrutura, ordem, operandos e comentários.
+
+```text
+{ NO(I0.0) | { NO(M0.0) | NO(Q0.0) } NC(I0.2) } NC(I0.1) COIL(Q0.0) // Selo
+NO(Q0.0) TON(T0, T#2s)
+NO(T0.Q) COIL(Q0.1)
+```
+
+O exemplo usa Siemens. As tags são identificadores que diferenciam maiúsculas de minúsculas. Cadastre-as em **Símbolos** ou na tabela `[tags]` do cenário. Endereços e mnemônicos ignoram caixa. A seção de [perfis](../DECISIONS.md) mostra os equivalentes em cada sintaxe.
+
+| Tipo | Literais | Exemplo de memória |
+| --- | --- | --- |
+| BOOL | `TRUE`, `FALSE` | `I0.0`, `M0.0`, `Q0.0` |
+| INT | `42`, `INT#-2` | `MW0` |
+| DINT | `DINT#70000` | `MD0` |
+| REAL | `25.5`, `REAL#2` | `MR0`, `AI0`, `AQ0` |
+| TIME | `T#250ms`, `T#3s`, `TIME#1m` | `MT0` |
+
+Os tipos devem coincidir. `MOVE(1, MR0)` falha porque 1 é INT. Escreva `MOVE(1.0, MR0)`. O ponto é o separador decimal no programa e no CSV. Os colchetes nas assinaturas seguintes indicam argumentos opcionais.
+
+## Instruções
+
+| Operação | Operandos e efeito |
+| --- | --- |
+| `NO(x)`, `NC(x)` | Contato NA ou NF. `NA` e `NF` também são aceitos no texto |
+| `P(x)`, `N(x)` | Borda de subida ou descida da variável BOOL |
+| `COIL(q)`, `NOT_COIL(q)` | Escreve continuidade ou seu inverso |
+| `SET(q)`, `RESET(q)` | Com continuidade, memoriza 1 ou 0 |
+| `SR(q, reset)`, `RS(q, reset)` | A rede fornece SET. SR prioriza SET, RS prioriza reset |
+| `TON(T0, PT [, reset])` | Retarda a ativação enquanto IN permanece ligado |
+| `TOF(T0, PT [, reset])` | Retarda a desativação após IN cair |
+| `TP(T0, PT [, reset])` | Pulso na subida de IN, sem novo disparo durante o pulso |
+| `RTO(T0, PT [, reset])`, `TONR` | Acumula intervalos ligados até reset |
+| `CTU(C0, PV [, reset])` | Soma 1 por subida e ativa Q quando CV ≥ PV |
+| `CTD(C0, PV [, load])` | Carga de PV e decremento por subida. Q indica CV ≤ 0 |
+| `CTUD(C0, PV, down [, reset [, load]])` | Sobe pela rede e desce por `down`. QU e QD indicam os dois limites |
+| `EQ(a,b)`, `NE`, `GT`, `GE`, `LT`, `LE` | Igual, diferente, maior, maior ou igual, menor, menor ou igual. BOOL aceita EQ e NE |
+| `MOVE(x,d)` | Copia para destino do mesmo tipo |
+| `ADD(a,b,d)`, `SUB`, `MUL`, `DIV`, `MOD` | Aritmética INT, DINT ou REAL. MOD exige inteiros |
+| `NEG(x,d)`, `ABS(x,d)` | Inversão de sinal e módulo numérico |
+| `AND(a,b,d)`, `OR`, `XOR`, `NOT(a,d)` | Operações bit a bit em INT ou DINT |
+| `SHL(x,n,d)`, `SHR`, `ROL`, `ROR` | Deslocamento lógico ou rotação. `n` é INT |
+| `NORM_X(min,x,max,d)` | Escreve a fração REAL `(x-min)/(max-min)` |
+| `SCALE_X(min,f,max,d)` | Escreve `min+f*(max-min)` no tipo dos limites |
+| `PID(sp,pv,kp,ki,kd,auto,manual,d [,min,max])` | `auto` é BOOL. Demais operandos são REAL. A saída padrão vai de 0 a 100 |
+
+A continuidade anterior alimenta IN dos timers e a entrada de contagem dos contadores. Os blocos devolvem Q. Leia `T0.IN`, `T0.PT`, `T0.Q`, `T0.ET`, `C0.Q`, `C0.QU`, `C0.QD` e `C0.CV`. Use só uma instrução de contagem ou temporização por instância. PT é TIME e PV é INT. Use `T0` ou `C0` para ler Q.
+
+### Fluxo de execução
+
+```text
+NO(I0.0) JMP(skip)
+CALL(count)
+LABEL(skip)
+USE(left, edge, I0.1, Q0.0)
+USE(right, edge, I0.2, Q0.1)
+SUBROUTINE(count)
+ADD(MW0, 1, MW0)
+RET()
+END()
+FB(edge, input, output)
+P(input) COIL(output)
+END()
+```
+
+`JMP` usa um `LABEL` local. `CALL` executa uma sub-rotina até `RET()` ou `END()`. `USE` cria uma instância nomeada de um `FB` e associa os parâmetros por posição. Cada instância tem sua própria memória de borda. Passe timers, contadores e registradores distintos se o bloco precisa deles. O compilador aceita `USE` no programa principal e em sub-rotinas. `LABEL`, `SUBROUTINE`, `FB` e `END` ocupam uma rede isolada. `JMP`, `CALL`, `USE` e `RET` encerram a rede fora de ramos.
+
+## Criar um cenário
+
+Copie [motor.toml](../examples/scenarios/motor.toml) ao lado do original e mantenha o programa indicado ou crie outro arquivo `.ld`. Os caminhos do programa e de um perfil TOML personalizado são relativos à pasta do cenário. Para testar um programa com tags, rode `cargo run -p clp-cli -- run examples/scenarios/motor.toml --no-trace` com o nome da cópia.
+
+| Campo | Uso |
+| --- | --- |
+| `name` e `description` | Título e enunciado da aula |
+| `profile` | `iec`, `siemens`, `slc`, `mitsubishi`, `clic` ou caminho para perfil TOML |
+| `plant`, `program` | Identificador de processo e caminho para o Ladder |
+| `seed`, `duration_ms` | Semente inteira e duração virtual |
+| `scan_ms`, `step_ms` | Períodos do CLP e da planta. Padrões de 10 e 5 ms |
+| `retain` | Lista de endereços ou símbolos preservados em reinício a quente |
+| `[variation]` | `spread` entre 0 e 0,9, `noise` para amplitude do ruído e `drift_per_s` para deriva por segundo |
+| `[wiring]` | Uma ligação por porta. Comandos e sensores vão a entradas, atuadores a saídas. Cada sensor ou comando ocupa uma entrada exclusiva |
+| `[tags]` | Nome e endereço no perfil selecionado |
+| `[[events]]` | Evento em `at_ms`, com ação e alvo |
+| `[[assertions]]` | Tipo de verificação, expressão, tempo quando aplicável e dica de correção |
+
+Os onze roteiros da pasta [scenarios](../examples/scenarios/) mostram as portas de todos os modelos. A planta aceita passo de 1 a 1.000 ms. O cenário limita a duração a dez milhões de intervalos do menor período. Um trecho de roteiro para a partida direta pode conter os seguintes eventos e verificações.
+
+```toml
+[[events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 200
+action = "set"
+target = "start"
+value = false
+
+[[assertions]]
+kind = "at"
+at_ms = 300
+expr = "KM == true"
+message = "Verifique o contato de selo."
+
+[[assertions]]
+kind = "always"
+expr = "!(STOP && KM)"
+message = "A parada deve prevalecer."
+
+[[assertions]]
+kind = "by"
+at_ms = 1000
+expr = "state.rpm > 500.0"
+message = "Verifique o comando e o retorno do motor."
+```
+
+- `set` atribui `value` a um comando ou memória editável. `force` fixa uma E/S em `value` e `release` remove a força. O alvo pode ser uma porta, símbolo ou endereço.
+- `fault` aplica `fault = "stuck_low"`, `"stuck_high"`, `"intermittent"`, `"broken_wire"`, `"unresponsive"`, `"overload"` ou `"valve_stuck"` à porta correspondente. Para queda de energia use `target = "power"` com `fault = "power_loss"`. `clear` remove a falha do alvo. Consulte [diagnostic.toml](../examples/scenarios/diagnostic.toml).
+- `at` verifica no instante definido, `always` exige a expressão em todos os instantes avaliados e `by` aceita o primeiro sucesso até o prazo inclusive. As expressões aceitam `!`, `&&`, `||`, parênteses, `==`, `!=`, `<`, `<=`, `>` e `>=`. Use `powered`, símbolos, endereços, `port.nome` e `state.nome`.
+- O programa vê a imagem de entrada capturada no último scan. `port.nome` permite verificar a leitura de campo entre scans. `state.nome` mostra a variável física independentemente de falhas no sensor.
+- Para reproduzir uma aula em outra máquina use o arquivo RON salvo na GUI ou gerado por `convert`. Ele inclui os dados do perfil e o programa. Edite o campo `active` para selecionar outro cenário do vetor `scenarios` pelo índice de base zero.

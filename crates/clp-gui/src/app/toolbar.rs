@@ -1,0 +1,511 @@
+use super::*;
+use egui::{Align2, FontId, Rect, Sense, Shape, pos2};
+
+impl Workbench {
+    pub(super) fn header(&mut self, ui: &mut Ui) {
+        let wide = ui.available_width() > 1130.0;
+        let compact = ui.available_width() < 1030.0;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let (r, _) = ui.allocate_exact_size(vec2(120.0, 34.0), Sense::hover());
+            let p = ui.painter();
+            let x = r.left();
+            let y = r.center().y;
+            let mint = Color32::from_rgb(80, 224, 187);
+            for offset in [4.0, 25.0] {
+                p.line_segment(
+                    [pos2(x + offset, y - 11.0), pos2(x + offset, y + 11.0)],
+                    Stroke::new(2.8, mint),
+                );
+            }
+            for offset in [0.0, 8.0] {
+                p.line_segment(
+                    [
+                        pos2(x + 4.0, y - 4.0 + offset),
+                        pos2(x + 25.0, y - 4.0 + offset),
+                    ],
+                    Stroke::new(2.1, mint),
+                );
+            }
+            p.text(
+                pos2(x + 36.0, y),
+                Align2::LEFT_CENTER,
+                "clpsim",
+                bold(22.0),
+                WHITE,
+            );
+            ui.menu_button("Arquivo", |ui| self.file_menu(ui));
+            let title = self
+                .editor
+                .project
+                .scenario()
+                .map_or("Projeto", |s| s.name.as_str())
+                .to_owned();
+            let title = if self.dirty() {
+                format!("{title} *")
+            } else {
+                title
+            };
+            ComboBox::from_id_salt("lesson")
+                .width(if wide { 218.0 } else { 160.0 })
+                .truncate()
+                .selected_text(label(title, 13.0, INK))
+                .show_ui(ui, |ui| {
+                    ui.label(label("Aulas e processos", 13.0, SUB));
+                    for lesson in LESSONS {
+                        let name = clp_scenario::Scenario::parse(lesson.scenario)
+                            .map_or_else(|_| lesson.id.to_string(), |s| s.name);
+                        if ui.button(name).clicked() {
+                            if let Some(project) = self.record_result(lesson.project()) {
+                                self.request_open(project, None);
+                            }
+                            ui.close();
+                        }
+                    }
+                });
+            ui.menu_button("Simulação", |ui| {
+                for (name, mode) in [
+                    ("RUN · Executar", Mode::Run),
+                    ("STOP · Parar", Mode::Stop),
+                    ("PROGRAM · Editar", Mode::Program),
+                ] {
+                    if ui.button(name).clicked() {
+                        self.mode(mode);
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                for (cold, title) in [(false, "Partida a quente"), (true, "Partida a frio")] {
+                    if ui.button(title).clicked() {
+                        self.playing = false;
+                        self.reset_monitor();
+                        self.prepare_monitor();
+                        let result = self.sim.restart(cold);
+                        self.record_result(result);
+                        self.log(title, false);
+                        ui.close();
+                    }
+                }
+                if ui.button("Reproduzir cenário").clicked() {
+                    self.play_lesson();
+                    ui.close();
+                }
+                if ui.button("Modo exercício").clicked() {
+                    self.exercise_toggle();
+                    ui.close();
+                }
+                ui.checkbox(&mut self.show_plant, "Mostrar planta");
+            });
+            if wide {
+                ui.add_space(5.0);
+                let time = format!(
+                    "{:02}:{:05.2}",
+                    self.sim.now_ms / 60_000,
+                    (self.sim.now_ms % 60_000) as f64 / 1000.0
+                );
+                ui.label(
+                    RichText::new(time)
+                        .font(FontId::monospace(16.0))
+                        .color(WHITE),
+                )
+                .on_hover_text("Tempo virtual em minutos e segundos");
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("?").on_hover_text("Teclas de atalho").clicked() {
+                    self.show_shortcuts = true;
+                }
+                let mut selected = self.speed;
+                ComboBox::from_id_salt("rate")
+                    .width(83.0)
+                    .selected_text(speed_name(selected))
+                    .show_ui(ui, |ui| {
+                        for speed in [
+                            Speed::Paused,
+                            Speed::Slow,
+                            Speed::Normal,
+                            Speed::Fast,
+                            Speed::Max,
+                        ] {
+                            ui.selectable_value(&mut selected, speed, speed_name(speed));
+                        }
+                    });
+                if selected != self.speed {
+                    self.speed = selected;
+                    if selected == Speed::Paused {
+                        self.pause();
+                    } else if self.sim.plc.mode() == Mode::Run {
+                        self.mode(Mode::Run);
+                    }
+                }
+                if transport(ui, 3, if compact { "" } else { "Parar" }, false)
+                    .on_hover_text("STOP · F6")
+                    .clicked()
+                {
+                    self.mode(Mode::Stop);
+                }
+                if transport(ui, 2, if compact { "" } else { "Passo" }, false)
+                    .on_hover_text("Um scan · F10")
+                    .clicked()
+                {
+                    self.step();
+                }
+                if transport(ui, 1, if compact { "" } else { "Pausa" }, false)
+                    .on_hover_text("Pausar · Espaço")
+                    .clicked()
+                {
+                    self.pause();
+                }
+                if transport(ui, 0, "Executar", true)
+                    .on_hover_text("RUN · F5")
+                    .clicked()
+                {
+                    self.mode(Mode::Run);
+                }
+            });
+        });
+    }
+
+    pub(super) fn dirty(&self) -> bool {
+        self.saved != self.editor.revision
+            || self.page == Page::Text && self.source != self.editor.project.program.to_string()
+    }
+    fn request_open(&mut self, project: Project, path: Option<PathBuf>) {
+        if self.dirty() {
+            self.pending = Some(Pending::Open(Box::new(project), path));
+        } else {
+            self.load(project, path);
+        }
+    }
+    pub(super) fn load(&mut self, project: Project, path: Option<PathBuf>) {
+        if let Some(mut app) = self.record_result(Self::new(project)) {
+            if let Some(file) = path {
+                app.set_path(file);
+            }
+            *self = app;
+        }
+    }
+    fn file_menu(&mut self, ui: &mut Ui) {
+        if ui.button("Abrir projeto ou cenário…    Ctrl+O").clicked() {
+            self.open();
+            ui.close();
+        }
+        if ui.button("Salvar projeto    Ctrl+S").clicked() {
+            self.save(false);
+            ui.close();
+        }
+        if ui.button("Salvar como…").clicked() {
+            self.save(true);
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Importar programa .ld…").clicked() {
+            if let Some(path) = platform::open_ladder()
+                && let Some(text) = self.record_result(fs::read_to_string(path))
+            {
+                self.source = text;
+                self.page = Page::Text;
+                self.commit_text();
+            }
+            ui.close();
+        }
+        if ui.button("Exportar programa .ld…").clicked() {
+            if self.commit_text()
+                && let Some(path) = platform::save("ld")
+            {
+                self.record_result(clp_scenario::save_text(
+                    path,
+                    &self.editor.project.program.to_string(),
+                ));
+            }
+            ui.close();
+        }
+        if ui.button("Exportar PLCopen XML…").clicked() {
+            if self.commit_text() {
+                let p = &self.editor.project;
+                let result = clp_ladder::export_xml(&p.program, &p.profile, &p.tags);
+                if let Some(xml) = self.record_result(result)
+                    && let Some(path) = platform::save("xml")
+                    && self
+                        .record_result(clp_scenario::save_text(&path, &xml))
+                        .is_some()
+                {
+                    self.log(format!("PLCopen XML salvo em {}", path.display()), false);
+                }
+            }
+            ui.close();
+        }
+        if ui.button("Carregar perfil TOML…").clicked() {
+            if let Some(path) = platform::open_profile()
+                && let Some(profile) = self.record_result(Profile::load(path))
+            {
+                self.change_profile(profile);
+            }
+            ui.close();
+        }
+        if ui.button("Exportar trace CSV…").clicked() {
+            if self.commit_text()
+                && let Some(path) = platform::save("csv")
+            {
+                let result = clp_scenario::save_trace(&self.editor.project, path);
+                if let Some(report) = self.record_result(result) {
+                    self.log(
+                        format!("Trace gravado com {} amostras", report.samples),
+                        false,
+                    );
+                }
+            }
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Atalhos e instruções").clicked() {
+            self.show_shortcuts = true;
+            ui.close();
+        }
+    }
+    fn open(&mut self) {
+        if let Some(path) = platform::open()
+            && let Some(p) = self.record_result(Project::load(&path))
+        {
+            self.request_open(p, Some(path));
+        }
+    }
+    pub(super) fn save(&mut self, choose_path: bool) {
+        if !self.commit_text() {
+            return;
+        }
+        let path = if choose_path {
+            None
+        } else {
+            self.open_path.clone()
+        }
+        .or_else(|| platform::save("ron"));
+        if let Some(path) = path
+            && self
+                .record_result(self.editor.project.save(&path))
+                .is_some()
+        {
+            self.saved = self.editor.revision;
+            platform::remember(&path);
+            self.log(format!("Projeto salvo em {}", path.display()), false);
+            self.open_path = Some(path);
+        }
+    }
+    pub(super) fn status(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let mode = self.sim.plc.mode();
+            let (name, color) = if !self.sim.plant.powered() {
+                ("Sem energia", RED)
+            } else if self.sim.plc.fault().is_some() {
+                ("Falha", RED)
+            } else if mode == Mode::Run && self.sim.plc.paused() {
+                ("Pausa", AMBER)
+            } else {
+                (mode_name(mode), if mode == Mode::Run { LIVE } else { SUB })
+            };
+            led(ui, true, color);
+            ui.label(label(name, 12.0, color));
+            ui.separator();
+            ui.label(RichText::new(&self.sim.profile.name).color(SUB).size(13.0));
+            ui.separator();
+            ui.label(
+                RichText::new(format!(
+                    "Scan {}   /   {} ms",
+                    self.sim.plc.clock.scans, self.sim.plc.timing.period_ms
+                ))
+                .color(SUB)
+                .size(13.0),
+            );
+            if self.demonstration.is_some() {
+                ui.label(label("Cenário", 12.0, BLUE));
+            }
+            if let Some(notice) = self.last_notice.clone() {
+                if ui.small_button("×").clicked() {
+                    self.last_notice = None;
+                }
+                ui.add(egui::Label::new(RichText::new(&notice).color(RED)).truncate())
+                    .on_hover_text(notice);
+            } else if self.compiled != Some(self.editor.revision) {
+                ui.label(label(
+                    "Alterações pendentes. Execute para compilar.",
+                    12.0,
+                    AMBER,
+                ));
+            } else {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Custo {} µs   /   limite {} µs",
+                            self.sim.plc.last_cost_us, self.sim.plc.timing.watchdog_us
+                        ))
+                        .color(SUB)
+                        .size(13.0),
+                    );
+                });
+            }
+        });
+    }
+
+    pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
+        let mods = ctx.input(|i| i.modifiers);
+        let pressed = |key| ctx.input(|i| i.key_pressed(key));
+        if pressed(Key::Escape) {
+            self.show_shortcuts = false;
+            self.block = None;
+            self.comment = None;
+            self.pending = None;
+            return;
+        }
+        if self.block.is_some() || self.comment.is_some() || self.pending.is_some() {
+            return;
+        }
+        if mods.command && pressed(Key::S) {
+            self.save(mods.shift);
+        }
+        if mods.command && pressed(Key::O) {
+            self.open();
+        }
+        if pressed(Key::F5) {
+            self.mode(Mode::Run);
+        }
+        if pressed(Key::F6) {
+            self.mode(Mode::Stop);
+        }
+        if pressed(Key::F10) {
+            self.step();
+        }
+        if pressed(Key::F1) {
+            self.show_shortcuts = true;
+        }
+        if ctx.egui_wants_keyboard_input() || self.page != Page::Ladder {
+            return;
+        }
+        if pressed(Key::F9) {
+            self.toggle_breakpoint(self.editor.selected.rung);
+        }
+        if pressed(Key::Space) {
+            if self.playing {
+                self.pause();
+            } else {
+                self.mode(Mode::Run);
+            }
+        }
+        if mods.command {
+            if pressed(Key::Z) {
+                self.editor.history(!mods.shift);
+            }
+            if pressed(Key::Y) {
+                self.editor.history(false);
+            }
+            if pressed(Key::Enter) {
+                self.editor.add_rung();
+            }
+            if pressed(Key::Delete) {
+                self.editor.delete_rung();
+            }
+            return;
+        }
+        let dx = isize::from(pressed(Key::ArrowRight)) - isize::from(pressed(Key::ArrowLeft));
+        let dy = isize::from(pressed(Key::ArrowDown)) - isize::from(pressed(Key::ArrowUp));
+        if mods.alt {
+            if dx != 0 {
+                self.editor.shift(dx);
+            }
+            if dy != 0 {
+                if mods.shift {
+                    self.editor.shift_branch(dy);
+                } else {
+                    self.editor.shift_rung(dy);
+                }
+            }
+            return;
+        }
+        if dx != 0 || dy != 0 {
+            self.editor.move_selection(dx, dy);
+        }
+        if pressed(Key::Delete) {
+            if mods.shift {
+                self.editor.remove_branch();
+            } else {
+                self.editor.remove();
+            }
+        }
+        if pressed(Key::B) {
+            self.editor.branch();
+        }
+        if pressed(Key::F2) {
+            self.comment_dialog(self.editor.selected.rung);
+        }
+        if pressed(Key::Enter) {
+            self.edit_selected();
+        }
+        for (key, op) in [
+            (Key::I, "NO"),
+            (Key::O, "COIL"),
+            (Key::N, "NC"),
+            (Key::T, "TON"),
+        ] {
+            if pressed(key) {
+                self.new_block(op);
+            }
+        }
+    }
+}
+
+fn speed_name(speed: Speed) -> &'static str {
+    match speed {
+        Speed::Paused => "Pausa",
+        Speed::Slow => "0,1×",
+        Speed::Normal => "1×",
+        Speed::Fast => "10×",
+        Speed::Max => "Máx.",
+    }
+}
+
+fn transport(ui: &mut Ui, kind: u8, text: &str, primary: bool) -> egui::Response {
+    let w = if primary {
+        100.0
+    } else if text.is_empty() {
+        34.0
+    } else {
+        78.0
+    };
+    let (r, response) = ui.allocate_exact_size(vec2(w, 32.0), Sense::click());
+    let p = ui.painter();
+    let fill = match (primary, response.hovered() || response.has_focus()) {
+        (true, true) => Color32::from_rgb(4, 148, 120),
+        (true, false) => LIVE,
+        (false, true) => Color32::from_rgb(73, 109, 132),
+        _ => Color32::from_rgb(44, 76, 99),
+    };
+    p.rect_filled(r, 5, fill);
+    let origin = r.left_center() + vec2(17.0, 0.0);
+    let point = |x, y| origin + vec2(x, y);
+    if kind == 0 || kind == 2 {
+        p.add(Shape::convex_polygon(
+            vec![point(-5.0, -6.0), point(5.0, 0.0), point(-5.0, 6.0)],
+            WHITE,
+            Stroke::NONE,
+        ));
+        if kind == 2 {
+            p.line_segment([point(6.0, -6.0), point(6.0, 6.0)], Stroke::new(1.8, WHITE));
+        }
+    } else if kind == 1 {
+        for x in [-3.0, 3.0] {
+            p.rect_filled(
+                Rect::from_center_size(point(x, 0.0), vec2(3.0, 11.0)),
+                0,
+                WHITE,
+            );
+        }
+    } else {
+        p.rect_filled(Rect::from_center_size(origin, vec2(10.0, 10.0)), 1, WHITE);
+    }
+    p.text(
+        point(12.0, 0.0),
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(14.5),
+        WHITE,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}

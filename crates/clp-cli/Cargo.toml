@@ -1,0 +1,24 @@
+[package]
+name = "clp-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+clap.workspace = true
+clp-core.workspace = true
+clp-profiles.workspace = true
+clp-ladder.workspace = true
+anyhow.workspace = true
+clp-scenario.workspace = true
+tokio = { version = "1", features = ["rt", "net", "macros", "time", "signal"] }
+tokio-modbus = { version = "0.16.1", default-features = false, features = ["tcp-server"] }
+
+[features]
+loopback-tests = []
+
+[dev-dependencies]
+tempfile = "3"

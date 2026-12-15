@@ -1,0 +1,560 @@
+use super::*;
+use crate::grid::Gesture;
+
+impl Workbench {
+    pub(super) fn editor_ui(&mut self, ui: &mut Ui) {
+        let width = ui.available_width();
+        Frame::NONE
+            .fill(WHITE)
+            .inner_margin(Margin::symmetric(14, 8))
+            .show(ui, |ui| {
+                ui.set_width((width - 28.0).max(250.0));
+                ui.horizontal(|ui| {
+                    ui.label(label("Programa", 16.0, INK));
+                    ui.add_space(7.0);
+                    for (page, title) in [
+                        (Page::Ladder, "Ladder"),
+                        (Page::Text, "Texto"),
+                        (Page::Symbols, "Símbolos"),
+                    ] {
+                        if tab(ui, self.page == page, title)
+                            && self.page != page
+                            && self.commit_text()
+                        {
+                            self.page = page;
+                            self.source = self.editor.project.program.to_string();
+                            self.wiring_edit = self.editor.project.wiring.clone();
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .button(if self.show_plant {
+                                "Ocultar planta"
+                            } else {
+                                "Mostrar planta"
+                            })
+                            .clicked()
+                        {
+                            self.show_plant = !self.show_plant;
+                        }
+                        if width > 650.0 && self.page == Page::Ladder {
+                            if ui.small_button("+").on_hover_text("Ampliar").clicked() {
+                                self.zoom = (self.zoom + 0.1).min(1.8);
+                            }
+                            ui.label(
+                                RichText::new(format!("{:.0}%", self.zoom * 100.0))
+                                    .size(13.0)
+                                    .color(SUB),
+                            );
+                            if ui.small_button("−").on_hover_text("Reduzir").clicked() {
+                                self.zoom = (self.zoom - 0.1).max(0.6);
+                            }
+                        }
+                    });
+                });
+                if self.page == Page::Ladder {
+                    self.tools(ui);
+                }
+            });
+        match self.page {
+            Page::Ladder => {
+                let online =
+                    self.compiled == Some(self.editor.revision) && self.sim.plc.mode() == Mode::Run;
+                if let Some(gesture) = grid::show(ui, &self.editor, &self.sim, online, self.zoom) {
+                    match gesture {
+                        Gesture::Select(c) => self.editor.selected = c,
+                        Gesture::Edit(c) => {
+                            self.editor.selected = c;
+                            self.edit_selected();
+                        }
+                        Gesture::Insert(c) => {
+                            self.editor.selected = c;
+                            self.new_block("NO");
+                        }
+                        Gesture::Delete(c) => {
+                            self.editor.selected = c;
+                            self.editor.remove();
+                        }
+                        Gesture::Branch(c) => {
+                            self.editor.selected = c;
+                            self.editor.branch();
+                        }
+                        Gesture::Move(from, to) => self.editor.drag(from, to),
+                        Gesture::Breakpoint(i) => self.toggle_breakpoint(i),
+                        Gesture::Comment(i) => self.comment_dialog(i),
+                        Gesture::AddRung => self.editor.add_rung(),
+                        Gesture::RemoveRung(i) => {
+                            self.editor.selected = Cursor::root(i, 0);
+                            self.editor.delete_rung();
+                        }
+                    }
+                }
+            }
+            Page::Text => {
+                ui.horizontal(|ui| {
+                    ui.add_space(9.0);
+                    if ui.add(button("Aplicar texto", BLUE)).clicked() && self.commit_text() {
+                        self.recompile();
+                    }
+                    if ui.button("Reverter texto").clicked() {
+                        self.source = self.editor.project.program.to_string();
+                    }
+                    ui.label(RichText::new("Uma rede por linha").color(SUB));
+                });
+                ScrollArea::both().id_salt("text").show(ui, |ui| {
+                    if ui
+                        .add(
+                            TextEdit::multiline(&mut self.source)
+                                .code_editor()
+                                .desired_rows(30)
+                                .desired_width(ui.available_width()),
+                        )
+                        .changed()
+                    {
+                        if self.playing || self.sim.plc.mode() != Mode::Program {
+                            self.mode(Mode::Program);
+                        }
+                        self.report = None;
+                    }
+                });
+            }
+            Page::Symbols => {
+                ScrollArea::vertical()
+                    .id_salt("symbols")
+                    .show(ui, |ui| self.symbols(ui))
+                    .inner
+            }
+        }
+    }
+
+    fn tools(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().button_padding.x = 7.0;
+            for (title, op, hint) in [
+                ("NA", "NO", "Contato normalmente aberto  I"),
+                ("NF", "NC", "Contato normalmente fechado  N"),
+                ("P", "P", "Borda de subida"),
+                ("N", "N", "Borda de descida"),
+                ("( )", "COIL", "Bobina  O"),
+                ("(S)", "SET", "Memorizar"),
+                ("(R)", "RESET", "Desligar"),
+            ] {
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new(title).monospace().color(INK))
+                            .min_size(vec2(30.0, 27.0)),
+                    )
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    self.new_block(op);
+                }
+            }
+            ui.separator();
+            if ui
+                .button("+ Bloco")
+                .on_hover_text("Escolher uma instrução")
+                .clicked()
+            {
+                self.new_block("TON");
+            }
+            if ui
+                .button("+ Ramo")
+                .on_hover_text("Envolver seleção ou expandir junção  B")
+                .clicked()
+            {
+                self.editor.branch();
+            }
+            ui.menu_button("Editar", |ui| {
+                if ui.button("Editar elemento    Enter").clicked() {
+                    self.edit_selected();
+                    ui.close();
+                }
+                if ui.button("Remover elemento    Del").clicked() {
+                    self.editor.remove();
+                    ui.close();
+                }
+                for (dx, label) in [(-1, "Mover à esquerda"), (1, "Mover à direita")] {
+                    if ui.button(label).clicked() {
+                        self.editor.shift(dx);
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if ui.button("Novo ramo paralelo").clicked() {
+                    self.editor.branch();
+                    ui.close();
+                }
+                if !self.editor.selected.path.is_empty() {
+                    if ui.button("Selecionar junção").clicked() {
+                        if let Some(parent) = self.editor.selected.parent() {
+                            self.editor.selected = parent;
+                        }
+                        ui.close();
+                    }
+                    if ui.button("Subir ramo").clicked() {
+                        self.editor.shift_branch(-1);
+                        ui.close();
+                    }
+                    if ui.button("Descer ramo").clicked() {
+                        self.editor.shift_branch(1);
+                        ui.close();
+                    }
+                    if ui.button("Remover ramo    Shift+Del").clicked() {
+                        self.editor.remove_branch();
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if ui.button("Editar comentário    F2").clicked() {
+                    self.comment_dialog(self.editor.selected.rung);
+                    ui.close();
+                }
+                if ui.button("Nova rede    Ctrl+Enter").clicked() {
+                    self.editor.add_rung();
+                    ui.close();
+                }
+                if ui.button("Subir rede").clicked() {
+                    self.editor.shift_rung(-1);
+                    ui.close();
+                }
+                if ui.button("Descer rede").clicked() {
+                    self.editor.shift_rung(1);
+                    ui.close();
+                }
+                if ui.button("Remover rede    Ctrl+Del").clicked() {
+                    self.editor.delete_rung();
+                    ui.close();
+                }
+            });
+            ui.separator();
+            for (undo, text, enabled) in [
+                (true, "Desfazer", self.editor.can_undo()),
+                (false, "Refazer", self.editor.can_redo()),
+            ] {
+                if ui.add_enabled(enabled, egui::Button::new(text)).clicked() {
+                    self.editor.history(undo);
+                }
+            }
+        });
+    }
+
+    pub(super) fn commit_text(&mut self) -> bool {
+        if self.page == Page::Text && self.source != self.editor.project.program.to_string() {
+            let Some(diagram) = self.record_result(self.source.parse::<Diagram>()) else {
+                return false;
+            };
+            self.editor.change(|p, c| {
+                p.program = diagram;
+                *c = Cursor::default();
+            });
+            self.source = self.editor.project.program.to_string();
+            self.edited();
+        }
+        true
+    }
+
+    pub(super) fn change_profile(&mut self, profile: Profile) {
+        if !self.commit_text() {
+            return;
+        }
+        let result = self.editor.project.converted(profile);
+        let Some(project) = self.record_result(result) else {
+            return;
+        };
+        self.wiring_edit = project.wiring.clone();
+        self.editor.change(|p, _| *p = project);
+        self.source = self.editor.project.program.to_string();
+        self.edited();
+    }
+
+    fn symbols(&mut self, ui: &mut Ui) {
+        Frame::NONE.inner_margin(14).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(label("Perfil", 14.0, INK));
+                ComboBox::from_id_salt("model")
+                    .width(235.0)
+                    .selected_text(self.editor.project.profile.name.clone())
+                    .show_ui(ui, |ui| {
+                        for &(id, _) in BUILTINS {
+                            if let Ok(profile) = Profile::builtin(id)
+                                && ui.button(&profile.name).clicked()
+                            {
+                                self.change_profile(profile);
+                                ui.close();
+                            }
+                        }
+                    });
+                if ui.button("Validar e compilar").clicked() {
+                    self.recompile();
+                }
+            });
+            ui.separator();
+            ui.label(label("Símbolos", 15.0, INK));
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    TextEdit::singleline(&mut self.symbol_name)
+                        .hint_text("Nome")
+                        .desired_width(145.0),
+                );
+                ui.add(
+                    TextEdit::singleline(&mut self.symbol_address)
+                        .hint_text("Endereço")
+                        .desired_width(115.0),
+                );
+                if ui.button("Adicionar ou atualizar").clicked() {
+                    let name = self.symbol_name.trim().to_string();
+                    let token = self.symbol_address.trim().to_string();
+                    if self
+                        .record_result(self.editor.project.profile.address(&token))
+                        .is_some()
+                    {
+                        let mut tags = self.editor.project.tags.clone();
+                        tags.insert(name, token);
+                        if self
+                            .record_result(clp_ladder::compile(
+                                &Diagram::default(),
+                                &self.editor.project.profile,
+                                &tags,
+                            ))
+                            .is_some()
+                        {
+                            self.editor.change(|p, _| p.tags = tags);
+                            self.symbol_name.clear();
+                            self.symbol_address.clear();
+                        }
+                    }
+                }
+            });
+            egui::Grid::new("tag-list")
+                .striped(true)
+                .min_col_width(110.0)
+                .show(ui, |ui| {
+                    let mut remove = None;
+                    for (name, address) in &self.editor.project.tags {
+                        if ui.selectable_label(false, name).clicked() {
+                            self.symbol_name = name.clone();
+                            self.symbol_address = address.clone();
+                        }
+                        ui.monospace(address);
+                        if ui.small_button("Remover").clicked() {
+                            remove = Some(name.clone());
+                        }
+                        ui.end_row();
+                    }
+                    if let Some(name) = remove {
+                        self.editor.change(|p, _| {
+                            p.tags.remove(&name);
+                        });
+                    }
+                });
+            ui.separator();
+            ui.label(label("Fiação da planta", 15.0, INK));
+            egui::Grid::new("wire-edit")
+                .striped(true)
+                .min_col_width(118.0)
+                .show(ui, |ui| {
+                    for (name, token) in &mut self.wiring_edit {
+                        ui.label(name);
+                        ui.add(TextEdit::singleline(token).desired_width(110.0));
+                        ui.end_row();
+                    }
+                });
+            if ui.button("Aplicar fiação").clicked() {
+                let mut project = self.editor.project.clone();
+                project.wiring = self.wiring_edit.clone();
+                let check = Simulation::new(&project);
+                if self.record_result(check).is_some() {
+                    self.editor.change(|p, _| *p = project);
+                }
+            }
+        });
+    }
+
+    pub(super) fn toggle_breakpoint(&mut self, index: usize) {
+        if !self.sim.plc.breakpoints.remove(&index) {
+            self.sim.plc.breakpoints.insert(index);
+            self.log(format!("Ponto de parada na rede {}", index + 1), false);
+        }
+    }
+
+    pub(super) fn new_block(&mut self, op: &str) {
+        self.block = Some(BlockDialog {
+            op: op.into(),
+            args: String::new(),
+            replace: false,
+        });
+    }
+    pub(super) fn edit_selected(&mut self) {
+        match self.editor.selected.element(&self.editor.project.program) {
+            Some(Element::Block { op, args }) => {
+                self.block = Some(BlockDialog {
+                    op: op.clone(),
+                    args: args.join(", "),
+                    replace: true,
+                })
+            }
+            Some(Element::Parallel(_)) => self.editor.branch(),
+            _ => self.new_block("NO"),
+        }
+    }
+    pub(super) fn comment_dialog(&mut self, index: usize) {
+        if let Some(r) = self.editor.project.program.rungs.get(index) {
+            self.comment = Some((index, r.comment.clone()));
+        }
+    }
+
+    pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
+        if let Some(mut block) = self.block.take() {
+            let mut keep = true;
+            let mut apply = false;
+            egui::Window::new(if block.replace {
+                "Editar elemento"
+            } else {
+                "Inserir elemento"
+            })
+            .collapsible(false)
+            .resizable(false)
+            .default_width(400.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ComboBox::from_id_salt("ops")
+                        .selected_text(&block.op)
+                        .show_ui(ui, |ui| {
+                            for op in &self.editor.project.profile.instructions {
+                                ui.selectable_value(&mut block.op, op.clone(), op);
+                            }
+                        });
+                    ui.label(RichText::new(hint(&block.op)).color(SUB));
+                });
+                let field = ui.add(
+                    TextEdit::singleline(&mut block.args)
+                        .desired_width(370.0)
+                        .hint_text("Separe os operandos por vírgula"),
+                );
+                if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    apply = true;
+                }
+                ui.horizontal_wrapped(|ui| {
+                    for tag in self.editor.project.tags.keys() {
+                        if ui.small_button(tag).clicked() {
+                            if !block.args.is_empty() {
+                                block.args.push_str(", ");
+                            }
+                            block.args.push_str(tag);
+                        }
+                    }
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.add(button("Aplicar", BLUE)).clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        keep = false;
+                    }
+                });
+            });
+            if apply {
+                let code = format!("{}({})", block.op, block.args);
+                if let Some(d) = self.record_result(code.parse::<Diagram>())
+                    && let [r] = d.rungs.as_slice()
+                    && let [el] = r.elements.as_slice()
+                {
+                    self.editor.insert(el.clone(), block.replace);
+                    keep = false;
+                }
+            }
+            if keep {
+                self.block = Some(block);
+            }
+        }
+        if let Some((i, mut text)) = self.comment.take() {
+            let mut keep = true;
+            egui::Window::new("Comentário da rede")
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    let field = ui.add(TextEdit::singleline(&mut text).desired_width(360.0));
+                    if ui.button("Aplicar").clicked()
+                        || (field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+                    {
+                        self.editor.change(|p, _| {
+                            if let Some(r) = p.program.rungs.get_mut(i) {
+                                r.comment = text.trim().to_owned();
+                            }
+                        });
+                        keep = false;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        keep = false;
+                    }
+                });
+            if keep {
+                self.comment = Some((i, text));
+            }
+        }
+        if self.pending.is_some() {
+            egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
+                ui.heading("Alterações não salvas");
+                ui.label("Deseja salvar o projeto antes de continuar?");
+                ui.horizontal(|ui| {
+                    if ui.button("Voltar").clicked() {
+                        self.pending = None;
+                    }
+                    let discard = ui.button("Descartar").clicked();
+                    let save = ui.add(button("Salvar", BLUE)).clicked();
+                    if save {
+                        self.save(false);
+                    }
+                    if (discard || save && !self.dirty())
+                        && let Some(next) = self.pending.take()
+                    {
+                        match next {
+                            Pending::Open(project, path) => self.load(*project, path),
+                            Pending::Close => {
+                                self.closing = true;
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                        }
+                    }
+                });
+            });
+        }
+        egui::Window::new("Atalhos da bancada").open(&mut self.show_shortcuts).show(ctx,|ui|{
+            egui::Grid::new("keys").striped(true).show(ui,|ui|{
+                for (keys,action) in [
+                    ("F5 / F6 / Espaço","Executar, parar ou pausar"),("F9 / F10","Ponto de parada ou um scan"),
+                    ("I / N / O / T","Contato NA, NF, bobina ou TON"),("B / Shift+Del","Criar ou remover ramo"),
+                    ("Enter / Del / F2","Editar, remover ou comentar"),("Ctrl+Enter / Ctrl+Del","Nova rede ou remover rede"),
+                    ("Alt + setas","Mover elemento ou rede"),("Alt+Shift + cima/baixo","Reordenar ramo"),
+                    ("Ctrl+Z / Ctrl+Y","Desfazer ou refazer"),("Ctrl+O / Ctrl+S","Abrir ou salvar"),
+                    ("Esc","Fechar diálogo"),
+                ]{ui.monospace(keys);ui.label(action);ui.end_row();}
+            });
+            ui.separator();
+            ui.label("Clique em um elemento para selecionar e arraste para mover. O menu de contexto permite editar. Clique na junção vertical para manipular o conjunto dos ramos.");
+            ui.monospace("{ NO(START) | NO(KM) } NC(STOP) COIL(KM)");
+        });
+    }
+}
+
+fn hint(op: &str) -> &'static str {
+    match op {
+        "TON" | "TOF" | "TP" | "RTO" | "TONR" => "Timer, TIME, reset opcional",
+        "CTU" | "CTD" => "Contador, PV, reset ou carga",
+        "CTUD" => "Contador, PV, CD, reset, carga",
+        "PID" => "SP, PV, Kp, Ki, Kd, auto, manual, saída",
+        "ADD" | "SUB" | "MUL" | "DIV" | "MOD" | "AND" | "OR" | "XOR" | "SHL" | "SHR" | "ROL"
+        | "ROR" => "A, B, destino",
+        "NOT" | "NEG" | "ABS" | "MOVE" => "Valor, destino",
+        "NORM_X" | "SCALE_X" => "Mínimo, entrada, máximo, destino",
+        "EQ" | "NE" | "GT" | "GE" | "LT" | "LE" => "Dois valores do mesmo tipo",
+        "RET" | "END" => "Sem operandos",
+        "SR" | "RS" => "Saída, reset",
+        "LABEL" | "JMP" | "SUBROUTINE" | "CALL" => "Nome do destino",
+        "FB" => "Nome do bloco, parâmetros",
+        "USE" => "Instância, tipo, argumentos",
+        _ => "Endereço ou tag BOOL",
+    }
+}

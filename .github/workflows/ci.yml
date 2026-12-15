@@ -1,0 +1,31 @@
+name: clpsim
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows MSVC
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - platform: Arch Linux
+            runner: ubuntu-latest
+            image: archlinux:latest
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    steps:
+      - name: Arch packages
+        if: matrix.image != ''
+        run: pacman -Syu --needed --noconfirm git base-devel rustup wayland libx11 libxcursor libxrandr libxi libxkbcommon libxkbcommon-x11 mesa vulkan-icd-loader
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target ${{ matrix.target }}
+      - run: rustup default stable
+      - run: cargo fmt --all --check
+      - run: cargo build --workspace --locked
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo test --workspace --all-features --locked

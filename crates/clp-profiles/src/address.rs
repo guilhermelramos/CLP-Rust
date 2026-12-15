@@ -1,0 +1,206 @@
+use super::{Error, Profile, Syntax};
+use Area::*;
+use clp_core::{Address, Area, SYSTEM_BITS};
+
+#[derive(Clone, Copy)]
+enum Numbering {
+    Decimal,
+    Byte,
+    Slot,
+    Octal,
+    OneBased,
+}
+
+impl Numbering {
+    fn parse(self, digits: &str) -> Option<usize> {
+        fn unsigned(s: &str, base: u32) -> Option<usize> {
+            if !s.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            usize::from_str_radix(s, base).ok()
+        }
+        match self {
+            Self::Decimal => unsigned(digits, 10),
+            Self::OneBased => unsigned(digits, 10)?.checked_sub(1),
+            Self::Octal => unsigned(digits, 8),
+            Self::Byte | Self::Slot => {
+                let (sep, width) = if matches!(self, Self::Byte) {
+                    ('.', 8)
+                } else {
+                    ('/', 16)
+                };
+                let (group, bit) = digits.split_once(sep)?;
+                let bit = unsigned(bit, 10)?;
+                if bit >= width {
+                    return None;
+                }
+                unsigned(group, 10)?.checked_mul(width)?.checked_add(bit)
+            }
+        }
+    }
+    fn format(self, index: usize) -> String {
+        match self {
+            Self::Decimal => index.to_string(),
+            Self::OneBased => index.saturating_add(1).to_string(),
+            Self::Octal => format!("{index:o}"),
+            Self::Byte => format!("{}.{}", index / 8, index % 8),
+            Self::Slot => format!("{}/{}", index / 16, index % 16),
+        }
+    }
+}
+
+const BASES: [Area; 11] = [
+    Input,
+    Output,
+    Marker,
+    AnalogInput,
+    AnalogOutput,
+    Word,
+    DWord,
+    Real,
+    Time,
+    TimerQ,
+    CounterQ,
+];
+
+impl Syntax {
+    fn prefix(self, area: Area) -> Option<(&'static str, Numbering)> {
+        use Numbering::*;
+        let list = match self {
+            Self::Iec => [
+                "%IX", "%QX", "%MX", "%IW", "%QW", "%MW", "%MD", "%MR", "%MT", "T", "C",
+            ],
+            Self::Siemens => ["I", "Q", "M", "AI", "AQ", "MW", "MD", "MR", "MT", "T", "C"],
+            Self::Slc => [
+                "I:", "O:", "B3:", "I:1.", "O:1.", "N7:", "L9:", "F8:", "ST10:", "T4:", "C5:",
+            ],
+            Self::Mitsubishi => ["X", "Y", "M", "AI", "AO", "D", "DD", "R", "TM", "T", "C"],
+            Self::Clic => ["I", "Q", "M", "AI", "AQ", "W", "D", "R", "TM", "T", "C"],
+        };
+        let i = BASES.iter().position(|&a| a == area)?;
+        let style = match (self, area) {
+            (Self::Iec | Self::Siemens, Input | Output | Marker) => Byte,
+            (Self::Slc, Input | Output | Marker) => Slot,
+            (Self::Mitsubishi, Input | Output) => Octal,
+            (Self::Clic, _) => OneBased,
+            _ => Decimal,
+        };
+        Some((list[i], style))
+    }
+}
+
+impl Profile {
+    pub fn address(&self, text: &str) -> Result<Address, Error> {
+        let token = text.to_ascii_uppercase();
+        if let Some(index) = SYSTEM_BITS.iter().position(|&name| name == token) {
+            return Ok(Address::new(System, index));
+        }
+        for base in BASES {
+            let Some((prefix, numbering)) = self.syntax.prefix(base) else {
+                continue;
+            };
+            let Some(digits) = token.strip_prefix(prefix) else {
+                continue;
+            };
+            let (area, digits) = match base {
+                TimerQ | CounterQ if digits.contains('.') => {
+                    let Some((digits, suffix)) = digits.split_once('.') else {
+                        continue;
+                    };
+                    let area = match (base, suffix) {
+                        (TimerQ, "Q") => TimerQ,
+                        (TimerQ, "IN") => TimerIn,
+                        (TimerQ, "ET") => TimerEt,
+                        (TimerQ, "PT") => TimerPt,
+                        (CounterQ, "Q" | "QU") => CounterQ,
+                        (CounterQ, "CV") => CounterCv,
+                        (CounterQ, "QD") => CounterDown,
+                        _ => continue,
+                    };
+                    (area, digits)
+                }
+                _ => (base, digits),
+            };
+            if let Some(index) = numbering.parse(digits)
+                && index < self.memory.count(area)
+            {
+                return Ok(Address::new(area, index));
+            }
+        }
+        Err(Error::Address {
+            address: text.into(),
+            profile: self.name.clone(),
+        })
+    }
+
+    pub fn format(&self, address: Address) -> String {
+        let (base, suffix) = match address.area {
+            System => {
+                return SYSTEM_BITS
+                    .get(address.index)
+                    .copied()
+                    .unwrap_or("?")
+                    .into();
+            }
+            TimerIn => (TimerQ, ".IN"),
+            TimerPt => (TimerQ, ".PT"),
+            TimerEt => (TimerQ, ".ET"),
+            CounterCv => (CounterQ, ".CV"),
+            CounterDown => (CounterQ, ".QD"),
+            area => (area, ""),
+        };
+        let Some((prefix, notation)) = self.syntax.prefix(base) else {
+            return "?".into();
+        };
+        format!("{prefix}{}{suffix}", notation.format(address.index))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn round_trip_every_address() -> Result<(), Error> {
+        for &(id, text) in crate::BUILTINS {
+            let p = Profile::parse(&text.replace('\n', "\r\n"))?;
+            assert_eq!(p, Profile::builtin(id)?);
+            for addr in p.memory.addresses() {
+                assert_eq!(p.address(&p.format(addr))?, addr);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_wrong_syntax_ranges_and_octal() -> Result<(), Error> {
+        let fx = Profile::builtin("mitsubishi")?;
+        assert_eq!(fx.address("X10")?, Address::new(Input, 8));
+        for bad in ["X8", "Y9", "X40", "I0.0", "X-1", "T0.CV", "D128", "X"] {
+            assert!(fx.address(bad).is_err(), "{bad}");
+        }
+        let clic = Profile::builtin("clic")?;
+        assert!(clic.address("Q5").is_err());
+        assert!(clic.address("I0").is_err());
+        for (id, text) in [
+            ("siemens", "I0.8"),
+            ("iec", "MW10"),
+            ("slc", "B3:0/16"),
+            ("slc", "I:18446744073709551615/1"),
+        ] {
+            assert!(Profile::builtin(id)?.address(text).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_timing() {
+        assert!(
+            Profile::parse(
+                &crate::BUILTINS[0]
+                    .1
+                    .replace("watchdog_us = 50000", "watchdog_us = 0")
+            )
+            .is_err()
+        );
+    }
+}

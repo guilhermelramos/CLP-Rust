@@ -1,0 +1,135 @@
+name = "Diagnóstico da partida"
+description = "Investigue a diferença entre o valor da bobina KM, o contator de campo e o retorno de movimento. Após a falta de energia, exija nova partida."
+profile = "siemens"
+plant = "motor"
+program = "../programs/motor.ld"
+seed = 42
+duration_ms = 5000
+scan_ms = 10
+step_ms = 5
+
+[wiring]
+start = "I0.0"
+stop = "I0.1"
+thermal = "I0.2"
+running = "I0.3"
+permit = "I0.4"
+main = "Q0.0"
+
+[tags]
+START = "I0.0"
+STOP = "I0.1"
+THERMAL = "I0.2"
+RUNNING = "I0.3"
+PERMIT = "I0.4"
+KM = "Q0.0"
+
+[[events]]
+at_ms = 0
+action = "fault"
+target = "main"
+fault = "unresponsive"
+
+[[events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 200
+action = "set"
+target = "start"
+value = false
+
+[[events]]
+at_ms = 850
+action = "clear"
+target = "main"
+
+[[events]]
+at_ms = 1500
+action = "fault"
+target = "running"
+fault = "broken_wire"
+
+[[events]]
+at_ms = 2000
+action = "clear"
+target = "running"
+
+[[events]]
+at_ms = 2500
+action = "fault"
+target = "power"
+fault = "power_loss"
+
+[[events]]
+at_ms = 3200
+action = "clear"
+target = "power"
+
+[[events]]
+at_ms = 3700
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 3900
+action = "set"
+target = "start"
+value = false
+
+[[events]]
+at_ms = 4200
+action = "force"
+target = "stop"
+value = true
+
+[[events]]
+at_ms = 4400
+action = "release"
+target = "stop"
+
+[[assertions]]
+kind = "at"
+at_ms = 500
+expr = "KM && !port.main && !RUNNING"
+message = "O programa pediu partida, mas o atuador não respondeu."
+
+[[assertions]]
+kind = "at"
+at_ms = 1200
+expr = "RUNNING && KM"
+message = "O atuador não voltou a girar."
+
+[[assertions]]
+kind = "at"
+at_ms = 1800
+expr = "!RUNNING && state.rpm > 500.0"
+message = "Compare a realimentação com a velocidade real."
+
+[[assertions]]
+kind = "at"
+at_ms = 2700
+expr = "!powered && !KM"
+message = "A saída deve desenergizar na falta de energia."
+
+[[assertions]]
+kind = "at"
+at_ms = 3500
+expr = "powered && !KM"
+message = "Bloqueie a partida espontânea após a queda."
+
+[[assertions]]
+kind = "at"
+at_ms = 4000
+expr = "KM"
+message = "Confira a retomada após novo comando."
+
+[[assertions]]
+kind = "at"
+at_ms = 4300
+expr = "!KM && STOP"
+message = "O comando forçado precisa prevalecer."

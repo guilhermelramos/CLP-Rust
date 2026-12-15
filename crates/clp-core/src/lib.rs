@@ -1,0 +1,63 @@
+//! Deterministic PLC execution. No file, UI or wall-clock dependencies.
+mod instructions;
+mod memory;
+mod runtime;
+pub use instructions::*;
+pub use memory::Memory;
+pub use runtime::*;
+mod types;
+pub use types::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Program,
+    Stop,
+    Run,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Clock {
+    pub now_ms: u64,
+    pub scans: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flow {
+    Next,
+    Jump(usize),
+    Call(usize),
+    Return,
+}
+
+pub trait ProcessImage {
+    fn read(&self, address: Address) -> Result<Value, Error>;
+    fn write(&mut self, address: Address, value: Value) -> Result<(), Error>;
+}
+
+pub struct Context<'a> {
+    pub memory: &'a mut dyn ProcessImage,
+    pub clock: Clock,
+    pub period_ms: u64,
+    pub resolution_ms: u64,
+    pub flow: Flow,
+}
+
+pub trait Instruction: Send {
+    fn execute(&mut self, ctx: &mut Context<'_>, power: bool) -> Result<bool, Error>;
+    fn restart(&mut self, _cold: bool) {}
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("Watchdog excedido na rede {rung} ({limit_us} µs)")]
+    Watchdog { rung: usize, limit_us: u64 },
+    #[error("Endereço fora da área configurada: {0:?}")]
+    Address(Address),
+    #[error("Esperado {expected:?}, encontrado {actual:?}")]
+    Type {
+        expected: DataType,
+        actual: DataType,
+    },
+    #[error("{0}")]
+    Invalid(String),
+}

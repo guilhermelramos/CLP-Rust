@@ -1,0 +1,148 @@
+mod modbus;
+
+use anyhow::Result;
+use clap::Parser;
+use clp_cli::{Cli, Command};
+use clp_core::{Address, Area, Mode, Plc, Value};
+use clp_ladder::{Tags, compile};
+use clp_profiles::Profile;
+use std::{fs, path::Path};
+
+fn main() -> Result<()> {
+    match Cli::parse().command {
+        Command::Convert {
+            input,
+            profile,
+            output,
+        } => {
+            ensure_output(&input, &output, "ron")?;
+            let project =
+                clp_scenario::Project::load(&input)?.converted(load_profile(&profile)?)?;
+            project.save(&output)?;
+            println!("{} · {}", project.profile.name, output.display());
+            Ok(())
+        }
+        Command::Export {
+            input,
+            profile,
+            output,
+        } => {
+            let output = output.unwrap_or_else(|| input.with_extension("xml"));
+            ensure_output(&input, &output, "xml")?;
+            let xml = if input
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("ld"))
+            {
+                let diagram = fs::read_to_string(&input)?.parse()?;
+                clp_ladder::export_xml(&diagram, &load_profile(&profile)?, &Tags::new())?
+            } else {
+                let p = clp_scenario::Project::load(&input)?;
+                clp_ladder::export_xml(&p.program, &p.profile, &p.tags)?
+            };
+            clp_scenario::save_text(&output, &xml)?;
+            println!("PLCopen XML · {}", output.display());
+            Ok(())
+        }
+        Command::Serve {
+            scenario,
+            bind,
+            port,
+            write,
+            play,
+        } => {
+            let project = clp_scenario::Project::load(scenario)?;
+            modbus::serve(&project, (bind, port).into(), write, play)
+        }
+        Command::Run {
+            scenario,
+            trace,
+            no_trace,
+        } => {
+            let project = clp_scenario::Project::load(&scenario)?;
+            let report = if no_trace {
+                clp_scenario::verify(&project)?
+            } else {
+                let output = trace.unwrap_or_else(|| scenario.with_extension("csv"));
+                ensure_output(&scenario, &output, "csv")?;
+                let report = clp_scenario::save_trace(&project, &output)?;
+                println!("CSV · {}", output.display());
+                report
+            };
+            println!("{} · {} amostras", report.name, report.samples);
+            for warning in &report.warnings {
+                eprintln!("Aviso: {warning}");
+            }
+            for check in &report.checks {
+                println!("{check}");
+            }
+            anyhow::ensure!(report.passed(), "FAIL · há asserções com falha");
+            println!("PASS · {} asserções", report.checks.len());
+            Ok(())
+        }
+        Command::Demo { profile } => demo(&profile),
+        Command::Check { program, profile } => {
+            let profile = load_profile(&profile)?;
+            let diagram = fs::read_to_string(program)?.parse()?;
+            let compiled = compile(&diagram, &profile, &Tags::new())?;
+            for warning in compiled.warnings {
+                eprintln!("Aviso: {warning}");
+            }
+            println!(
+                "OK · {} redes · {}",
+                compiled.program.networks.len(),
+                profile.name
+            );
+            Ok(())
+        }
+    }
+}
+
+fn load_profile(id: &str) -> Result<Profile> {
+    Ok(if Path::new(id).is_file() {
+        Profile::load(id)?
+    } else {
+        Profile::builtin(id)?
+    })
+}
+
+fn ensure_output(input: &Path, output: &Path, extension: &str) -> Result<()> {
+    if output.try_exists()? {
+        anyhow::ensure!(
+            output
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case(extension))
+                && input.canonicalize()? != output.canonicalize()?,
+            "Para substituir um arquivo existente, escolha um .{extension} diferente da entrada"
+        );
+    }
+    Ok(())
+}
+
+fn demo(id: &str) -> Result<()> {
+    let profile = Profile::builtin(id)?;
+    let source = if id == "siemens" {
+        include_str!("../../../examples/programs/seal_siemens.ld")
+    } else {
+        include_str!("../../../examples/programs/seal_mitsubishi.ld")
+    };
+    let compiled = compile(&source.parse()?, &profile, &Tags::new())?;
+    let mut plc = Plc::new(&profile.memory, compiled.program, profile.timing(10))?;
+    plc.set_mode(Mode::Run)?;
+    let q = Address::new(Area::Output, 0);
+    println!("scan,START,STOP,{}", profile.format(q));
+    for (start, stop) in [(true, false), (false, false), (false, true), (true, true)] {
+        plc.memory
+            .set_input(Address::new(Area::Input, 0), Value::Bool(start))?;
+        plc.memory
+            .set_input(Address::new(Area::Input, 1), Value::Bool(stop))?;
+        plc.scan()?;
+        println!(
+            "{},{},{},{}",
+            plc.clock.scans,
+            u8::from(start),
+            u8::from(stop),
+            u8::from(plc.memory.field(q)?.as_bool()?)
+        );
+    }
+    Ok(())
+}

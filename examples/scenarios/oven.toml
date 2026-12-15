@@ -1,0 +1,81 @@
+name = "Forno com PID"
+description = "Regule o forno a 150 °C com saída de 0 a 100%. Aceite a seleção de potência manual e volte ao controle automático sem salto."
+profile = "siemens"
+plant = "oven"
+program = "../programs/oven.ld"
+seed = 42
+duration_ms = 40000
+scan_ms = 50
+step_ms = 10
+
+[variation]
+spread = 0.03
+noise = 0.015
+drift_per_s = 0.001
+
+[wiring]
+automatic = "I0.0"
+manual = "AI0"
+setpoint = "AI1"
+temperature = "AI2"
+heat = "AQ0"
+
+[tags]
+AUTO = "I0.0"
+MANUAL = "AI0"
+SETPOINT = "AI1"
+TEMP = "AI2"
+HEAT = "AQ0"
+
+[[events]]
+at_ms = 25000
+action = "set"
+target = "manual"
+value = 40
+
+[[events]]
+at_ms = 25000
+action = "set"
+target = "automatic"
+value = false
+
+[[events]]
+at_ms = 27000
+action = "set"
+target = "automatic"
+value = true
+
+[[assertions]]
+kind = "by"
+at_ms = 16000
+expr = "TEMP >= 140.0"
+message = "O forno não aqueceu no prazo."
+
+[[assertions]]
+kind = "at"
+at_ms = 24000
+expr = "TEMP >= 147.0 && TEMP <= 153.0"
+message = "Ajuste a malha automática."
+
+[[assertions]]
+kind = "at"
+at_ms = 26000
+expr = "HEAT == 40.0"
+message = "A saída deve seguir o comando manual."
+
+[[assertions]]
+kind = "at"
+at_ms = 27000
+expr = "HEAT == 40.0"
+message = "Evite salto no retorno ao automático."
+
+[[assertions]]
+kind = "always"
+expr = "HEAT >= 0.0 && HEAT <= 100.0"
+message = "A potência ultrapassou o limite."
+
+[[assertions]]
+kind = "at"
+at_ms = 40000
+expr = "TEMP >= 144.0 && TEMP <= 154.0"
+message = "Verifique o retorno da temperatura."

@@ -1,0 +1,296 @@
+use super::{Action, Error, Event, Project, Result};
+use clp_core::{Address, Area, Mode, Outcome, Plc, ProcessImage, Value};
+use clp_ladder::{Tags, compile, resolve};
+use clp_plant::{Direction, Engine, Fault, Signals};
+use clp_profiles::Profile;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone)]
+pub enum Variable {
+    Address(Address),
+    Port(String),
+    State(String),
+    Powered,
+}
+
+pub struct Simulation {
+    pub plc: Plc,
+    pub plant: Engine,
+    pub profile: Profile,
+    pub tags: Tags,
+    pub used: BTreeSet<Address>,
+    pub warnings: Vec<String>,
+    pub now_ms: u64,
+    pub next_scan_ms: u64,
+    pub state: Signals,
+    pub links: BTreeMap<String, Address>,
+    inputs: Vec<(String, Address)>,
+    commands: Signals,
+    restore_mode: Mode,
+}
+
+impl Simulation {
+    pub fn new(project: &Project) -> Result<Self> {
+        let s = project.scenario()?;
+        let plant = Engine::builtin(&s.plant, s.seed, s.step_ms, s.variation)?;
+        Self::with_plant(project, plant)
+    }
+
+    pub fn with_plant(project: &Project, plant: Engine) -> Result<Self> {
+        let scenario = project.scenario()?;
+        scenario.validate()?;
+        let profile = &project.profile;
+        profile.validate()?;
+        let compiled = compile(&project.program, profile, &project.tags)?;
+        let mut plc = Plc::new(
+            &profile.memory,
+            compiled.program,
+            profile.timing(scenario.scan_ms),
+        )?;
+        let mut used = compiled.addresses;
+        let mut occupied = BTreeSet::new();
+        let mut links = BTreeMap::new();
+        let mut inputs = vec![];
+        for name in project.wiring.keys() {
+            plant.port(name)?;
+        }
+        for p in plant.ports() {
+            let name = p.name;
+            let token = project
+                .wiring
+                .get(name)
+                .ok_or_else(|| Error::Invalid(format!("Falta ligar a porta '{name}'")))?;
+            let address = resolve(profile, &project.tags, token)?;
+            let area = address.area;
+            if area.kind() != p.kind()
+                || !(if p.direction == Direction::Actuator {
+                    area.is_output()
+                } else {
+                    area.is_input()
+                })
+            {
+                return Err(Error::Invalid(format!(
+                    "Fiação incompatível: {name} → {token}"
+                )));
+            }
+            if p.direction != Direction::Actuator {
+                if !occupied.insert(address) {
+                    return Err(Error::Invalid(format!("Dois sensores ligados a {token}")));
+                }
+                inputs.push((name.to_string(), address));
+            }
+            links.insert(name.to_string(), address);
+            used.insert(address);
+        }
+        for token in &scenario.retain {
+            let address = resolve(profile, &project.tags, token)?;
+            plc.memory.retain(address, true)?;
+            used.insert(address);
+        }
+        let state = plant.state();
+        let commands = plant.applied().clone();
+        let mut sim = Self {
+            plc,
+            plant,
+            used,
+            links,
+            inputs,
+            commands,
+            state,
+            profile: profile.clone(),
+            tags: project.tags.clone(),
+            warnings: compiled.warnings,
+            now_ms: 0,
+            next_scan_ms: 0,
+            restore_mode: Mode::Stop,
+        };
+        sim.read_inputs()?;
+        Ok(sim)
+    }
+
+    pub fn variable(&self, name: &str) -> Result<Variable> {
+        if let Some(key) = name.strip_prefix("state.")
+            && self.state.contains_key(key)
+        {
+            return Ok(Variable::State(key.into()));
+        }
+        if let Some(key) = name.strip_prefix("port.")
+            && self.plant.port(key).is_ok()
+        {
+            return Ok(Variable::Port(key.into()));
+        }
+        if name == "powered" {
+            return Ok(Variable::Powered);
+        }
+        Ok(Variable::Address(resolve(&self.profile, &self.tags, name)?))
+    }
+
+    pub fn observe(&self, var: &Variable) -> Result<Value> {
+        Ok(match var {
+            Variable::Address(addr) => self.plc.memory.read(*addr)?,
+            Variable::Port(key) => self.plant.signal(key)?,
+            Variable::State(key) => *self
+                .state
+                .get(key)
+                .ok_or_else(|| Error::Invalid(format!("Estado ausente: {key}")))?,
+            Variable::Powered => Value::Bool(self.plant.powered()),
+        })
+    }
+
+    pub fn mode(&mut self, mode: Mode) -> Result<()> {
+        if !self.plant.powered() {
+            self.restore_mode = mode;
+            return Ok(());
+        }
+        self.plc.set_mode(mode)?;
+        self.write_outputs()
+    }
+
+    pub fn restart(&mut self, cold: bool) -> Result<()> {
+        self.plc.restart(cold);
+        self.restore_mode = Mode::Stop;
+        self.write_outputs()
+    }
+
+    pub fn input(&mut self, address: Address, value: Value) -> Result<()> {
+        if let Some((name, _)) = self.inputs.iter().find(|(_, addr)| *addr == address) {
+            self.plant.set_control(name, value)?;
+            self.read_inputs()
+        } else {
+            Ok(self.plc.memory.set_input(address, value)?)
+        }
+    }
+
+    pub fn inject(&mut self, name: &str, fault: Option<Fault>) -> Result<()> {
+        let before = self.plant.powered();
+        self.plant.inject(name, fault)?;
+        if before && !self.plant.powered() {
+            self.restore_mode = self.plc.mode();
+            self.plc.restart(false);
+        } else if !before && self.plant.powered() {
+            self.plc.set_mode(self.restore_mode)?;
+        }
+        self.read_inputs()?;
+        self.write_outputs()
+    }
+
+    /// Advance intervening plant ticks before injecting a scripted event.
+    pub fn scheduled_event(&mut self, e: &Event) -> Result<()> {
+        self.advance_to(e.at_ms)?;
+        self.event(e)
+    }
+
+    pub fn event(&mut self, e: &Event) -> Result<()> {
+        let token = &e.target;
+        match e.action {
+            Action::Fault | Action::Clear => self.inject(token, e.fault),
+            Action::Set | Action::Force | Action::Release => {
+                let a = if let Some(a) = self.links.get(token) {
+                    *a
+                } else {
+                    resolve(&self.profile, &self.tags, token)?
+                };
+                let value = e.value.map(|v| v.value(a.area.kind())).transpose()?;
+                match e.action {
+                    Action::Set => {
+                        let v = value.ok_or_else(|| Error::Invalid("SET sem valor".into()))?;
+                        if a.area.is_input() {
+                            self.input(a, v)?;
+                        } else if a.area.writable() && !a.area.is_output() {
+                            self.plc.memory.write(a, v)?;
+                        } else {
+                            return Err(Error::Invalid(format!(
+                                "Use force para E/S de saída. SET inválido em {token}"
+                            )));
+                        }
+                    }
+                    _ => self.plc.memory.force(a, value)?,
+                }
+                self.used.insert(a);
+                Ok(())
+            }
+        }
+    }
+
+    fn read_inputs(&mut self) -> Result<()> {
+        for (name, address) in &self.inputs {
+            self.plc
+                .memory
+                .set_input(*address, self.plant.signal(name)?)?;
+        }
+        Ok(())
+    }
+
+    fn write_outputs(&mut self) -> Result<()> {
+        for (name, value) in &mut self.commands {
+            *value = self.plc.memory.field(self.links[name])?;
+        }
+        Ok(self.plant.drive(&self.commands)?)
+    }
+
+    pub(crate) fn advance_to(&mut self, t: u64) -> Result<()> {
+        if t < self.now_ms || t > self.next_scan_ms {
+            return Err(Error::Invalid(
+                "Avanço de tempo fora do intervalo de scan".into(),
+            ));
+        }
+        let previous = self.plant.time_ms;
+        if self.plant.step_ms == 0 {
+            return Err(Error::Invalid("O passo da planta deve ser positivo".into()));
+        }
+        while self
+            .plant
+            .time_ms
+            .checked_add(self.plant.step_ms)
+            .is_some_and(|next| next <= t)
+        {
+            self.plant.step()?;
+        }
+        if previous != self.plant.time_ms {
+            self.state = self.plant.state();
+        }
+        self.now_ms = t;
+        Ok(())
+    }
+
+    /// Advance to the next PLC tick. A breakpoint keeps the same timestamp
+    /// until the suspended scan commits, even if controls change meanwhile.
+    pub fn tick(&mut self, single_step: bool) -> Result<Outcome> {
+        if !single_step
+            && self.plant.powered()
+            && (self.plc.mode() != Mode::Run || self.plc.paused())
+        {
+            return Ok(Outcome::Idle);
+        }
+        self.advance_to(self.next_scan_ms)?;
+        self.read_inputs()?;
+        let result = if !self.plant.powered() {
+            Ok(Outcome::Idle)
+        } else if single_step {
+            self.plc.step()
+        } else {
+            self.plc.scan()
+        };
+        self.write_outputs()?;
+        let outcome = result?;
+        if !matches!(outcome, Outcome::Breakpoint(_)) {
+            self.next_scan_ms = self.next_scan_ms.saturating_add(self.plc.timing.period_ms);
+        }
+        Ok(outcome)
+    }
+
+    pub fn monitored(&self) -> BTreeSet<Address> {
+        let mut addresses = self.used.clone();
+        for a in &self.used {
+            let fields: &[Area] = match a.area {
+                Area::TimerQ => &[Area::TimerIn, Area::TimerPt, Area::TimerEt],
+                Area::CounterQ => &[Area::CounterCv, Area::CounterDown],
+                _ => &[],
+            };
+            for &area in fields {
+                addresses.insert(Address::new(area, a.index));
+            }
+        }
+        addresses
+    }
+}

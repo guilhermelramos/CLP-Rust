@@ -1,0 +1,74 @@
+name = "Estrela-triângulo"
+description = "Acione MAIN e STAR por 2 s. Aguarde 300 ms com ambos os contatores de comutação abertos antes de energizar DELTA. STOP desliga tudo."
+profile = "iec"
+plant = "star_delta"
+program = "../programs/star_delta.ld"
+seed = 42
+duration_ms = 5000
+scan_ms = 10
+step_ms = 5
+
+[wiring]
+start = "%IX0.0"
+stop = "%IX0.1"
+thermal = "%IX0.2"
+running = "%IX0.3"
+main = "%QX0.0"
+star = "%QX0.1"
+delta = "%QX0.2"
+
+[tags]
+START = "%IX0.0"
+STOP = "%IX0.1"
+THERMAL = "%IX0.2"
+RUNNING = "%IX0.3"
+MAIN = "%QX0.0"
+STAR = "%QX0.1"
+DELTA = "%QX0.2"
+
+[[events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+
+[[events]]
+at_ms = 4500
+action = "set"
+target = "stop"
+value = true
+
+[[assertions]]
+kind = "always"
+expr = "!(STAR && DELTA) && !state.conflict"
+message = "STAR e DELTA nunca devem fechar juntos."
+
+[[assertions]]
+kind = "at"
+at_ms = 1000
+expr = "MAIN && STAR && !DELTA"
+message = "Inicie em estrela."
+
+[[assertions]]
+kind = "at"
+at_ms = 2250
+expr = "MAIN && !STAR && !DELTA"
+message = "Falta o intervalo de transição."
+
+[[assertions]]
+kind = "at"
+at_ms = 3000
+expr = "MAIN && DELTA && RUNNING"
+message = "Troque para triângulo depois do intervalo."
+
+[[assertions]]
+kind = "at"
+at_ms = 4500
+expr = "!MAIN && !STAR && !DELTA"
+message = "A parada deve abrir os três contatores."

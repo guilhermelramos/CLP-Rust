@@ -1,0 +1,69 @@
+//! Command line entry points.
+use clap::Parser;
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(name = "clp-cli", version, about = "Simulador didático de CLP")]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(clap::Subcommand)]
+pub enum Command {
+    #[command(about = "Executa um cenário TOML ou projeto RON e escreve o trace CSV.")]
+    Run {
+        scenario: PathBuf,
+        #[arg(long, conflicts_with = "no_trace")]
+        trace: Option<PathBuf>,
+        #[arg(long)]
+        no_trace: bool,
+    },
+    #[command(about = "Inicia o servidor Modbus TCP da planta simulada.")]
+    Serve {
+        scenario: PathBuf,
+        #[arg(
+            long,
+            default_value = "127.0.0.1",
+            help = "Endereço local para escuta."
+        )]
+        bind: std::net::IpAddr,
+        #[arg(long, default_value_t = 5020)]
+        port: u16,
+        #[arg(long, help = "Permite escrita em comandos e memória de usuário.")]
+        write: bool,
+        #[arg(long, help = "Reproduz os eventos programados uma vez.")]
+        play: bool,
+    },
+    #[command(about = "Exporta um cenário, projeto ou programa Ladder em PLCopen XML.")]
+    Export {
+        input: PathBuf,
+        #[arg(
+            long,
+            default_value = "siemens",
+            help = "Perfil de um arquivo .ld avulso."
+        )]
+        profile: String,
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    #[command(about = "Converte programa, fiação e cenários para um projeto RON em outro perfil.")]
+    Convert {
+        input: PathBuf,
+        #[arg(long)]
+        profile: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    #[command(about = "Executa os quatro scans de partida com selo.")]
+    Demo {
+        #[arg(long, default_value = "siemens", value_parser = ["siemens", "mitsubishi"])]
+        profile: String,
+    },
+    #[command(about = "Valida o texto Ladder com um perfil embutido ou um arquivo TOML.")]
+    Check {
+        program: PathBuf,
+        #[arg(long, default_value = "siemens")]
+        profile: String,
+    },
+}

@@ -1,0 +1,73 @@
+name = "Cilindros pneumáticos"
+description = "Após uma borda de START, execute A+ B+ A− B−, aguardando os fins de curso. Finalize com as duas hastes recolhidas."
+profile = "clic"
+plant = "pneumatic"
+program = "../programs/pneumatic.ld"
+seed = 42
+duration_ms = 5000
+scan_ms = 10
+step_ms = 5
+
+[variation]
+spread = 0.05
+
+[wiring]
+start = "I1"
+a_in = "I2"
+a_out = "I3"
+b_in = "I4"
+b_out = "I5"
+extend_a = "Q1"
+extend_b = "Q2"
+
+[tags]
+START = "I1"
+A_IN = "I2"
+A_OUT = "I3"
+B_IN = "I4"
+B_OUT = "I5"
+EXTEND_A = "Q1"
+EXTEND_B = "Q2"
+PHASE = "W1"
+
+[[events]]
+at_ms = 100
+action = "set"
+target = "start"
+value = true
+
+[[events]]
+at_ms = 350
+action = "set"
+target = "start"
+value = false
+
+[[assertions]]
+kind = "at"
+at_ms = 500
+expr = "EXTEND_A && !EXTEND_B"
+message = "Comece avançando apenas A."
+
+[[assertions]]
+kind = "at"
+at_ms = 1300
+expr = "A_OUT && EXTEND_B"
+message = "Espere o fim de curso de A."
+
+[[assertions]]
+kind = "at"
+at_ms = 2300
+expr = "B_OUT && !EXTEND_A && EXTEND_B"
+message = "Recue A mantendo B avançado."
+
+[[assertions]]
+kind = "at"
+at_ms = 3200
+expr = "A_IN && !EXTEND_B"
+message = "Recue B depois de A."
+
+[[assertions]]
+kind = "at"
+at_ms = 4500
+expr = "A_IN && B_IN && PHASE == 0"
+message = "Volte ao estado inicial."
