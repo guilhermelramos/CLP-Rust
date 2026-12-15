@@ -54,6 +54,25 @@ pub fn export(extension: &str, text: &str) -> clp_scenario::Result<()> {
     offer(&format!("projeto.{extension}"), text.as_bytes())
 }
 
+#[derive(Default)]
+struct TraceBuffer(Vec<u8>);
+
+impl std::io::Write for TraceBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.0.len() + bytes.len() > 16 * 1024 * 1024 {
+            return Err(std::io::Error::other(
+                "CSV acima de 16 MiB. Exporte pela CLI.",
+            ));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 pub fn trace(project: &Project) -> clp_scenario::Result<Option<Report>> {
     let scenario = project.scenario()?;
     scenario.validate()?;
@@ -62,11 +81,9 @@ pub fn trace(project: &Project) -> clp_scenario::Result<Option<Report>> {
             "Cenário longo demais para a web. Exporte o CSV pela CLI.".into(),
         ));
     }
-    let mut data = vec![0; 16 * 1024 * 1024];
-    let mut out = data.as_mut_slice();
-    let report = clp_scenario::run(project, &mut out)?;
-    let remaining = out.len();
-    offer("trace.csv", &data[..data.len() - remaining])?;
+    let mut data = TraceBuffer::default();
+    let report = clp_scenario::run(project, &mut data)?;
+    offer("trace.csv", &data.0)?;
     Ok(Some(report))
 }
 

@@ -58,6 +58,19 @@ cargo run --locked -p clp-cli -- demo --profile siemens
 cargo run --locked -p clp-cli -- run examples/scenarios/motor.toml --no-trace
 ```
 
+### Usar no navegador
+
+Na raiz do projeto, instale o alvo WebAssembly e a versão do `wasm-bindgen-cli` que corresponde ao `Cargo.lock`. Gere a página e sirva a pasta localmente com Python 3.
+
+```text
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+cargo xtask web
+python -m http.server 8000 --bind 127.0.0.1 --directory target/web
+```
+
+Abra [a bancada local](http://127.0.0.1:8000/) em um navegador com WebGL. Em **Arquivo**, baixe o projeto `.ron` e confira o arquivo antes de fechar a aba. Você pode reabrir o RON, importar Ladder ou um perfil TOML e exportar LD, XML e CSV. O limite de entrada e de CSV é 16 MiB. Para cenários TOML com arquivos relativos ou mais de 100 mil intervalos de simulação na exportação, use a versão desktop. O Modbus fica na CLI.
+
 <details>
 <summary><strong>Instalar no Windows 10/11 · PowerShell</strong></summary>
 
