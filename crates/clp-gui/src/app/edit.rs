@@ -352,7 +352,14 @@ impl Workbench {
                         )
                     }
                 };
-                if palette_icon_button(ui, op, &accessible, &hint).clicked() {
+                let response = palette_icon_button(ui, op, &accessible, &hint);
+                let help_click = response.interact_pointer_pos().is_some_and(|pos| {
+                    pos.x >= response.rect.right() - 15.0 && pos.y <= response.rect.top() + 14.0
+                });
+                if response.clicked() && help_click || response.secondary_clicked() {
+                    let now = ui.input(|i| i.time);
+                    self.open_instruction_card(op, now);
+                } else if response.clicked() {
                     self.new_block(op);
                 }
             }
@@ -494,6 +501,7 @@ impl Workbench {
         if let Some(mut block) = self.block.take() {
             let mut keep = true;
             let mut apply = false;
+            let mut open_card: Option<String> = None;
             egui::Window::new(if block.replace {
                 "Editar elemento"
             } else {
@@ -519,6 +527,14 @@ impl Workbench {
                         RichText::new(hint(&clp_ladder::canonical_op(profile, &block.op)))
                             .color(p.sub),
                     );
+                    if ui
+                        .small_button("?")
+                        .on_hover_text("Abrir a carta desta instrução")
+                        .clicked()
+                    {
+                        open_card = Some(clp_ladder::canonical_op(profile, &block.op));
+                        keep = false;
+                    }
                 });
                 let assist = assist_operands(
                     &block.op,
@@ -590,6 +606,10 @@ impl Workbench {
                     }
                 });
             });
+            if let Some(op) = open_card {
+                let now = ctx.input(|i| i.time);
+                self.open_instruction_card(&op, now);
+            }
             if apply {
                 let code = format!("{}({})", block.op, block.args);
                 if let Some(d) = self.record_result(Diagram::parse_for_profile(
@@ -757,9 +777,17 @@ fn palette_icon_button(
         }
         draw_palette_symbol(painter, rect.center(), op, visuals.fg_stroke.color);
     }
+    if ui.is_rect_visible(rect) {
+        let color = ui.style().interact(&response).fg_stroke.color;
+        let badge = rect.right_top() + vec2(-7.0, 7.0);
+        ui.painter()
+            .circle_filled(badge, 5.2, ui.visuals().extreme_bg_color);
+        ui.painter()
+            .text(badge, egui::Align2::CENTER_CENTER, "?", bold(8.5), color);
+    }
     response
         .on_hover_text(format!(
-            "{hint}\nArraste para inserir. Solte na base da peça para criar um ramo."
+            "{hint}\nArraste para inserir. Solte na base da peça para criar um ramo.\nClique no ? do canto ou use o botão direito para abrir a carta."
         ))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }

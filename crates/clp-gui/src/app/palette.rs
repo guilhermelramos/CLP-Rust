@@ -27,6 +27,7 @@ pub(super) enum CommandAction {
     Open,
     Save(bool),
     Shortcuts,
+    OpenCards,
     Lesson(&'static str),
     Profile(&'static str),
     Program,
@@ -437,6 +438,13 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
             "F1",
             "ajuda atalhos teclado",
             CommandAction::Shortcuts,
+        ),
+        item(
+            "Ajuda",
+            "Abrir biblioteca de cartas",
+            "",
+            "cartas biblioteca instrucoes equipamentos simbolos diagrama tempo marcas",
+            CommandAction::OpenCards,
         ),
         item(
             "Arquivo",
@@ -1020,6 +1028,7 @@ impl Workbench {
             }
             CommandAction::Save(choose_path) => self.save(choose_path),
             CommandAction::Shortcuts => self.show_shortcuts = true,
+            CommandAction::OpenCards => self.open_cards_library(),
             CommandAction::Lesson(id) => {
                 if let Some(lesson) = LESSONS.iter().find(|l| l.id == id)
                     && let Some(project) = self.record_result(lesson.project())

@@ -155,6 +155,8 @@ impl Workbench {
             // The Ladder is behind the full-screen overlay: go back to the window to show it.
             self.plant_zoom.leave_full();
             self.jump_to_address(addr);
+            let now = ui.input(|i| i.time);
+            self.open_equipment_at_plant(plant, port, now);
         }
         for touch in report.touches {
             match touch {
