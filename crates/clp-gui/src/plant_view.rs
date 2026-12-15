@@ -1,6 +1,7 @@
 //! Vector equipment drawings, scaled uniformly in a 400 × 246 workspace.
 mod coldroom;
 mod command;
+pub mod electrical;
 mod equipment;
 mod faults;
 mod filling;

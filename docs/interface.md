@@ -69,6 +69,20 @@ Em **Exercício → Caça-falhas**, escolha uma seed e inicie a rodada. A mesma 
 
 A bancada guarda o melhor resultado de cada aula e o recorde do desafio. O salvamento automático mantém um rascunho local, inclusive do texto ainda inválido. Na abertura seguinte, escolha recuperar ou descartar o rascunho. Use **Ctrl+S** para salvar o projeto em um arquivo RON.
 
+## Visão elétrica
+
+A planta mostra o processo; a **Visão elétrica** mostra o que um eletricista veria no painel, com as mesmas tags da planta e do Ladder. Abra pelo botão **Visão elétrica** do painel Planta, por **Exibir → Painéis** ou por `Ctrl+K` (*Painel: Visão elétrica*). Ela tem até três abas:
+
+- **Painel de comando**: botoeiras, chaves, sensores e relé térmico entre o +24 V e os bornes de entrada do CLP; contator, sinaleiros e solenoides entre os bornes de saída e o 0 V. O fio acende quando o sinal vale 1 ("1 = acionado"; no contato NF o desenho mostra o contato aberto quando a botoeira é acionada).
+- **Diagrama de comando**: o programa Ladder redesenhado como diagrama de relés, com contatos NA/NF e bobinas. O fio acende onde há energia no scan atual, então dá para comparar, rede por rede, a lógica de relé com a lógica do CLP.
+- **Força**: só nas plantas com motor. Disjuntor Q1, contator K1, relé térmico F1 e o motor; na partida estrela-triângulo entram K2 e K3.
+
+Passar o mouse num dispositivo acende a mesma tag no Ladder e nas outras vistas. Clicar numa botoeira a pressiona por um instante, como na planta; chaves de duas posições e seletoras alternam. Clicar numa rede do diagrama de comando leva o editor até ela.
+
+![Painel de comando da partida direta (claro)](images/eletrica-controle-claro.png)
+![Diagrama de comando equivalente ao Ladder (escuro)](images/eletrica-comando-escuro.png)
+![Circuito de força da partida estrela-triângulo (claro)](images/eletrica-forca-claro.png)
+
 ## Cartas de instrução e equipamentos
 
 Cada instrução da paleta e cada equipamento da planta têm uma carta no estilo de carta de jogo: clique no **?** do botão da instrução (ou use o botão direito sobre ele), no **?** do diálogo de edição ou de **Propriedades**, ou clique num equipamento desenhado na planta. A ficha mostra o símbolo desenhado, o resumo, a descrição para iniciante, entradas/saídas/parâmetros, o diagrama de tempo animado do exemplo, erros comuns e a aba **Em cada marca** com as formas em IEC, Siemens, SLC, Mitsubishi e CLIC, com o perfil ativo em destaque.

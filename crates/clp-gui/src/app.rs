@@ -21,6 +21,7 @@ mod cards_view;
 mod challenge;
 mod diagnostics;
 mod edit;
+mod electrical;
 mod icons;
 mod inspector;
 mod menubar;
@@ -168,6 +169,7 @@ pub struct Workbench {
     show_trail: bool,
     challenge: challenge::ChallengeScreen,
     plant_zoom: plant_zoom::PlantZoom,
+    electrical: electrical::ElectricalState,
     hint_level: usize,
     star_award: Option<StarAward>,
     verified_revision: Option<u64>,
@@ -281,6 +283,7 @@ impl Workbench {
             show_trail: false,
             challenge: challenge::ChallengeScreen::default(),
             plant_zoom: plant_zoom::PlantZoom::default(),
+            electrical: electrical::ElectricalState::default(),
             hint_level: 0,
             star_award: None,
             verified_revision: None,

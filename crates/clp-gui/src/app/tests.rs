@@ -97,6 +97,98 @@ fn breakpoints_recompile_and_exercise_mode() -> TestResult {
 }
 
 #[test]
+fn render_electrical_screenshots() -> TestResult {
+    let Some(folder) = std::env::var_os("CLPSIM_ELECTRICAL_SHOTS") else {
+        return Ok(());
+    };
+    fs::create_dir_all(&folder)?;
+    for (lesson, view, name) in [
+        ("motor", electrical::View::Control, "controle"),
+        ("motor", electrical::View::Command, "comando"),
+        ("star_delta", electrical::View::Power, "forca"),
+    ] {
+        for dark in [false, true] {
+            let mut app = Workbench::from_lesson(lesson)?;
+            app.play_lesson();
+            while app.playing && app.sim.now_ms < 6000 {
+                app.scan(false);
+            }
+            if dark {
+                app.theme = egui::ThemePreference::Dark;
+            }
+            app.reveal(Pane::Electrical);
+            app.electrical.view = view;
+            let tone = if dark { "escuro" } else { "claro" };
+            let path = Path::new(&folder).join(format!("eletrica-{name}-{tone}.png"));
+            snapshot_themed(&mut app, 1400, 880, dark, &path)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn electrical_view_opens_from_the_plant_and_follows_the_wiring() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    frame(&mut app, &ctx, vec![]);
+    assert!(!app.is_pane_active(Pane::Electrical));
+    click(&mut app, &ctx, "Visão elétrica")?;
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.is_pane_active(Pane::Electrical));
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for needle in ["Painel de comando", "Diagrama de comando", "+24 V", "I0.0"] {
+        assert!(has_text(&shapes, needle), "missing {needle}");
+    }
+    // The motor lesson has a motor, so the power circuit is offered too.
+    assert!(has_text(&shapes, "Força"));
+
+    // Pointing at a device links it with the Ladder through its address.
+    let caption = text_center(&shapes, "S1 · START").ok_or("missing the START caption")?;
+    let device = caption - egui::vec2(0.0, 22.0);
+    frame(&mut app, &ctx, vec![egui::Event::PointerMoved(device)]);
+    frame(&mut app, &ctx, vec![egui::Event::PointerMoved(device)]);
+    assert!(app.hovered_address.is_some());
+
+    // A click on a pushbutton presses it for a moment, like the plant buttons.
+    click_at(&mut app, &ctx, device);
+    assert!(app.release_at.contains_key("start"));
+    Ok(())
+}
+
+#[test]
+fn electrical_view_tabs_show_the_relay_diagram_and_the_power_circuit() -> TestResult {
+    let mut app = Workbench::from_lesson("star_delta")?;
+    let ctx = Context::default();
+    app.reveal(Pane::Electrical);
+    app.electrical.view = electrical::View::Command;
+    frame(&mut app, &ctx, vec![]);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Comando geral"), "rung titles are listed");
+    app.electrical.view = electrical::View::Power;
+    frame(&mut app, &ctx, vec![]);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for needle in ["Q1", "K1", "K2", "K3", "F1"] {
+        assert!(has_text(&shapes, needle), "missing {needle}");
+    }
+    Ok(())
+}
+
+#[test]
+fn electrical_view_without_a_motor_has_no_power_tab_and_empty_program_is_explained() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    app.reveal(Pane::Electrical);
+    frame(&mut app, &ctx, vec![]);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(!has_text(&shapes, "Força"));
+    app.electrical.view = electrical::View::Command;
+    app.editor.project.program.rungs.clear();
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "O programa está vazio"));
+    Ok(())
+}
+
+#[test]
 fn render_header_screenshots() -> TestResult {
     let Some(folder) = std::env::var_os("CLPSIM_HEADER_SHOTS") else {
         return Ok(());

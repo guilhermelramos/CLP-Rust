@@ -12,8 +12,9 @@ const SUB: &str = "#5b6b7a";
 const PLUS: &str = "#b03a2e";
 const MINUS: &str = "#1f5fa8";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Symbol {
+/// Kind of field device drawn for a port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Symbol {
     Push,
     PushNc,
     Selector,
@@ -28,7 +29,8 @@ enum Symbol {
 }
 
 impl Symbol {
-    fn letter(self) -> char {
+    /// Letter of the device designation (S, B, F, K, H, Y or U).
+    pub fn letter(self) -> char {
         match self {
             Self::Push | Self::PushNc | Self::Selector => 'S',
             Self::Sensor | Self::Analog => 'B',
@@ -68,12 +70,47 @@ fn output_symbol(port: &str, analog: bool) -> Symbol {
     }
 }
 
-struct Device {
-    port: &'static str,
-    address: String,
-    symbol: Symbol,
-    name: String,
-    label: String,
+/// A device of the control circuit: a port wired to a PLC address, with its designation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    /// Port of the plant the device belongs to (`start`, `motor`...).
+    pub port: &'static str,
+    /// PLC address written the way the profile writes it.
+    pub address: String,
+    pub symbol: Symbol,
+    /// Designation such as `S1`, `K1` or `H2`.
+    pub name: String,
+    /// The program's tag for the address, or the port name in capitals.
+    pub label: String,
+}
+
+/// What the main contactor of a motor plant drives, for the power circuit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Motor {
+    pub thermal: bool,
+    pub star_delta: bool,
+}
+
+/// Structured form of the schematic: the devices on each side of the PLC and the motor circuit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Electrical {
+    pub inputs: Vec<Device>,
+    pub outputs: Vec<Device>,
+    pub motor: Option<Motor>,
+}
+
+/// Devices of `project` as the schematic draws them, for views that animate the same circuit.
+pub fn electrical(project: &Project) -> Result<Electrical> {
+    let (inputs, outputs) = devices(project)?;
+    let motor = has(&outputs, "main").then(|| Motor {
+        thermal: has(&inputs, "thermal"),
+        star_delta: has(&outputs, "star") && has(&outputs, "delta"),
+    });
+    Ok(Electrical {
+        inputs,
+        outputs,
+        motor,
+    })
 }
 
 #[derive(Default)]

@@ -1,4 +1,4 @@
-use clp_scenario::{Error, LESSONS, schematic};
+use clp_scenario::{DeviceSymbol, Error, LESSONS, electrical, schematic};
 
 fn svg(id: &str) -> Result<String, Error> {
     let lesson = LESSONS
@@ -73,5 +73,50 @@ fn text_from_the_scenario_is_escaped() -> Result<(), Box<dyn std::error::Error>>
     let text = schematic(&project)?;
     roxmltree::Document::parse(&text)?;
     assert!(text.contains("A &amp; B &lt;x&gt;"));
+    Ok(())
+}
+
+#[test]
+fn structured_devices_match_the_drawing_and_wiring() -> Result<(), Error> {
+    for lesson in LESSONS.iter() {
+        let project = lesson.project()?;
+        let model = electrical(&project)?;
+        let text = schematic(&project)?;
+        for device in model.inputs.iter().chain(&model.outputs) {
+            assert!(
+                project.wiring.values().any(|a| a == &device.address),
+                "{}: {}",
+                lesson.id,
+                device.name
+            );
+            assert!(
+                text.contains(&format!(">{} · {}<", device.name, device.label)),
+                "{}: {}",
+                lesson.id,
+                device.name
+            );
+        }
+        assert_eq!(
+            model.motor.is_some(),
+            text.contains("Circuito de força"),
+            "{}",
+            lesson.id
+        );
+        assert_eq!(model, electrical(&lesson.project()?)?, "{}", lesson.id);
+    }
+    let model = electrical(
+        &LESSONS
+            .iter()
+            .find(|l| l.id == "star_delta")
+            .ok_or_else(|| Error::Invalid("star_delta".into()))?
+            .project()?,
+    )?;
+    assert!(model.motor.is_some_and(|m| m.star_delta && m.thermal));
+    assert!(
+        model
+            .outputs
+            .iter()
+            .any(|d| d.name == "K3" && d.symbol == DeviceSymbol::Coil)
+    );
     Ok(())
 }
