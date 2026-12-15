@@ -11,7 +11,7 @@ Projetos criados no modo livre ficam separados da trilha de aulas: eles não tra
 Abra **Arquivo → Novo projeto…** ou pressione **Ctrl+N** (também disponível pela paleta de comandos **Ctrl+K**). O assistente pede três escolhas:
 
 1. **Nome do projeto** — identifica a bancada na janela e no arquivo `.ron`.
-2. **Perfil do CLP** — **Genérico IEC 61131-3**, **Siemens S7-1200**, **Allen-Bradley SLC 500**, **Mitsubishi FX** ou **WEG Clic02**. O mesmo projeto pode ser convertido entre perfis depois pelo seletor de perfil no cabeçalho.
+2. **Perfil do CLP** — **Genérico IEC 61131-3**, **Siemens S7-1200**, **Allen-Bradley SLC 500**, **Mitsubishi FX** ou **WEG Clic02**. O mesmo projeto pode ser convertido entre perfis depois pelo seletor **Perfil** na aba **Símbolos** ou pela paleta de comandos (**Ctrl+K** → *Converter perfil: …*).
 3. **Planta ou painel** — escolha **Painel de E/S livre** para montar seus próprios dispositivos ou qualquer uma das **15 plantas prontas** com fiação e tags geradas automaticamente. Se o perfil escolhido não tiver portas suficientes para a planta (por exemplo, saídas analógicas no WEG Clic02), o assistente avisa na hora e impede criar um projeto inconsistente.
 
 ![Assistente Novo projeto com escolha de perfil e painel livre](images/novo-projeto.png)
@@ -28,7 +28,7 @@ Quando você escolhe **Painel de E/S livre**, a aba **Planta** exibe uma bancada
 | --- | --- | --- |
 | **Botão NA / NF** | Entrada digital | Momentâneo (segura enquanto pressionado, com pulso mínimo de 120 ms) ou com retenção. O botão NF repousa em `true` e abre ao clicar, portanto é lido no Ladder como contato `NO` (examinar se fechado), como em campo. |
 | **Chave** | Entrada digital | Alterna ligado/desligado a cada clique. |
-| **Seletora** | Entradas digitais | De 2 a 8 posições (`nome_1`..`nome_n`), com exatamente um contato fechado por vez. |
+| **Seletora** | Entradas digitais | De 2 a 6 posições (`nome_1`..`nome_n`), com exatamente um contato fechado por vez. |
 | **Potenciômetro** | Entrada analógica (`AI`) | Controle deslizante contínuo em `REAL`. |
 | **Lâmpada** e **Buzina** | Saída digital | Indicação visual e sonora ligada diretamente à bobina de saída. |
 | **Display numérico** | Saída analógica (`AO`) | Exibe valor `REAL` (indisponível no WEG Clic02, que não possui saídas analógicas). |
@@ -106,7 +106,7 @@ A barra de status exibe continuamente o indicador clicável **`Erros N · Avisos
 - **Erros** (bloqueiam a compilação): sintaxe Ladder, endereço inválido ou fora do perfil, tag/campo/tipo desconhecido, instrução indisponível no perfil, `JMP` sem rótulo no mesmo corpo e `CALL` para sub-rotina inexistente.
 - **Avisos** (não bloqueiam, mas apontam riscos comuns): **bobina duplicada** no mesmo endereço, **tag declarada sem uso**, endereço **lido e nunca escrito** e endereço **escrito e nunca lido** (respeitando entradas somente leitura, saídas físicas e instâncias de timer/contador).
 
-Clicar em qualquer item leva diretamente à rede correspondente na aba **Ladder** ou posiciona o cursor na linha exata da aba **Texto**.
+Clicar em um item associado a uma rede ou linha leva diretamente à rede correspondente na aba **Ladder** ou posiciona o cursor na linha exata da aba **Texto**; avisos globais sem rede ou linha definida (como uma tag sem uso) apenas ficam destacados no painel.
 
 ![Janela de Diagnósticos aberta com erros, avisos e salto para a rede](images/diagnosticos.png)
 
@@ -148,10 +148,10 @@ Todas as ferramentas de depuração funcionam tanto nas aulas quanto nos projeto
 | Ferramenta | Onde acessar | Como usar na prática |
 | --- | --- | --- |
 | **Passo e fases** | **Passo** (`F10`), **Fases** e **Avançar fase** (`Shift+F10`) | Executa exatamente um scan por vez ou avança entre as 3 etapas internas (ler entradas → executar cada rede → publicar saídas), destacando divergências entre imagem interna e valor de campo. |
-| **Força de E/S** | Aba inferior **Observação e força** | Fixa entradas ou saídas em `1`/`0` ou valor analógico (`Forçar`), marca os pontos forçados em âmbar (`F`) no Ladder e no monitor, e permite remover uma força (`Liberar`) ou todas (`Liberar todas as forças`). Em arrays, a força é liberada somente quando o array está ligado a áreas de E/S. |
+| **Força de E/S** | Aba inferior **Observação e força** | Fixa entradas ou saídas em `1`/`0` ou valor analógico (`Forçar`), marca os pontos forçados em âmbar (`F`) no Ladder e no monitor, e permite remover uma força (`Liberar`) ou todas (`Liberar todas as forças`). O forçamento só fica disponível para endereços em áreas de E/S (inclusive elementos de array ligados a E/S); em memórias internas, os controles de força aparecem como `—`. |
 | **Ponto de parada** | Selecione a rede e pressione **F9** | Pausa a execução imediatamente antes da rede marcada; a planta congela no mesmo instante virtual. Use **F10** para concluir o scan ou **F9** novamente para remover. |
 | **Watch (Observação)** | Aba inferior **Observação e força** | Digite qualquer endereço, tag, elemento de array (`Amostras[0]`, `Amostras[Idx]`), campo de UDT (`Motor1.Run`) ou clique em **Observar** para acompanhar tipo, imagem, campo e estado em tempo real. Arrays e UDTs podem ser expandidos como grupos. |
-| **Tendência e viagem no tempo** | Abas inferiores **Tendências** e **Diagrama de bits** | Escolha sinais em **Selecionar sinais** e acompanhe curvas e bits no tempo virtual. Clicar em qualquer ponto do gráfico pausa a execução e exibe o estado exato do Ladder naquele instante (até 600 amostras salvas); clique em **Voltar ao presente** para retomar. |
+| **Tendência e viagem no tempo** | Abas inferiores **Tendências** e **Diagrama de bits** | Escolha sinais em **Selecionar sinais** e acompanhe curvas e bits no tempo virtual. Clicar em qualquer ponto do gráfico pausa a execução e exibe o estado exato do Ladder naquele instante (até 600 amostras salvas); clique em **Voltar ao presente** para sair da inspeção e voltar à visualização ao vivo — a execução permanece pausada até você pressionar **Executar** (`F5`) ou **Espaço**. |
 | **Referência cruzada** | Tooltip na grade + clique na planta ou no sinal | Passe o mouse sobre qualquer bloco para ver em quais redes o endereço é lido e escrito e destacar o componente na planta e na legenda do gráfico. Clicar no dispositivo da planta ou no sinal do monitor salta direto para a rede correspondente. |
 | **Ciclo de scan** | Barra de status (`Scan N / P ms`) | Mostra em tempo real o contador de varreduras e o período virtual configurado no projeto; falhas de watchdog ou de índice de array colocam o CLP em `STOP` com diagnóstico explícito. |
 
