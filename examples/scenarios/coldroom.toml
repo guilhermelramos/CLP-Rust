@@ -1,0 +1,90 @@
+name = "Câmara fria"
+description = "Mantenha a câmara entre 2 e 6 °C, proteja o compressor, faça o degelo quando a serpentina congelar e dê alarme se a temperatura ficar alta com a porta fechada."
+profile = "siemens"
+plant = "coldroom"
+program = "../programs/coldroom.ld"
+seed = 42
+duration_ms = 240000
+scan_ms = 50
+step_ms = 10
+
+[variation]
+spread = 0.03
+
+[wiring]
+temp = "AI0"
+door = "I0.0"
+ice = "I0.1"
+compressor = "Q0.0"
+heater = "Q0.1"
+warning = "Q0.2"
+
+[tags]
+TEMP = "AI0"
+DOOR = "I0.0"
+ICE = "I0.1"
+COMP = "Q0.0"
+HEATER = "Q0.1"
+ALARM = "Q0.2"
+COOL = "M0.0"
+DEFROST = "M0.1"
+
+# O compressor para de responder; o alarme deve avisar quando a câmara esquentar.
+[[events]]
+at_ms = 180000
+action = "fault"
+target = "compressor"
+fault = "unresponsive"
+
+[[assertions]]
+kind = "by"
+at_ms = 30000
+expr = "TEMP < 3.0"
+message = "A câmara não baixou até 3 °C no prazo."
+
+[[assertions]]
+kind = "at"
+at_ms = 20000
+expr = "COMP && !HEATER && !ALARM"
+message = "Com a câmara quente o compressor deve ligar, sem degelo e sem alarme."
+
+[[assertions]]
+kind = "at"
+at_ms = 33000
+expr = "!COMP && TEMP > 1.5 && TEMP < 4.0"
+message = "Abaixo de 2 °C o compressor deve desligar e a temperatura ficar na faixa."
+
+[[assertions]]
+kind = "at"
+at_ms = 66000
+expr = "ICE && HEATER && !COMP"
+message = "Com gelo na serpentina faça o degelo: resistência ligada e compressor desligado."
+
+[[assertions]]
+kind = "at"
+at_ms = 76000
+expr = "!ICE && !HEATER && COMP"
+message = "Sem gelo a resistência desliga e o compressor volta a resfriar."
+
+[[assertions]]
+kind = "at"
+at_ms = 175000
+expr = "state.peak < 9.0"
+message = "A câmara passou de 9 °C no funcionamento normal."
+
+[[assertions]]
+kind = "always"
+expr = "!(COMP && HEATER)"
+message = "Nunca ligue o compressor e a resistência de degelo juntos."
+
+[[assertions]]
+kind = "at"
+at_ms = 206000
+expr = "DOOR && !ALARM"
+message = "Com a porta aberta não deve haver alarme de temperatura."
+
+[[assertions]]
+kind = "at"
+at_ms = 235000
+expr = "ALARM && !DOOR"
+message = "Com a porta fechada e mais de 10 °C por 10 s, acione o alarme."

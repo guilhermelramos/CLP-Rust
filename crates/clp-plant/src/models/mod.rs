@@ -35,6 +35,7 @@ fn approach(v: f64, setpoint: f64, tau: f64, dt: f64) -> f64 {
     setpoint + (v - setpoint) * libm::exp(-dt / tau)
 }
 
+mod coldroom;
 mod filling;
 mod gate;
 mod motion;
@@ -42,6 +43,7 @@ mod parking;
 mod process;
 use gate::*;
 mod pumps;
+use coldroom::*;
 use filling::*;
 use motion::*;
 use parking::*;
@@ -63,6 +65,7 @@ pub(super) fn create(id: &str, rate: f64) -> Result<Box<dyn Plant>, Error> {
         "parking" => Box::new(Parking::new(rate)),
         "pumps" => Box::new(Pumps::new(rate)),
         "filling" => Box::new(Filling::new(rate)),
+        "coldroom" => Box::new(ColdRoom::new(rate)),
         _ => return Err(Error::Unknown(id.into())),
     })
 }

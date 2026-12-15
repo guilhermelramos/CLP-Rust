@@ -149,7 +149,7 @@ impl Fault {
     ];
 }
 
-pub const PLANTS: [(&str, &str); 14] = [
+pub const PLANTS: [(&str, &str); 15] = [
     ("motor", "Partida direta"),
     ("star_delta", "Estrela-triângulo"),
     ("panel", "Painel de comando"),
@@ -164,6 +164,7 @@ pub const PLANTS: [(&str, &str); 14] = [
     ("parking", "Estacionamento com vagas"),
     ("pumps", "Bombas alternadas"),
     ("filling", "Envase de garrafas"),
+    ("coldroom", "Câmara fria"),
 ];
 
 pub struct Engine {
