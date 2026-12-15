@@ -396,3 +396,95 @@ fn dark_theme_toggles_visuals_and_persists_across_lessons() -> TestResult {
     assert_eq!(ctx.theme(), egui::Theme::Light);
     Ok(())
 }
+
+#[test]
+fn palette_renders_drawn_ladder_icons_and_opens_block_dialog() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let mut shapes = vec![];
+    for _ in 0..3 {
+        shapes = frame(&mut app, &ctx, vec![]);
+    }
+    // Locate the toolbar row from the "+ Bloco" label.
+    let block_pos = shapes
+        .iter()
+        .find_map(|item| {
+            if let egui::Shape::Text(text) = &item.shape
+                && text.galley.text() == "+ Bloco"
+            {
+                Some(text.visual_bounding_rect().center())
+            } else {
+                None
+            }
+        })
+        .ok_or("Missing + Bloco button")?;
+    let band_top = block_pos.y - 20.0;
+    let band_bottom = block_pos.y + 20.0;
+    // The 7 palette buttons draw contact bars and coil arcs (Path) on the toolbar row.
+    let toolbar_paths = shapes
+        .iter()
+        .filter(|s| {
+            matches!(
+                &s.shape,
+                egui::Shape::Path(p)
+                    if p.points.iter().all(|pt| pt.y >= band_top && pt.y <= band_bottom)
+            )
+        })
+        .count();
+    assert!(
+        toolbar_paths >= 6,
+        "expected coil arc paths for COIL/SET/RESET in palette, got {toolbar_paths}"
+    );
+    // Find the leftmost palette button rect (42x27) on the same row and click it.
+    let first_icon = shapes
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Rect(r)
+                if (r.rect.width() - 42.0).abs() < 1.0
+                    && (r.rect.height() - 27.0).abs() < 1.0
+                    && (r.rect.center().y - block_pos.y).abs() < 6.0 =>
+            {
+                Some(r.rect.center())
+            }
+            _ => None,
+        })
+        .min_by(|a, b| a.x.total_cmp(&b.x))
+        .ok_or("Missing palette icon button")?;
+    for pressed in [true, false] {
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(first_icon),
+                egui::Event::PointerButton {
+                    pos: first_icon,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    assert_eq!(app.block.as_ref().map(|b| b.op.as_str()), Some("NO"));
+
+    // Verify icons switch stroke color cleanly in dark theme.
+    app.block = None;
+    app.theme = egui::ThemePreference::Dark;
+    let mut dark_shapes = vec![];
+    for _ in 0..3 {
+        dark_shapes = frame(&mut app, &ctx, vec![]);
+    }
+    assert!(
+        dark_shapes.iter().any(|s| {
+            matches!(
+                &s.shape,
+                egui::Shape::Path(p)
+                    if p.stroke.color == egui::epaint::ColorMode::Solid(DARK.ink)
+                        && p.points.iter().all(|pt| pt.y >= band_top && pt.y <= band_bottom)
+            )
+        }),
+        "expected dark theme ink color on palette icons"
+    );
+    Ok(())
+}
