@@ -223,15 +223,23 @@ impl Workbench {
                     ui.label(RichText::new("Uma rede por linha").color(p.sub));
                 });
                 ScrollArea::both().id_salt("text").show(ui, |ui| {
-                    if ui
-                        .add(
-                            TextEdit::multiline(&mut self.source)
-                                .code_editor()
-                                .desired_rows(30)
-                                .desired_width(ui.available_width()),
-                        )
-                        .changed()
-                    {
+                    let mut output = TextEdit::multiline(&mut self.source)
+                        .id(ui.make_persistent_id("program_text"))
+                        .code_editor()
+                        .desired_rows(30)
+                        .desired_width(ui.available_width())
+                        .show(ui);
+                    if let Some(index) = self.take_diagnostic_line_jump() {
+                        let cursor = egui::text::CCursor::new(index);
+                        output
+                            .state
+                            .cursor
+                            .set_char_range(Some(egui::text::CCursorRange::one(cursor)));
+                        output.state.store(ui.ctx(), output.response.id);
+                        output.response.request_focus();
+                        ui.ctx().request_repaint();
+                    }
+                    if output.response.changed() {
                         if self.playing || self.sim.plc.mode() != Mode::Program {
                             self.mode(Mode::Program);
                         }

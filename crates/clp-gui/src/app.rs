@@ -18,6 +18,7 @@ use std::{
 };
 
 mod challenge;
+mod diagnostics;
 mod edit;
 mod inspector;
 mod monitor;
@@ -195,6 +196,7 @@ pub struct Workbench {
     scrub_id: Option<u64>,
     scrub_clamped: bool,
     inspector: InspectorState,
+    diagnostics: diagnostics::DiagnosticsState,
 }
 
 impl Workbench {
@@ -303,6 +305,7 @@ impl Workbench {
             scrub_id: None,
             scrub_clamped: false,
             inspector: InspectorState::default(),
+            diagnostics: diagnostics::DiagnosticsState::default(),
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -1062,6 +1065,7 @@ impl Workbench {
         self.receive_file();
         self.shortcuts(ui.ctx());
         self.edited();
+        self.diagnostics_tick(ui.ctx());
         self.next_hovered_address = None;
         self.tutorial_anchors.clear();
         let p = palette(ui);
@@ -1139,6 +1143,7 @@ impl Workbench {
         self.trail_window(ui.ctx());
         self.challenge_window(ui.ctx());
         self.tutorial_overlay(ui.ctx());
+        self.diagnostics_window(ui.ctx());
         self.edited();
         if self.hovered_address != self.next_hovered_address {
             self.hovered_address = self.next_hovered_address;
