@@ -12,6 +12,9 @@ pub(super) enum CommandAction {
     ToggleExercise,
     VerifyExercise,
     OpenTrail,
+    OpenLearn(tutorial::TrailTab),
+    StartTour(String),
+    StartCurrentMiniLesson,
     OpenFaultHunt,
     InsertOp(&'static str),
     Branch,
@@ -447,6 +450,27 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
             CommandAction::OpenCards,
         ),
         item(
+            "Aprender",
+            "Tours guiados (30–60 s)",
+            "",
+            "tour tutorial aprender guia inicio comecar",
+            CommandAction::OpenLearn(tutorial::TrailTab::Tours),
+        ),
+        item(
+            "Aprender",
+            "Mini-aulas por planta (15 máquinas)",
+            "",
+            "mini aula planta sensores atuadores desafio aprender",
+            CommandAction::OpenLearn(tutorial::TrailTab::MiniLessons),
+        ),
+        item(
+            "Aprender",
+            "Mini-aula desta planta",
+            "",
+            "mini aula atual explicar maquina sensores",
+            CommandAction::StartCurrentMiniLesson,
+        ),
+        item(
             "Arquivo",
             "Novo projeto…",
             "Ctrl+N",
@@ -743,6 +767,20 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
         }
     }
 
+    for tour in Workbench::bundled_tours() {
+        items.push(CommandItem {
+            category: "Aprender",
+            title: format!("Tour: {} ({})", tour.title, tour.duration),
+            shortcut: "",
+            keywords: format!(
+                "tour aprender tutorial {} {}",
+                tour.id,
+                tour.summary.to_lowercase()
+            ),
+            action: CommandAction::StartTour(tour.id.clone()),
+        });
+    }
+
     items
 }
 
@@ -958,7 +996,16 @@ impl Workbench {
                 self.verify_exercise();
             }
             CommandAction::OpenTrail => {
-                self.show_trail = true;
+                self.open_learn_tab(tutorial::TrailTab::Lessons);
+            }
+            CommandAction::OpenLearn(tab) => {
+                self.open_learn_tab(tab);
+            }
+            CommandAction::StartTour(id) => {
+                self.start_tour(&id);
+            }
+            CommandAction::StartCurrentMiniLesson => {
+                self.start_current_plant_mini_lesson();
             }
             CommandAction::OpenFaultHunt => {
                 self.reveal(Pane::Exercise);

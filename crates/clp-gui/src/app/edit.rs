@@ -352,14 +352,19 @@ impl Workbench {
                         )
                     }
                 };
-                let response = palette_icon_button(ui, op, &accessible, &hint);
-                let help_click = response.interact_pointer_pos().is_some_and(|pos| {
-                    pos.x >= response.rect.right() - 15.0 && pos.y <= response.rect.top() + 14.0
+                let icon_resp = palette_icon_button(ui, op, &accessible, &hint);
+                let help_click = icon_resp.interact_pointer_pos().is_some_and(|pos| {
+                    pos.x >= icon_resp.rect.right() - 15.0 && pos.y <= icon_resp.rect.top() + 14.0
                 });
-                if response.clicked() && help_click || response.secondary_clicked() {
+                if op == "NO" {
+                    self.tutorial_anchors.palette_contacts = Some(icon_resp.rect);
+                } else if op == "COIL" {
+                    self.tutorial_anchors.palette_coil = Some(icon_resp.rect);
+                }
+                if icon_resp.clicked() && help_click || icon_resp.secondary_clicked() {
                     let now = ui.input(|i| i.time);
                     self.open_instruction_card(op, now);
-                } else if response.clicked() {
+                } else if icon_resp.clicked() {
                     self.new_block(op);
                 }
             }

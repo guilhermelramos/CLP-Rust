@@ -619,6 +619,27 @@ impl Workbench {
 
     fn learn_menu(&mut self, ui: &mut Ui) {
         self.command(ui, true, "Trilha de aulas", "", CommandAction::OpenTrail);
+        self.command(
+            ui,
+            true,
+            "Tours guiados (30–60 s)",
+            "",
+            CommandAction::OpenLearn(tutorial::TrailTab::Tours),
+        );
+        self.command(
+            ui,
+            true,
+            "Mini-aulas (15 plantas)",
+            "",
+            CommandAction::OpenLearn(tutorial::TrailTab::MiniLessons),
+        );
+        self.command(
+            ui,
+            true,
+            "Mini-aula desta planta",
+            "",
+            CommandAction::StartCurrentMiniLesson,
+        );
         ui.menu_button("Aulas", |ui| {
             for lesson in LESSONS {
                 let name = clp_scenario::Scenario::parse(lesson.scenario)

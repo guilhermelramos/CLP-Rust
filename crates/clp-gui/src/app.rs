@@ -70,6 +70,7 @@ pub(super) enum AfterOpen {
     NewProject,
     Practice,
     StartHunt(u64),
+    StartMiniLesson(&'static str),
 }
 
 const TIMELINE_CAPACITY: usize = 600;
@@ -185,6 +186,7 @@ pub struct Workbench {
     tutorial: Option<TutorialStep>,
     tutorial_persist: bool,
     tutorial_anchors: TutorialAnchors,
+    guided: tutorial::GuidedState,
     slow_scan: bool,
     slow_auto: bool,
     slow_elapsed: f32,
@@ -297,6 +299,7 @@ impl Workbench {
             tutorial: None,
             tutorial_persist: false,
             tutorial_anchors: TutorialAnchors::default(),
+            guided: tutorial::GuidedState::default(),
             slow_scan: false,
             slow_auto: false,
             slow_elapsed: 0.0,
@@ -1105,13 +1108,14 @@ impl Workbench {
                 )
                 .show(ui, |ui| self.time_travel_bar(ui));
         }
-        Panel::bottom("status")
+        let status_resp = Panel::bottom("status")
             .frame(
                 Frame::NONE
                     .fill(p.pale)
                     .inner_margin(Margin::symmetric(12, 3)),
             )
             .show(ui, |ui| self.status(ui));
+        self.tutorial_anchors.status_bar = Some(status_resp.response.rect);
         if self.has_minimized_panels() {
             Panel::bottom("minimized")
                 .frame(

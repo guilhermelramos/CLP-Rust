@@ -400,7 +400,6 @@ impl Workbench {
         self.panels.is_visible(pane)
     }
 
-    #[cfg(test)]
     pub(super) fn is_pane_active(&self, pane: Pane) -> bool {
         self.panels.is_active(pane)
     }
@@ -570,6 +569,15 @@ impl Workbench {
             _ => (p.surface, vec2(13.0, 6.0)),
         };
         ui.painter().rect_filled(rect, 0.0, fill);
+        match pane {
+            Pane::Editor => self.tutorial_anchors.ladder = Some(rect),
+            Pane::Plant => self.tutorial_anchors.plant = Some(rect),
+            Pane::Watch => self.tutorial_anchors.watch_panel = Some(rect),
+            Pane::Tags => self.tutorial_anchors.tags_panel = Some(rect),
+            Pane::Events => self.tutorial_anchors.events_panel = Some(rect),
+            Pane::Io => self.tutorial_anchors.io_panel = Some(rect),
+            _ => {}
+        }
         ui.scope_builder(
             UiBuilder::new().max_rect(rect.shrink2(margin)),
             |ui| match pane {
@@ -785,6 +793,9 @@ impl Behavior<Pane> for Host<'_> {
         tile_id: TileId,
         button_response: egui::Response,
     ) -> egui::Response {
+        if self.app.tutorial_anchors.panel_tabs.is_none() {
+            self.app.tutorial_anchors.panel_tabs = Some(button_response.rect);
+        }
         match tiles.get_pane(&tile_id) {
             Some(Pane::Watch) => self.app.tutorial_anchors.force_tab = Some(button_response.rect),
             Some(Pane::Exercise) => {
