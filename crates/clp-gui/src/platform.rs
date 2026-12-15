@@ -495,16 +495,23 @@ fn save_theme_in(config: &Path, pref: ThemePreference) {
     if fs::create_dir_all(config).is_err() {
         return;
     }
-    let tag = match pref {
+    let _ = fs::write(config.join("theme"), theme_tag(pref));
+}
+
+pub(crate) fn theme_tag(pref: ThemePreference) -> &'static str {
+    match pref {
         ThemePreference::Light => "light",
         ThemePreference::Dark => "dark",
         ThemePreference::System => "system",
-    };
-    let _ = fs::write(config.join("theme"), tag);
+    }
 }
 
 fn load_theme_in(config: &Path) -> Option<ThemePreference> {
-    match fs::read_to_string(config.join("theme")).ok()?.trim() {
+    parse_theme(&fs::read_to_string(config.join("theme")).ok()?)
+}
+
+pub(crate) fn parse_theme(tag: &str) -> Option<ThemePreference> {
+    match tag.trim() {
         "light" => Some(ThemePreference::Light),
         "dark" => Some(ThemePreference::Dark),
         "system" => Some(ThemePreference::System),
