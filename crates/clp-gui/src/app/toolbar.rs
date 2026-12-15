@@ -1,200 +1,268 @@
 use super::*;
 use egui::{Align2, FontId, Rect, Sense, Shape, pos2};
 
+#[derive(Clone, Copy)]
+enum HeaderControl {
+    Run,
+    Pause,
+    Step,
+    Stop,
+    Rate,
+    Phases,
+    Theme,
+    Trail,
+    Shortcuts,
+}
+
+const HEADER_CONTROLS: [HeaderControl; 9] = [
+    HeaderControl::Run,
+    HeaderControl::Pause,
+    HeaderControl::Step,
+    HeaderControl::Stop,
+    HeaderControl::Rate,
+    HeaderControl::Phases,
+    HeaderControl::Theme,
+    HeaderControl::Trail,
+    HeaderControl::Shortcuts,
+];
+
 impl Workbench {
     pub(super) fn header(&mut self, ui: &mut Ui) {
         let p = palette(ui);
-        let dark = ui.visuals().dark_mode;
-        let wide = ui.available_width() > 1130.0;
-        let compact = ui.available_width() < 1030.0;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let (r, _) = ui.allocate_exact_size(vec2(120.0, 34.0), Sense::hover());
-            let painter = ui.painter();
-            let x = r.left();
-            let y = r.center().y;
-            let mint = Color32::from_rgb(80, 224, 187);
-            for offset in [4.0, 25.0] {
-                painter.line_segment(
-                    [pos2(x + offset, y - 11.0), pos2(x + offset, y + 11.0)],
-                    Stroke::new(2.8, mint),
-                );
-            }
-            for offset in [0.0, 8.0] {
-                painter.line_segment(
-                    [
-                        pos2(x + 4.0, y - 4.0 + offset),
-                        pos2(x + 25.0, y - 4.0 + offset),
-                    ],
-                    Stroke::new(2.1, mint),
-                );
-            }
-            painter.text(
-                pos2(x + 36.0, y),
-                Align2::LEFT_CENTER,
-                "clpsim",
-                bold(22.0),
-                p.header_fg,
-            );
-            ui.menu_button("Arquivo", |ui| self.file_menu(ui));
-            let title = self
-                .editor
-                .project
-                .scenario()
-                .map_or("Projeto", |s| s.name.as_str())
-                .to_owned();
-            let title = if self.dirty() {
-                format!("{title} *")
-            } else {
-                title
-            };
-            ComboBox::from_id_salt("lesson")
-                .width(if wide { 218.0 } else { 160.0 })
-                .truncate()
-                .selected_text(label(title, 13.0, p.ink))
-                .show_ui(ui, |ui| {
-                    ui.label(label("Aulas e processos", 13.0, p.sub));
-                    for lesson in LESSONS {
-                        let base_name = clp_scenario::Scenario::parse(lesson.scenario)
-                            .map_or_else(|_| lesson.id.to_string(), |s| s.name);
-                        let stars = self.progress.stars.get(lesson.id).copied().unwrap_or(0);
-                        let label_name = if stars > 0 {
-                            format!("{base_name}  {}", trail::star_glyphs(stars))
-                        } else {
-                            base_name
-                        };
-                        if ui.button(label_name).clicked() {
-                            if let Some(project) = self.record_result(lesson.project()) {
-                                self.request_open(project, None);
-                            }
-                            ui.close();
-                        }
+        let avail = ui.available_width();
+        // Viewport >= 1280 px (minus 28 px panel horizontal margin) keeps the single-row header.
+        let single_row = avail >= 1252.0;
+        let roomy = avail >= 1340.0;
+        let spacing = if single_row && !roomy { 6.0 } else { 8.0 };
+        let logo_width = if single_row && !roomy { 110.0 } else { 120.0 };
+        let rate_width = if single_row && !roomy { 68.0 } else { 83.0 };
+        let compact = !single_row && avail < 760.0;
+        if single_row {
+            let combo_width = if roomy { 218.0 } else { 150.0 };
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = spacing;
+                self.header_navigation(ui, p, logo_width, true, combo_width);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    for control in HEADER_CONTROLS.into_iter().rev() {
+                        self.header_control(ui, control, compact, rate_width);
                     }
                 });
-            ui.menu_button("Simulação", |ui| {
-                for (name, mode) in [
-                    ("RUN · Executar", Mode::Run),
-                    ("STOP · Parar", Mode::Stop),
-                    ("PROGRAM · Editar", Mode::Program),
-                ] {
-                    if ui.button(name).clicked() {
-                        self.mode(mode);
+            });
+        } else {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = spacing;
+                    let combo_width = if avail >= 660.0 { 218.0 } else { 160.0 };
+                    self.header_navigation(ui, p, logo_width, true, combo_width);
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = spacing;
+                    for control in HEADER_CONTROLS {
+                        self.header_control(ui, control, compact, rate_width);
+                    }
+                });
+            });
+        }
+    }
+
+    fn header_navigation(
+        &mut self,
+        ui: &mut Ui,
+        p: Palette,
+        logo_width: f32,
+        show_clock: bool,
+        combo_width: f32,
+    ) {
+        let (r, _) = ui.allocate_exact_size(vec2(logo_width, 34.0), Sense::hover());
+        let painter = ui.painter();
+        let x = r.left();
+        let y = r.center().y;
+        let mint = Color32::from_rgb(80, 224, 187);
+        for offset in [4.0, 25.0] {
+            painter.line_segment(
+                [pos2(x + offset, y - 11.0), pos2(x + offset, y + 11.0)],
+                Stroke::new(2.8, mint),
+            );
+        }
+        for offset in [0.0, 8.0] {
+            painter.line_segment(
+                [
+                    pos2(x + 4.0, y - 4.0 + offset),
+                    pos2(x + 25.0, y - 4.0 + offset),
+                ],
+                Stroke::new(2.1, mint),
+            );
+        }
+        painter.text(
+            pos2(x + 36.0, y),
+            Align2::LEFT_CENTER,
+            "clpsim",
+            bold(22.0),
+            p.header_fg,
+        );
+        ui.menu_button("Arquivo", |ui| self.file_menu(ui));
+        let title = self
+            .editor
+            .project
+            .scenario()
+            .map_or("Projeto", |s| s.name.as_str())
+            .to_owned();
+        let title = if self.dirty() {
+            format!("{title} *")
+        } else {
+            title
+        };
+        ComboBox::from_id_salt("lesson")
+            .width(combo_width)
+            .truncate()
+            .selected_text(label(title, 13.0, p.ink))
+            .show_ui(ui, |ui| {
+                ui.label(label("Aulas e processos", 13.0, p.sub));
+                for lesson in LESSONS {
+                    let base_name = clp_scenario::Scenario::parse(lesson.scenario)
+                        .map_or_else(|_| lesson.id.to_string(), |s| s.name);
+                    let stars = self.progress.stars.get(lesson.id).copied().unwrap_or(0);
+                    let label_name = if stars > 0 {
+                        format!("{base_name}  {}", trail::star_glyphs(stars))
+                    } else {
+                        base_name
+                    };
+                    if ui.button(label_name).clicked() {
+                        if let Some(project) = self.record_result(lesson.project()) {
+                            self.request_open(project, None);
+                        }
                         ui.close();
                     }
-                }
-                ui.separator();
-                for (cold, title) in [(false, "Partida a quente"), (true, "Partida a frio")] {
-                    if ui.button(title).clicked() {
-                        self.restart_plc(cold, title);
-                        ui.close();
-                    }
-                }
-                if ui.button("Reproduzir cenário").clicked() {
-                    self.play_lesson();
-                    ui.close();
-                }
-                if ui.button("Modo exercício").clicked() {
-                    self.exercise_toggle();
-                    ui.close();
-                }
-                if ui.button("Trilha de aulas").clicked() {
-                    self.show_trail = true;
-                    ui.close();
-                }
-                if ui.button("Caça-falhas").clicked() {
-                    self.dock = Dock::Exercise;
-                    self.exercise_subtab = ExerciseTab::Hunt;
-                    ui.close();
-                }
-                ui.separator();
-                let mut slow = self.slow_scan;
-                if ui.checkbox(&mut slow, "Scan em câmera lenta").changed() {
-                    self.toggle_slow_scan();
-                    ui.close();
-                }
-                if ui.button("Avançar fase    Shift+F10").clicked() {
-                    self.slow_scan = true;
-                    self.slow_auto = false;
-                    self.step_phase();
-                    ui.close();
-                }
-                ui.checkbox(&mut self.show_plant, "Mostrar planta");
-                ui.separator();
-                ui.label(label("Tema", 12.0, p.sub));
-                let mut pref = self.theme;
-                for (value, name) in [
-                    (egui::ThemePreference::Light, "Claro"),
-                    (egui::ThemePreference::Dark, "Escuro"),
-                    (egui::ThemePreference::System, "Seguir sistema"),
-                ] {
-                    ui.selectable_value(&mut pref, value, name);
-                }
-                if pref != self.theme {
-                    self.theme = pref;
-                    ui.ctx().set_theme(pref);
-                    if self.is_platform_storage() {
-                        platform::save_theme(pref);
-                    }
-                    ui.close();
                 }
             });
-            if wide {
-                ui.add_space(5.0);
-                let time = format!(
-                    "{:02}:{:05.2}",
-                    self.sim.now_ms / 60_000,
-                    (self.sim.now_ms % 60_000) as f64 / 1000.0
-                );
-                ui.label(
-                    RichText::new(time)
-                        .font(FontId::monospace(16.0))
-                        .color(p.header_fg),
-                )
-                .on_hover_text("Tempo virtual em minutos e segundos");
+        ui.menu_button("Simulação", |ui| {
+            for (name, mode) in [
+                ("RUN · Executar", Mode::Run),
+                ("STOP · Parar", Mode::Stop),
+                ("PROGRAM · Editar", Mode::Program),
+            ] {
+                if ui.button(name).clicked() {
+                    self.mode(mode);
+                    ui.close();
+                }
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("?").on_hover_text("Teclas de atalho").clicked() {
-                    self.show_shortcuts = true;
+            ui.separator();
+            for (cold, title) in [(false, "Partida a quente"), (true, "Partida a frio")] {
+                if ui.button(title).clicked() {
+                    self.restart_plc(cold, title);
+                    ui.close();
                 }
-                let trail_label = if self.progress.total_stars() > 0 {
-                    format!("Trilha ★{}", self.progress.total_stars())
-                } else {
-                    "Trilha".into()
-                };
-                if ui
-                    .button(trail_label)
-                    .on_hover_text("Trilha de aulas, estrelas e caça-falhas")
+            }
+            if ui.button("Reproduzir cenário").clicked() {
+                self.play_lesson();
+                ui.close();
+            }
+            if ui.button("Modo exercício").clicked() {
+                self.exercise_toggle();
+                ui.close();
+            }
+            if ui.button("Trilha de aulas").clicked() {
+                self.show_trail = true;
+                ui.close();
+            }
+            if ui.button("Caça-falhas").clicked() {
+                self.dock = Dock::Exercise;
+                self.exercise_subtab = ExerciseTab::Hunt;
+                ui.close();
+            }
+            ui.separator();
+            let mut slow = self.slow_scan;
+            if ui.checkbox(&mut slow, "Scan em câmera lenta").changed() {
+                self.toggle_slow_scan();
+                ui.close();
+            }
+            if ui.button("Avançar fase    Shift+F10").clicked() {
+                self.slow_scan = true;
+                self.slow_auto = false;
+                self.step_phase();
+                ui.close();
+            }
+            ui.checkbox(&mut self.show_plant, "Mostrar planta");
+            ui.separator();
+            ui.label(label("Tema", 12.0, p.sub));
+            let mut pref = self.theme;
+            for (value, name) in [
+                (egui::ThemePreference::Light, "Claro"),
+                (egui::ThemePreference::Dark, "Escuro"),
+                (egui::ThemePreference::System, "Seguir sistema"),
+            ] {
+                ui.selectable_value(&mut pref, value, name);
+            }
+            if pref != self.theme {
+                self.theme = pref;
+                ui.ctx().set_theme(pref);
+                if self.is_platform_storage() {
+                    platform::save_theme(pref);
+                }
+                ui.close();
+            }
+        });
+        if show_clock {
+            ui.add_space(5.0);
+            let time = format!(
+                "{:02}:{:05.2}",
+                self.sim.now_ms / 60_000,
+                (self.sim.now_ms % 60_000) as f64 / 1000.0
+            );
+            ui.label(
+                RichText::new(time)
+                    .font(FontId::monospace(16.0))
+                    .color(p.header_fg),
+            )
+            .on_hover_text("Tempo virtual em minutos e segundos");
+        }
+    }
+
+    fn header_control(
+        &mut self,
+        ui: &mut Ui,
+        control: HeaderControl,
+        compact: bool,
+        rate_width: f32,
+    ) {
+        let dark = ui.visuals().dark_mode;
+        match control {
+            HeaderControl::Run => {
+                let run_resp = transport(ui, 0, "Executar", true).on_hover_text("RUN · F5");
+                self.tutorial_anchors.run = Some(run_resp.rect);
+                if run_resp.clicked() {
+                    self.mode(Mode::Run);
+                }
+            }
+            HeaderControl::Pause => {
+                if transport(ui, 1, if compact { "" } else { "Pausa" }, false)
+                    .on_hover_text("Pausar · Espaço")
                     .clicked()
                 {
-                    self.show_trail = !self.show_trail;
+                    self.pause();
                 }
-                let next_theme = if dark {
-                    egui::ThemePreference::Light
-                } else {
-                    egui::ThemePreference::Dark
-                };
-                if ui
-                    .button(if dark { "Claro" } else { "Escuro" })
-                    .on_hover_text("Alternar tema claro/escuro")
+            }
+            HeaderControl::Step => {
+                if transport(ui, 2, if compact { "" } else { "Passo" }, false)
+                    .on_hover_text("Um scan · F10")
                     .clicked()
                 {
-                    self.theme = next_theme;
-                    ui.ctx().set_theme(next_theme);
-                    if self.is_platform_storage() {
-                        platform::save_theme(next_theme);
-                    }
+                    self.step();
                 }
-                let slow_label = if self.slow_scan { "Fases ✓" } else { "Fases" };
-                if ui
-                    .button(slow_label)
-                    .on_hover_text("Scan em câmera lenta (Ler entradas → Redes → Escrever saídas)")
+            }
+            HeaderControl::Stop => {
+                if transport(ui, 3, if compact { "" } else { "Parar" }, false)
+                    .on_hover_text("STOP · F6")
                     .clicked()
                 {
-                    self.toggle_slow_scan();
+                    self.mode(Mode::Stop);
                 }
+            }
+            HeaderControl::Rate => {
                 let mut selected = self.speed;
                 ComboBox::from_id_salt("rate")
-                    .width(83.0)
+                    .width(rate_width)
                     .selected_text(speed_name(selected))
                     .show_ui(ui, |ui| {
                         for speed in [
@@ -215,31 +283,55 @@ impl Workbench {
                         self.mode(Mode::Run);
                     }
                 }
-                if transport(ui, 3, if compact { "" } else { "Parar" }, false)
-                    .on_hover_text("STOP · F6")
+            }
+            HeaderControl::Phases => {
+                let slow_label = if self.slow_scan { "Fases ✓" } else { "Fases" };
+                if ui
+                    .button(slow_label)
+                    .on_hover_text("Scan em câmera lenta (Ler entradas → Redes → Escrever saídas)")
                     .clicked()
                 {
-                    self.mode(Mode::Stop);
+                    self.toggle_slow_scan();
                 }
-                if transport(ui, 2, if compact { "" } else { "Passo" }, false)
-                    .on_hover_text("Um scan · F10")
+            }
+            HeaderControl::Theme => {
+                let next_theme = if dark {
+                    egui::ThemePreference::Light
+                } else {
+                    egui::ThemePreference::Dark
+                };
+                if ui
+                    .button(if dark { "Claro" } else { "Escuro" })
+                    .on_hover_text("Alternar tema claro/escuro")
                     .clicked()
                 {
-                    self.step();
+                    self.theme = next_theme;
+                    ui.ctx().set_theme(next_theme);
+                    if self.is_platform_storage() {
+                        platform::save_theme(next_theme);
+                    }
                 }
-                if transport(ui, 1, if compact { "" } else { "Pausa" }, false)
-                    .on_hover_text("Pausar · Espaço")
+            }
+            HeaderControl::Trail => {
+                let trail_label = if self.progress.total_stars() > 0 {
+                    format!("Trilha ★{}", self.progress.total_stars())
+                } else {
+                    "Trilha".into()
+                };
+                if ui
+                    .button(trail_label)
+                    .on_hover_text("Trilha de aulas, estrelas e caça-falhas")
                     .clicked()
                 {
-                    self.pause();
+                    self.show_trail = !self.show_trail;
                 }
-                let run_resp = transport(ui, 0, "Executar", true).on_hover_text("RUN · F5");
-                self.tutorial_anchors.run = Some(run_resp.rect);
-                if run_resp.clicked() {
-                    self.mode(Mode::Run);
+            }
+            HeaderControl::Shortcuts => {
+                if ui.button("?").on_hover_text("Teclas de atalho").clicked() {
+                    self.show_shortcuts = true;
                 }
-            });
-        });
+            }
+        }
     }
 
     pub(super) fn slow_scan_bar(&mut self, ui: &mut Ui) {

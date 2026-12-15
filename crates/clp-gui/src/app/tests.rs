@@ -1534,3 +1534,158 @@ fn time_travel_scrub_renders_historical_ladder_without_mutating_live_plc() -> Te
     assert_eq!(sched_on.snapshot.read(km)?, Value::Bool(true));
     Ok(())
 }
+
+#[test]
+fn header_layout_does_not_overlap_on_narrow_or_wide_viewports() -> TestResult {
+    let inspect_header =
+        |app: &mut Workbench, w: usize, h: usize| -> Result<(Vec<(String, Rect)>, Rect), String> {
+            let ctx = Context::default();
+            Workbench::configure(&ctx);
+            let mut shapes = Vec::new();
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(viewport(w, h), |ui| app.show(ui));
+                output.textures_delta.clear();
+                shapes = output.shapes;
+            }
+            let run_rect = app
+                .tutorial_anchors
+                .run
+                .ok_or_else(|| "missing Executar button rect".to_owned())?;
+            let header_bottom = run_rect.bottom() + 12.0;
+            let mut texts = Vec::new();
+            for item in &shapes {
+                if let egui::Shape::Text(text) = &item.shape {
+                    let rect = text.visual_bounding_rect();
+                    if rect.bottom() <= header_bottom {
+                        let value = text.galley.text().to_owned();
+                        if !value.trim().is_empty() {
+                            texts.push((value, rect));
+                        }
+                    }
+                }
+            }
+            Ok((texts, run_rect))
+        };
+
+    let assert_no_overlaps = |label_ctx: &str,
+                              w: usize,
+                              texts: &[(String, Rect)],
+                              run_rect: Rect| {
+        assert!(
+            run_rect.left() >= 0.0 && run_rect.right() <= w as f32,
+            "{label_ctx}: Executar button out of viewport: {run_rect:?}"
+        );
+        for (i, (name_a, rect_a)) in texts.iter().enumerate() {
+            assert!(
+                rect_a.left() >= 0.0 && rect_a.right() <= w as f32 + 1.0,
+                "{label_ctx}: header label '{name_a}' clips viewport ({w}): {rect_a:?}"
+            );
+            if name_a != "Executar" {
+                assert!(
+                    !run_rect.intersects(*rect_a),
+                    "{label_ctx}: Executar button {run_rect:?} overlaps '{name_a}' {rect_a:?}"
+                );
+            }
+            for (name_b, rect_b) in &texts[i + 1..] {
+                assert!(
+                    !rect_a.intersects(*rect_b),
+                    "{label_ctx}: header labels '{name_a}' {rect_a:?} and '{name_b}' {rect_b:?} overlap"
+                );
+            }
+        }
+    };
+
+    let find = |texts: &[(String, Rect)], needle: &str| -> Result<Rect, String> {
+        texts
+            .iter()
+            .find(|(text, _)| text == needle)
+            .map(|(_, rect)| *rect)
+            .ok_or_else(|| format!("missing header label '{needle}' in {texts:?}"))
+    };
+
+    // 1. Narrow viewport (920 x 620, conveyor lesson from docs capture): clean two-row header.
+    let mut narrow = Workbench::from_lesson("conveyor")?;
+    let (narrow_texts, narrow_run) = inspect_header(&mut narrow, 920, 620)?;
+    assert_no_overlaps("conveyor 920x620", 920, &narrow_texts, narrow_run);
+    let narrow_sim = find(&narrow_texts, "Simulação")?;
+    let narrow_exec = find(&narrow_texts, "Executar")?;
+    let narrow_help = find(&narrow_texts, "?")?;
+    assert!(
+        narrow_run.top() > narrow_sim.bottom(),
+        "920x620 must place transport/action controls cleanly below menu row: run={narrow_run:?}, sim={narrow_sim:?}"
+    );
+    assert!(
+        (narrow_exec.center().y - narrow_help.center().y).abs() < 8.0,
+        "920x620 controls should share the second row cleanly: exec={narrow_exec:?}, help={narrow_help:?}"
+    );
+    for (left_name, right_name) in [
+        ("clpsim", "Arquivo"),
+        ("Arquivo", "Simulação"),
+        ("Executar", "Pausa"),
+        ("Pausa", "Passo"),
+        ("Passo", "Parar"),
+        ("Parar", "1×"),
+        ("1×", "Fases"),
+        ("Fases", "Escuro"),
+        ("Escuro", "Trilha"),
+        ("Trilha", "?"),
+    ] {
+        let left = find(&narrow_texts, left_name)?;
+        let right = find(&narrow_texts, right_name)?;
+        assert!(
+            left.right() < right.left(),
+            "920x620 order broken between '{left_name}' {left:?} and '{right_name}' {right:?}"
+        );
+    }
+
+    // 2. Wide viewport (1280 x 800): identical single-row header with zero overlap.
+    let mut wide = Workbench::from_lesson("conveyor")?;
+    let (wide_texts, wide_run) = inspect_header(&mut wide, 1280, 800)?;
+    assert_no_overlaps("conveyor 1280x800", 1280, &wide_texts, wide_run);
+    let wide_logo = find(&wide_texts, "clpsim")?;
+    let wide_sim = find(&wide_texts, "Simulação")?;
+    let wide_clock = find(&wide_texts, "00:00.00")?;
+    let wide_help = find(&wide_texts, "?")?;
+    assert!(
+        (wide_logo.center().y - wide_run.center().y).abs() < 8.0
+            && (wide_run.center().y - wide_help.center().y).abs() < 8.0,
+        "1280x800 must stay on a single row: logo={wide_logo:?}, run={wide_run:?}, help={wide_help:?}"
+    );
+    assert!(
+        wide_sim.right() < wide_clock.left() && wide_clock.right() < wide_run.left(),
+        "1280x800 left menus/clock must stay clear of Executar: sim={wide_sim:?}, clock={wide_clock:?}, run={wide_run:?}"
+    );
+
+    // 3. Stress case with stars (Trilha ★36), slow scan (Fases ✓) and widest speed label ("Pausa")
+    // across narrow, breakpoint, and wide viewports.
+    let mut stressed = Workbench::from_lesson("conveyor")?;
+    for lesson in LESSONS.iter().take(12) {
+        stressed.progress.record_stars(lesson.id, 3);
+    }
+    stressed.slow_scan = true;
+    stressed.speed = Speed::Paused;
+    for (w, h) in [
+        (640, 480),
+        (920, 620),
+        (1024, 768),
+        (1279, 800),
+        (1280, 800),
+        (1400, 880),
+    ] {
+        let (texts, run_rect) = inspect_header(&mut stressed, w, h)?;
+        assert_no_overlaps(&format!("stressed {w}x{h}"), w, &texts, run_rect);
+        let _ = find(&texts, "Fases ✓")?;
+        let _ = find(&texts, "Trilha ★36")?;
+        if w >= 1280 {
+            let logo = find(&texts, "clpsim")?;
+            let help = find(&texts, "?")?;
+            assert!(
+                (logo.center().y - run_rect.center().y).abs() < 8.0
+                    && (run_rect.center().y - help.center().y).abs() < 8.0,
+                "stressed {w}x{h} must remain single-row: logo={logo:?}, run={run_rect:?}, help={help:?}"
+            );
+        }
+    }
+
+    Ok(())
+}
