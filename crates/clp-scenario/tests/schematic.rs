@@ -138,7 +138,9 @@ fn every_device_has_the_symbol_of_its_port_and_only_a_port_that_rests_at_one_is_
                 .ok_or_else(|| format!("{}: porta {}", lesson.id, device.port))?;
             let analog = !matches!(port.initial, Value::Bool(_));
             let expected = match (port.direction, port.name) {
+                (Direction::Control, _) if analog => DeviceSymbol::Analog,
                 (Direction::Control, "estop") => DeviceSymbol::PushNc,
+                (Direction::Control, "car") => DeviceSymbol::Sensor,
                 (Direction::Control, "permit") => DeviceSymbol::Selector,
                 (Direction::Control, name) if name.starts_with("sel_") => DeviceSymbol::Selector,
                 (Direction::Control, _) => DeviceSymbol::Push,
@@ -162,5 +164,60 @@ fn every_device_has_the_symbol_of_its_port_and_only_a_port_that_rests_at_one_is_
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn indicator_lamps_and_analog_controls_get_their_own_symbols()
+-> Result<(), Box<dyn std::error::Error>> {
+    let symbol = |lesson: &str,
+                  port: &str,
+                  input: bool|
+     -> Result<Option<DeviceSymbol>, Box<dyn std::error::Error>> {
+        let lesson = LESSONS
+            .iter()
+            .find(|item| item.id == lesson)
+            .ok_or("aula ausente")?;
+        let model = electrical(&lesson.project()?)?;
+        let devices = if input { &model.inputs } else { &model.outputs };
+        Ok(devices.iter().find(|d| d.port == port).map(|d| d.symbol))
+    };
+    // A lamp is an H, never the coil of a contactor.
+    for (lesson, port) in [
+        ("filling", "batch"),
+        ("pumps", "alarm"),
+        ("parking", "full_sign"),
+        ("coldroom", "warning"),
+        ("gate", "lamp"),
+        ("panel", "lamp_run"),
+        ("traffic", "walk"),
+    ] {
+        assert_eq!(
+            symbol(lesson, port, false)?,
+            Some(DeviceSymbol::Lamp),
+            "{lesson}: {port}"
+        );
+    }
+    // The compressor, the pumps and the belts are still contactor coils.
+    for (lesson, port) in [
+        ("coldroom", "compressor"),
+        ("pumps", "pump1"),
+        ("filling", "belt"),
+    ] {
+        assert_eq!(
+            symbol(lesson, port, false)?,
+            Some(DeviceSymbol::Coil),
+            "{lesson}: {port}"
+        );
+    }
+    // The oven sliders are analog signals; the car at the gate is a photocell.
+    for port in ["manual", "setpoint"] {
+        assert_eq!(
+            symbol("oven", port, true)?,
+            Some(DeviceSymbol::Analog),
+            "oven: {port}"
+        );
+    }
+    assert_eq!(symbol("gate", "car", true)?, Some(DeviceSymbol::Sensor));
     Ok(())
 }

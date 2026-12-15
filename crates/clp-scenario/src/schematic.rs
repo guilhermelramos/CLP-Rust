@@ -56,21 +56,28 @@ pub fn control_rests_closed(port: &str) -> bool {
 
 fn input_symbol(port: &str, analog: bool, control: bool) -> Symbol {
     match (control, analog) {
-        (true, _) if control_rests_closed(port) => Symbol::PushNc,
-        (true, _) if port.starts_with("sel_") || port == "permit" => Symbol::Selector,
-        (true, _) => Symbol::Push,
+        // A setpoint or manual-output slider is an analog signal, not a pushbutton.
+        (true, true) => Symbol::Analog,
+        (true, false) if control_rests_closed(port) => Symbol::PushNc,
+        (true, false) if port.starts_with("sel_") || port == "permit" => Symbol::Selector,
+        // The car in front of the gate is a photocell that the panel lets the student simulate.
+        (true, false) if port == "car" => Symbol::Sensor,
+        (true, false) => Symbol::Push,
         (false, true) => Symbol::Analog,
         (false, false) if port == "thermal" => Symbol::Thermal,
         (false, false) => Symbol::Sensor,
     }
 }
 
+/// Indicator lamps of the plants. A name that starts with one of these prefixes is a lamp too.
+const LAMP_PORTS: [&str; 4] = ["batch", "alarm", "full_sign", "warning"];
+
 fn output_symbol(port: &str, analog: bool) -> Symbol {
     let lamp = ["lamp", "red", "yellow", "green", "walk"];
     let solenoid = ["valve", "dose", "drain", "extend", "reject"];
     if analog {
         Symbol::Drive
-    } else if lamp.iter().any(|p| port.starts_with(p)) {
+    } else if LAMP_PORTS.contains(&port) || lamp.iter().any(|p| port.starts_with(p)) {
         Symbol::Lamp
     } else if port == "horn" {
         Symbol::Horn
