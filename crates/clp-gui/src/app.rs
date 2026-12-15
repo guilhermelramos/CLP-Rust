@@ -1,6 +1,7 @@
 use crate::{Cursor, Editor, grid, platform, style::*};
 use clp_core::{
-    Address, Area, DataType, Mode, Outcome, PhaseOutcome, ProcessImage, ScanPhase, Speed, Value,
+    Address, Area, DataType, Mode, Outcome, PhaseOutcome, ProcessImage, ScanPhase, Snapshot, Speed,
+    Value,
 };
 use clp_ladder::{Diagram, Element, resolve};
 use clp_plant::{Direction, Fault};
@@ -70,6 +71,17 @@ pub(super) enum AfterOpen {
     None,
     Practice,
     StartHunt(u64),
+}
+
+const TIMELINE_CAPACITY: usize = 600;
+
+#[derive(Clone)]
+pub(super) struct TimelineEntry {
+    pub(super) id: u64,
+    pub(super) time_ms: u64,
+    pub(super) scan: u64,
+    pub(super) powered: bool,
+    pub(super) snapshot: Snapshot,
 }
 
 enum Pending {
@@ -166,6 +178,10 @@ pub struct Workbench {
     slow_scan: bool,
     slow_auto: bool,
     slow_elapsed: f32,
+    timeline: VecDeque<TimelineEntry>,
+    next_timeline_id: u64,
+    scrub_id: Option<u64>,
+    scrub_clamped: bool,
 }
 
 impl Workbench {
@@ -186,6 +202,14 @@ impl Workbench {
         let wiring_edit = project.wiring.clone();
         let source = project.program.to_string();
         let references = build_references(&project);
+        let mut timeline = VecDeque::with_capacity(TIMELINE_CAPACITY);
+        timeline.push_back(TimelineEntry {
+            id: 0,
+            time_ms: sim.now_ms,
+            scan: sim.plc.clock.scans,
+            powered: sim.plant.powered(),
+            snapshot: sim.plc.snapshot(),
+        });
         let mut app = Self {
             editor: Editor::new(project),
             sim,
@@ -257,6 +281,10 @@ impl Workbench {
             slow_scan: false,
             slow_auto: false,
             slow_elapsed: 0.0,
+            timeline,
+            next_timeline_id: 1,
+            scrub_id: None,
+            scrub_clamped: false,
         };
         app.prepare_monitor();
         if let Some(error) = problem {
@@ -507,6 +535,95 @@ impl Workbench {
         }
         self.last_notice = None;
         self.pulses.clear();
+        self.scrub_id = None;
+        self.scrub_clamped = false;
+        self.timeline.clear();
+        self.capture_snapshot();
+    }
+
+    pub(super) fn capture_snapshot(&mut self) {
+        let time_ms = self.sim.now_ms;
+        let scan = self.sim.plc.clock.scans;
+        let powered = self.sim.plant.powered();
+        let snapshot = self.sim.plc.snapshot();
+        if let Some(last) = self.timeline.back_mut()
+            && last.time_ms == time_ms
+            && last.scan == scan
+            && last.powered == powered
+        {
+            last.snapshot = snapshot;
+            return;
+        }
+        let id = self.next_timeline_id;
+        self.next_timeline_id = self.next_timeline_id.saturating_add(1);
+        if self.timeline.len() == TIMELINE_CAPACITY {
+            self.timeline.pop_front();
+        }
+        self.timeline.push_back(TimelineEntry {
+            id,
+            time_ms,
+            scan,
+            powered,
+            snapshot,
+        });
+    }
+
+    pub(super) fn inspected_entry(&self) -> Option<&TimelineEntry> {
+        self.scrub_id
+            .and_then(|id| self.timeline.iter().find(|entry| entry.id == id))
+    }
+
+    pub(super) fn inspected_snapshot(&self) -> Option<&Snapshot> {
+        self.inspected_entry().map(|entry| &entry.snapshot)
+    }
+
+    pub(super) fn inspected_time_ms(&self) -> Option<u64> {
+        self.inspected_entry().map(|entry| entry.time_ms)
+    }
+
+    pub(super) fn scrub_to_time(&mut self, seconds: f64) {
+        let target_ms = (seconds.max(0.0) * 1000.0).round() as u64;
+        let Some(oldest) = self.timeline.front() else {
+            return;
+        };
+        // Pick the latest state at or before target_ms so inspection never jumps into a future state.
+        let chosen = self
+            .timeline
+            .iter()
+            .rev()
+            .find(|entry| entry.time_ms <= target_ms)
+            .unwrap_or(oldest);
+        self.scrub_id = Some(chosen.id);
+        self.scrub_clamped = target_ms < oldest.time_ms;
+        self.playing = false;
+    }
+
+    pub(super) fn step_scrub(&mut self, delta: isize) {
+        if self.timeline.is_empty() {
+            return;
+        }
+        let pos = self
+            .scrub_id
+            .and_then(|id| self.timeline.iter().position(|entry| entry.id == id))
+            .unwrap_or(self.timeline.len() - 1);
+        let next = (pos as isize + delta).clamp(0, self.timeline.len() as isize - 1) as usize;
+        self.scrub_id = Some(self.timeline[next].id);
+        self.scrub_clamped = false;
+        self.playing = false;
+    }
+
+    pub(super) fn exit_time_travel(&mut self) {
+        self.scrub_id = None;
+        self.scrub_clamped = false;
+    }
+
+    pub(super) fn restart_plc(&mut self, cold: bool, title: &str) {
+        self.playing = false;
+        let result = self.sim.restart(cold);
+        self.record_result(result);
+        self.reset_monitor();
+        self.prepare_monitor();
+        self.log(title, false);
     }
 
     fn recompile(&mut self) -> bool {
@@ -542,6 +659,7 @@ impl Workbench {
         if self.compiled != Some(self.editor.revision) {
             self.playing = false;
             self.slow_auto = false;
+            self.exit_time_travel();
             self.demonstration = None;
             if self.sim.plc.mode() != Mode::Program {
                 let result = self.sim.mode(Mode::Program);
@@ -558,6 +676,7 @@ impl Workbench {
         }
         let result = self.sim.mode(mode);
         if self.record_result(result).is_some() {
+            self.exit_time_travel();
             if mode == Mode::Run && self.slow_scan {
                 self.playing = false;
                 self.slow_auto = true;
@@ -806,6 +925,7 @@ impl Workbench {
             self.mode(Mode::Stop);
         }
         self.playing = false;
+        self.exit_time_travel();
         self.scan(true);
     }
     fn play_lesson(&mut self) {
@@ -831,6 +951,7 @@ impl Workbench {
                 self.log(format!("Ponto de parada na rede {}", i + 1), false);
             }
             Ok(_) => {
+                self.capture_snapshot();
                 self.sample();
                 for (i, (address, message)) in [
                     (clp_core::OVERFLOW, "Estouro numérico · $OVERFLOW"),
@@ -949,6 +1070,15 @@ impl Workbench {
                         .inner_margin(Margin::symmetric(14, 5)),
                 )
                 .show(ui, |ui| self.slow_scan_bar(ui));
+        }
+        if self.inspected_snapshot().is_some() {
+            Panel::top("time_travel")
+                .frame(
+                    Frame::NONE
+                        .fill(p.amber.gamma_multiply(0.16))
+                        .inner_margin(Margin::symmetric(14, 5)),
+                )
+                .show(ui, |ui| self.time_travel_bar(ui));
         }
         Panel::bottom("status")
             .frame(

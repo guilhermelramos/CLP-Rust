@@ -507,12 +507,7 @@ impl Workbench {
                 } else {
                     "Partida a quente"
                 };
-                self.playing = false;
-                self.reset_monitor();
-                self.prepare_monitor();
-                let result = self.sim.restart(cold);
-                self.record_result(result);
-                self.log(title, false);
+                self.restart_plc(cold, title);
             }
             CommandAction::PlayScenario => self.play_lesson(),
             CommandAction::ToggleExercise => self.exercise_toggle(),

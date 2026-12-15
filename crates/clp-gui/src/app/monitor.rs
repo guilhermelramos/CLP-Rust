@@ -1,6 +1,6 @@
 use super::*;
 use eframe::egui::{Align2, FontId, Rect, Sense, pos2};
-use egui_plot::{Line, Plot};
+use egui_plot::{Line, Plot, VLine};
 
 impl Workbench {
     pub(super) fn prepare_monitor(&mut self) {
@@ -78,7 +78,11 @@ impl Workbench {
                     self.play_lesson();
                 }
                 if self.dock == Dock::Trend || self.dock == Dock::Bits {
-                    ui.label(RichText::new("Tempo em segundos").size(13.0).color(p.sub));
+                    ui.label(
+                        RichText::new("Clique no gráfico para voltar no tempo (s)")
+                            .size(12.5)
+                            .color(p.sub),
+                    );
                 }
             });
         });
@@ -113,8 +117,10 @@ impl Workbench {
         let p = palette(ui);
         let h = ui.available_height().max(45.0);
         let w = (ui.available_width() - 260.0).max(100.0);
+        let scrub_time = self.inspected_time_ms().map(|ms| ms as f64 / 1000.0);
+        let mut clicked_time = None;
         ui.horizontal_top(|ui| {
-            Plot::new(("trend", self.editor.project.active, self.compiled))
+            let plot_resp = Plot::new(("trend", self.editor.project.active, self.compiled))
                 .width(w)
                 .height(h)
                 .include_y(0.0)
@@ -159,7 +165,16 @@ impl Workbench {
                             );
                         }
                     }
+                    if let Some(t) = scrub_time {
+                        plot.vline(VLine::new("Instante", t).color(p.amber).width(2.0));
+                    }
+                    if (plot.response().clicked() || plot.response().dragged())
+                        && let Some(coord) = plot.pointer_coordinate()
+                    {
+                        clicked_time = Some(coord.x);
+                    }
                 });
+            let _ = plot_resp;
             ui.separator();
             ui.vertical(|ui| {
                 ui.set_min_width(210.0);
@@ -185,6 +200,7 @@ impl Workbench {
                 });
                 let mut jump = None;
                 let plotted: Vec<Address> = self.plotted.iter().copied().collect();
+                let snap = self.inspected_snapshot().cloned();
                 ScrollArea::vertical()
                     .id_salt("legend")
                     .max_height((h - 35.0).max(20.0))
@@ -217,7 +233,12 @@ impl Workbench {
                                         if lbl.clicked() {
                                             jump = Some(addr);
                                         }
-                                        if let Ok(v) = self.sim.plc.memory.read(addr) {
+                                        let value = if let Some(s) = &snap {
+                                            s.read(addr).ok()
+                                        } else {
+                                            self.sim.plc.memory.read(addr).ok()
+                                        };
+                                        if let Some(v) = value {
                                             ui.monospace(display(v));
                                         }
                                     });
@@ -233,6 +254,11 @@ impl Workbench {
                 }
             });
         });
+        if let Some(t) = clicked_time
+            && !self.timeline.is_empty()
+        {
+            self.scrub_to_time(t);
+        }
     }
 
     fn bits(&mut self, ui: &mut Ui) {
@@ -241,6 +267,8 @@ impl Workbench {
         let start = (end - 15.0).max(0.0);
         let mut jump = None;
         let mut hovered = None;
+        let scrub_t = self.inspected_time_ms().map(|ms| ms as f32 / 1000.0);
+        let mut clicked_t = None;
         ScrollArea::vertical().id_salt("bits").show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             let mut first = true;
@@ -250,13 +278,10 @@ impl Workbench {
                 }
                 let (r, response) = ui.allocate_exact_size(
                     vec2(ui.available_width(), if first { 45.0 } else { 26.0 }),
-                    Sense::click(),
+                    Sense::click_and_drag(),
                 );
                 if response.hovered() {
                     hovered = Some(a);
-                }
-                if response.clicked() {
-                    jump = Some(a);
                 }
                 let linked = self
                     .hovered_address
@@ -265,6 +290,16 @@ impl Workbench {
                 let l = r.left() + 190.0;
                 let width = (r.right() - l - 16.0).max(1.0);
                 let x = |t: f32| l + width * (t - start) / (end - start);
+                if (response.clicked() || response.dragged())
+                    && let Some(pos) = response.interact_pointer_pos()
+                {
+                    if pos.x >= l {
+                        let frac = ((pos.x - l) / width).clamp(0.0, 1.0);
+                        clicked_t = Some((start + frac * (end - start)) as f64);
+                    } else if response.clicked() {
+                        jump = Some(a);
+                    }
+                }
                 let p = ui.painter();
                 if linked {
                     let band = Rect::from_min_max(pos2(r.left(), r.bottom() - 24.0), r.max);
@@ -314,8 +349,16 @@ impl Workbench {
                         ),
                     ));
                 }
+                if let Some(st) = scrub_t
+                    && st >= start
+                    && st <= end
+                {
+                    p.vline(x(st), r.y_range(), Stroke::new(2.0, pal.amber));
+                }
                 response
-                    .on_hover_text("Clique para ir à rede no Ladder")
+                    .on_hover_text(
+                        "Clique no nome para ir à rede no Ladder; clique na onda para voltar no tempo",
+                    )
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
             }
         });
@@ -324,6 +367,11 @@ impl Workbench {
         }
         if let Some(a) = jump {
             self.jump_to_address(a);
+        }
+        if let Some(t) = clicked_t
+            && !self.timeline.is_empty()
+        {
+            self.scrub_to_time(t);
         }
     }
 

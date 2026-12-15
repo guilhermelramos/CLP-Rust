@@ -85,12 +85,7 @@ impl Workbench {
                 ui.separator();
                 for (cold, title) in [(false, "Partida a quente"), (true, "Partida a frio")] {
                     if ui.button(title).clicked() {
-                        self.playing = false;
-                        self.reset_monitor();
-                        self.prepare_monitor();
-                        let result = self.sim.restart(cold);
-                        self.record_result(result);
-                        self.log(title, false);
+                        self.restart_plc(cold, title);
                         ui.close();
                     }
                 }
@@ -350,6 +345,72 @@ impl Workbench {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.small_button("Sair").clicked() {
                     self.exit_slow_scan();
+                }
+            });
+        });
+    }
+
+    pub(super) fn time_travel_bar(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
+        let Some(entry) = self.inspected_entry().cloned() else {
+            return;
+        };
+        let total = self.timeline.len();
+        let mut idx = self
+            .timeline
+            .iter()
+            .position(|e| e.id == entry.id)
+            .unwrap_or(total.saturating_sub(1));
+        let heading = if entry.powered {
+            format!(
+                "Voltar no tempo · t = {:.2} s (Scan {})",
+                entry.time_ms as f64 / 1000.0,
+                entry.scan
+            )
+        } else {
+            format!(
+                "Voltar no tempo · t = {:.2} s (Sem energia)",
+                entry.time_ms as f64 / 1000.0
+            )
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(label(heading, 13.0, p.amber));
+            if ui
+                .small_button("◀")
+                .on_hover_text("Instante anterior")
+                .clicked()
+            {
+                self.step_scrub(-1);
+            }
+            if total > 1 {
+                let mut pos = idx;
+                if ui
+                    .add(egui::Slider::new(&mut pos, 0..=(total - 1)).show_value(false))
+                    .changed()
+                {
+                    idx = pos;
+                    self.scrub_id = Some(self.timeline[idx].id);
+                    self.scrub_clamped = false;
+                }
+            }
+            if ui
+                .small_button("▶")
+                .on_hover_text("Próximo instante")
+                .clicked()
+            {
+                self.step_scrub(1);
+            }
+            let note = if self.scrub_clamped {
+                "Instante mais antigo mantido no histórico (600 amostras)."
+            } else if !entry.powered {
+                "CLP sem energia nesse instante (saídas desligadas)."
+            } else {
+                "O Ladder exibe o estado gravado nesse instante."
+            };
+            ui.label(RichText::new(note).size(12.0).color(p.sub));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.add(button("Voltar ao presente", p.blue)).clicked() {
+                    self.exit_time_travel();
                 }
             });
         });
@@ -619,7 +680,9 @@ impl Workbench {
         let share = self.share_progress();
         ui.horizontal(|ui| {
             let mode = self.sim.plc.mode();
-            let (name, color) = if !self.sim.plant.powered() {
+            let (name, color) = if self.inspected_snapshot().is_some() {
+                ("Inspeção", p.amber)
+            } else if !self.sim.plant.powered() {
                 ("Sem energia", p.red)
             } else if self.sim.plc.fault().is_some() {
                 ("Falha", p.red)
@@ -695,6 +758,7 @@ impl Workbench {
             self.pending = None;
             self.search_open = false;
             self.command_palette = false;
+            self.exit_time_travel();
             return;
         }
         if ctx.input_mut(|i| {
