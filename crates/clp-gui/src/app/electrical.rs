@@ -248,6 +248,9 @@ impl Workbench {
         if !control || self.editor.project.panel.is_some() {
             return (Action::None, "");
         }
+        if device.symbol == DeviceSymbol::Analog {
+            return (Action::None, "Ajuste este valor no painel da planta.");
+        }
         if matches!(
             device.port,
             "permit" | "automatic" | "estop" | "sel_manual" | "sel_auto" | "car"
