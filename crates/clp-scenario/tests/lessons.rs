@@ -525,3 +525,19 @@ fn the_tank_keeps_filling_after_a_stop_and_start_in_the_middle() -> Result<(), E
     assert!(on(&sim, "PUMP")?, "fills again at LOW");
     Ok(())
 }
+
+/// The first cycle belongs to pump 1 and the lead then changes at the end of each cycle
+/// (D-2): the lesson that forces RUN1 off while PUMP1 tries to start depends on it.
+#[test]
+fn the_pumps_start_with_pump_1_and_alternate_after_each_cycle() -> Result<(), Error> {
+    let mut sim = Simulation::new(&example("pumps")?)?;
+    sim.mode(Mode::Run)?;
+    for (first, second) in [("PUMP1", "PUMP2"), ("PUMP2", "PUMP1"), ("PUMP1", "PUMP2")] {
+        wait_until(&mut sim, |sim| on(sim, "DEMAND"))?;
+        run_for(&mut sim, 500)?;
+        assert!(on(&sim, first)?, "{first} leads this cycle");
+        assert!(!on(&sim, second)?, "{second} waits");
+        wait_until(&mut sim, |sim| Ok(!on(sim, "DEMAND")?))?;
+    }
+    Ok(())
+}

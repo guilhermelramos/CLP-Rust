@@ -36,17 +36,17 @@ FAIL1 = "M0.2"
 FAIL2 = "M0.3"
 NEXT = "M0.4"
 
-# A bomba 2 trava antes do ciclo das 41 s; o aluno repara e reconhece a falha depois.
+# A bomba 1 trava antes do ciclo das 41 s, em que ela é a principal; o aluno repara e reconhece a falha depois.
 [[events]]
 at_ms = 40000
 action = "fault"
-target = "pump2"
+target = "pump1"
 fault = "unresponsive"
 
 [[events]]
 at_ms = 56000
 action = "clear"
-target = "pump2"
+target = "pump1"
 
 [[events]]
 at_ms = 57000
@@ -69,8 +69,8 @@ message = "Ao chegar no nível alto uma bomba deve ligar e esvaziar o poço."
 [[assertions]]
 kind = "at"
 at_ms = 25000
-expr = "DEMAND && PUMP1 && !PUMP2"
-message = "A bomba principal deve alternar a cada ciclo: neste ciclo é a 1."
+expr = "DEMAND && PUMP2 && !PUMP1"
+message = "A bomba principal deve alternar a cada ciclo: o primeiro ciclo é da 1, este é da 2."
 
 [[assertions]]
 kind = "at"
@@ -81,20 +81,20 @@ message = "O rodízio deve igualar as horas de uso das duas bombas."
 [[assertions]]
 kind = "at"
 at_ms = 45000
-expr = "FAIL2 && PUMP1 && !PUMP2 && ALARM"
-message = "Sem vazão da bomba 2 por 2 s, registre a falha, ligue a reserva e acione o alarme."
+expr = "FAIL1 && PUMP2 && !PUMP1 && ALARM"
+message = "Sem vazão da bomba 1 por 2 s, registre a falha, ligue a reserva e acione o alarme."
 
 [[assertions]]
 kind = "at"
 at_ms = 58000
-expr = "!FAIL2 && !ALARM"
+expr = "!FAIL1 && !ALARM"
 message = "Depois do reparo e do reconhecimento o alarme deve apagar."
 
 [[assertions]]
 kind = "at"
 at_ms = 82000
-expr = "PUMP2 && !PUMP1 && RUN2"
-message = "A bomba 2 reparada deve voltar ao rodízio."
+expr = "PUMP1 && !PUMP2 && RUN1"
+message = "A bomba 1 reparada deve voltar ao rodízio."
 
 [[assertions]]
 kind = "always"
