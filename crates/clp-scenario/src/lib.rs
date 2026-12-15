@@ -1,6 +1,7 @@
 //! One time base for the headless runner, programming exercises and live GUI.
 mod assertions;
 mod conversion;
+pub mod hunt;
 mod runner;
 mod simulation;
 mod storage;

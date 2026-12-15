@@ -127,3 +127,42 @@ fn run_shows_the_requested_hint_tier_only_for_failed_checks() -> Result {
     assert!(!none.contains("Dica"));
     Ok(())
 }
+
+#[test]
+fn hunt_scores_the_answer_and_shows_the_key_only_when_wrong() -> Result {
+    let scenario = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("scenarios")
+        .join("motor.toml");
+    let project = clp_scenario::Project::load(&scenario)?;
+    let mut sim = clp_scenario::Simulation::new(&project)?;
+    let (port, fault) = clp_scenario::hunt::Hunt::start(&mut sim, 11)?.reveal();
+    let right = format!("{port}:{fault:?}");
+    let run = |answer: &str| {
+        cli()
+            .arg("hunt")
+            .arg(&scenario)
+            .args(["--seed", "11", "--seconds", "20", "--forcings", "2"])
+            .args(["--answer", answer])
+            .output()
+    };
+    let good = run(&right)?;
+    assert!(good.status.success());
+    let text = String::from_utf8(good.stdout)?;
+    assert!(text.ends_with(",true,true,20,2,800\n"), "{text}");
+    assert!(good.stderr.is_empty());
+    let bad = run("nowhere:overload")?;
+    assert!(String::from_utf8(bad.stdout)?.ends_with(",false,false,20,2,0\n"));
+    assert!(String::from_utf8(bad.stderr)?.contains("Gabarito"));
+    assert!(
+        !cli()
+            .args(["hunt"])
+            .arg(&scenario)
+            .output()?
+            .status
+            .success()
+    );
+    Ok(())
+}

@@ -85,6 +85,39 @@ fn main() -> Result<()> {
             println!("PASS · {} asserções", report.checks.len());
             Ok(())
         }
+        Command::Hunt {
+            scenario,
+            seed,
+            answer,
+            seconds,
+            forcings,
+        } => {
+            let project = clp_scenario::Project::load(scenario)?;
+            let mut sim = clp_scenario::Simulation::new(&project)?;
+            let mut hunt = clp_scenario::hunt::Hunt::start(&mut sim, seed)?;
+            let Some(answer) = answer else {
+                println!(
+                    "{} suspeitas · responda com --answer porta:falha",
+                    clp_scenario::hunt::Hunt::suspects(&sim).len()
+                );
+                return Ok(());
+            };
+            let (port, fault) = clp_scenario::hunt::parse_answer(&answer)?;
+            let verdict = hunt.grade(&port, fault, seconds.saturating_mul(1000), forcings);
+            let (real_port, real_fault) = hunt.reveal();
+            println!("seed,answer,port_ok,kind_ok,seconds,forcings,score");
+            println!(
+                "{seed},{port}:{},{},{},{seconds},{forcings},{}",
+                answer.split_once(':').map_or("", |(_, kind)| kind.trim()),
+                verdict.port_ok,
+                verdict.kind_ok,
+                verdict.score
+            );
+            if !verdict.correct() {
+                eprintln!("Gabarito: {real_port}:{real_fault:?}");
+            }
+            Ok(())
+        }
         Command::Demo { profile } => demo(&profile),
         Command::Check { program, profile } => {
             let profile = load_profile(&profile)?;
