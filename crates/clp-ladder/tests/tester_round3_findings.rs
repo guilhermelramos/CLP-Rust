@@ -8,7 +8,6 @@ use std::error::Error;
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
 #[test]
-#[ignore = "D-9 (dúvida): SnapshotHistory mantém o snapshot do scan 0 da execução anterior após Plc::restart"]
 fn snapshot_history_resets_after_restart() -> Result<()> {
     let profile = Profile::builtin("siemens")?;
     let compiled = compile(&"ADD(MW0, 1, MW0)".parse()?, &profile, &Tags::new())?;

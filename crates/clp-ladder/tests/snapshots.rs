@@ -322,3 +322,51 @@ fn history_keeps_every_nth_scan_in_a_bounded_ring() -> Result {
     assert_eq!(history.latest(), Some(&plc.snapshot()));
     Ok(())
 }
+
+#[test]
+fn history_discards_previous_run_after_restart() -> Result {
+    let word = at(Area::Word, 0);
+    let mut plc = loaded("ADD(MW0, 1, MW0)")?;
+    let mut history = SnapshotHistory::new(5, 4)?;
+    plc.set_mode(Mode::Run)?;
+    assert!(history.capture(&plc));
+    for _ in 0..8 {
+        plc.scan()?;
+        history.capture(&plc);
+    }
+    let scans: Vec<u64> = history.snapshots().map(|s| s.clock().scans).collect();
+    assert_eq!(scans, [0, 5]);
+    assert_eq!(
+        history.at_scan(0).and_then(|s| s.read(word).ok()),
+        Some(Value::Int(0))
+    );
+
+    plc.restart(true);
+    plc.memory.write(word, Value::Int(100))?;
+    plc.set_mode(Mode::Run)?;
+    assert!(history.capture(&plc));
+    let scans: Vec<u64> = history.snapshots().map(|s| s.clock().scans).collect();
+    assert_eq!(scans, [0]);
+    assert_eq!(
+        history.at_scan(0).and_then(|s| s.read(word).ok()),
+        Some(Value::Int(100))
+    );
+    assert_eq!(history.latest(), Some(&plc.snapshot()));
+
+    for _ in 0..5 {
+        plc.scan()?;
+    }
+    assert!(history.capture(&plc));
+    assert_eq!(
+        history.at_scan(5).and_then(|s| s.read(word).ok()),
+        Some(Value::Int(105))
+    );
+
+    // A capture off the sampling grid still notices the new generation.
+    plc.restart(false);
+    plc.set_mode(Mode::Run)?;
+    plc.scan()?;
+    assert!(!history.capture(&plc));
+    assert!(history.is_empty());
+    Ok(())
+}

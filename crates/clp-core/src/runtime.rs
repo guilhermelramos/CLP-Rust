@@ -139,6 +139,7 @@ pub struct Plc {
     last_phase: Option<ScanPhase>,
     stack: Vec<usize>,
     cost: u64,
+    generation: u64,
 }
 
 impl Plc {
@@ -161,6 +162,7 @@ impl Plc {
             stack: Vec::new(),
             cost: 0,
             last_cost_us: 0,
+            generation: 0,
         })
     }
 
@@ -233,7 +235,12 @@ impl Plc {
             stack: self.stack.clone(),
             cost: self.cost,
             last_cost_us: self.last_cost_us,
+            generation: self.generation,
         }
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Restores a snapshot captured from a PLC with the same compiled
@@ -254,10 +261,12 @@ impl Plc {
         self.stack = snapshot.stack.clone();
         self.cost = snapshot.cost;
         self.last_cost_us = snapshot.last_cost_us;
+        self.generation = snapshot.generation;
         Ok(())
     }
 
     pub fn restart(&mut self, cold: bool) {
+        self.generation = self.generation.wrapping_add(1);
         self.mode = Mode::Stop;
         self.paused = false;
         self.suspended = false;

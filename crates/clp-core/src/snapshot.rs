@@ -136,6 +136,7 @@ pub struct Snapshot {
     pub(crate) stack: Vec<usize>,
     pub(crate) cost: u64,
     pub(crate) last_cost_us: u64,
+    pub(crate) generation: u64,
 }
 
 impl Snapshot {
@@ -179,7 +180,8 @@ impl Snapshot {
 /// Bounded ring of snapshots captured at scans that are multiples of `every`.
 /// Capture is deterministic and ignores repeated or out-of-order scans; going
 /// back in time with [`Plc::restore`] discards future entries at the next
-/// matching capture.
+/// matching capture. A [`Plc::restart`] starts a new generation, so the next
+/// capture discards every snapshot from the previous run.
 #[derive(Debug, Clone)]
 pub struct SnapshotHistory {
     every: u64,
@@ -212,6 +214,13 @@ impl SnapshotHistory {
     /// Captures the current state when the scan count is a multiple of
     /// `every` and that scan is not already the latest snapshot.
     pub fn capture(&mut self, plc: &Plc) -> bool {
+        if self
+            .entries
+            .back()
+            .is_some_and(|snapshot| snapshot.generation != plc.generation())
+        {
+            self.entries.clear();
+        }
         let scan = plc.clock.scans;
         if !scan.is_multiple_of(self.every) {
             return false;
