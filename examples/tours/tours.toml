@@ -15,7 +15,7 @@ hint = "Clique duas vezes em qualquer contato ou bobina para ver ou editar o end
 
 [[tour.steps]]
 title = "A máquina ao vivo (Planta)"
-body = "À direita você vê a máquina real ligada ao CLP. Quando a saída liga no Ladder, bombas, motores e válvulas reagem aqui na hora — e você pode clicar nos botões da própria planta."
+body = "O painel Planta mostra a máquina real ligada ao CLP. Quando a saída liga no Ladder, bombas, motores e válvulas reagem aqui na hora — e você pode clicar nos botões da própria planta."
 target = "plant"
 hint = "Experimente apertar os botões Liga e Desliga desenhados na planta."
 
@@ -23,13 +23,13 @@ hint = "Experimente apertar os botões Liga e Desliga desenhados na planta."
 title = "Abas e painéis de apoio"
 body = "As abas ao redor trazem Tags, Propriedades, E/S, Falhas, Tendências, Diagrama de bits, Observação e força, Eventos e Exercício. Você pode alternar, arrastar ou esconder qualquer uma."
 target = "panel_tabs"
-hint = "Use Ctrl+1..9 para abrir ou fechar os painéis principais sem tirar a mão do teclado."
+hint = "Use Ctrl+1, Ctrl+3 a Ctrl+7 e Ctrl+9 para abrir ou fechar os painéis principais; Ctrl+8 abre os diagnósticos; Ctrl+2 fica reservado."
 
 [[tour.steps]]
 title = "Barra de status"
 body = "Aqui embaixo ficam o modo atual (RUN, STOP ou PROGRAM), o perfil do CLP, o número do scan, a contagem de erros/avisos e o tempo gasto por ciclo."
 target = "status_bar"
-hint = "Clique em Erros/Avisos na barra de status para saltar direto ao problema no código."
+hint = "Clique em Erros/Avisos na barra de status para abrir os diagnósticos; ali clique no item para saltar até a rede ou linha."
 
 [[tour]]
 id = "primeiro_programa"
@@ -69,21 +69,21 @@ summary = "Veja valores em tempo real e simule falhas de sensores usando forçam
 
 [[tour.steps]]
 title = "Acompanhe sinais ao vivo"
-body = "O painel Observação e força lista entradas, saídas, memórias e tags extras com o valor atualizado a cada scan, mesmo quando o sinal não aparece no desenho da planta."
+body = "O painel Observação e força lista os sinais usados pelo projeto e os que você adicionar manualmente em Endereço ou símbolo, com o valor atualizado a cada scan, mesmo quando o sinal não aparece no desenho da planta."
 target = "watch_panel"
 hint = "Você pode abrir ou fechar este painel a qualquer momento com Ctrl+5."
 
 [[tour.steps]]
 title = "Force um sinal para 0 ou 1"
-body = "Na coluna Forçamento, clique em 0 ou 1 para travar o valor que o CLP enxerga, sem encostar na planta. É o jeito seguro de testar proteções como relé térmico ou emergência."
+body = "Na coluna Forçamento, clique em 0 ou 1 para travar o valor que o CLP enxerga, sem encostar na planta. Em sinal analógico, digite o valor e clique em Forçar. É o jeito seguro de testar proteções como relé térmico ou emergência."
 target = "force_control"
 hint = "Enquanto um sinal está forçado, ele ignora o valor real vindo do campo."
 
 [[tour.steps]]
 title = "Lembre de liberar o forçamento"
-body = "Terminou o teste? Clique novamente para soltar o sinal ou use o botão de liberar forças. Na indústria, esquecer um sinal forçado pode mascarar um defeito real."
+body = "Terminou o teste? Clique em Liberar ao lado do sinal (ou em Liberar todas as forças, no topo do painel) para soltar o valor. Na indústria, esquecer um sinal forçado pode mascarar um defeito real."
 target = "watch_panel"
-hint = "Sinais forçados ficam destacados na tabela para você nunca perdê-los de vista."
+hint = "Sinais forçados ficam marcados com F 0 ou F 1 na coluna Forçamento e exibem o botão Liberar."
 
 [[tour]]
 id = "passo_e_fases"
@@ -131,11 +131,11 @@ hint = "Ideal quando a planta tem muitos sensores ou você quer mostrar na aula.
 title = "Zoom, arraste e rótulos claros"
 body = "Use Ctrl + roda do mouse para aproximar, arraste o fundo para mover e dê duplo clique para ajustar na tela. Os rótulos TAG · endereço mostram sensores em azul e atuadores em laranja."
 target = "plant"
-hint = "Alterne entre rótulos completos, curtos ou desligados direto na barra da planta ampliada."
+hint = "Alterne entre Sem rótulos, TAG · endereço e Com nomes direto na barra da planta ampliada."
 
 [[tour.steps]]
 title = "Destaque cruzado com o Ladder"
-body = "Passar o mouse em um equipamento da planta acende no Ladder as redes que usam aquele endereço — e clicar nele salta direto para o degrau correspondente."
+body = "Passar o mouse em um equipamento da planta acende no Ladder as redes que usam aquele endereço — e clicar nele abre a ficha do equipamento e deixa a rede correspondente selecionada no Ladder."
 target = "ladder"
 hint = "O caminho inverso também funciona: passar o mouse num contato acende a peça na planta."
 
@@ -152,8 +152,8 @@ target = "panel_tabs"
 hint = "Tente colocar Eventos ao lado de Tendências para ver gráficos e mensagens juntos."
 
 [[tour.steps]]
-title = "Atalhos rápidos Ctrl+1..9"
-body = "Você pode alternar qualquer painel pelo teclado: Ctrl+1 Planta, Ctrl+3 Tags, Ctrl+4 Propriedades, Ctrl+5 Observação, Ctrl+6 Tendências, Ctrl+7 Bits, Ctrl+8 Diagnósticos e Ctrl+9 Eventos."
+title = "Atalhos rápidos dos painéis"
+body = "Você pode alternar os principais painéis pelo teclado: Ctrl+1 Planta, Ctrl+3 Tags, Ctrl+4 Propriedades, Ctrl+5 Observação, Ctrl+6 Tendências, Ctrl+7 Bits e Ctrl+9 Eventos. Ctrl+8 abre os diagnósticos e Ctrl+2 fica reservado."
 target = "tags_panel"
 hint = "Pressionar o atalho de uma aba já visível oculta o painel para dar mais espaço ao Ladder."
 
@@ -165,6 +165,6 @@ hint = "Feche o que não estiver usando para trabalhar com foco total no program
 
 [[tour.steps]]
 title = "Layout salvo automaticamente"
-body = "Sua arrumação fica salva entre sessões (no computador e na web). Se quiser voltar ao formato inicial a qualquer hora, use Simulação → Painéis → Restaurar layout padrão ou o Ctrl+K."
+body = "Sua arrumação fica salva entre sessões (no computador e na web). Se quiser voltar ao formato inicial a qualquer hora, use Exibir → Painéis → Restaurar layout padrão ou o Ctrl+K."
 target = "status_bar"
-hint = "Abrir outro projeto ou aula preserva exatamente o layout que você montou."
+hint = "Abrir outro projeto ou aula preserva o layout que você montou."
