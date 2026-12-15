@@ -1113,13 +1113,36 @@ fn session_recovery_banner_and_recent_files_work() -> TestResult {
     assert!(app.recovery.is_none());
     assert!(platform::load_autosave_in(&dir).is_none());
 
-    // 5. Corrupt autosave is logged and cleared cleanly.
+    // 5. Corrupt primary RON with a valid .bak recovers the backup without deleting it.
+    let motor_ron = LESSONS[0].project()?.to_ron()?;
+    let motor_origin = dir.join("motor.ron");
+    platform::save_autosave_in(&dir, &motor_ron, Some(&motor_origin), Some("NO(START"))?;
+    fs::rename(dir.join("autosave.draft"), dir.join("autosave.draft.bak"))?;
+    let mut corrupt_tank_ron = LESSONS[1].project()?.to_ron()?;
+    corrupt_tank_ron.replace_range(..1, "!");
+    let corrupt_primary = format!(
+        "clpsim-autosave-v1\nron:{}\n{corrupt_tank_ron}\norigin:-\npending_text:-\n",
+        corrupt_tank_ron.len()
+    );
+    fs::write(dir.join("autosave.draft"), corrupt_primary)?;
+    app.load_pending_recovery();
+    let recovered = app
+        .recovery
+        .as_ref()
+        .ok_or("expected recovery from valid .bak when primary RON is corrupt")?;
+    assert_eq!(recovered.origin.as_ref(), Some(&motor_origin));
+    assert_eq!(recovered.pending_text.as_deref(), Some("NO(START"));
+    assert!(dir.join("autosave.draft.bak").is_file());
+    app.recovery = None;
+    platform::clear_autosave_in(&dir);
+
+    // 6. Corrupt autosave with no valid .bak is logged and cleared cleanly.
     platform::save_autosave_in(&dir, "NOT VALID RON", None, None)?;
     app.load_pending_recovery();
     assert!(app.recovery.is_none());
     assert!(platform::load_autosave_in(&dir).is_none());
 
-    // 6. Recent files track opened paths.
+    // 7. Recent files track opened paths.
     let saved = dir.join("salvo.ron");
     LESSONS[0].project()?.save(&saved)?;
     app.record_recent(&saved);
