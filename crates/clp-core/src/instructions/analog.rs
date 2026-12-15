@@ -70,13 +70,27 @@ impl Instruction for Scale {
             DataType::DInt => (i32::MIN as f64, i32::MAX as f64),
             _ => (f32::MIN as f64, f32::MAX as f64),
         };
-        if y < min || y > max {
-            ctx.memory.write(OVERFLOW, Value::Bool(true))?;
-        }
         let val = match kind {
-            DataType::Int => Value::Int(y.round() as i16),
-            DataType::DInt => Value::DInt(y.round() as i32),
-            _ => Value::Real(y.clamp(min, max) as f32),
+            DataType::Int => {
+                let rounded = y.round();
+                if rounded < min || rounded > max {
+                    ctx.memory.write(OVERFLOW, Value::Bool(true))?;
+                }
+                Value::Int(rounded as i16)
+            }
+            DataType::DInt => {
+                let rounded = y.round();
+                if rounded < min || rounded > max {
+                    ctx.memory.write(OVERFLOW, Value::Bool(true))?;
+                }
+                Value::DInt(rounded as i32)
+            }
+            _ => {
+                if y < min || y > max {
+                    ctx.memory.write(OVERFLOW, Value::Bool(true))?;
+                }
+                Value::Real(y.clamp(min, max) as f32)
+            }
         };
         ctx.memory.write(output, val)?;
         Ok(true)
