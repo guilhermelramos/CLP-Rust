@@ -222,12 +222,82 @@ impl Scenario {
     }
 }
 
+/// Optional per-tag metadata stored in the project (initial value and comment).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TagMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub comment: String,
+}
+
+impl TagMeta {
+    pub fn is_empty(&self) -> bool {
+        self.initial.as_deref().is_none_or(|s| s.trim().is_empty())
+            && self.comment.trim().is_empty()
+    }
+}
+
+/// Parse a tag initial-value literal according to its target `DataType`.
+pub fn parse_initial_value(raw: &str, kind: DataType) -> Result<Value> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(Error::Invalid("Valor inicial vazio".into()));
+    }
+    let fail = || {
+        Error::Invalid(format!(
+            "Valor inicial '{trimmed}' incompatível com {kind:?}"
+        ))
+    };
+    if let Some(value) = clp_ladder::literal(trimmed) {
+        if value.kind() == kind {
+            return Ok(value);
+        }
+        match (value, kind) {
+            (Value::Int(0), DataType::Bool) | (Value::DInt(0), DataType::Bool) => {
+                return Ok(Value::Bool(false));
+            }
+            (Value::Int(1), DataType::Bool) | (Value::DInt(1), DataType::Bool) => {
+                return Ok(Value::Bool(true));
+            }
+            (Value::Int(v), DataType::DInt) => return Ok(Value::DInt(i32::from(v))),
+            (Value::Int(v), DataType::Real) => return Ok(Value::Real(f32::from(v))),
+            (Value::Int(v), DataType::Time) if v >= 0 => return Ok(Value::Time(v as u64)),
+            (Value::DInt(v), DataType::Int) => {
+                return Ok(Value::Int(i16::try_from(v).map_err(|_| fail())?));
+            }
+            (Value::DInt(v), DataType::Real) => return Ok(Value::Real(v as f32)),
+            (Value::DInt(v), DataType::Time) if v >= 0 => return Ok(Value::Time(v as u64)),
+            _ => {}
+        }
+    }
+    match kind {
+        DataType::Bool => match trimmed.to_ascii_lowercase().as_str() {
+            "true" | "1" | "on" => Ok(Value::Bool(true)),
+            "false" | "0" | "off" => Ok(Value::Bool(false)),
+            _ => Err(fail()),
+        },
+        DataType::Int => trimmed.parse::<i16>().map(Value::Int).map_err(|_| fail()),
+        DataType::DInt => trimmed.parse::<i32>().map(Value::DInt).map_err(|_| fail()),
+        DataType::Real => trimmed
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .map(Value::Real)
+            .ok_or_else(fail),
+        DataType::Time => trimmed.parse::<u64>().map(Value::Time).map_err(|_| fail()),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Project {
     pub profile: Profile,
     pub program: Diagram,
     pub tags: Tags,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tag_meta: BTreeMap<String, TagMeta>,
     pub wiring: Wiring,
     pub scenarios: Vec<Scenario>,
     #[serde(default)]
@@ -243,6 +313,7 @@ impl Project {
             profile,
             program,
             tags: scenario.tags.clone(),
+            tag_meta: BTreeMap::new(),
             wiring: scenario.wiring.clone(),
             scenarios: vec![scenario],
             active: 0,
@@ -381,3 +452,94 @@ pub const LESSONS: &[Lesson] = &[
     lesson!("filling"),
     lesson!("coldroom"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clp_core::ProcessImage;
+
+    #[test]
+    fn tag_meta_roundtrips_applies_initials_and_keeps_legacy_ron_compatible() -> Result<()> {
+        let mut project = LESSONS[0].project()?;
+        let legacy_ron = project.to_ron()?;
+        assert!(
+            !legacy_ron.contains("tag_meta"),
+            "unmodified lessons must omit empty tag_meta for clean RON output"
+        );
+        let parsed_legacy = Project::parse_ron(&legacy_ron)?;
+        assert!(parsed_legacy.tag_meta.is_empty());
+
+        // Add tags with initial values and comments across BOOL, INT, TIME.
+        project.tags.insert("AUX_RUN".into(), "M0.7".into());
+        project.tag_meta.insert(
+            "AUX_RUN".into(),
+            TagMeta {
+                initial: Some("TRUE".into()),
+                comment: "Selo auxiliar inicial".into(),
+            },
+        );
+        project.tags.insert("META_QTD".into(), "MW2".into());
+        project.tag_meta.insert(
+            "META_QTD".into(),
+            TagMeta {
+                initial: Some("42".into()),
+                comment: "Meta de produção".into(),
+            },
+        );
+        project.tags.insert("BASE_T".into(), "MT1".into());
+        project.tag_meta.insert(
+            "BASE_T".into(),
+            TagMeta {
+                initial: Some("T#2s".into()),
+                comment: "Tempo base".into(),
+            },
+        );
+
+        let ron = project.to_ron()?;
+        let reloaded = Project::parse_ron(&ron)?;
+        assert_eq!(reloaded.tag_meta, project.tag_meta);
+
+        // Converting profile preserves tag_meta.
+        for target_profile in ["iec", "slc", "mitsubishi", "clic"] {
+            let converted = reloaded.converted(Profile::builtin(target_profile)?)?;
+            assert_eq!(converted.tag_meta, reloaded.tag_meta);
+        }
+
+        // Simulation initializes memory cells from tag_meta and reapplies on cold restart.
+        let mut with_retain = reloaded.clone();
+        with_retain.scenarios[0].retain.push("META_QTD".into());
+        let mut sim = Simulation::new(&with_retain)?;
+        let aux_addr = clp_ladder::resolve(&reloaded.profile, &reloaded.tags, "AUX_RUN")?;
+        let qty_addr = clp_ladder::resolve(&reloaded.profile, &reloaded.tags, "META_QTD")?;
+        let time_addr = clp_ladder::resolve(&reloaded.profile, &reloaded.tags, "BASE_T")?;
+        assert_eq!(sim.plc.memory.read(aux_addr)?, Value::Bool(true));
+        assert_eq!(sim.plc.memory.read(qty_addr)?, Value::Int(42));
+        assert_eq!(sim.plc.memory.read(time_addr)?, Value::Time(2000));
+
+        // Mutate memory, test warm vs cold restart with retained META_QTD.
+        sim.plc.memory.write(aux_addr, Value::Bool(false))?;
+        sim.plc.memory.write(qty_addr, Value::Int(99))?;
+        sim.restart(false)?;
+        assert_eq!(sim.plc.memory.read(aux_addr)?, Value::Bool(true));
+        assert_eq!(sim.plc.memory.read(qty_addr)?, Value::Int(99));
+
+        sim.restart(true)?;
+        assert_eq!(sim.plc.memory.read(aux_addr)?, Value::Bool(true));
+        assert_eq!(sim.plc.memory.read(qty_addr)?, Value::Int(42));
+        assert_eq!(sim.plc.memory.read(time_addr)?, Value::Time(2000));
+
+        // Invalid initial value is rejected clearly.
+        assert!(parse_initial_value("nao_e_numero", DataType::Int).is_err());
+        let mut bad = reloaded.clone();
+        bad.tags.insert("SYS_BIT".into(), "$ALWAYS_ON".into());
+        bad.tag_meta.insert(
+            "SYS_BIT".into(),
+            TagMeta {
+                initial: Some("TRUE".into()),
+                comment: String::new(),
+            },
+        );
+        assert!(Simulation::new(&bad).is_err());
+        Ok(())
+    }
+}

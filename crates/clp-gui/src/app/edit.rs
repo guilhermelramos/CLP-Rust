@@ -357,6 +357,11 @@ impl Workbench {
                     self.edit_selected();
                     ui.close();
                 }
+                if ui.button("Propriedades do elemento").clicked() {
+                    self.show_plant = true;
+                    self.sidebar = Sidebar::Properties;
+                    ui.close();
+                }
                 if ui.button("Remover elemento    Del").clicked() {
                     self.editor.remove();
                     ui.close();
@@ -428,7 +433,10 @@ impl Workbench {
 
     pub(super) fn commit_text(&mut self) -> bool {
         if self.page == Page::Text && self.source != self.editor.project.program.to_string() {
-            let Some(diagram) = self.record_result(self.source.parse::<Diagram>()) else {
+            let Some(diagram) = self.record_result(Diagram::parse_for_profile(
+                &self.source,
+                &self.editor.project.profile,
+            )) else {
                 return false;
             };
             self.editor.change(|p, c| {
@@ -478,7 +486,14 @@ impl Workbench {
                 }
             });
             ui.separator();
-            ui.label(label("Símbolos", 15.0, p.ink));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(label("Símbolos", 15.0, p.ink));
+                if ui.small_button("Abrir no painel lateral").clicked() {
+                    self.page = Page::Ladder;
+                    self.show_plant = true;
+                    self.sidebar = Sidebar::Tags;
+                }
+            });
             let addr_assist = self
                 .editor
                 .project
@@ -557,9 +572,7 @@ impl Workbench {
                         ui.end_row();
                     }
                     if let Some(name) = remove {
-                        self.editor.change(|p, _| {
-                            p.tags.remove(&name);
-                        });
+                        self.remove_tag(&name);
                     }
                 });
             ui.separator();
@@ -679,6 +692,14 @@ impl Workbench {
                             .color(p.red),
                     );
                 }
+                if let Some((arg_index, candidate)) = inspector::unknown_tag_candidate(
+                    &block.op,
+                    &block.args,
+                    &self.editor.project.profile,
+                    &self.editor.project.tags,
+                ) {
+                    self.inline_tag_creator_ui(ui, &block.op, &block.args, arg_index, &candidate);
+                }
                 if !assist.suggestions.is_empty() {
                     ui.horizontal_wrapped(|ui| {
                         for (insert, caption) in &assist.suggestions {
@@ -705,8 +726,10 @@ impl Workbench {
             });
             if apply {
                 let code = format!("{}({})", block.op, block.args);
-                if let Some(d) = self.record_result(code.parse::<Diagram>())
-                    && let [r] = d.rungs.as_slice()
+                if let Some(d) = self.record_result(Diagram::parse_for_profile(
+                    &code,
+                    &self.editor.project.profile,
+                )) && let [r] = d.rungs.as_slice()
                     && let [el] = r.elements.as_slice()
                 {
                     self.editor.insert(el.clone(), block.replace);
@@ -945,14 +968,18 @@ pub(super) fn assist_operands(
     profile: &Profile,
     tags: &BTreeMap<String, String>,
 ) -> OperandAssist {
-    if matches!(op, "RET" | "END") {
+    let op = clp_ladder::canonical_op(profile, op);
+    if matches!(op.as_str(), "RET" | "END") {
         let trimmed = args_text.trim();
         return OperandAssist {
             invalid: (!trimmed.is_empty()).then(|| trimmed.to_owned()),
             suggestions: vec![],
         };
     }
-    if matches!(op, "LABEL" | "JMP" | "SUBROUTINE" | "CALL" | "FB" | "USE") {
+    if matches!(
+        op.as_str(),
+        "LABEL" | "JMP" | "SUBROUTINE" | "CALL" | "FB" | "USE"
+    ) {
         return OperandAssist {
             invalid: None,
             suggestions: vec![],
@@ -1029,7 +1056,7 @@ pub(super) fn assist_operands(
     }
 }
 
-fn hint(op: &str) -> &'static str {
+pub(super) fn hint(op: &str) -> &'static str {
     match op {
         "TON" | "TOF" | "TP" | "RTO" | "TONR" => "Timer, TIME, reset opcional",
         "CTU" | "CTD" => "Contador, PV, reset ou carga",

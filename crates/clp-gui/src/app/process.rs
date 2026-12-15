@@ -4,12 +4,14 @@ use crate::plant_view::{self, Touch};
 impl Workbench {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
         let p = palette(ui);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let faults = self.sim.plant.faults().len();
             for (id, title) in [
                 (Sidebar::Plant, "Planta"),
                 (Sidebar::Io, "E/S"),
                 (Sidebar::Faults, "Falhas"),
+                (Sidebar::Tags, "Tags"),
+                (Sidebar::Properties, "Propriedades"),
             ] {
                 if tab(ui, self.sidebar == id, title) {
                     self.sidebar = id;
@@ -114,6 +116,8 @@ impl Workbench {
                     });
                 }
                 Sidebar::Faults => self.faults(ui),
+                Sidebar::Tags => self.sidebar_tags(ui),
+                Sidebar::Properties => self.sidebar_properties(ui),
             });
     }
 

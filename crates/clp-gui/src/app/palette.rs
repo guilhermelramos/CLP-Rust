@@ -231,6 +231,20 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
         ),
         item(
             "Visão",
+            "Painel lateral: Tags",
+            "",
+            "tags simbolos tabela variaveis endereco inicial comentario",
+            CommandAction::Sidebar(Sidebar::Tags),
+        ),
+        item(
+            "Visão",
+            "Painel lateral: Propriedades do elemento",
+            "",
+            "propriedades elemento operando preset comentario editar",
+            CommandAction::Sidebar(Sidebar::Properties),
+        ),
+        item(
+            "Visão",
             "Monitor: Tendências",
             "",
             "grafico tendencias analogico",

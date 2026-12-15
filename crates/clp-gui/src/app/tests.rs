@@ -29,8 +29,8 @@ fn all_views_render_without_a_display() -> TestResult {
             (Page::Ladder, Sidebar::Plant, Dock::Trend),
             (Page::Symbols, Sidebar::Io, Dock::Watch),
             (Page::Text, Sidebar::Faults, Dock::Events),
-            (Page::Ladder, Sidebar::Plant, Dock::Bits),
-            (Page::Ladder, Sidebar::Plant, Dock::Exercise),
+            (Page::Ladder, Sidebar::Tags, Dock::Bits),
+            (Page::Ladder, Sidebar::Properties, Dock::Exercise),
         ] {
             app.page = page;
             app.sidebar = side;
@@ -1716,5 +1716,530 @@ fn asynchronous_open_preserves_unsaved_edits_and_handles_cancel() -> TestResult 
     ));
     assert_eq!(app.editor.project, before);
     assert!(app.dirty());
+    Ok(())
+}
+
+#[test]
+fn tags_and_properties_sidebar_edits_elements_and_creates_tags_inline() -> TestResult {
+    let mut app = Workbench::from_lesson("star_delta")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+
+    // 1. Sidebar::Tags shows the 6 columns (Nome, Tipo, Endereço, Inicial, Ao vivo, Comentário)
+    // and supports creating tags with initial value + comment (and Undo).
+    app.sidebar = Sidebar::Tags;
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let has_text = |shapes: &[egui::epaint::ClippedShape], needle: &str| {
+        shapes
+            .iter()
+            .any(|item| matches!(&item.shape, egui::Shape::Text(t) if t.galley.text() == needle))
+    };
+    for col in [
+        "Nome",
+        "Tipo",
+        "Endereço",
+        "Inicial",
+        "Ao vivo",
+        "Comentário",
+    ] {
+        assert!(has_text(&shapes, col), "missing Tags column '{col}'");
+    }
+
+    app.upsert_tag("AUX_L7", "%MX0.6", "TRUE", "Selo auxiliar L7")
+        .map_err(|e| format!("upsert_tag failed: {e}"))?;
+    assert_eq!(
+        app.editor.project.tags.get("AUX_L7").map(String::as_str),
+        Some("%MX0.6")
+    );
+    assert_eq!(
+        app.editor
+            .project
+            .tag_meta
+            .get("AUX_L7")
+            .and_then(|m| m.initial.as_deref()),
+        Some("TRUE")
+    );
+    assert!(app.recompile());
+    let aux_addr = resolve(
+        &app.editor.project.profile,
+        &app.editor.project.tags,
+        "AUX_L7",
+    )?;
+    assert_eq!(app.sim.plc.memory.read(aux_addr)?, Value::Bool(true));
+
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "AUX_L7"));
+    assert!(has_text(&shapes, "BOOL"));
+    assert!(has_text(&shapes, "%MX0.6"));
+    assert!(has_text(&shapes, "TRUE"));
+    assert!(has_text(&shapes, "Selo auxiliar L7"));
+
+    // Undo reverts tag creation cleanly.
+    app.editor.history(true);
+    assert!(!app.editor.project.tags.contains_key("AUX_L7"));
+    assert!(!app.editor.project.tag_meta.contains_key("AUX_L7"));
+
+    // 2. Sidebar::Properties edits a timer's Preset (PT) and rung comment with Undo support.
+    let timer_cursor = app
+        .editor
+        .project
+        .program
+        .rungs
+        .iter()
+        .enumerate()
+        .find_map(|(rung_idx, rung)| {
+            rung.elements.iter().enumerate().find_map(|(el_idx, el)| {
+                matches!(el, Element::Block { op, .. } if op == "TON")
+                    .then(|| Cursor::root(rung_idx, el_idx))
+            })
+        })
+        .ok_or("star_delta should have a TON timer")?;
+    app.editor.selected = timer_cursor.clone();
+    app.sidebar = Sidebar::Properties;
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Preset (PT)"));
+
+    let orig_element = app
+        .editor
+        .selected
+        .element(&app.editor.project.program)
+        .cloned()
+        .ok_or("missing selected TON")?;
+    let orig_comment = app.editor.project.program.rungs[timer_cursor.rung]
+        .comment
+        .clone();
+
+    app.inspector_set_preset_and_comment_for_test("T#5s", "Temporização estrela ajustada");
+    click(&mut app, &ctx, "Aplicar elemento")?;
+    click(&mut app, &ctx, "Salvar comentário")?;
+    match app.editor.selected.element(&app.editor.project.program) {
+        Some(Element::Block { op, args }) => {
+            assert_eq!(op, "TON");
+            assert_eq!(args.get(1).map(String::as_str), Some("T#5s"));
+        }
+        other => return Err(format!("unexpected element after preset edit: {other:?}").into()),
+    }
+    assert_eq!(
+        app.editor.project.program.rungs[timer_cursor.rung].comment,
+        "Temporização estrela ajustada"
+    );
+    app.editor.history(true);
+    assert_eq!(
+        app.editor.project.program.rungs[timer_cursor.rung].comment,
+        orig_comment
+    );
+    app.editor.history(true);
+    assert_eq!(
+        app.editor
+            .selected
+            .element(&app.editor.project.program)
+            .cloned(),
+        Some(orig_element)
+    );
+
+    // 3. Inline tag creation directly from Sidebar::Properties (contact inside seal-in branch).
+    app.editor.selected = Cursor::root(0, 0).child(0);
+    frame(&mut app, &ctx, vec![]);
+    app.inspector_set_primary_for_test("BOTAO_EXTRA");
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(
+        has_text(&shapes, "+ Criar tag \"BOTAO_EXTRA\""),
+        "expected inline tag creator button in Properties panel"
+    );
+    click(&mut app, &ctx, "+ Criar tag \"BOTAO_EXTRA\"")?;
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, "Criar tag")?;
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.editor.project.tags.contains_key("BOTAO_EXTRA"));
+    assert_eq!(
+        app.editor.selected.element(&app.editor.project.program),
+        Some(&Element::block("NO", ["BOTAO_EXTRA"]))
+    );
+
+    // 4. Inline tag creation directly inside BlockDialog ("Inserir elemento").
+    app.new_block("COIL");
+    if let Some(dialog) = app.block.as_mut() {
+        dialog.args = "LAMPADA_NOVA".into();
+    }
+    frame(&mut app, &ctx, vec![]);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(
+        has_text(&shapes, "+ Criar tag \"LAMPADA_NOVA\""),
+        "expected inline tag creator button in BlockDialog"
+    );
+    click(&mut app, &ctx, "+ Criar tag \"LAMPADA_NOVA\"")?;
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, "Criar tag")?;
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.editor.project.tags.contains_key("LAMPADA_NOVA"));
+    let lamp_addr = app.editor.project.profile.address(
+        app.editor
+            .project
+            .tags
+            .get("LAMPADA_NOVA")
+            .ok_or("missing LAMPADA_NOVA")?,
+    )?;
+    assert_eq!(
+        lamp_addr.area,
+        Area::Output,
+        "inline tag for COIL must suggest an Output address, got {lamp_addr:?}"
+    );
+    click(&mut app, &ctx, "Aplicar")?;
+    assert!(app.block.is_none());
+    assert_eq!(
+        app.editor.selected.element(&app.editor.project.program),
+        Some(&Element::block("COIL", ["LAMPADA_NOVA"]))
+    );
+    assert!(app.recompile());
+
+    // 5. Tag metadata in Properties stays synchronized after Undo and Tags-tab edits,
+    //    while preserving unsaved edits when an unrelated project change occurs.
+    let mut meta_app = Workbench::from_lesson("motor")?;
+    meta_app.sidebar = Sidebar::Properties;
+    meta_app.editor.selected = Cursor::root(0, 0).child(0); // NO(START)
+    frame(&mut meta_app, &ctx, vec![]);
+    assert_eq!(meta_app.inspector_selected_tag_meta_for_test(), ("", ""));
+
+    // Save comment in Properties, then Undo immediately -> fields must revert and NOT re-apply.
+    meta_app.inspector_set_selected_tag_meta_for_test("TRUE", "Partida motor");
+    click(&mut meta_app, &ctx, "Salvar metadados da tag")?;
+    assert_eq!(
+        meta_app
+            .editor
+            .project
+            .tag_meta
+            .get("START")
+            .map(|m| (m.initial.as_deref(), m.comment.as_str())),
+        Some((Some("TRUE"), "Partida motor"))
+    );
+    meta_app.editor.history(true);
+    assert!(!meta_app.editor.project.tag_meta.contains_key("START"));
+    frame(&mut meta_app, &ctx, vec![]);
+    assert_eq!(
+        meta_app.inspector_selected_tag_meta_for_test(),
+        ("", ""),
+        "Undo must revert Properties tag metadata fields"
+    );
+    click(&mut meta_app, &ctx, "Salvar metadados da tag")?;
+    assert!(
+        !meta_app.editor.project.tag_meta.contains_key("START"),
+        "re-saving after Undo must not resurrect undone metadata"
+    );
+
+    // Editing the same tag via Tags tab (upsert_tag) refreshes Properties.
+    let start_addr = meta_app
+        .editor
+        .project
+        .tags
+        .get("START")
+        .cloned()
+        .ok_or("missing START tag")?;
+    meta_app
+        .upsert_tag("START", &start_addr, "FALSE", "Editada na aba Tags")
+        .map_err(|e| format!("upsert_tag failed: {e}"))?;
+    frame(&mut meta_app, &ctx, vec![]);
+    assert_eq!(
+        meta_app.inspector_selected_tag_meta_for_test(),
+        ("FALSE", "Editada na aba Tags")
+    );
+
+    // Unsaved edit in Properties survives an unrelated project revision bump (e.g. another tag).
+    meta_app.inspector_set_selected_tag_meta_for_test("FALSE", "Rascunho não salvo");
+    meta_app
+        .upsert_tag("OUTRA_TAG", "M0.7", "", "Outra tag")
+        .map_err(|e| format!("upsert_tag failed: {e}"))?;
+    frame(&mut meta_app, &ctx, vec![]);
+    assert_eq!(
+        meta_app.inspector_selected_tag_meta_for_test(),
+        ("FALSE", "Rascunho não salvo")
+    );
+
+    // 6. Next-free-address suggestion chooses compatible areas across all 5 vendor profiles
+    //    and compiles with the target instruction (plus L1 numeric/bit/REAL instructions).
+    for id in ["iec", "siemens", "slc", "mitsubishi", "clic"] {
+        let prof = Profile::builtin(id)?;
+        let empty = BTreeMap::new();
+        let none_used = BTreeSet::new();
+
+        for op in ["COIL", "NOT_COIL", "SET", "RESET"] {
+            let suggested = inspector::suggest_next_free_address(op, &prof, &empty, &none_used);
+            let addr = prof.address(&suggested)?;
+            assert_eq!(
+                addr.area,
+                Area::Output,
+                "profile '{id}' op '{op}' must suggest Output, got '{suggested}'"
+            );
+            let diag: Diagram = format!("{op}({suggested})").parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)
+                .map_err(|e| format!("profile '{id}' {op}({suggested}) failed to compile: {e}"))?;
+        }
+
+        // When all outputs are occupied, coils fall back to Marker (still writable BOOL).
+        let all_outputs: BTreeSet<Address> = (0..prof.memory.count(Area::Output))
+            .map(|i| Address::new(Area::Output, i))
+            .collect();
+        let fallback = inspector::suggest_next_free_address("COIL", &prof, &empty, &all_outputs);
+        assert_eq!(prof.address(&fallback)?.area, Area::Marker);
+        let diag: Diagram = format!("COIL({fallback})").parse()?;
+        clp_ladder::compile(&diag, &prof, &empty)?;
+
+        // Contacts, timers, counters, arithmetic, comparisons, and scaling compile with suggestion.
+        let compile_cases = [
+            ("NO", "NO({a}) COIL({a})"),
+            ("NC", "NC({a}) COIL({a})"),
+            ("P", "P({a}) COIL({a})"),
+            ("N", "N({a}) COIL({a})"),
+            ("SR", "SR({a}, FALSE)"),
+            ("RS", "RS({a}, FALSE)"),
+            ("TON", "TON({a}, T#1s)"),
+            ("TOF", "TOF({a}, T#1s)"),
+            ("TP", "TP({a}, T#1s)"),
+            ("CTU", "CTU({a}, 5)"),
+            ("CTD", "CTD({a}, 5)"),
+            ("ADD", "ADD(1, 2, {a})"),
+            ("SUB", "SUB(5, 2, {a})"),
+            ("MOVE", "MOVE(10, {a})"),
+            ("EQ", "EQ({a}, 0)"),
+            ("GT", "GT({a}, 0)"),
+        ];
+        for (op, template) in compile_cases {
+            if !prof.instructions.iter().any(|i| i == op) {
+                continue;
+            }
+            let suggested = inspector::suggest_next_free_address(op, &prof, &empty, &none_used);
+            let code = template.replace("{a}", &suggested);
+            let diag: Diagram = code.parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)
+                .map_err(|e| format!("profile '{id}' {code} failed to compile: {e}"))?;
+        }
+        if prof.instructions.iter().any(|i| i == "NORM_X") {
+            let suggested =
+                inspector::suggest_next_free_address("NORM_X", &prof, &empty, &none_used);
+            assert_eq!(prof.address(&suggested)?.area, Area::Real);
+            let diag: Diagram = format!("NORM_X(0.0, 50.0, 100.0, {suggested})").parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)?;
+        }
+        if prof.instructions.iter().any(|i| i == "SCALE_X") {
+            let suggested =
+                inspector::suggest_next_free_address("SCALE_X", &prof, &empty, &none_used);
+            assert_eq!(prof.address(&suggested)?.area, Area::Real);
+            let diag: Diagram = format!("SCALE_X(0.0, 0.5, 100.0, {suggested})").parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)?;
+        }
+        if prof.instructions.iter().any(|i| i == "PID") {
+            let out = inspector::suggest_next_free_address_for(
+                "PID",
+                "50.0, 40.0, 1.0, 0.1, 0.0, TRUE, 0.0, SAIDA",
+                Some(7),
+                &prof,
+                &empty,
+                &none_used,
+            );
+            assert_eq!(prof.address(&out)?.area, Area::Real);
+            let auto = inspector::suggest_next_free_address_for(
+                "PID",
+                "50.0, 40.0, 1.0, 0.1, 0.0, AUTO, 0.0, 0.0",
+                Some(5),
+                &prof,
+                &empty,
+                &none_used,
+            );
+            assert_eq!(prof.address(&auto)?.area.kind(), DataType::Bool);
+            let diag: Diagram =
+                format!("PID(50.0, 40.0, 1.0, 0.1, 0.0, {auto}, 0.0, {out})").parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)?;
+        }
+
+        // L1 instructions: verify expected DataType/Area AND actual compilation across profiles.
+        let l1_compile_cases = [
+            ("SQRT", "SQRT(9.0, {a})", Area::Real),
+            ("EXPT", "EXPT(2.0, 3.0, {a})", Area::Real),
+            ("ROUND", "ROUND(1.5, {a})", Area::Real),
+            ("TRUNC", "TRUNC(1.5, {a})", Area::Real),
+            ("CONV", "CONV(10, {a})", Area::Word),
+            ("LIMIT", "LIMIT(0, 5, 10, {a})", Area::Word),
+            ("MIN", "MIN(1, 2, {a})", Area::Word),
+            ("MAX", "MAX(1, 2, {a})", Area::Word),
+            ("TEST_BIT", "TEST_BIT({a}, 0)", Area::Word),
+            ("SET_BIT", "SET_BIT({a}, 0)", Area::Word),
+            ("RESET_BIT", "RESET_BIT({a}, 0)", Area::Word),
+            ("OUT_BIT", "OUT_BIT({a}, 0)", Area::Word),
+        ];
+        for (op, template, expected_area) in l1_compile_cases {
+            if !prof.instructions.iter().any(|i| i == op) {
+                continue;
+            }
+            let suggested = inspector::suggest_next_free_address(op, &prof, &empty, &none_used);
+            assert_eq!(
+                prof.address(&suggested)?.area,
+                expected_area,
+                "profile '{id}' op '{op}' must suggest {expected_area:?}, got '{suggested}'"
+            );
+            let code = template.replace("{a}", &suggested);
+            let diag: Diagram = code.parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)
+                .map_err(|e| format!("profile '{id}' {code} failed to compile: {e}"))?;
+        }
+        if prof.instructions.iter().any(|i| i == "ROUND") {
+            let round_dest = inspector::suggest_next_free_address_for(
+                "ROUND",
+                "1.5, DEST",
+                Some(1),
+                &prof,
+                &empty,
+                &none_used,
+            );
+            assert_eq!(prof.address(&round_dest)?.area, Area::Word);
+            let diag: Diagram = format!("ROUND(1.5, {round_dest})").parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)?;
+        }
+        if prof.instructions.iter().any(|i| i == "SEL") {
+            let sel_gate = inspector::suggest_next_free_address_for(
+                "SEL",
+                "CHAVE, 10, 20, DEST",
+                Some(0),
+                &prof,
+                &empty,
+                &none_used,
+            );
+            assert_eq!(prof.address(&sel_gate)?.area.kind(), DataType::Bool);
+            let sel_dest = inspector::suggest_next_free_address_for(
+                "SEL",
+                "TRUE, 10, 20, DEST",
+                Some(3),
+                &prof,
+                &empty,
+                &none_used,
+            );
+            assert_eq!(prof.address(&sel_dest)?.area, Area::Word);
+            let diag: Diagram = format!("SEL({sel_gate}, 10, 20, {sel_dest})").parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)?;
+            if prof.memory.count(Area::Real) > 0 {
+                let sel_real = inspector::suggest_next_free_address_for(
+                    "SEL",
+                    "TRUE, 1.5, 2.5, DEST",
+                    Some(3),
+                    &prof,
+                    &empty,
+                    &none_used,
+                );
+                assert_eq!(prof.address(&sel_real)?.area, Area::Real);
+                let diag: Diagram = format!("SEL({sel_gate}, 1.5, 2.5, {sel_real})").parse()?;
+                clp_ladder::compile(&diag, &prof, &empty)?;
+            }
+        }
+        if prof.memory.count(Area::Real) > 0 {
+            let add_real = inspector::suggest_next_free_address_for(
+                "ADD",
+                "1.5, 2.5, DEST",
+                Some(2),
+                &prof,
+                &empty,
+                &none_used,
+            );
+            assert_eq!(prof.address(&add_real)?.area, Area::Real);
+            let diag: Diagram = format!("ADD(1.5, 2.5, {add_real})").parse()?;
+            clp_ladder::compile(&diag, &prof, &empty)?;
+        }
+    }
+
+    // 7. Profile mnemonics (L3: SLC XIC/OTE/MOV/EQU/LBL and Mitsubishi LD/OUT/RST/MOV)
+    //    work in address suggestion, unknown-tag detection, BlockDialog, and Text commit.
+    let slc = Profile::builtin("slc")?;
+    let fx = Profile::builtin("mitsubishi")?;
+    let empty = BTreeMap::new();
+    let none_used = BTreeSet::new();
+    for (prof, op, expected_area) in [
+        (&slc, "XIC", Area::Marker),
+        (&slc, "XIO", Area::Marker),
+        (&slc, "OTE", Area::Output),
+        (&slc, "OTL", Area::Output),
+        (&slc, "OTU", Area::Output),
+        (&slc, "MOV", Area::Word),
+        (&slc, "EQU", Area::Word),
+        (&fx, "LD", Area::Marker),
+        (&fx, "LDI", Area::Marker),
+        (&fx, "OUT", Area::Output),
+        (&fx, "RST", Area::Output),
+        (&fx, "MOV", Area::Word),
+    ] {
+        let suggested = inspector::suggest_next_free_address(op, prof, &empty, &none_used);
+        assert_eq!(
+            prof.address(&suggested)?.area,
+            expected_area,
+            "profile '{}' mnemonic '{op}' must suggest {expected_area:?}, got '{suggested}'",
+            prof.name
+        );
+    }
+    assert!(inspector::unknown_tag_candidate("LBL", "FIM", &slc, &empty).is_none());
+    assert!(inspector::unknown_tag_candidate("JSR", "SUB1", &slc, &empty).is_none());
+
+    // Inline tag creation + BlockDialog apply with SLC OTE and Mitsubishi LD mnemonics.
+    let mut slc_app = Workbench::from_lesson("motor")?;
+    slc_app.change_profile(slc.clone());
+    slc_app.new_block("OTE");
+    if let Some(dialog) = slc_app.block.as_mut() {
+        dialog.args = "LAMP_SLC".into();
+    }
+    frame(&mut slc_app, &ctx, vec![]);
+    click(&mut slc_app, &ctx, "+ Criar tag \"LAMP_SLC\"")?;
+    frame(&mut slc_app, &ctx, vec![]);
+    click(&mut slc_app, &ctx, "Criar tag")?;
+    frame(&mut slc_app, &ctx, vec![]);
+    let slc_lamp_addr = slc.address(
+        slc_app
+            .editor
+            .project
+            .tags
+            .get("LAMP_SLC")
+            .ok_or("missing LAMP_SLC")?,
+    )?;
+    assert_eq!(slc_lamp_addr.area, Area::Output);
+    click(&mut slc_app, &ctx, "Aplicar")?;
+    assert_eq!(
+        slc_app
+            .editor
+            .selected
+            .element(&slc_app.editor.project.program),
+        Some(&Element::block("COIL", ["LAMP_SLC"]))
+    );
+    slc_app.page = Page::Text;
+    slc_app.source = "XIC(START) OTE(LAMP_SLC)\n".into();
+    assert!(slc_app.commit_text());
+    assert!(slc_app.recompile());
+
+    let mut fx_app = Workbench::from_lesson("motor")?;
+    fx_app.change_profile(fx.clone());
+    fx_app.new_block("LD");
+    if let Some(dialog) = fx_app.block.as_mut() {
+        dialog.args = "AUX_FX".into();
+    }
+    frame(&mut fx_app, &ctx, vec![]);
+    click(&mut fx_app, &ctx, "+ Criar tag \"AUX_FX\"")?;
+    frame(&mut fx_app, &ctx, vec![]);
+    click(&mut fx_app, &ctx, "Criar tag")?;
+    frame(&mut fx_app, &ctx, vec![]);
+    let fx_aux_addr = fx.address(
+        fx_app
+            .editor
+            .project
+            .tags
+            .get("AUX_FX")
+            .ok_or("missing AUX_FX")?,
+    )?;
+    assert_eq!(fx_aux_addr.area, Area::Marker);
+    click(&mut fx_app, &ctx, "Aplicar")?;
+    assert_eq!(
+        fx_app
+            .editor
+            .selected
+            .element(&fx_app.editor.project.program),
+        Some(&Element::block("NO", ["AUX_FX"]))
+    );
+    fx_app.page = Page::Text;
+    fx_app.source = "LD(AUX_FX) OUT(KM)\n".into();
+    assert!(fx_app.commit_text());
+    assert!(fx_app.recompile());
+
     Ok(())
 }

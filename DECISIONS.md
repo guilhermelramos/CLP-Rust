@@ -135,7 +135,6 @@ Uma instrução nova implementa `Instruction` e uma fábrica registrada com `Reg
 
 A planta `filling` é nova porque as portas precisam de ligação e nenhuma planta existente tem presença de garrafa sob um bico. As garrafas entram na esteira a distância fixa, então nada surge com a esteira parada, e o modelo lê apenas `belt`, `valve` e `batch`. `present` fecha quando uma garrafa está a até 4 % do comprimento da esteira do bico e `filled` quando ela chega a 95 % de enchimento. Duas travas explicam os erros do aluno: `spill` se a válvula abre sem garrafa sob o bico e `overflow` se uma garrafa recebe mais do que cabe. `empty` conta garrafas que saem da esteira sem estar cheias. A posição e o nível de cada garrafa ficam em seis posições fixas no estado (`x0..x5`, `fill0..fill5`, com x igual a -1 para posição livre), para o CSV ter sempre as mesmas colunas. O contador de lote é um CTUD do aluno, zerado por `STOP`.
 
-
 ## Verificação do programa (L2)
 
 `clp_ladder::diagnose` devolve uma lista estável de `Diagnostic` com nível (`Severity::Error` bloqueia a compilação; `Severity::Warning` não bloqueia), rede opcional em índice de base zero (a mesma dos breakpoints e da referência cruzada; `None` para problemas de projeto) e mensagem em pt-BR. `Compiled::diagnostics` traz a mesma lista junto da compilação; `Compiled::warnings` continua só com os avisos antigos de bobina dupla para não mudar o que a CLI e as aulas já exibem.
@@ -159,3 +158,7 @@ O diagrama continua guardando sempre os nomes internos canônicos (`NO`, `NC`, `
 | LABEL / SUBROUTINE / CALL | LBL / SBR / JSR | canônico | canônico |
 
 A tabela é a mesma nas duas direções e não distingue maiúsculas. Nomes canônicos e os apelidos antigos `NA`/`NF` continuam aceitos em todos os perfis, para que projetos e aulas da fase 1 abram sem conversão. Um mnemônico de outro dialeto não é traduzido fora do seu perfil e é recusado pelo validador do perfil como instrução indisponível. `ONS`/`OSF` e `LDP`/`LDF` usam os contatos de borda `P`/`N` já existentes; os comparadores do FX continuam com os nomes canônicos porque o fabricante usa contatos comparadores (`LD=`, `AND=`), que não têm equivalente direto no formato de bloco do simulador.
+
+## Metadados e valores iniciais de tags
+
+`Project::tag_meta` é um mapa opcional (`BTreeMap<String, TagMeta>`) com `initial` e `comment` por nome de tag, omitido na serialização quando vazio para manter compatibilidade com projetos RON antigos e com as aulas da fase 1. A conversão entre perfis preserva `tag_meta` por nome. Os valores iniciais são validados pelo tipo da área (`parse_initial_value`) e aplicados na abertura da simulação e em toda partida a frio; na partida a quente, endereços marcados em `retain` preservam o valor retido. Entradas ligadas a uma porta da planta ignoram o valor inicial (prevalece o sinal da planta), enquanto entradas não ligadas recebem o inicial na imagem de entrada. Bits de sistema (`Area::System`) recusam valor inicial tanto na edição quanto ao montar a simulação.

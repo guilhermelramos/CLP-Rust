@@ -1,4 +1,4 @@
-use super::{Action, Error, Event, Project, Result};
+use super::{Action, Error, Event, Project, Result, parse_initial_value};
 use clp_core::{Address, Area, Mode, Outcome, Plc, ProcessImage, Value};
 use clp_ladder::{Tags, compile, resolve};
 use clp_plant::{Direction, Engine, Fault, Signals};
@@ -25,6 +25,8 @@ pub struct Simulation {
     pub state: Signals,
     pub links: BTreeMap<String, Address>,
     inputs: Vec<(String, Address)>,
+    initials: Vec<(Address, Value)>,
+    retained: BTreeSet<Address>,
     commands: Signals,
     restore_mode: Mode,
 }
@@ -80,9 +82,34 @@ impl Simulation {
             links.insert(name.to_string(), address);
             used.insert(address);
         }
+        let mut retained = BTreeSet::new();
         for token in &scenario.retain {
             let address = resolve(profile, &project.tags, token)?;
             plc.memory.retain(address, true)?;
+            retained.insert(address);
+            used.insert(address);
+        }
+        let mut initials = Vec::new();
+        for (name, meta) in &project.tag_meta {
+            let Some(raw) = meta
+                .initial
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let Some(token) = project.tags.get(name) else {
+                continue;
+            };
+            let address = resolve(profile, &project.tags, token)?;
+            if address.area == Area::System {
+                return Err(Error::Invalid(format!(
+                    "Bit de sistema '{name}' não aceita valor inicial"
+                )));
+            }
+            let value = parse_initial_value(raw, address.area.kind())?;
+            initials.push((address, value));
             used.insert(address);
         }
         let state = plant.state();
@@ -93,6 +120,8 @@ impl Simulation {
             used,
             links,
             inputs,
+            initials,
+            retained,
             commands,
             state,
             profile: profile.clone(),
@@ -102,8 +131,25 @@ impl Simulation {
             next_scan_ms: 0,
             restore_mode: Mode::Stop,
         };
+        sim.apply_initials(true)?;
         sim.read_inputs()?;
         Ok(sim)
+    }
+
+    fn apply_initials(&mut self, cold: bool) -> Result<()> {
+        for &(address, value) in &self.initials {
+            if !cold && self.retained.contains(&address) {
+                continue;
+            }
+            if address.area.is_input() {
+                if !self.links.values().any(|&linked| linked == address) {
+                    self.plc.memory.set_input(address, value)?;
+                }
+            } else {
+                self.plc.memory.write(address, value)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn variable(&self, name: &str) -> Result<Variable> {
@@ -146,6 +192,8 @@ impl Simulation {
 
     pub fn restart(&mut self, cold: bool) -> Result<()> {
         self.plc.restart(cold);
+        self.apply_initials(cold)?;
+        self.read_inputs()?;
         self.restore_mode = Mode::Stop;
         self.write_outputs()
     }
