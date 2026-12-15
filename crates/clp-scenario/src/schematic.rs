@@ -46,9 +46,17 @@ impl Symbol {
     }
 }
 
+/// Whether a control port is wired as a normally closed contact (it rests at 1). Only the
+/// emergency stop is: `stop` and the thermal relay send 1 when actuated. The plant panel
+/// takes the NA/NF legend of its pushbuttons from here, so it cannot disagree with the
+/// electrical view.
+pub fn control_rests_closed(port: &str) -> bool {
+    port == "estop"
+}
+
 fn input_symbol(port: &str, analog: bool, control: bool) -> Symbol {
     match (control, analog) {
-        (true, _) if port == "estop" => Symbol::PushNc,
+        (true, _) if control_rests_closed(port) => Symbol::PushNc,
         (true, _) if port.starts_with("sel_") || port == "permit" => Symbol::Selector,
         (true, _) => Symbol::Push,
         (false, true) => Symbol::Analog,

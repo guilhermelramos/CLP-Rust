@@ -20,7 +20,8 @@ use clp_plant::{Engine, Fault, Variation};
 use clp_profiles::Profile;
 pub use runner::*;
 pub use schematic::{
-    Device as ElectricalDevice, Electrical, Motor, Symbol as DeviceSymbol, electrical, schematic,
+    Device as ElectricalDevice, Electrical, Motor, Symbol as DeviceSymbol, control_rests_closed,
+    electrical, schematic,
 };
 use serde::{Deserialize, Serialize};
 pub use simulation::*;

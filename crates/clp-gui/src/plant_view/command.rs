@@ -7,15 +7,21 @@ use eframe::egui::Response;
 pub enum Contact {
     /// Normally open, green: closes while pressed (start, call, request).
     Open,
-    /// Normally closed, red: opens while pressed (stop).
+    /// Normally closed, red: opens while pressed (emergency stop).
     Closed,
+    /// Normally open contact under a red cap: the plant sends 1 while the stop is pressed and
+    /// the program reads "not pressed" with `NC(STOP)`.
+    Stop,
 }
 
 impl Contact {
-    /// Stop buttons are red NF; every other momentary command is a green NO.
+    /// The contact comes from the same rule as the electrical view: only a port that rests
+    /// closed is NF. `stop` is a red NA; every other momentary command is a green NA.
     pub fn of(control: &str) -> Self {
-        if control == "stop" {
+        if clp_scenario::control_rests_closed(control) {
             Self::Closed
+        } else if control == "stop" {
+            Self::Stop
         } else {
             Self::Open
         }
@@ -24,13 +30,13 @@ impl Contact {
     fn cap(self) -> Color {
         match self {
             Self::Open => Color::from_rgb(34, 160, 86),
-            Self::Closed => Color::from_rgb(205, 45, 58),
+            Self::Closed | Self::Stop => Color::from_rgb(205, 45, 58),
         }
     }
 
-    fn tag(self) -> &'static str {
+    pub fn tag(self) -> &'static str {
         match self {
-            Self::Open => "NA",
+            Self::Open | Self::Stop => "NA",
             Self::Closed => "NF",
         }
     }
@@ -132,12 +138,15 @@ mod tests {
     }
 
     #[test]
-    fn stop_is_the_only_normally_closed_command() {
-        assert_eq!(Contact::of("stop"), Contact::Closed);
+    fn the_emergency_stop_is_the_only_normally_closed_command() {
+        assert_eq!(Contact::of("stop"), Contact::Stop);
+        assert_eq!(Contact::of("estop"), Contact::Closed);
         for name in ["start", "request", "call1", "call2", "call3"] {
             assert_eq!(Contact::of(name), Contact::Open);
         }
         assert_ne!(Contact::Open.cap(), Contact::Closed.cap());
+        assert_eq!(Contact::Stop.cap(), Contact::Closed.cap());
+        assert_eq!(Contact::Stop.tag(), "NA");
         assert_eq!((Contact::Open.tag(), Contact::Closed.tag()), ("NA", "NF"));
     }
 

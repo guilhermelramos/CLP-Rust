@@ -360,6 +360,55 @@ fn segment_from(
 
 const LIT: f32 = 2.6;
 
+/// Screenshot of the plant panel with the NA/NF legend, gated by `CLPSIM_LEGEND_SHOTS=<dir>`.
+#[test]
+fn render_contact_legend_screenshot() -> TestResult {
+    let Some(folder) = std::env::var_os("CLPSIM_LEGEND_SHOTS") else {
+        return Ok(());
+    };
+    fs::create_dir_all(&folder)?;
+    let mut app = Workbench::from_lesson("tank")?;
+    app.play_lesson();
+    while app.playing && app.sim.now_ms < 3000 {
+        app.scan(false);
+    }
+    snapshot_themed(
+        &mut app,
+        1400,
+        880,
+        false,
+        &Path::new(&folder).join("legenda-na-nf.png"),
+    )
+}
+
+#[test]
+fn the_plant_panel_legend_and_the_electrical_view_agree_on_na_and_nf() -> TestResult {
+    let mut pushbuttons = 0;
+    for lesson in LESSONS {
+        let model = clp_scenario::electrical(&lesson.project()?)?;
+        for device in &model.inputs {
+            if !matches!(device.symbol, DeviceSymbol::Push | DeviceSymbol::PushNc) {
+                continue;
+            }
+            pushbuttons += 1;
+            let contact = crate::plant_view::Contact::of(device.port);
+            let expected = if device.normally_closed { "NF" } else { "NA" };
+            assert_eq!(
+                contact.tag(),
+                expected,
+                "{}: {} legend differs from the electrical view",
+                lesson.id,
+                device.port
+            );
+        }
+    }
+    assert!(pushbuttons >= 15, "pushbuttons checked: {pushbuttons}");
+    // The legend the student sees on the stop button and on the emergency stop.
+    assert_eq!(crate::plant_view::Contact::of("stop").tag(), "NA");
+    assert_eq!(crate::plant_view::Contact::of("estop").tag(), "NF");
+    Ok(())
+}
+
 #[test]
 fn every_lesson_draws_each_device_by_its_wiring_and_signal() -> TestResult {
     for lesson in LESSONS {
