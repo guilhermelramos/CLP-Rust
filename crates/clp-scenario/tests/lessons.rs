@@ -49,7 +49,7 @@ fn replay_trace_has_stable_order_lf_and_seed() -> Result<(), Error> {
     let digest = a.iter().fold(0xcbf29ce484222325_u64, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
     });
-    assert_eq!(digest, 0x3685d922223a2a6d);
+    assert_eq!(digest, 0x0c8bc04f89b6e4c2);
     assert!(!a.contains(&b'\r'));
     assert_eq!(
         a.iter().filter(|&&c| c == b'\n').count() as u64,
@@ -539,5 +539,20 @@ fn the_pumps_start_with_pump_1_and_alternate_after_each_cycle() -> Result<(), Er
         assert!(!on(&sim, second)?, "{second} waits");
         wait_until(&mut sim, |sim| Ok(!on(sim, "DEMAND")?))?;
     }
+    Ok(())
+}
+
+/// A packaged lesson must open without warnings (D-10): an unused tag or a value that is
+/// written and never read would only confuse the beginner.
+#[test]
+fn every_lesson_opens_without_diagnostic_warnings() -> Result<(), Error> {
+    let mut found = Vec::new();
+    for lesson in LESSONS {
+        let p = lesson.project()?;
+        for d in clp_ladder::diagnose_with_udts(&p.program, &p.profile, &p.tags, &p.udts) {
+            found.push(format!("{}: {:?} {}", lesson.id, d.severity, d.message));
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
     Ok(())
 }

@@ -26,6 +26,7 @@ THERMAL = "I0.2"
 RUNNING = "I0.3"
 PERMIT = "I0.4"
 KM = "Q0.0"
+RUN_LAMP = "Q0.1"
 
 [[events]]
 at_ms = 100

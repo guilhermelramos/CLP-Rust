@@ -25,6 +25,7 @@ RUNNING = "%IX0.3"
 MAIN = "%QX0.0"
 STAR = "%QX0.1"
 DELTA = "%QX0.2"
+RUN_LAMP = "%QX0.3"
 
 [[events]]
 at_ms = 100

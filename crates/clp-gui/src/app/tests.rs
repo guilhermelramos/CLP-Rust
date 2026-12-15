@@ -50,7 +50,10 @@ fn all_views_render_without_a_display() -> TestResult {
 
 #[test]
 fn structural_edits_restore_nested_branches_and_history() -> TestResult {
-    let mut e = Editor::new(LESSONS[0].project()?);
+    let mut motor = LESSONS[0].project()?;
+    // The lesson also has a pilot-lamp rung; the edits below start from the seal-in rung alone.
+    motor.program.rungs.truncate(1);
+    let mut e = Editor::new(motor);
     let initial = e.project.program.clone();
     e.selected = Cursor::root(0, 1);
     e.branch();
@@ -1734,11 +1737,13 @@ fn cross_highlight_links_ladder_plant_and_jumps_on_click() -> TestResult {
 #[test]
 fn lesson_trail_stars_tiered_hints_and_fault_hunt_work() -> TestResult {
     // 1. Star evaluation rewards compact coil-clean programs and penalizes duplicate coils / bloat.
-    let motor_ref = LESSONS
+    let mut motor_ref = LESSONS
         .iter()
         .find(|l| l.id == "motor")
         .ok_or("missing motor lesson")?
         .project()?;
+    // Compare against the seal-in rung alone, without the pilot-lamp rung.
+    motor_ref.program.rungs.truncate(1);
     let ref_count =
         clp_ladder::program_metrics(&motor_ref.program, &motor_ref.profile, &motor_ref.tags)?
             .instructions;
