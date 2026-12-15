@@ -2261,6 +2261,107 @@ fn tags_and_properties_sidebar_edits_elements_and_creates_tags_inline() -> TestR
     Ok(())
 }
 
+#[test]
+fn gui_shows_profile_mnemonics_in_editor_palette_and_properties() -> TestResult {
+    let slc = Profile::builtin("slc")?;
+    let mut project = Project::free("SLC", "slc")?;
+    project.tags.insert("Start".into(), "I:0/0".into());
+    project.tags.insert("Lamp".into(), "O:0/0".into());
+    project.program = Diagram::parse_for_profile(
+        "XIC(Start) OTE(Lamp)\nMOV(5, N7:0)\nEQU(N7:0, 5) OTE(Lamp)",
+        &slc,
+    )?;
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    assert!(
+        app.source.contains("XIC(Start) OTE(Lamp)"),
+        "{}",
+        app.source
+    );
+    assert!(app.source.contains("MOV(5, N7:0)"), "{}", app.source);
+    assert!(
+        app.source.contains("EQU(N7:0, 5) OTE(Lamp)"),
+        "{}",
+        app.source
+    );
+    assert!(!app.source.contains("NO("), "{}", app.source);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let texts: Vec<String> = shapes
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.iter().any(|t| t == "MOV"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "EQU"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "MOVE" || t == "EQ"), "{texts:?}");
+
+    // Block dialog shows the profile mnemonic instead of the canonical name.
+    app.new_block("COIL");
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let dialog_texts: Vec<String> = frame(&mut app, &ctx, vec![])
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(dialog_texts.iter().any(|t| t == "OTE"), "{dialog_texts:?}");
+    click(&mut app, &ctx, "Cancelar")?;
+
+    // Properties heading and instruction combo use the profile mnemonic too.
+    app.editor.selected = Cursor::root(0, 1);
+    app.sidebar = Sidebar::Properties;
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let properties_texts: Vec<String> = frame(&mut app, &ctx, vec![])
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        properties_texts.iter().any(|t| t == "Rede 01 · OTE"),
+        "{properties_texts:?}"
+    );
+
+    // Switching to the Text tab keeps the dialect of the profile.
+    click(&mut app, &ctx, "Texto")?;
+    assert!(matches!(app.page, Page::Text));
+    assert!(
+        app.source.starts_with("XIC(Start) OTE(Lamp)"),
+        "{}",
+        app.source
+    );
+
+    // Command palette finds instruction commands by profile mnemonic.
+    let mut items = palette::all_commands();
+    palette::apply_profile_mnemonics(&mut items, &slc);
+    let matches = palette::filter_commands(&items, "xic");
+    assert!(
+        matches
+            .iter()
+            .any(|item| matches!(item.action, palette::CommandAction::InsertOp("NO"))),
+        "XIC should find the NO command"
+    );
+
+    // Profile conversion rewrites the text source to the new dialect.
+    let mut motor = Workbench::from_lesson("motor")?;
+    motor.change_profile(slc.clone());
+    assert!(motor.source.contains("XIC("), "{}", motor.source);
+    assert!(motor.source.contains("OTE("), "{}", motor.source);
+    Ok(())
+}
+
 fn drag_preview(app: &mut Workbench, ctx: &Context, from: egui::Pos2, to: egui::Pos2, label: &str) {
     let button = |pos, pressed| egui::Event::PointerButton {
         pos,

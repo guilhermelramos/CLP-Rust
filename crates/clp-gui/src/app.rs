@@ -85,6 +85,11 @@ pub(super) enum AfterOpen {
 
 const TIMELINE_CAPACITY: usize = 600;
 
+/// Ladder text in the dialect of the project profile.
+pub(super) fn formatted_program(project: &Project) -> String {
+    project.program.format_for_profile(&project.profile)
+}
+
 #[derive(Clone)]
 pub(super) struct TimelineEntry {
     pub(super) id: u64,
@@ -217,7 +222,7 @@ impl Workbench {
         let ready = problem.is_none();
         sim.mode(if ready { Mode::Run } else { Mode::Program })?;
         let wiring_edit = project.wiring.clone();
-        let source = project.program.to_string();
+        let source = formatted_program(&project);
         let references = build_references(&project);
         let mut timeline = VecDeque::with_capacity(TIMELINE_CAPACITY);
         timeline.push_back(TimelineEntry {
@@ -449,7 +454,7 @@ impl Workbench {
     pub(super) fn serialize_draft(&self) -> Option<(String, Option<String>)> {
         let mut draft = self.editor.project.clone();
         let mut pending_text = None;
-        if self.page == Page::Text && self.source != draft.program.to_string() {
+        if self.page == Page::Text && self.source != formatted_program(&draft) {
             if let Ok(parsed) = Diagram::parse_for_profile(&self.source, &draft.profile) {
                 draft.program = parsed;
             } else {
@@ -473,7 +478,7 @@ impl Workbench {
             return;
         }
         let text_dirty =
-            self.page == Page::Text && self.source != self.editor.project.program.to_string();
+            self.page == Page::Text && self.source != formatted_program(&self.editor.project);
         let up_to_date = self.autosaved_revision == Some(self.editor.revision)
             && (!text_dirty || self.autosaved_source.as_deref() == Some(self.source.as_str()));
         if up_to_date {
@@ -676,7 +681,7 @@ impl Workbench {
         if self.verified_revision.is_some_and(|rev| {
             rev != self.editor.revision
                 || (self.page == Page::Text
-                    && self.source != self.editor.project.program.to_string())
+                    && self.source != formatted_program(&self.editor.project))
         }) {
             self.clear_verification();
         }
@@ -1172,7 +1177,7 @@ impl Workbench {
         };
         if self.page != Page::Ladder {
             self.page = Page::Ladder;
-            self.source = self.editor.project.program.to_string();
+            self.source = formatted_program(&self.editor.project);
             self.wiring_edit = self.editor.project.wiring.clone();
         }
         let cursor = grid::find_in_rung(&self.editor.project.program, rung, &self.sim, addr)

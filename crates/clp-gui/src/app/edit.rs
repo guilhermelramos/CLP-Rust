@@ -24,7 +24,7 @@ impl Workbench {
                             && self.commit_text()
                         {
                             self.page = page;
-                            self.source = self.editor.project.program.to_string();
+                            self.source = formatted_program(&self.editor.project);
                             self.wiring_edit = self.editor.project.wiring.clone();
                         }
                     }
@@ -218,7 +218,7 @@ impl Workbench {
                         self.recompile();
                     }
                     if ui.button("Reverter texto").clicked() {
-                        self.source = self.editor.project.program.to_string();
+                        self.source = formatted_program(&self.editor.project);
                     }
                     ui.label(RichText::new("Uma rede por linha").color(p.sub));
                 });
@@ -361,7 +361,19 @@ impl Workbench {
                 ("Bobina SET", "SET", "Memorizar"),
                 ("Bobina RESET", "RESET", "Desligar"),
             ] {
-                if palette_icon_button(ui, op, accessible, hint).clicked() {
+                let (accessible, hint) = {
+                    let profile = &self.editor.project.profile;
+                    let mnemonic = clp_ladder::op_mnemonic(profile, op);
+                    if mnemonic == op {
+                        (accessible.to_owned(), hint.to_owned())
+                    } else {
+                        (
+                            format!("{accessible} ({mnemonic})"),
+                            format!("{hint} · {mnemonic}"),
+                        )
+                    }
+                };
+                if palette_icon_button(ui, op, &accessible, &hint).clicked() {
                     self.new_block(op);
                 }
             }
@@ -460,7 +472,7 @@ impl Workbench {
     }
 
     pub(super) fn commit_text(&mut self) -> bool {
-        if self.page == Page::Text && self.source != self.editor.project.program.to_string() {
+        if self.page == Page::Text && self.source != formatted_program(&self.editor.project) {
             let Some(diagram) = self.record_result(Diagram::parse_for_profile(
                 &self.source,
                 &self.editor.project.profile,
@@ -471,7 +483,7 @@ impl Workbench {
                 p.program = diagram;
                 *c = Cursor::default();
             });
-            self.source = self.editor.project.program.to_string();
+            self.source = formatted_program(&self.editor.project);
             self.edited();
         }
         true
@@ -487,7 +499,7 @@ impl Workbench {
         };
         self.wiring_edit = project.wiring.clone();
         self.editor.change(|p, _| *p = project);
-        self.source = self.editor.project.program.to_string();
+        self.source = formatted_program(&self.editor.project);
         self.edited();
     }
 
@@ -675,14 +687,20 @@ impl Workbench {
             .show(ctx, |ui| {
                 let p = palette(ui);
                 ui.horizontal(|ui| {
+                    let profile = &self.editor.project.profile;
+                    let selected = clp_ladder::op_mnemonic(profile, &block.op);
                     ComboBox::from_id_salt("ops")
-                        .selected_text(&block.op)
+                        .selected_text(selected)
                         .show_ui(ui, |ui| {
-                            for op in &self.editor.project.profile.instructions {
-                                ui.selectable_value(&mut block.op, op.clone(), op);
+                            for op in &profile.instructions {
+                                let label = clp_ladder::op_mnemonic(profile, op);
+                                ui.selectable_value(&mut block.op, op.clone(), label);
                             }
                         });
-                    ui.label(RichText::new(hint(&block.op)).color(p.sub));
+                    ui.label(
+                        RichText::new(hint(&clp_ladder::canonical_op(profile, &block.op)))
+                            .color(p.sub),
+                    );
                 });
                 let assist = assist_operands(
                     &block.op,
@@ -1154,6 +1172,14 @@ pub(super) fn hint(op: &str) -> &'static str {
         "LABEL" | "JMP" | "SUBROUTINE" | "CALL" => "Nome do destino",
         "FB" => "Nome do bloco, parâmetros",
         "USE" => "Instância, tipo, argumentos",
+        "SQRT" => "Valor REAL, destino REAL",
+        "EXPT" => "Base, expoente, destino REAL",
+        "ROUND" | "TRUNC" => "Valor REAL, destino inteiro/REAL",
+        "CONV" => "Valor, destino do tipo desejado",
+        "LIMIT" => "Mínimo, entrada, máximo, destino",
+        "MIN" | "MAX" => "Duas ou mais entradas, destino",
+        "SEL" => "Seletor BOOL, valor se 0, valor se 1, destino",
+        "TEST_BIT" | "SET_BIT" | "RESET_BIT" | "OUT_BIT" => "Palavra, índice do bit",
         _ => "Endereço ou tag BOOL",
     }
 }

@@ -1183,7 +1183,14 @@ impl Workbench {
             Some(Element::Block { .. }) => {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(label(
-                        format!("Rede {:02} · {}", rung_index + 1, self.inspector.op),
+                        format!(
+                            "Rede {:02} · {}",
+                            rung_index + 1,
+                            clp_ladder::op_mnemonic(
+                                &self.editor.project.profile,
+                                &self.inspector.op
+                            )
+                        ),
                         15.0,
                         p.ink,
                     ));
@@ -1237,11 +1244,14 @@ impl Workbench {
                 let prev_op = self.inspector.op.clone();
                 ui.horizontal(|ui| {
                     ui.label(label("Instrução", 12.5, p.sub));
+                    let profile = &self.editor.project.profile;
+                    let selected = clp_ladder::op_mnemonic(profile, &self.inspector.op);
                     ComboBox::from_id_salt("prop_op")
-                        .selected_text(&self.inspector.op)
+                        .selected_text(selected)
                         .show_ui(ui, |ui| {
-                            for op in &self.editor.project.profile.instructions {
-                                ui.selectable_value(&mut self.inspector.op, op.clone(), op);
+                            for op in &profile.instructions {
+                                let label = clp_ladder::op_mnemonic(profile, op);
+                                ui.selectable_value(&mut self.inspector.op, op.clone(), label);
                             }
                         });
                 });
@@ -1482,7 +1492,7 @@ impl Workbench {
                             .selected
                             .element(&self.editor.project.program)
                             .cloned();
-                        self.source = self.editor.project.program.to_string();
+                        self.source = formatted_program(&self.editor.project);
                     }
                 }
             }
@@ -1499,7 +1509,7 @@ impl Workbench {
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("+ Adicionar ramo").clicked() && self.commit_text() {
                         self.editor.branch();
-                        self.source = self.editor.project.program.to_string();
+                        self.source = formatted_program(&self.editor.project);
                     }
                 });
             }
@@ -1549,7 +1559,7 @@ impl Workbench {
                 });
                 self.inspector.rung_comment = text.clone();
                 self.inspector.synced_rung_comment = text;
-                self.source = self.editor.project.program.to_string();
+                self.source = formatted_program(&self.editor.project);
             }
         }
 
