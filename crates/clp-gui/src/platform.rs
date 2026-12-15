@@ -8,6 +8,8 @@ use std::{
 };
 
 const MAX_RECENT: usize = 8;
+const AUTOSAVE_BUNDLE: &str = "autosave.draft";
+const AUTOSAVE_HEADER_V1: &str = "clpsim-autosave-v1";
 
 /// Unsaved project snapshot stored by periodic autosave.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,13 +117,20 @@ fn remove_with_backup(path: &Path) {
 }
 
 fn write_atomic(target: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    write_atomic_with(target, contents, |from, to| fs::rename(from, to))
+}
+
+fn write_atomic_with<F>(target: &Path, contents: impl AsRef<[u8]>, rename: F) -> io::Result<()>
+where
+    F: FnMut(&Path, &Path) -> io::Result<()>,
+{
     let staging = sibling_with_suffix(target, ".tmp");
     let backup = sibling_with_suffix(target, ".bak");
     if let Err(err) = fs::write(&staging, contents) {
         let _ = fs::remove_file(&staging);
         return Err(err);
     }
-    replace_file_with(&staging, target, &backup, |from, to| fs::rename(from, to))
+    replace_file_with(&staging, target, &backup, rename)
 }
 
 /// Replace `target` with `staging` without deleting `target` before the new file is in place.
@@ -283,39 +292,83 @@ fn recent_files_in(config: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-pub(crate) fn save_autosave_in(
-    data: &Path,
-    ron: &str,
-    origin: Option<&Path>,
-    pending_text: Option<&str>,
-) -> io::Result<()> {
-    fs::create_dir_all(data)?;
-    write_atomic(&data.join("autosave.ron"), ron)?;
-    let origin_file = data.join("autosave-origin");
-    if let Some(path) = origin.and_then(|p| p.to_str()) {
-        write_atomic(&origin_file, path)?;
-    } else {
-        remove_with_backup(&origin_file);
+fn push_len_field(out: &mut String, key: &str, value: Option<&str>) {
+    match value {
+        Some(text) => {
+            out.push_str(&format!("{key}:{}\n", text.len()));
+            out.push_str(text);
+            out.push('\n');
+        }
+        None => {
+            out.push_str(&format!("{key}:-\n"));
+        }
     }
-    let source_file = data.join("autosave-source");
-    if let Some(text) = pending_text {
-        write_atomic(&source_file, text)?;
-    } else {
-        remove_with_backup(&source_file);
-    }
-    Ok(())
 }
 
-pub(crate) fn load_autosave_in(data: &Path) -> Option<SessionDraft> {
-    let ron = read_with_backup(&data.join("autosave.ron"))?;
+fn take_len_field<'a>(rest: &'a str, key: &str) -> Option<(Option<&'a str>, &'a str)> {
+    let (header, after_header) = rest.split_once('\n')?;
+    let spec = header.strip_prefix(key)?.strip_prefix(':')?;
+    if spec == "-" {
+        return Some((None, after_header));
+    }
+    let len: usize = spec.parse().ok()?;
+    let value = after_header.get(..len)?;
+    let tail = after_header.get(len..)?.strip_prefix('\n')?;
+    Some((Some(value), tail))
+}
+
+fn encode_autosave_draft(ron: &str, origin: Option<&Path>, pending_text: Option<&str>) -> String {
+    let origin = origin
+        .and_then(Path::to_str)
+        .filter(|s| !s.trim().is_empty());
+    let mut out = String::from(AUTOSAVE_HEADER_V1);
+    out.push('\n');
+    push_len_field(&mut out, "ron", Some(ron));
+    push_len_field(&mut out, "origin", origin);
+    push_len_field(&mut out, "pending_text", pending_text);
+    out
+}
+
+fn decode_autosave_draft(raw: &str) -> Option<SessionDraft> {
+    let (header, rest) = raw.split_once('\n')?;
+    if header != AUTOSAVE_HEADER_V1 {
+        return None;
+    }
+    let (ron, rest) = take_len_field(rest, "ron")?;
+    let ron = ron?;
     if ron.trim().is_empty() {
         return None;
     }
-    let origin = read_with_backup(&data.join("autosave-origin"))
+    let (origin, rest) = take_len_field(rest, "origin")?;
+    let (pending_text, rest) = take_len_field(rest, "pending_text")?;
+    if !rest.is_empty() {
+        return None;
+    }
+    let origin = origin.filter(|s| !s.trim().is_empty()).map(PathBuf::from);
+    Some(SessionDraft {
+        ron: ron.to_owned(),
+        origin,
+        pending_text: pending_text.map(ToOwned::to_owned),
+    })
+}
+
+fn clear_legacy_autosave_in(data: &Path) {
+    remove_with_backup(&data.join("autosave.ron"));
+    remove_with_backup(&data.join("autosave-origin"));
+    remove_with_backup(&data.join("autosave-source"));
+}
+
+fn load_legacy_autosave_in(data: &Path) -> Option<SessionDraft> {
+    let ron = fs::read_to_string(data.join("autosave.ron")).ok()?;
+    if ron.trim().is_empty() {
+        return None;
+    }
+    let origin = fs::read_to_string(data.join("autosave-origin"))
+        .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
-    let pending_text = read_with_backup(&data.join("autosave-source"));
+    let pending_text = fs::read_to_string(data.join("autosave-source")).ok();
     Some(SessionDraft {
         ron,
         origin,
@@ -323,10 +376,57 @@ pub(crate) fn load_autosave_in(data: &Path) -> Option<SessionDraft> {
     })
 }
 
+pub(crate) fn save_autosave_in(
+    data: &Path,
+    ron: &str,
+    origin: Option<&Path>,
+    pending_text: Option<&str>,
+) -> io::Result<()> {
+    save_autosave_with(data, ron, origin, pending_text, |from, to| {
+        fs::rename(from, to)
+    })
+}
+
+fn save_autosave_with<F>(
+    data: &Path,
+    ron: &str,
+    origin: Option<&Path>,
+    pending_text: Option<&str>,
+    rename: F,
+) -> io::Result<()>
+where
+    F: FnMut(&Path, &Path) -> io::Result<()>,
+{
+    fs::create_dir_all(data)?;
+    let encoded = encode_autosave_draft(ron, origin, pending_text);
+    write_atomic_with(&data.join(AUTOSAVE_BUNDLE), encoded, rename)?;
+    clear_legacy_autosave_in(data);
+    Ok(())
+}
+
+pub(crate) fn load_autosave_in(data: &Path) -> Option<SessionDraft> {
+    let bundle = data.join(AUTOSAVE_BUNDLE);
+    let backup = sibling_with_suffix(&bundle, ".bak");
+    if let Some(draft) = fs::read_to_string(&bundle)
+        .ok()
+        .and_then(|raw| decode_autosave_draft(&raw))
+        .or_else(|| {
+            fs::read_to_string(&backup)
+                .ok()
+                .and_then(|raw| decode_autosave_draft(&raw))
+        })
+    {
+        return Some(draft);
+    }
+    if bundle.exists() || backup.exists() {
+        return None;
+    }
+    load_legacy_autosave_in(data)
+}
+
 pub(crate) fn clear_autosave_in(data: &Path) {
-    remove_with_backup(&data.join("autosave.ron"));
-    remove_with_backup(&data.join("autosave-origin"));
-    remove_with_backup(&data.join("autosave-source"));
+    remove_with_backup(&data.join(AUTOSAVE_BUNDLE));
+    clear_legacy_autosave_in(data);
 }
 
 fn save_theme_in(config: &Path, pref: ThemePreference) {
@@ -569,6 +669,144 @@ mod tests {
         assert!(!staging.exists());
         assert!(!backup.exists());
 
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn autosave_bundle_is_atomic_recovers_backup_and_reads_legacy() -> io::Result<()> {
+        let dir = temp_dir("autosave-atomic");
+        let motor_origin = dir.join("motor.ron");
+        let tank_origin = dir.join("tank.ron");
+        let motor_ron = "(name: \"motor\",\nversion: 1)\n";
+        let tank_ron = "(name: \"tank\",\nversion: 2)\n";
+        let motor_draft = SessionDraft {
+            ron: motor_ron.into(),
+            origin: Some(motor_origin.clone()),
+            pending_text: Some("NO(START".into()),
+        };
+        let tank_draft = SessionDraft {
+            ron: tank_ron.into(),
+            origin: Some(tank_origin.clone()),
+            pending_text: Some("NO(LEVEL\r\nCOIL(PUMP)".into()),
+        };
+
+        // 1. Legacy three-file autosave is still readable before migration.
+        fs::write(dir.join("autosave.ron"), motor_ron)?;
+        fs::write(
+            dir.join("autosave-origin"),
+            motor_origin.to_string_lossy().as_ref(),
+        )?;
+        fs::write(dir.join("autosave-source"), "NO(START")?;
+        assert_eq!(load_autosave_in(&dir), Some(motor_draft.clone()));
+
+        // 2. A failed bundle write over legacy files leaves the legacy draft intact and unmixed.
+        let bundle = dir.join(AUTOSAVE_BUNDLE);
+        let staging = sibling_with_suffix(&bundle, ".tmp");
+        let backup = sibling_with_suffix(&bundle, ".bak");
+        fs::create_dir(&staging)?;
+        assert!(
+            save_autosave_in(
+                &dir,
+                tank_ron,
+                Some(&tank_origin),
+                tank_draft.pending_text.as_deref()
+            )
+            .is_err()
+        );
+        assert_eq!(
+            load_autosave_in(&dir),
+            Some(motor_draft.clone()),
+            "failed migration must never mix legacy fields with new draft"
+        );
+        fs::remove_dir(&staging)?;
+
+        // 3. Successful save publishes the unified bundle and removes legacy files.
+        save_autosave_in(
+            &dir,
+            motor_ron,
+            Some(&motor_origin),
+            motor_draft.pending_text.as_deref(),
+        )?;
+        assert!(bundle.is_file());
+        assert!(!dir.join("autosave.ron").exists());
+        assert!(!dir.join("autosave-origin").exists());
+        assert!(!dir.join("autosave-source").exists());
+        assert_eq!(load_autosave_in(&dir), Some(motor_draft.clone()));
+
+        // 4. Blocking staging while overwriting with tank leaves the entire motor draft intact.
+        fs::create_dir(&staging)?;
+        assert!(
+            save_autosave_in(
+                &dir,
+                tank_ron,
+                Some(&tank_origin),
+                tank_draft.pending_text.as_deref()
+            )
+            .is_err()
+        );
+        assert_eq!(load_autosave_in(&dir), Some(motor_draft.clone()));
+        fs::remove_dir(&staging)?;
+
+        // 5. Mid-swap rename failure where rollback also fails keeps .bak with the full motor draft.
+        let res = save_autosave_with(
+            &dir,
+            tank_ron,
+            Some(&tank_origin),
+            tank_draft.pending_text.as_deref(),
+            |from, to| {
+                if from == bundle && to == backup {
+                    return fs::rename(from, to);
+                }
+                Err(io::Error::new(io::ErrorKind::PermissionDenied, "io fault"))
+            },
+        );
+        assert!(res.is_err());
+        assert!(!bundle.exists());
+        assert!(backup.is_file());
+        assert_eq!(
+            load_autosave_in(&dir),
+            Some(motor_draft.clone()),
+            "backup recovery must restore the entire previous draft without mixing fields"
+        );
+
+        // 6. Corrupt bundle alongside valid .bak falls back cleanly to the complete .bak draft.
+        fs::write(&bundle, "clpsim-autosave-v1\nron:999\ntruncated")?;
+        assert_eq!(load_autosave_in(&dir), Some(motor_draft.clone()));
+
+        // 7. Subsequent successful save replaces with tank (including multiline CRLF text) and cleans .bak.
+        save_autosave_in(
+            &dir,
+            tank_ron,
+            Some(&tank_origin),
+            tank_draft.pending_text.as_deref(),
+        )?;
+        assert_eq!(load_autosave_in(&dir), Some(tank_draft));
+        assert!(!backup.exists());
+        assert!(!staging.exists());
+
+        // 8. Empty pending_text (Some("")) stays distinct from None.
+        save_autosave_in(&dir, tank_ron, None, Some(""))?;
+        assert_eq!(
+            load_autosave_in(&dir),
+            Some(SessionDraft {
+                ron: tank_ron.into(),
+                origin: None,
+                pending_text: Some(String::new()),
+            })
+        );
+        save_autosave_in(&dir, tank_ron, None, None)?;
+        assert_eq!(
+            load_autosave_in(&dir),
+            Some(SessionDraft {
+                ron: tank_ron.into(),
+                origin: None,
+                pending_text: None,
+            })
+        );
+
+        clear_autosave_in(&dir);
+        assert_eq!(load_autosave_in(&dir), None);
         let _ = fs::remove_dir_all(&dir);
         Ok(())
     }
