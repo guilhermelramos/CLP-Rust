@@ -1,7 +1,7 @@
 use crate::{Cursor, Editor, editor::Placement, style::*};
 use clp_core::{Address, Area, Clock, Node, Operation, ProcessImage, ScanPhase, Value};
 use clp_ladder::{CrossReference, Element, literal, resolve};
-use clp_scenario::Simulation;
+use clp_scenario::{Project, Simulation};
 use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
     pos2, vec2,
@@ -378,6 +378,7 @@ struct Grid<'a> {
     ui: &'a mut Ui,
     editor: &'a Editor,
     sim: &'a Simulation,
+    formal_pins: &'a [String],
     references: &'a CrossReference,
     event: Option<Gesture>,
     hovered: Option<Address>,
@@ -682,7 +683,7 @@ impl Grid<'_> {
                 Element::Block { op, args } => {
                     let hit = cell.shrink2(vec2(4.0, 3.0) * z);
                     let response = self.target(&c, hit, false);
-                    let block_addr = primary_address(args, self.sim);
+                    let block_addr = self.primary_address(args);
                     if let (Some(target), Some(addr)) = (self.linked_hover, block_addr)
                         && same_instance(target, addr)
                     {
@@ -828,8 +829,14 @@ impl Grid<'_> {
         let color = lerp_color(p.ink, p.live, on_level);
         let stroke = Stroke::new(lerp(2.2, 2.8, on_level) * z, color);
         let name = args.first().map(String::as_str).unwrap_or("");
-        let addr = live_address(self.sim, name).ok();
-        let invalid_operand = !name.is_empty() && addr.is_none() && literal(name).is_none();
+        let formal_pin = self.is_formal_pin(name);
+        let addr = if formal_pin {
+            None
+        } else {
+            self.project_address(name).ok()
+        };
+        let invalid_operand =
+            !name.is_empty() && !formal_pin && addr.is_none() && literal(name).is_none();
         let force = addr.and_then(|a| self.sim.plc.memory.forced(a)).is_some();
         let title = if invalid_operand && simple(op) {
             p.red
@@ -962,6 +969,14 @@ impl Grid<'_> {
                     "inválido",
                     FontId::monospace(11.0 * z),
                     p.red,
+                );
+            } else if formal_pin {
+                body.text(
+                    point(0.0, 23.5),
+                    Align2::CENTER_CENTER,
+                    "parâmetro",
+                    FontId::monospace(11.0 * z),
+                    p.sub,
                 );
             }
         } else {
@@ -1114,8 +1129,42 @@ impl Grid<'_> {
         }
     }
 
+    fn is_formal_pin(&self, token: &str) -> bool {
+        let base = token.split(['.', '[']).next().unwrap_or(token).trim();
+        !base.is_empty() && self.formal_pins.iter().any(|pin| pin == base)
+    }
+
+    fn project_address(&self, token: &str) -> Result<Address, clp_ladder::Error> {
+        project_address(&self.editor.project, self.sim, token)
+    }
+
+    fn live_address(&self, token: &str) -> Option<Address> {
+        if self.is_formal_pin(token) {
+            None
+        } else {
+            live_address(self.sim, token).ok()
+        }
+    }
+
+    fn primary_address(&self, args: &[String]) -> Option<Address> {
+        let resolve = |token: &str| {
+            if self.is_formal_pin(token) {
+                None
+            } else {
+                self.project_address(token).ok()
+            }
+        };
+        args.first()
+            .and_then(|token| resolve(token))
+            .or_else(|| args.iter().rev().find_map(|token| resolve(token)))
+    }
+
     fn operand_value(&self, token: &str) -> Option<Value> {
-        operand_value(self.sim, token)
+        if self.is_formal_pin(token) {
+            None
+        } else {
+            operand_value(self.sim, token)
+        }
     }
 
     fn has_invalid_operand(&self, op: &str, args: &[String]) -> bool {
@@ -1123,7 +1172,10 @@ impl Grid<'_> {
             return false;
         }
         args.iter().any(|tok| {
-            !tok.is_empty() && live_address(self.sim, tok).is_err() && literal(tok).is_none()
+            !tok.is_empty()
+                && !self.is_formal_pin(tok)
+                && literal(tok).is_none()
+                && self.project_address(tok).is_err()
         })
     }
 
@@ -1137,8 +1189,9 @@ impl Grid<'_> {
             22
         };
         let invalid = self.has_invalid_operand(op, args);
+        let has_formal = args.iter().any(|tok| self.is_formal_pin(tok));
         let expr = fit_text(&format_block_expr(op, args), max_chars);
-        if !self.online {
+        if !self.online || has_formal {
             return BlockLive {
                 expr,
                 live: String::new(),
@@ -1157,7 +1210,7 @@ impl Grid<'_> {
 
         match op {
             "TON" | "TOF" | "TP" | "RTO" | "TONR" => {
-                if let Some(instance) = args.first().and_then(|t| live_address(self.sim, t).ok())
+                if let Some(instance) = args.first().and_then(|t| self.live_address(t))
                     && let Ok(Value::Time(et)) = self
                         .sim
                         .plc
@@ -1199,7 +1252,7 @@ impl Grid<'_> {
                 }
             }
             "CTU" | "CTD" | "CTUD" => {
-                if let Some(instance) = args.first().and_then(|t| live_address(self.sim, t).ok())
+                if let Some(instance) = args.first().and_then(|t| self.live_address(t))
                     && let Ok(Value::Int(cv)) = self
                         .sim
                         .plc
@@ -1406,7 +1459,7 @@ impl Grid<'_> {
 
         // Fallback for any custom/future block: show the first resolved operand value.
         for token in args {
-            if let Ok(a) = live_address(self.sim, token) {
+            if let Some(a) = self.live_address(token) {
                 let mut actual = a;
                 let key = match a.area {
                     Area::TimerQ => {
@@ -1655,6 +1708,7 @@ pub fn show(
         gesture: None,
         hovered: None,
     };
+    let formal_pins = fb_formal_pins(&editor.project.program);
     // Measure nested branches once. Keep every height for scroll targets outside the clip.
     let mut width = ui.available_width();
     let heights: Vec<_> = editor
@@ -1710,6 +1764,7 @@ pub fn show(
                 ui,
                 editor,
                 sim,
+                formal_pins: &[],
                 references,
                 event: None,
                 hovered: None,
@@ -1732,6 +1787,7 @@ pub fn show(
                     grid.ui.scroll_to_rect(rect, Some(egui::Align::Center));
                 }
                 if grid.ui.is_rect_visible(rect) {
+                    grid.formal_pins = formal_pins[i];
                     grid.rung(i, rect);
                     if let Some(Drag::Rung(from)) = drag.as_deref().copied()
                         && grid.ui.rect_contains_pointer(rect)
@@ -1801,6 +1857,45 @@ fn live_address(sim: &Simulation, token: &str) -> Result<Address, clp_ladder::Er
     clp_ladder::resolve_typed_with_index(&sim.profile, &sim.tags, &sim.udts, token, &|a| {
         sim.plc.memory.read(a)
     })
+}
+
+fn project_address(
+    project: &Project,
+    sim: &Simulation,
+    token: &str,
+) -> Result<Address, clp_ladder::Error> {
+    clp_ladder::resolve_typed_with_index(
+        &project.profile,
+        &project.tags,
+        &project.udts,
+        token,
+        &|a| sim.plc.memory.read(a),
+    )
+}
+
+fn fb_formal_pins<'a>(diagram: &'a clp_ladder::Diagram) -> Vec<&'a [String]> {
+    let empty: &'a [String] = &[];
+    let mut contexts = vec![empty; diagram.rungs.len()];
+    let mut active: Option<&'a [String]> = None;
+    for (index, rung) in diagram.rungs.iter().enumerate() {
+        if let [Element::Block { op, args }] = rung.elements.as_slice() {
+            match op.as_str() {
+                "FB" if active.is_none() && args.len() >= 2 => {
+                    active = Some(&args[1..]);
+                    continue;
+                }
+                "END" if active.is_some() => {
+                    active = None;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if let Some(pins) = active {
+            contexts[index] = pins;
+        }
+    }
+    contexts
 }
 
 fn primary_address(args: &[String], sim: &Simulation) -> Option<Address> {
