@@ -182,7 +182,8 @@ pub(super) struct CommandItem {
     pub action: CommandAction,
 }
 
-pub(super) fn all_commands() -> Vec<CommandItem> {
+/// Commands shared by the palette and F1, without parsing lessons, profiles or tours.
+pub(super) fn fixed_commands() -> Vec<CommandItem> {
     let mut items = vec![
         item(
             "Simulação",
@@ -772,6 +773,11 @@ pub(super) fn all_commands() -> Vec<CommandItem> {
         });
     }
 
+    items
+}
+
+pub(super) fn all_commands() -> Vec<CommandItem> {
+    let mut items = fixed_commands();
     for lesson in LESSONS {
         let name = clp_scenario::Scenario::parse(lesson.scenario)
             .map_or_else(|_| lesson.id.to_string(), |s| s.name);

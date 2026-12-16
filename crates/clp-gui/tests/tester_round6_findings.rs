@@ -1,5 +1,4 @@
-//! Findings from CLP-Tester round 6, kept ignored until the owners fix them.
-//! Run with `cargo test -p clp-gui --test tester_round6_findings -- --ignored`.
+//! Keyboard regressions from CLP-Tester round 6.
 use clp_gui::Workbench;
 use eframe::egui;
 use std::error::Error;
@@ -175,7 +174,6 @@ fn keyboard_dialogs_and_card_search_focus_their_fields_when_opened() -> Result<(
 }
 
 #[test]
-#[ignore = "T-21: a janela 'Atalhos da bancada' (F1) não lista atalhos documentados (F1, Ctrl+1..9, Ctrl+Shift+S, Shift+F10, Tab)"]
 fn f1_shortcuts_window_lists_the_documented_shortcuts() -> Result<()> {
     let (mut app, ctx) = lesson("motor")?;
     tap(&mut app, &ctx, egui::Key::F1, egui::Modifiers::NONE);
@@ -197,7 +195,28 @@ fn f1_shortcuts_window_lists_the_documented_shortcuts() -> Result<()> {
         })
     };
     let mut missing = Vec::new();
-    for shortcut in ["F1", "Ctrl+1", "Ctrl+Shift+S", "Shift+F10", "Tab"] {
+    for shortcut in [
+        "F1",
+        "Ctrl+1",
+        "Ctrl+2",
+        "Ctrl+3",
+        "Ctrl+4",
+        "Ctrl+5",
+        "Ctrl+6",
+        "Ctrl+7",
+        "Ctrl+8",
+        "Ctrl+9",
+        "Ctrl+Shift+S",
+        "Ctrl+Shift+Z",
+        "Shift+F10",
+        "Tab",
+        "Ctrl+K",
+        "Ctrl+F",
+        "Ctrl+roda",
+        "Duplo clique",
+        "Esc",
+        "← ↑ ↓ →",
+    ] {
         if !lists(shortcut) {
             missing.push(shortcut);
         }

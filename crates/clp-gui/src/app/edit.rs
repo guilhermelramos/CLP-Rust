@@ -601,13 +601,39 @@ impl Workbench {
                     &self.editor.project.tags,
                     &self.editor.project.udts,
                 );
+                // egui moves focus as soon as it draws the field. Accept a suggestion before
+                // that happens, but leave Tab and Shift+Tab alone when there is nothing to add.
+                let id = ui.make_persistent_id("operands");
+                let mut completed = false;
+                if let Some((insert, _)) = assist.suggestions.first()
+                    && ui.memory(|m| m.has_focus(id))
+                    && ui.input(|i| i.events.iter().any(|event| matches!(
+                        event,
+                        egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } if !modifiers.any()
+                    )))
+                    && block.args.rsplit(',').next().map(str::trim) != Some(insert.as_str())
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))
+                {
+                    ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                    block.args = replace_last_operand(&block.args, insert);
+                    completed = true;
+                }
                 let mut edit = TextEdit::singleline(&mut block.args)
                     .desired_width(370.0)
                     .hint_text("Separe os operandos por vírgula");
                 if assist.invalid.is_some() {
                     edit = edit.text_color(p.red);
                 }
-                let field = initial_field(ui, "operands", edit).response;
+                let mut output = initial_field(ui, "operands", edit);
+                if completed {
+                    let end = egui::text::CCursor::new(block.args.chars().count());
+                    output
+                        .state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::one(end)));
+                    output.state.store(ui.ctx(), id);
+                }
+                let field = output.response;
                 if assist.invalid.is_some() {
                     ui.painter().rect_stroke(
                         field.rect,
@@ -615,12 +641,6 @@ impl Workbench {
                         Stroke::new(1.5, p.red),
                         egui::StrokeKind::Outside,
                     );
-                }
-                if field.has_focus()
-                    && !assist.suggestions.is_empty()
-                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))
-                {
-                    block.args = replace_last_operand(&block.args, &assist.suggestions[0].0);
                 }
                 if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     apply = true;
@@ -767,43 +787,7 @@ impl Workbench {
                 });
             });
         }
-        let mut show_shortcuts = self.show_shortcuts;
-        let mut launch_tutorial = false;
-        egui::Window::new("Atalhos da bancada").open(&mut show_shortcuts).show(ctx, |ui| {
-            egui::Grid::new("keys").striped(true).show(ui, |ui| {
-                for (keys, action) in [
-                    ("F5 / F6 / Espaço", "Executar, parar ou pausar"),
-                    ("F9 / F10", "Ponto de parada ou um scan"),
-                    ("I / N / O / T", "Contato NA, NF, bobina ou TON"),
-                    ("B / Shift+Del", "Criar ou remover ramo"),
-                    ("Enter / Del / F2", "Editar, remover ou comentar"),
-                    ("Ctrl+Enter / Ctrl+Del", "Nova rede ou remover rede"),
-                    ("Alt + setas", "Mover elemento ou rede"),
-                    ("Alt+Shift + cima/baixo", "Reordenar ramo"),
-                    ("Ctrl+Z / Ctrl+Y", "Desfazer ou refazer"),
-                    ("Ctrl+F", "Buscar tag ou endereço"),
-                    ("Ctrl+K", "Paleta de comandos"),
-                    ("Ctrl+N", "Novo projeto"),
-                    ("Ctrl+O / Ctrl+S", "Abrir ou salvar"),
-                    ("Esc", "Fechar diálogo"),
-                ] {
-                    ui.monospace(keys);
-                    ui.label(action);
-                    ui.end_row();
-                }
-            });
-            ui.separator();
-            ui.label("Clique em um elemento para selecionar e arraste para mover. O menu de contexto permite editar. Clique na junção vertical para manipular o conjunto dos ramos.");
-            ui.monospace("{ NO(START) | NO(KM) } NC(STOP) COIL(KM)");
-            ui.add_space(6.0);
-            if ui.button("Iniciar tutorial interativo").clicked() {
-                launch_tutorial = true;
-            }
-        });
-        self.show_shortcuts = show_shortcuts && !launch_tutorial;
-        if launch_tutorial {
-            self.start_tutorial_persisted();
-        }
+        self.shortcuts_window(ctx);
     }
 }
 
