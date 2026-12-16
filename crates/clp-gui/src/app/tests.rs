@@ -641,6 +641,141 @@ fn industrial_skin_renders_brand_panels_network_and_instruction_folders() -> Tes
 }
 
 #[test]
+fn industrial_panel_titles_and_short_labels_follow_brand_vocabulary() -> TestResult {
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for (id, diagnostics, instructions, exercise, counts, empty, block, branch, rename, status) in [
+        (
+            "siemens",
+            "Diagnostics",
+            "Instructions",
+            "Exercise",
+            "0 errors · 0 warnings",
+            "No errors or warnings found.",
+            "+ Block",
+            "+ Branch",
+            "Rename tag…",
+            "Errors 0 · Warnings 0",
+        ),
+        (
+            "slc",
+            "Diagnostics",
+            "Instructions",
+            "Exercise",
+            "0 errors · 0 warnings",
+            "No errors or warnings found.",
+            "+ Block",
+            "+ Branch",
+            "Rename symbol…",
+            "Errors 0 · Warnings 0",
+        ),
+        (
+            "mitsubishi",
+            "Diagnostics",
+            "Instructions",
+            "Exercise",
+            "0 errors · 0 warnings",
+            "No errors or warnings found.",
+            "+ Block",
+            "+ Branch",
+            "Rename device…",
+            "Errors 0 · Warnings 0",
+        ),
+        (
+            "clic",
+            "Diagnósticos",
+            "Paleta de instruções",
+            "Exercício",
+            "0 erros · 0 avisos",
+            "Nenhum erro ou aviso encontrado.",
+            "+ Bloco",
+            "+ Ramo",
+            "Renomear tag…",
+            "Erros 0 · Avisos 0",
+        ),
+        (
+            "iec",
+            "Diagnostics",
+            "Instructions",
+            "Exercise",
+            "0 errors · 0 warnings",
+            "No errors or warnings found.",
+            "+ Block",
+            "+ Branch",
+            "Rename variable…",
+            "Errors 0 · Warnings 0",
+        ),
+    ] {
+        let mut app = Workbench::new(Project::free("Rótulos", id)?)?;
+        app.set_experience(experience::Experience::Industrial);
+        assert_eq!(
+            app.look.pane_title(Pane::Diagnostics),
+            diagnostics,
+            "{id}: diagnostics pane"
+        );
+        assert_eq!(
+            app.look.pane_title(Pane::Instructions),
+            instructions,
+            "{id}: instructions pane"
+        );
+        assert_eq!(
+            app.look.pane_title(Pane::Exercise),
+            exercise,
+            "{id}: exercise pane"
+        );
+        assert_eq!(
+            app.look.pane_title(Pane::Electrical),
+            "Visão elétrica",
+            "{id}: electrical pane stays neutral"
+        );
+        assert_eq!(app.look.term("Renomear tag…"), rename, "{id}: rename label");
+
+        app.reveal(Pane::Diagnostics);
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        let shapes = frame(&mut app, &ctx, vec![]);
+        let texts = all_rendered_texts(&shapes);
+        assert!(
+            texts.iter().any(|text| text == diagnostics),
+            "{id}: diagnostics tab title missing from {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text == counts),
+            "{id}: diagnostics counts missing from {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text == empty),
+            "{id}: diagnostics empty message missing from {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text == status),
+            "{id}: status bar counts missing from {texts:?}"
+        );
+
+        app.reveal(Pane::Instructions);
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        let shapes = frame(&mut app, &ctx, vec![]);
+        let texts = all_rendered_texts(&shapes);
+        assert!(
+            texts.iter().any(|text| text == instructions),
+            "{id}: instructions tab title missing from {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text == block),
+            "{id}: block label {block:?} missing from {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text == branch),
+            "{id}: branch label {branch:?} missing from {texts:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn render_brand_screenshots() -> TestResult {
     let Some(folder) = std::env::var_os("CLPSIM_BRAND_SHOTS") else {
         return Ok(());
@@ -5635,7 +5770,8 @@ fn f1_on_docked_tabs_opens_the_corresponding_card() -> TestResult {
             for _ in 0..3 {
                 shapes = frame(&mut app, &ctx, vec![]);
             }
-            let tab = text_center(&shapes, pane.title()).ok_or(pane.title())?;
+            let title = app.look.pane_title(pane);
+            let tab = text_center(&shapes, title).ok_or(title)?;
             frame(&mut app, &ctx, vec![egui::Event::PointerMoved(tab)]);
             frame(
                 &mut app,

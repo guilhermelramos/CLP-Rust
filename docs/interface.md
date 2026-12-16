@@ -50,15 +50,15 @@ Dica aberta sobre um botão (nome, uma frase, atalho e o caminho para a ficha) e
 
 ### Modo Industrial: vocabulário e organização por família
 
-No modo Industrial, a tela acompanha o perfil do CLP escolhido: os painéis, o cabeçalho de rede, as pastas de instruções e os mnemônicos usam os termos daquela família, com um destaque de cor discreto e sem logotipos ou artes de fabricante. Os endereços seguem o formato do perfil ativo, e os botões de instrução e a paleta **Ctrl+K** mostram os mnemônicos e as pastas da família; no SLC, as pastas aparecem como abas (Bit, Timer/Counter, Compare, Compute/Math…). O modo Educativo continua com os termos genéricos em português. A **Visão elétrica** fica neutra em todas as famílias: mantém o nome e os termos elétricos genéricos em português (Painel de comando, Diagrama de comando, Força, Rede 1), sem misturar termos de marca.
+No modo Industrial, a tela acompanha o perfil do CLP escolhido: os títulos e rótulos curtos dos painéis (abas, **Diagnósticos**, **Paleta de instruções**, menus de painéis e contagens da barra de status), o cabeçalho de rede, as pastas de instruções e os mnemônicos usam os termos daquela família, com um destaque de cor discreto e sem logotipos ou artes de fabricante. Os endereços seguem o formato do perfil ativo, e os botões de instrução e a paleta **Ctrl+K** mostram os mnemônicos e as pastas da família; no SLC, as pastas aparecem como abas (Bit, Timer/Counter, Compare, Compute/Math…). O modo Educativo continua com os termos genéricos em português. As mensagens de erro, os textos explicativos longos, as dicas e as cartas continuam em português. A **Visão elétrica** fica neutra em todas as famílias: mantém o nome e os termos elétricos genéricos em português (Painel de comando, Diagrama de comando, Força, Rede 1), sem misturar termos de marca.
 
-| Perfil | Rede | Painel de tags | Endereço de exemplo | Pastas da caixa de instruções |
-| --- | --- | --- | --- | --- |
-| Siemens (TIA) | Network 1 | Tag table | I0.0 | Bit logic, Timer operations, Counter operations… |
-| Allen-Bradley SLC 500 (RSLogix 500) | Rung 0000 | Data table | I:0/0 | Bit, Timer/Counter, Compare, Compute/Math… |
-| Mitsubishi (GX Works) | Ladder block 1 | Device table | X0 / M0 | Contatos e bobinas, Temporizadores, Contadores… |
-| WEG Clic02 | Rede 01 | Tabela de variáveis | I1 / Q1 | Contatos e saídas, Temporizadores, Contadores… |
-| IEC 61131-3 | Network 1 | Variable table | %IX0.0 | Bit logic, Timers, Counters, Comparators… |
+| Perfil | Rede | Painel de tags | Diagnósticos | Paleta de instruções | Exercício | Endereço de exemplo | Pastas da caixa de instruções |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Siemens (TIA) | Network 1 | Tag table | Diagnostics | Instructions | Exercise | I0.0 | Bit logic, Timer operations, Counter operations… |
+| Allen-Bradley SLC 500 (RSLogix 500) | Rung 0000 | Data table | Diagnostics | Instructions | Exercise | I:0/0 | Bit, Timer/Counter, Compare, Compute/Math… |
+| Mitsubishi (GX Works) | Ladder block 1 | Device table | Diagnostics | Instructions | Exercise | X0 / M0 | Contatos e bobinas, Temporizadores, Contadores… |
+| WEG Clic02 | Rede 01 | Tabela de variáveis | Diagnósticos | Paleta de instruções | Exercício | I1 / Q1 | Contatos e saídas, Temporizadores, Contadores… |
+| IEC 61131-3 | Network 1 | Variable table | Diagnostics | Instructions | Exercise | %IX0.0 | Bit logic, Timers, Counters, Comparators… |
 
 | Siemens | Allen-Bradley SLC |
 | --- | --- |
@@ -86,6 +86,8 @@ Em **Observação e força** (**Ctrl+5**), o campo **Endereço ou símbolo** ace
 2. Passe o mouse sobre um endereço no Ladder e observe os destaques na planta e na legenda do gráfico. No **Diagrama de bits**, clique no nome do sinal para ir à rede correspondente.
 3. Ative **Fases** (botão da barra ou **Depurar → Fases do scan**) e use **Próx. fase** para acompanhar um ciclo de execução. Compare a imagem interna com o valor de campo antes e depois da publicação das saídas.
 4. Clique na onda do **Diagrama de bits** ou no gráfico de **Tendências** para inspecionar o Ladder. A bancada pausa a execução e guarda até 600 amostras, inclusive durante quedas de energia. Use as setas para percorrê-las e **Voltar ao presente** para sair da inspeção.
+
+A linha do tempo guarda cópias completas do estado do CLP, então o custo de memória cresce com o tamanho do programa: cada amostra ocupa aproximadamente 100 a 150 KB (cerca de 103 KB numa aula de 5 redes e 147 KB num projeto de 800 tags e 288 redes). Com as 600 amostras cheias, isso fica em torno de 60 a 90 MB no app nativo em projetos grandes; o uso se estabiliza quando a linha do tempo enche e não cresce depois. No navegador, o custo acompanha o tamanho do programa e também para ao atingir as 600 amostras.
 
 ## Pratique e guarde o progresso
 

@@ -209,21 +209,16 @@ impl Workbench {
         let selected = self.diagnostics.selected;
         let pending = self.diagnostics.applied != self.diagnostics.scheduled;
         let text_mode = self.page == Page::Text;
+        let look = self.look;
+        let errors_text = count_label(errors, look.term("erro"), look.term("erros"));
+        let warnings_text = count_label(warnings, look.term("aviso"), look.term("avisos"));
 
         let p = palette(ui);
         ui.horizontal_wrapped(|ui| {
             let items = if issues.is_empty() {
-                format!(
-                    "{} · {}",
-                    count_label(errors, "erro", "erros"),
-                    count_label(warnings, "aviso", "avisos")
-                )
+                format!("{errors_text} · {warnings_text}")
             } else {
-                format!(
-                    "✖ {} · ⚠ {}",
-                    count_label(errors, "erro", "erros"),
-                    count_label(warnings, "aviso", "avisos")
-                )
+                format!("✖ {errors_text} · ⚠ {warnings_text}")
             };
             let color = if errors > 0 {
                 p.red
@@ -234,15 +229,19 @@ impl Workbench {
             };
             ui.label(label(items, 13.0, color));
             if pending {
-                ui.label(RichText::new("Atualizando…").size(12.0).color(p.sub));
+                ui.label(
+                    RichText::new(look.term("Atualizando…"))
+                        .size(12.0)
+                        .color(p.sub),
+                );
             }
         });
         ui.separator();
         if issues.is_empty() {
             let message = if pending {
-                "Analisando o programa…"
+                look.term("Analisando o programa…")
             } else {
-                "Nenhum erro ou aviso encontrado."
+                look.term("Nenhum erro ou aviso encontrado.")
             };
             ui.label(RichText::new(message).size(13.5).color(p.live));
             if !pending {
@@ -262,10 +261,10 @@ impl Workbench {
             .show(ui, |ui| {
                 for (index, issue) in issues.iter().enumerate() {
                     let (icon, severity, color) = match issue.severity {
-                        Severity::Error => ("✖", "Erro", p.red),
-                        Severity::Warning => ("⚠", "Aviso", p.amber),
+                        Severity::Error => ("✖", look.term("Erro"), p.red),
+                        Severity::Warning => ("⚠", look.term("Aviso"), p.amber),
                     };
-                    let location = location_label(issue, text_mode);
+                    let location = location_label(issue, text_mode, look);
                     let background = if selected == Some(index) {
                         p.rung_selected
                     } else {
@@ -371,11 +370,21 @@ fn line_start_char(source: &str, line: usize) -> usize {
     offset
 }
 
-fn location_label(issue: &Issue, text_mode: bool) -> Option<String> {
+fn location_label(issue: &Issue, text_mode: bool, look: Look) -> Option<String> {
+    let line = look.term("Linha");
+    let rung = |index: usize| {
+        if look.industrial() {
+            look.network_label(index)
+        } else {
+            format!("Rede {}", index + 1)
+        }
+    };
     match (issue.rung, issue.line) {
-        (Some(rung), Some(line)) if text_mode => Some(format!("Linha {line} · Rede {}", rung + 1)),
-        (Some(rung), _) => Some(format!("Rede {}", rung + 1)),
-        (None, Some(line)) => Some(format!("Linha {line}")),
+        (Some(index), Some(source_line)) if text_mode => {
+            Some(format!("{line} {source_line} · {}", rung(index)))
+        }
+        (Some(index), _) => Some(rung(index)),
+        (None, Some(source_line)) => Some(format!("{line} {source_line}")),
         (None, None) => None,
     }
 }
@@ -471,7 +480,7 @@ mod tests {
         assert_eq!(error.rung, Some(1));
         assert_eq!(error.line, Some(3));
         assert_eq!(
-            location_label(error, true).as_deref(),
+            location_label(error, true, Look::default()).as_deref(),
             Some("Linha 3 · Rede 2")
         );
         let duplicate = app
@@ -495,7 +504,10 @@ mod tests {
         assert_eq!(issue.rung, None);
         assert_eq!(issue.line, Some(3));
         assert!(issue.message.contains("Esperado"), "{}", issue.message);
-        assert_eq!(location_label(issue, true).as_deref(), Some("Linha 3"));
+        assert_eq!(
+            location_label(issue, true, Look::default()).as_deref(),
+            Some("Linha 3")
+        );
         Ok(())
     }
 

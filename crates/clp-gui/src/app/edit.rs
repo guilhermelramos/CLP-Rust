@@ -376,10 +376,19 @@ impl Workbench {
                         self.editor.selected = matches[0].clone();
                         self.scroll_to_rung = Some(matches[0].rung);
                     }
-                    let enter_pressed = (field.lost_focus() || field.has_focus())
-                        && ui.input(|i| i.key_pressed(Key::Enter));
-                    if enter_pressed {
-                        let shift = ui.input(|i| i.modifiers.shift);
+                    let enter_modifiers = ui.input(|i| {
+                        i.events.iter().rev().find_map(|event| match event {
+                            egui::Event::Key {
+                                key: Key::Enter,
+                                pressed: true,
+                                modifiers,
+                                ..
+                            } => Some(*modifiers),
+                            _ => None,
+                        })
+                    });
+                    if (field.lost_focus() || field.has_focus()) && enter_modifiers.is_some() {
+                        let shift = enter_modifiers.is_some_and(|modifiers| modifiers.shift);
                         step = if shift { -1 } else { 1 };
                         field.request_focus();
                     }
@@ -431,7 +440,7 @@ impl Workbench {
 
     pub(super) fn instruction_panel(&mut self, ui: &mut Ui) {
         if self.page != Page::Ladder {
-            if ui.button("Voltar ao Ladder").clicked() && self.commit_text() {
+            if ui.button(self.look.term("Voltar ao Ladder")).clicked() && self.commit_text() {
                 self.page = Page::Ladder;
                 self.reveal(Pane::Editor);
             }
@@ -487,14 +496,17 @@ impl Workbench {
             }
             ui.separator();
             let block = ui
-                .add(egui::Button::new("+ Bloco").sense(egui::Sense::click_and_drag()))
+                .add(
+                    egui::Button::new(format!("+ {}", self.look.term("Bloco")))
+                        .sense(egui::Sense::click_and_drag()),
+                )
                 .on_hover_text("Clique ou arraste para a rede e escolha uma instrução");
             block.dnd_set_drag_payload(grid::Drag::Instruction("TON"));
             if block.clicked() {
                 self.new_block("TON");
             }
             if ui
-                .button("+ Ramo")
+                .button(format!("+ {}", self.look.term("Ramo")))
                 .on_hover_text("Envolver seleção ou expandir junção  B")
                 .clicked()
             {

@@ -644,7 +644,7 @@ impl Workbench {
     /// Where each rung reads and writes each address, as a list that jumps to the rung.
     fn xref_panel(&mut self, ui: &mut Ui) {
         let p = palette(ui);
-        ui.label(label("Referência cruzada", 16.0, p.ink));
+        ui.label(label(self.look.pane_title(Pane::Xref), 16.0, p.ink));
         self.explain(
             ui,
             "Em quais degraus cada endereço é lido (L) ou escrito (E). Clique para ir ao degrau.",

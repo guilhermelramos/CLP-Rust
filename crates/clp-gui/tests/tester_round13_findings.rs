@@ -1,5 +1,5 @@
-//! Findings from CLP-Tester round 13, kept ignored until the owners fix them.
-//! Run with `cargo test -p clp-gui --test tester_round13_findings -- --ignored`.
+//! Findings from CLP-Tester round 13, fixed and kept as regression tests.
+//! Run with `cargo test -p clp-gui --test tester_round13_findings`.
 use clp_gui::Workbench;
 use clp_scenario::Project;
 use eframe::egui;
@@ -171,19 +171,12 @@ fn select_first_element(app: &mut Workbench, ctx: &egui::Context) -> Result<()> 
     Ok(())
 }
 
-/// T-48: the Ladder shortcuts that use the global `input.modifiers` snapshot instead of the
-/// modifiers of the key event (`Ctrl+Z`, `Ctrl+Y`, `Ctrl+Enter`, `Ctrl+Delete`, `Ctrl+S`,
-/// `Ctrl+O`) read the modifier state left after the whole event batch. When Ctrl-down, the key
-/// and the key-up land in the same frame (fast typing, a slow frame, or automation such as the
-/// site test harness), `mods.command` is already false, so the key falls through to the
-/// unmodified shortcut: Ctrl+Z does not undo, Ctrl+Delete removes the selected element instead
-/// of the rung, Ctrl+Enter opens "Editar elemento" instead of adding a rung and Ctrl+O opens
-/// the COIL insert dialog instead of the file picker (verified on the site on 2026-12-16:
-/// `press('Ctrl+Z')` kept 6 rungs after a duplicate; `press('Ctrl+Delete')` removed the LIGA
-/// contact of rung 01 instead of the rung; `press('Control+O')` opened "Inserir elemento").
-/// The shortcuts must read the modifiers of their own key event, as Ctrl+C/X/V/D already do.
+/// T-48 regression: Ctrl+Z, Ctrl+Delete and Ctrl+Enter delivered in a single frame (modifiers,
+/// key-down and key-up together) must act as their chords, never fall through to the unmodified
+/// key. Before the fix the shortcuts read the end-of-frame global modifier snapshot instead of
+/// the modifiers of their own key event: Ctrl+Z did not undo, Ctrl+Delete removed the selected
+/// element instead of the rung and Ctrl+Enter opened "Editar elemento" instead of adding a rung.
 #[test]
-#[ignore = "T-48: Ctrl+Z/Ctrl+Delete/Ctrl+Enter fail or run the wrong action when the chord arrives in one frame"]
 fn fast_control_chords_use_the_key_event_modifiers() -> Result<()> {
     let mut failures: Vec<String> = Vec::new();
 
@@ -270,7 +263,6 @@ fn fast_control_chords_use_the_key_event_modifiers() -> Result<()> {
 /// title fits. The full name must be readable: wrapped above the buttons, truncated with an
 /// ellipsis and tooltip, or with the buttons moved to another row.
 #[test]
-#[ignore = "T-49: plant panel title is covered by the buttons at 920x620 and 1024x700"]
 fn plant_panel_title_does_not_overlap_buttons_at_minimum_width() -> Result<()> {
     let mut app = Workbench::from_lesson("tank")?;
     let ctx = egui::Context::default();

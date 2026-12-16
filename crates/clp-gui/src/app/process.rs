@@ -15,34 +15,48 @@ impl Workbench {
                         .scenario()
                         .map(|s| (s.name.to_string(), s.plant.to_string()))
                     {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(label(&name, 16.0, p.ink));
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let expand_resp = ui.button("Ampliar").on_hover_text(
-                                    "Abre a planta em janela maior, com zoom e rótulos",
-                                );
-                                self.tutorial_anchors.expand_plant = Some(expand_resp.rect);
-                                if expand_resp.clicked() {
-                                    self.plant_zoom_toggle();
-                                }
-                                if ui
-                                    .button("Visão elétrica")
-                                    .on_hover_text(
-                                        "Mostra a mesma planta como esquema de painel: botoeiras, contatores e sinaleiros",
-                                    )
-                                    .clicked()
-                                {
-                                    self.reveal(Pane::Electrical);
-                                }
-                                if !self.sim.plant.powered() {
-                                    ui.label(label("Sem energia", 12.0, p.red));
-                                }
+                        if ui.available_width() >= 360.0 {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(label(&name, 16.0, p.ink));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    self.plant_header_buttons(ui, p);
+                                });
                             });
-                        });
+                        } else {
+                            // Narrow panel: reserve the button row's width for the title, which
+                            // wraps in up to two lines (elided with a tooltip only if even two
+                            // lines do not fit) and stays left of the buttons instead of under
+                            // them, so the plant name is never covered and the panel keeps its
+                            // height close to the single-line header.
+                            let title_width = (ui.available_width() - 184.0).max(80.0);
+                            let mut job = egui::text::LayoutJob::simple(
+                                name.clone(),
+                                bold(16.0),
+                                p.ink,
+                                title_width,
+                            );
+                            job.wrap.max_rows = 2;
+                            let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                            let elided = galley.elided;
+                            ui.horizontal(|ui| {
+                                let title =
+                                    ui.add(egui::Label::new(egui::WidgetText::Galley(galley)));
+                                if elided {
+                                    title.on_hover_text(&name);
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    self.plant_header_buttons(ui, p);
+                                });
+                            });
+                        }
                         // Keep the first Add button in view until there is a panel to draw.
                         if let Some(panel) = &self.editor.project.panel
                             && (panel.elements.is_empty()
-                                || self.sim.panel.as_ref().is_none_or(|p| p.elements.is_empty()))
+                                || self
+                                    .sim
+                                    .panel
+                                    .as_ref()
+                                    .is_none_or(|p| p.elements.is_empty()))
                         {
                             self.explain(
                                 ui,
@@ -104,6 +118,28 @@ impl Workbench {
                 Pane::Properties => self.sidebar_properties(ui),
                 _ => {}
             });
+    }
+
+    fn plant_header_buttons(&mut self, ui: &mut Ui, p: Palette) {
+        let expand_resp = ui
+            .button("Ampliar")
+            .on_hover_text("Abre a planta em janela maior, com zoom e rótulos");
+        self.tutorial_anchors.expand_plant = Some(expand_resp.rect);
+        if expand_resp.clicked() {
+            self.plant_zoom_toggle();
+        }
+        if ui
+            .button("Visão elétrica")
+            .on_hover_text(
+                "Mostra a mesma planta como esquema de painel: botoeiras, contatores e sinaleiros",
+            )
+            .clicked()
+        {
+            self.reveal(Pane::Electrical);
+        }
+        if !self.sim.plant.powered() {
+            ui.label(label("Sem energia", 12.0, p.red));
+        }
     }
 
     pub(super) fn control(&mut self, name: &str, v: Value) {
@@ -209,14 +245,12 @@ impl Workbench {
             .iter()
             .filter(|p| p.direction == Direction::Control && p.kind() == DataType::Real)
         {
-            if let Some(Value::Real(mut value)) = self.sim.plant.controls().get(p.name).copied() {
-                let max = if p.name == "setpoint" { 240.0 } else { 100.0 };
-                if ui
-                    .add(egui::Slider::new(&mut value, 0.0..=max).text(caption(p.name)))
+            if let Some(Value::Real(mut value)) = self.sim.plant.controls().get(p.name).copied()
+                && ui
+                    .add(egui::Slider::new(&mut value, p.low()..=p.high()).text(caption(p.name)))
                     .changed()
-                {
-                    self.control(p.name, Value::Real(value));
-                }
+            {
+                self.control(p.name, Value::Real(value));
             }
         }
     }
@@ -308,9 +342,11 @@ impl Workbench {
                                 } else if port.direction == Direction::Control
                                     && let Value::Real(mut value) = field
                                 {
-                                    let max = if name == "setpoint" { 240.0 } else { 100.0 };
                                     if ui
-                                        .add(egui::Slider::new(&mut value, 0.0..=max))
+                                        .add(egui::Slider::new(
+                                            &mut value,
+                                            port.low()..=port.high(),
+                                        ))
                                         .changed()
                                     {
                                         self.control(name, Value::Real(value));

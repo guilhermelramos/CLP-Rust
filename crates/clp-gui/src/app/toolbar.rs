@@ -819,7 +819,11 @@ impl Workbench {
             } else {
                 p.live
             };
-            let count_text = format!("Erros {errors} · Avisos {warnings}");
+            let count_text = format!(
+                "{} {errors} · {} {warnings}",
+                self.look.term("Erros"),
+                self.look.term("Avisos")
+            );
             if ui
                 .selectable_label(
                     self.diagnostics_open(),
@@ -887,9 +891,11 @@ impl Workbench {
         if self.wizard.is_some() {
             return;
         }
-        let mods = ctx.input(|i| i.modifiers);
-        let pressed = |key| ctx.input(|i| i.key_pressed(key));
-        if pressed(Key::Escape) {
+        // Every chord below consumes the modifiers of its own key event (never the
+        // end-of-frame `input.modifiers` snapshot), so fast chords delivered in a single frame
+        // behave like a slow keyboard, and no modified key falls through to its plain shortcut.
+        let plain = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.show_shortcuts = false;
             self.wiring_open = false;
             self.show_trail = false;
@@ -946,20 +952,25 @@ impl Workbench {
             self.new_project();
             return;
         }
-        if mods.command && pressed(Key::S) {
-            self.save(mods.shift);
+        let command = egui::Modifiers::COMMAND;
+        let save_as = ctx.input_mut(|i| i.consume_key(command | egui::Modifiers::SHIFT, Key::S));
+        if save_as || ctx.input_mut(|i| i.consume_key(command, Key::S)) {
+            self.save(save_as);
+            return;
         }
-        if mods.command && pressed(Key::O) {
+        if ctx.input_mut(|i| i.consume_key(command, Key::O)) {
             self.selection = Some(platform::select(platform::Kind::Project, ctx));
+            return;
         }
-        if pressed(Key::F5) {
+        if plain(Key::F5) {
             self.mode(Mode::Run);
         }
-        if pressed(Key::F6) {
+        if plain(Key::F6) {
             self.mode(Mode::Stop);
         }
-        if pressed(Key::F10) {
-            if mods.shift {
+        let slow_step = ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::F10));
+        if slow_step || plain(Key::F10) {
+            if slow_step {
                 self.slow_scan = true;
                 self.slow_auto = false;
                 self.step_phase();
@@ -967,7 +978,7 @@ impl Workbench {
                 self.step();
             }
         }
-        if pressed(Key::F1) {
+        if plain(Key::F1) {
             // Over a toolbar button F1 opens the card of that feature; elsewhere, the shortcut list.
             if let Some(tool) = self.hover_tool {
                 self.open_tool_card(tool);
@@ -1009,39 +1020,68 @@ impl Workbench {
         if self.clipboard_shortcuts(ctx) {
             return;
         }
-        if pressed(Key::F9) {
+        if plain(Key::F9) {
             self.toggle_breakpoint(self.editor.selected.rung);
         }
-        if pressed(Key::Space) {
+        if plain(Key::Space) {
             if self.playing {
                 self.pause();
             } else {
                 self.mode(Mode::Run);
             }
         }
-        if mods.command {
-            if pressed(Key::Z) {
-                self.edit_history(!mods.shift);
-            }
-            if pressed(Key::Y) {
-                self.edit_history(false);
-            }
-            if pressed(Key::Enter) {
-                self.editor.add_rung();
-            }
-            if pressed(Key::Delete) {
-                self.editor.delete_rung();
-            }
+        if ctx.input_mut(|i| i.consume_key(command | egui::Modifiers::SHIFT, Key::Z)) {
+            self.edit_history(false);
             return;
         }
-        let dx = isize::from(pressed(Key::ArrowRight)) - isize::from(pressed(Key::ArrowLeft));
-        let dy = isize::from(pressed(Key::ArrowDown)) - isize::from(pressed(Key::ArrowUp));
-        if mods.alt {
+        if ctx.input_mut(|i| i.consume_key(command, Key::Y)) {
+            self.edit_history(false);
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(command, Key::Z)) {
+            self.edit_history(true);
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(command, Key::Enter)) {
+            self.editor.add_rung();
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(command, Key::Delete)) {
+            self.editor.delete_rung();
+            return;
+        }
+        let alt = egui::Modifiers::ALT;
+        let alt_shift = alt | egui::Modifiers::SHIFT;
+        let mut dx = 0isize;
+        let mut dy = 0isize;
+        let mut handled_alt = false;
+        let mut alt_branch = false;
+        for (key, x, y) in [
+            (Key::ArrowLeft, -1isize, 0isize),
+            (Key::ArrowRight, 1, 0),
+            (Key::ArrowUp, 0, -1),
+            (Key::ArrowDown, 0, 1),
+        ] {
+            if ctx.input_mut(|i| i.consume_key(alt_shift, key)) {
+                dx += x;
+                dy += y;
+                handled_alt = true;
+                alt_branch = true;
+            } else if ctx.input_mut(|i| i.consume_key(alt, key)) {
+                dx += x;
+                dy += y;
+                handled_alt = true;
+            } else if plain(key) {
+                dx += x;
+                dy += y;
+            }
+        }
+        if handled_alt {
             if dx != 0 {
                 self.editor.shift(dx);
             }
             if dy != 0 {
-                if mods.shift {
+                if alt_branch {
                     self.editor.shift_branch(dy);
                 } else {
                     self.editor.shift_rung(dy);
@@ -1049,23 +1089,40 @@ impl Workbench {
             }
             return;
         }
+        // Alt with another key used to stop the plain Ladder shortcuts; keep that guard now
+        // that the modifier comes from the event instead of the global snapshot.
+        if ctx.input(|i| {
+            i.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.alt
+                )
+            })
+        }) {
+            return;
+        }
         if dx != 0 || dy != 0 {
             self.editor.move_selection(dx, dy);
         }
-        if pressed(Key::Delete) {
-            if mods.shift {
+        let remove_branch = ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::Delete));
+        if remove_branch || plain(Key::Delete) {
+            if remove_branch {
                 self.editor.remove_branch();
             } else {
                 self.editor.remove();
             }
         }
-        if pressed(Key::B) {
+        if plain(Key::B) {
             self.editor.branch();
         }
-        if pressed(Key::F2) {
+        if plain(Key::F2) {
             self.comment_dialog(self.editor.selected.rung);
         }
-        if pressed(Key::Enter) {
+        if plain(Key::Enter) {
             self.edit_selected();
         }
         for (key, op) in [
@@ -1074,7 +1131,7 @@ impl Workbench {
             (Key::N, "NC"),
             (Key::T, "TON"),
         ] {
-            if pressed(key) {
+            if plain(key) {
                 self.new_block(op);
             }
         }
