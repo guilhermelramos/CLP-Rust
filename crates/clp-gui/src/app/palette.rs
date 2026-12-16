@@ -1231,7 +1231,7 @@ impl Workbench {
     pub(super) fn set_theme(&mut self, ctx: &egui::Context, pref: egui::ThemePreference) {
         self.theme = pref;
         ctx.set_theme(pref);
-        if self.is_platform_storage() {
+        if self.uses_native_settings() {
             platform::save_theme(pref);
         }
     }

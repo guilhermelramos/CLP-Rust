@@ -617,29 +617,31 @@ impl Workbench {
             }
         }
     }
-    pub(super) fn load(&mut self, project: Project, path: Option<PathBuf>) -> bool {
+    /// Project changes, including draft recovery, keep the student's workspace and results.
+    fn carry_workspace(&mut self, app: &mut Self) {
+        app.look = self.look;
+        app.sync_brand();
+        app.theme = self.theme;
+        app.show_minimap = self.show_minimap;
+        app.panels = std::mem::take(&mut self.panels);
+        app.focus_default_monitor();
         #[cfg(not(target_arch = "wasm32"))]
-        let share = self.share.take();
-        let look = self.look;
+        {
+            app.share = self.share.take();
+        }
+        app.progress = std::mem::take(&mut self.progress);
+        app.progress_persist = self.progress_persist;
+        app.storage = self.storage.clone();
+        app.recent_files = std::mem::take(&mut self.recent_files);
+        app.recovery = self.recovery.take();
+        app.tutorial = self.tutorial;
+        app.tutorial_persist = self.tutorial_persist;
+        app.challenge = self.challenge.carried();
+    }
+
+    pub(super) fn load(&mut self, project: Project, path: Option<PathBuf>) -> bool {
         if let Some(mut app) = self.record_result(Self::new(project)) {
-            app.look = look;
-            app.sync_brand();
-            app.theme = self.theme;
-            app.show_minimap = self.show_minimap;
-            app.panels = std::mem::take(&mut self.panels);
-            app.focus_default_monitor();
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                app.share = share;
-            }
-            app.progress = self.progress.clone();
-            app.progress_persist = self.progress_persist;
-            app.storage = self.storage.clone();
-            app.recent_files = self.recent_files.clone();
-            app.recovery = self.recovery.take();
-            app.tutorial = self.tutorial;
-            app.tutorial_persist = self.tutorial_persist;
-            app.challenge = self.challenge.carried();
+            self.carry_workspace(&mut app);
             if let Some(file) = path {
                 app.set_path(file);
             }
@@ -647,10 +649,6 @@ impl Workbench {
             *self = app;
             true
         } else {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.share = share;
-            }
             false
         }
     }
@@ -676,23 +674,17 @@ impl Workbench {
             }
         });
         if restore && let Some(draft) = self.recovery.take() {
-            let storage = self.storage.clone();
-            let recent = self.recent_files.clone();
-            let theme = self.theme;
-            let look = self.look;
             if let Some(mut app) = self.record_result(Self::new(draft.project)) {
-                app.look = look;
-                app.sync_brand();
-                app.theme = theme;
-                app.storage = storage;
-                app.recent_files = recent;
+                self.carry_workspace(&mut app);
                 app.open_path = draft.origin;
                 if let Some(text) = draft.pending_text {
+                    app.autosaved_source = Some(text.clone());
                     app.source = text;
                     app.page = Page::Text;
                 }
                 // Mark as unsaved so the student is prompted to save the recovered draft.
                 app.saved = u64::MAX;
+                app.autosaved_revision = Some(app.editor.revision);
                 app.autosaved_notice = true;
                 app.log("Sessão anterior recuperada", false);
                 *self = app;

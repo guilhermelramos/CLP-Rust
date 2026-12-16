@@ -2039,6 +2039,61 @@ fn lesson_trail_stars_tiered_hints_and_fault_hunt_work() -> TestResult {
 }
 
 #[test]
+fn autosave_reports_write_failure_and_updates_reverted_text() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let unavailable = dir.path().join("not-a-directory");
+    fs::write(&unavailable, "")?;
+    let mut app = Workbench::from_lesson("tank")?;
+    app.storage = Storage::Dir(unavailable);
+    app.editor.add_rung();
+    app.page = Page::Text;
+    app.source = "incompleto((((".into();
+    let ctx = Context::default();
+    let tick = |app: &mut Workbench, t| {
+        let input = egui::RawInput {
+            time: Some(t),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.tick_autosave(ui.ctx()));
+        output.textures_delta.clear();
+    };
+    tick(&mut app, 0.0);
+    tick(&mut app, 5.1);
+    assert_eq!(app.last_notice.as_deref(), Some(AUTOSAVE_ERROR));
+    assert!(!app.autosaved_notice);
+    assert!(app.autosaved_revision.is_none());
+
+    app.storage = Storage::Dir(dir.path().to_owned());
+    tick(&mut app, 5.2);
+    tick(&mut app, 10.3);
+    assert!(app.last_notice.is_none());
+    assert!(app.autosaved_notice);
+    assert_eq!(
+        app.read_autosave()
+            .ok_or("missing draft")?
+            .pending_text
+            .as_deref(),
+        Some("incompleto((((")
+    );
+
+    // Reverting the Text tab does not change the project's revision.
+    app.source = formatted_program(&app.editor.project);
+    tick(&mut app, 10.4);
+    assert!(!app.autosaved_notice);
+    tick(&mut app, 15.5);
+    assert!(app.autosaved_notice);
+    assert!(
+        app.read_autosave()
+            .ok_or("missing project")?
+            .pending_text
+            .is_none()
+    );
+    assert!(app.finish_save(Ok(None), true));
+    assert!(app.read_autosave().is_none());
+    Ok(())
+}
+
+#[test]
 fn session_recovery_banner_and_recent_files_work() -> TestResult {
     let dir = std::env::temp_dir().join(format!("clpsim-gui-session-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -2085,6 +2140,8 @@ fn session_recovery_banner_and_recent_files_work() -> TestResult {
     // 2. Reopening loads the pending draft; closing or switching lessons before deciding preserves it.
     let mut app = Workbench::from_lesson("motor")?;
     app.storage = Storage::Dir(dir.clone());
+    app.progress.record_stars("tank", 3);
+    app.progress_persist = true;
     app.load_pending_recovery();
     assert!(app.recovery.is_some());
     run_at(&mut app, 20.0, true);
@@ -2109,6 +2166,11 @@ fn session_recovery_banner_and_recent_files_work() -> TestResult {
     assert_eq!(app.open_path, Some(PathBuf::from("meu-projeto.ron")));
     assert!(app.page == Page::Text);
     assert_eq!(app.source, "BROKEN((((");
+    assert_eq!(app.progress.stars.get("tank"), Some(&3));
+    assert!(app.progress_persist);
+    run_at(&mut app, 21.0, false);
+    assert!(app.autosaved_notice);
+    assert!(app.autosave_dirty_since.is_none());
 
     // 4. Discarding removes the pending draft from disk cleanly.
     app.load_pending_recovery();

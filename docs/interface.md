@@ -89,7 +89,14 @@ Em **Aprender → Trilha de aulas**, **Abrir** mostra a solução da aula e **Pr
 
 Em **Exercício → Caça-falhas**, escolha uma seed e inicie a rodada. A mesma seed na mesma planta repete a falha. Investigue os sinais e envie o diagnóstico. O tempo virtual, os forçamentos e os erros de diagnóstico reduzem a pontuação.
 
-A bancada guarda o melhor resultado de cada aula e o recorde do desafio. O salvamento automático mantém um rascunho local, inclusive do texto ainda inválido. Na abertura seguinte, escolha recuperar ou descartar o rascunho. Use **Ctrl+S** para salvar o projeto em um arquivo RON.
+A bancada guarda o maior número de estrelas que você conquistou em cada aula e desafio, além do recorde do Caça-falhas. O progresso é salvo assim que a pontuação melhora.
+
+Cerca de cinco segundos depois de uma alteração, procure **Rascunho salvo** na barra de estado. O rascunho inclui até o texto que você ainda não conseguiu aplicar. Ao reabrir a bancada, escolha **Recuperar sessão** ou **Descartar**. Descartar o rascunho preserva as estrelas. Para guardar o projeto em arquivo, corrija o texto pendente e use **Ctrl+S**.
+
+### Limites da versão web
+
+- **Dados locais.** Volte ao mesmo site no mesmo perfil do navegador. As abas compartilham um único rascunho, então edite em uma por vez. Você pode perder o progresso e o rascunho ao limpar os dados do site ou fechar uma sessão privada. Bloqueios de armazenamento ou falta de espaço podem impedir a gravação. Use **Ctrl+S** e confira o arquivo `.ron` baixado antes de fechar a aba.
+- **Leitores de tela.** O navegador apresenta a bancada como uma área de desenho (canvas). Menus, botões, rótulos, aulas e cartas ainda não aparecem como itens individuais para leitores de tela. O leitor pode anunciar apenas a área de desenho ou um campo sem nome, mesmo quando você usa os atalhos do teclado.
 
 ## Visão elétrica
 

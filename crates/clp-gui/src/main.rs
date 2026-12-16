@@ -45,6 +45,8 @@ pub async fn start(
             Box::new(|cc| {
                 Workbench::configure(&cc.egui_ctx);
                 let mut app = Workbench::from_lesson("tank")?;
+                app.enable_progress_persistence();
+                app.enable_session_persistence(&cc.egui_ctx, true);
                 app.restore_layout(cc.storage);
                 Ok(Box::new(app))
             }),

@@ -94,6 +94,23 @@ pub fn save_project(
     export("ron", &project.to_ron()?)
 }
 
+pub(super) const PROGRESS_KEY: &str = "clpsim.progress.v1";
+pub(super) const DRAFT_KEY: &str = "clpsim.draft.v1";
+
+pub(super) use eframe::web::storage::local_storage_get as read;
+
+/// Unlike eframe's set_string, set_item reports quota and permission errors.
+pub(super) fn write(key: &str, value: &str) -> std::io::Result<()> {
+    let storage = eframe::web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .ok_or_else(|| std::io::Error::other("Armazenamento do navegador indisponível"))?;
+    storage.set_item(key, value).map_err(|_| {
+        std::io::Error::other(
+            "O navegador não pôde salvar os dados. Verifique o espaço e as permissões do site.",
+        )
+    })
+}
+
 // No native configuration or session files in the browser.
 pub fn config_dir() -> Option<PathBuf> {
     None

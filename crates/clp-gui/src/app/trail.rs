@@ -90,7 +90,7 @@ pub(super) fn star_glyphs(stars: u8) -> String {
 }
 
 impl Workbench {
-    /// Load saved lesson progress and enable disk persistence (called from native startup).
+    /// Load best scores and save improvements immediately, including before a web reload.
     pub fn enable_progress_persistence(&mut self) {
         self.progress_persist = true;
         self.progress = platform::load_progress();
