@@ -911,6 +911,17 @@ impl Workbench {
             self.exit_time_travel();
             return;
         }
+        // Modal dialogs and confirmations own the keyboard: Ctrl+K must not open the command
+        // palette (or run a command through it) while one of them is waiting for an answer.
+        // Escape above still closes them, and the palette itself can still be toggled shut.
+        if self.block.is_some()
+            || self.comment.is_some()
+            || self.pending.is_some()
+            || self.profile_confirm.is_some()
+            || self.rename_dialog_open()
+        {
+            return;
+        }
         if ctx.input_mut(|i| {
             i.consume_shortcut(&egui::KeyboardShortcut::new(
                 egui::Modifiers::COMMAND,
@@ -924,13 +935,7 @@ impl Workbench {
             }
             return;
         }
-        if self.command_palette
-            || self.block.is_some()
-            || self.comment.is_some()
-            || self.pending.is_some()
-            || self.profile_confirm.is_some()
-            || self.rename_dialog_open()
-        {
+        if self.command_palette {
             return;
         }
         if self.panel_shortcuts(ctx) {

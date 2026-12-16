@@ -2445,6 +2445,60 @@ fn hunt_profile_change_asks_confirmation_and_cancel_keeps_the_round() -> TestRes
 }
 
 #[test]
+fn hunt_profile_confirmation_blocks_command_palette_shortcut() -> TestResult {
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let mut app = Workbench::from_lesson("motor")?;
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.start_fault_hunt(9);
+    let original = app.editor.project.profile.clone();
+    let iec = Profile::builtin("iec")?;
+    app.change_profile(iec);
+    assert!(app.profile_confirm.is_some());
+    frame(&mut app, &ctx, vec![]);
+
+    tap_shortcut(&mut app, &ctx, Key::K, egui::Modifiers::COMMAND);
+    assert!(
+        !app.command_palette,
+        "Ctrl+K must not open the command palette over the profile confirmation"
+    );
+    assert!(app.profile_confirm.is_some());
+    assert!(app.hunt.active.is_some());
+
+    // Typing a command and pressing Enter cannot run anything while the confirmation is open.
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Text("tema escuro".into())],
+    );
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            shortcut_event(Key::Enter, egui::Modifiers::NONE, true),
+            shortcut_event(Key::Enter, egui::Modifiers::NONE, false),
+        ],
+    );
+    assert!(!app.command_palette);
+    assert!(app.profile_confirm.is_some());
+    assert!(app.hunt.active.is_some());
+    assert_eq!(app.theme, egui::ThemePreference::Light);
+
+    // Esc still dismisses the modal without ending the round or changing the profile.
+    tap_shortcut(&mut app, &ctx, Key::Escape, egui::Modifiers::NONE);
+    assert!(app.profile_confirm.is_none());
+    assert!(app.hunt.active.is_some());
+    assert_eq!(app.editor.project.profile, original);
+
+    // After the modal closes, Ctrl+K opens the palette again.
+    tap_shortcut(&mut app, &ctx, Key::K, egui::Modifiers::COMMAND);
+    assert!(app.command_palette);
+    Ok(())
+}
+
+#[test]
 fn hunt_recompile_by_edit_ends_the_round_with_a_visible_notice() -> TestResult {
     let ctx = Context::default();
     Workbench::configure(&ctx);
