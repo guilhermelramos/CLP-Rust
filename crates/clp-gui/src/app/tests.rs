@@ -6042,8 +6042,11 @@ fn ladder_clipboard_external_text_is_validated_and_pasted() -> TestResult {
     assert_eq!(app.editor.project.program, original);
     assert!(!app.editor.can_undo());
     let notice = app.last_notice.clone().unwrap_or_default();
-    assert!(notice.contains("Não foi possível colar"), "{notice}");
-    assert!(notice.contains("Ladder"), "{notice}");
+    assert!(
+        notice.contains("O texto colado não é Ladder válido para o perfil"),
+        "{notice}"
+    );
+    assert!(notice.contains("Siemens"), "{notice}");
 
     // Text from another dialect (SLC mnemonic under Siemens) is rejected the same way.
     frame(
@@ -6054,6 +6057,10 @@ fn ladder_clipboard_external_text_is_validated_and_pasted() -> TestResult {
     assert_eq!(app.editor.project.program, original);
     assert!(!app.editor.can_undo());
     let notice = app.last_notice.clone().unwrap_or_default();
+    assert!(
+        notice.contains("O texto colado não é Ladder válido para o perfil"),
+        "{notice}"
+    );
     assert!(notice.contains("XIC"), "{notice}");
     assert!(notice.contains("Siemens"), "{notice}");
 
@@ -6159,6 +6166,83 @@ fn ladder_clipboard_branch_pastes_at_selected_nested_junction() -> TestResult {
         Cursor {
             rung: 0,
             path: vec![(1, 0), (1, 2)],
+            index: 0,
+        }
+    );
+    app.execute_command(&ctx, palette::CommandAction::Undo);
+    assert_eq!(app.editor.project.program, original);
+    Ok(())
+}
+
+#[test]
+fn ladder_clipboard_branch_pastes_at_three_level_nested_junction() -> TestResult {
+    let project = clipboard_project(
+        "Ramo aninhado em três níveis",
+        "NO(A) { NO(B) { NO(C) { NO(D) | NO(E) } | NO(F) } | NO(G) } COIL(LAMP)",
+    )?;
+    let mut app = Workbench::new(project)?;
+    app.mode(Mode::Program);
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let original = app.editor.project.program.clone();
+    let Element::Parallel(level1) = &original.rungs[0].elements[1] else {
+        return Err("missing level 1 parallel".into());
+    };
+    let Element::Parallel(level2) = &level1[0][1] else {
+        return Err("missing level 2 parallel".into());
+    };
+    let Element::Parallel(level3) = &level2[0][1] else {
+        return Err("missing level 3 parallel".into());
+    };
+    let copied_branch = level3[0].clone();
+    let level1_second = level1[1].clone();
+    let level2_second = level2[1].clone();
+
+    // Copy the NO(D) branch from the third nested parallel level.
+    app.editor.selected = Cursor {
+        rung: 0,
+        path: vec![(1, 0), (1, 0), (1, 0)],
+        index: 0,
+    };
+    app.execute_command(
+        &ctx,
+        palette::CommandAction::Edit(palette::EditCmd::CopyBranch),
+    );
+    assert_eq!(app.clipboard, Some(Clip::Branch(copied_branch.clone())));
+
+    // Select the third-level junction and paste: only it gains the sibling branch.
+    app.editor.selected = Cursor {
+        rung: 0,
+        path: vec![(1, 0), (1, 0)],
+        index: 1,
+    };
+    app.execute_command(
+        &ctx,
+        palette::CommandAction::Edit(palette::EditCmd::PasteBranch),
+    );
+    let Element::Parallel(l1) = &app.editor.project.program.rungs[0].elements[1] else {
+        return Err("missing level 1 parallel".into());
+    };
+    assert_eq!(l1.len(), 2);
+    assert_eq!(l1[1], level1_second);
+    let Element::Parallel(l2) = &l1[0][1] else {
+        return Err("missing level 2 parallel".into());
+    };
+    assert_eq!(l2.len(), 2);
+    assert_eq!(l2[1], level2_second);
+    let Element::Parallel(l3) = &l2[0][1] else {
+        return Err("missing level 3 parallel".into());
+    };
+    assert_eq!(l3.len(), 3);
+    assert_eq!(l3[2], copied_branch);
+    assert_eq!(
+        app.editor.selected,
+        Cursor {
+            rung: 0,
+            path: vec![(1, 0), (1, 0), (1, 2)],
             index: 0,
         }
     );

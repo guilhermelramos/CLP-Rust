@@ -686,7 +686,10 @@ impl Workbench {
             Ok(diagram) => diagram,
             Err(error) => {
                 self.log(
-                    format!("Não foi possível colar: texto Ladder inválido ({error})."),
+                    format!(
+                        "O texto colado não é Ladder válido para o perfil {}: {error}.",
+                        profile.name
+                    ),
                     true,
                 );
                 return false;
@@ -695,7 +698,7 @@ impl Workbench {
         if let Some(op) = unsupported_instruction(&diagram, &profile) {
             self.log(
                 format!(
-                    "Não foi possível colar: a instrução {op} não está disponível no perfil {}.",
+                    "O texto colado não é Ladder válido para o perfil {}: instrução {op} não disponível.",
                     profile.name
                 ),
                 true,
@@ -704,7 +707,10 @@ impl Workbench {
         }
         if diagram.rungs.is_empty() {
             self.log(
-                "Não foi possível colar: o texto não contém redes Ladder.",
+                format!(
+                    "O texto colado não é Ladder válido para o perfil {}: nenhuma rede encontrada.",
+                    profile.name
+                ),
                 true,
             );
             return false;
