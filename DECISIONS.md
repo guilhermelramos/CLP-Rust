@@ -173,6 +173,10 @@ Toda aula empacotada deve abrir com "Avisos 0": uma tag sem uso ou um valor escr
 
 Só a planta `free` tem painel de E/S livre. `Project::parse_ron` agora recusa um RON com painel numa planta pronta ("não tem painel de E/S livre") e um projeto `free` sem painel ("precisa de um painel de E/S"), em vez de abrir uma bancada híbrida em que o editor do painel livre aparece e os controles da planta somem. Recusar é mais seguro do que ignorar o painel: o aluno vê o problema do arquivo em vez de perder dispositivos sem aviso.
 
+## Religar sinal respeita tags existentes (T-17)
+
+`Project::rewire` passa a tratar como em uso o endereço nomeado por qualquer tag que não seja a do próprio sinal, tenha fiação ou não, igual ao `add_io` desde o T-10. Vale tanto para o endereço direto quanto para o nome da tag (`SPARE`). Assim a religação não cria duas tags no mesmo endereço sem aviso; religar para o endereço que o próprio sinal já tem continua permitido.
+
 ## Planta ampliada e rótulos
 
 A planta ampliada é uma janela flutuante do egui, com um modo de tela cheia (Esc volta à janela), e não uma janela do sistema operacional: assim ela funciona igual no navegador (WASM) e deixa o Ladder à vista para o destaque cruzado. Zoom (Ctrl + roda, botões, Ajustar) e arrasto mexem só na câmera; a simulação, os comandos e as zonas de toque são os mesmos da barra lateral. Cada sensor e atuador ligado ganha um rótulo `TAG · endereço`, azul para entrada e laranja para saída. A tag vem da tabela de tags do projeto, o endereço sai do perfil ativo e as redes do Ladder que usam o endereço vêm das mesmas referências do editor. Os equipamentos de cada planta ficam numa tabela só (`plant_view/equipment.rs`): área de toque, nome em português e posição do rótulo, escolhida à mão para não cobrir os textos do desenho. O destaque cruzado reaproveita `hovered_address`: passar o mouse num contato, numa tag ou num rótulo acende o equipamento, e passar o mouse no equipamento pinta as redes que o usam (faixa azul na grade). A planta livre (`free`) desenha e nomeia os próprios dispositivos e não recebe rótulos.
