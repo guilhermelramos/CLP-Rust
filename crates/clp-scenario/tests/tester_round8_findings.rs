@@ -68,7 +68,6 @@ fn free_panel_nc_button_and_selector_positions_use_their_device_symbols() -> Res
 /// coil writes) or through a scenario `Set` event leaves both positions at 1, although the
 /// selector card says only one position is 1 at a time.
 #[test]
-#[ignore = "T-31: seletora aceita duas posições em 1 via Simulation::input/eventos (Modbus)"]
 fn selector_positions_stay_exclusive_through_inputs_and_events() -> Result<()> {
     let mut failures = Vec::new();
 
