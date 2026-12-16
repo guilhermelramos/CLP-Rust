@@ -1,10 +1,13 @@
-//! Answers malformed requests with exception 03 instead of dropping the connection.
+//! Answers malformed requests with exception 03 instead of dropping the connection, and any
+//! write with exception 01 when the server is read-only.
 //!
 //! The `tokio-modbus` decoder refuses some frames (a coil value other than `FF00`/`0000`, a byte
 //! count that does not match the quantity) and the server loop then closes the socket. The
 //! specification (V1.1b3, section 7) asks for exception 03 (Illegal Data Value) and a live
 //! connection. Each client socket therefore goes through a bridge: well-formed frames pass to the
-//! service unchanged, and an invalid data field is answered here. Replies leave in the order the
+//! service unchanged, and an invalid data field is answered here. A read-only server refuses every
+//! write function (05, 06, 0F, 10) with exception 01 (Illegal Function) before it looks at the
+//! data field, so a disabled function never reports a bad value. Replies leave in the order the
 //! requests arrived, as simple clients expect, even when one was answered by the bridge itself.
 use std::{collections::VecDeque, net::SocketAddr};
 use tokio::{
@@ -14,6 +17,7 @@ use tokio::{
 
 const HEADER: usize = 7;
 const MAX_PDU: usize = 253;
+const ILLEGAL_FUNCTION: u8 = 0x01;
 const ILLEGAL_DATA_VALUE: u8 = 0x03;
 const PIPE: usize = 64 * 1024;
 
@@ -72,7 +76,12 @@ fn has_illegal_data(pdu: &[u8]) -> bool {
     }
 }
 
-fn exception(frame: &[u8]) -> [u8; 9] {
+/// True for the write functions a read-only server refuses.
+fn is_write(pdu: &[u8]) -> bool {
+    matches!(pdu.first(), Some(0x05 | 0x06 | 0x0F | 0x10))
+}
+
+fn exception(frame: &[u8], code: u8) -> [u8; 9] {
     [
         frame[0],
         frame[1],
@@ -82,15 +91,15 @@ fn exception(frame: &[u8]) -> [u8; 9] {
         3,
         frame[6],
         frame[7] | 0x80,
-        ILLEGAL_DATA_VALUE,
+        code,
     ]
 }
 
 /// Put the bridge between a client socket and the Modbus service; returns the service's end.
-pub(super) fn guarded(stream: TcpStream, peer: SocketAddr) -> DuplexStream {
+pub(super) fn guarded(stream: TcpStream, peer: SocketAddr, writable: bool) -> DuplexStream {
     let (service, bridge) = duplex(PIPE);
     tokio::spawn(async move {
-        if let Err(error) = relay(stream, bridge).await {
+        if let Err(error) = relay(stream, bridge, writable).await {
             eprintln!("Conexão Modbus {peer}: {error}");
         }
     });
@@ -128,7 +137,7 @@ impl Replies {
     }
 }
 
-async fn relay<C>(mut client: C, mut service: DuplexStream) -> std::io::Result<()>
+async fn relay<C>(mut client: C, mut service: DuplexStream, writable: bool) -> std::io::Result<()>
 where
     C: AsyncRead + AsyncWrite + Unpin,
 {
@@ -155,8 +164,10 @@ where
                         }
                         Next::Frame(total) => {
                             let frame: Vec<u8> = pending.drain(..total).collect();
-                            if has_illegal_data(&frame[HEADER..]) {
-                                replies.answer_now(exception(&frame).to_vec());
+                            if !writable && is_write(&frame[HEADER..]) {
+                                replies.answer_now(exception(&frame, ILLEGAL_FUNCTION).to_vec());
+                            } else if has_illegal_data(&frame[HEADER..]) {
+                                replies.answer_now(exception(&frame, ILLEGAL_DATA_VALUE).to_vec());
                             } else {
                                 replies.expect_service();
                                 service.write_all(&frame).await?;
@@ -233,14 +244,21 @@ mod tests {
     #[test]
     fn the_exception_echoes_transaction_unit_and_function() {
         let bytes = frame(&[0x05, 0x03, 0xE8, 0x12, 0x34]);
-        assert_eq!(exception(&bytes), [0, 7, 0, 0, 0, 3, 1, 0x85, 3]);
+        assert_eq!(
+            exception(&bytes, ILLEGAL_DATA_VALUE),
+            [0, 7, 0, 0, 0, 3, 1, 0x85, 3]
+        );
+        assert_eq!(
+            exception(&bytes, ILLEGAL_FUNCTION),
+            [0, 7, 0, 0, 0, 3, 1, 0x85, 1]
+        );
     }
 
     #[tokio::test]
     async fn replies_keep_the_order_of_the_requests() -> std::io::Result<()> {
         let (mut client, client_end) = duplex(PIPE);
         let (mut service, bridge_end) = duplex(PIPE);
-        let relaying = tokio::spawn(relay(client_end, bridge_end));
+        let relaying = tokio::spawn(relay(client_end, bridge_end, true));
         // Valid, invalid, valid: transactions 1, 2 and 3 in a single write.
         let mut request = vec![];
         for (tx, pdu) in [
@@ -268,6 +286,60 @@ mod tests {
         drop(client);
         drop(service);
         relaying.await.map_err(std::io::Error::other)??;
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_four_write_functions_count_as_writes() {
+        for function in [0x05, 0x06, 0x0F, 0x10] {
+            assert!(is_write(&[function, 0, 0]));
+        }
+        for function in [0x01, 0x02, 0x03, 0x04, 0x2B] {
+            assert!(!is_write(&[function, 0, 0]));
+        }
+        assert!(!is_write(&[]));
+    }
+
+    /// Sends one request through the bridge and returns the exception code, if the bridge answered.
+    async fn bridge_answer(writable: bool, pdu: &[u8]) -> std::io::Result<Option<u8>> {
+        let (mut client, client_end) = duplex(PIPE);
+        let (service, bridge_end) = duplex(PIPE);
+        let relaying = tokio::spawn(relay(client_end, bridge_end, writable));
+        client.write_all(&frame(pdu)).await?;
+        let mut answer = [0_u8; 9];
+        let code = match tokio::time::timeout(
+            std::time::Duration::from_millis(200),
+            client.read_exact(&mut answer),
+        )
+        .await
+        {
+            Ok(read) => {
+                read?;
+                Some(answer[8])
+            }
+            Err(_) => None,
+        };
+        drop(client);
+        drop(service);
+        relaying.await.map_err(std::io::Error::other)??;
+        Ok(code)
+    }
+
+    #[tokio::test]
+    async fn read_only_checks_the_mode_before_the_value() -> std::io::Result<()> {
+        // Coil with the invalid value 0x1234: 01 when writes are off, 03 when they are on.
+        let bad_coil = [0x05, 0x03, 0xE8, 0x12, 0x34];
+        assert_eq!(bridge_answer(false, &bad_coil).await?, Some(1));
+        assert_eq!(bridge_answer(true, &bad_coil).await?, Some(3));
+        // A valid write is refused by the bridge too, for every write function.
+        for pdu in [
+            &[0x05, 0x03, 0xE8, 0xFF, 0x00][..],
+            &[0x06, 0x03, 0xE8, 0x00, 0x01],
+            &[0x0F, 0, 0, 0, 9, 1, 0xFF],
+            &[0x10, 0, 0, 0, 2, 3, 0, 1, 0],
+        ] {
+            assert_eq!(bridge_answer(false, pdu).await?, Some(1), "{pdu:02X?}");
+        }
         Ok(())
     }
 }

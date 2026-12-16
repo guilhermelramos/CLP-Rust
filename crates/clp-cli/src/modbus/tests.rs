@@ -200,3 +200,27 @@ async fn tcp_roundtrip() -> Result<()> {
     server.abort();
     result
 }
+
+/// D-32: a read-only server answers exception 01 to a write even when the value is invalid; a
+/// server that accepts writes answers 03, as the specification asks for the bad value.
+#[cfg(feature = "loopback-tests")]
+#[tokio::test]
+async fn read_only_answers_illegal_function_before_illegal_value() -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    for (writable, code) in [(false, 1_u8), (true, 3)] {
+        let device = Arc::new(Device::new(&lesson("motor")?, writable)?);
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let server = tokio::spawn(listen(listener, device));
+        let mut stream = tokio::net::TcpStream::connect(address).await?;
+        // Write single coil 1000 with the invalid value 0x1234.
+        stream
+            .write_all(&[0, 9, 0, 0, 0, 6, 1, 0x05, 0x03, 0xE8, 0x12, 0x34])
+            .await?;
+        let mut answer = [0_u8; 9];
+        tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut answer)).await??;
+        assert_eq!(answer, [0, 9, 0, 0, 0, 3, 1, 0x85, code]);
+        server.abort();
+    }
+    Ok(())
+}

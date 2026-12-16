@@ -73,7 +73,10 @@ impl Service for Device {
 async fn listen(listener: TcpListener, device: Arc<Device>) -> std::io::Result<()> {
     let connect = move |stream, peer| {
         let device = Arc::clone(&device);
-        async move { Ok(Some((Arc::clone(&device), guard::guarded(stream, peer)))) }
+        async move {
+            let writable = device.writable;
+            Ok(Some((device, guard::guarded(stream, peer, writable))))
+        }
     };
     Server::new(listener)
         .serve(&connect, |error| eprintln!("Conexão Modbus: {error}"))
