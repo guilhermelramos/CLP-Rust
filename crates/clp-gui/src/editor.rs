@@ -3,6 +3,9 @@
 use clp_ladder::{Diagram, Element, Rung};
 use clp_scenario::Project;
 
+/// The most recent changes kept in the undo/redo stacks (see the Desfazer/Refazer cards).
+const HISTORY_LIMIT: usize = 1000;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Cursor {
     pub rung: usize,
@@ -112,7 +115,7 @@ impl Editor {
         if prev.project == self.project {
             return;
         }
-        if self.undo.len() == 128 {
+        if self.undo.len() >= HISTORY_LIMIT {
             self.undo.remove(0);
         }
         self.undo.push(prev);
