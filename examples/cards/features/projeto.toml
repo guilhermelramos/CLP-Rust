@@ -5,7 +5,7 @@ id = "trocar_perfil"
 name = "Perfil do CLP"
 category = "Projeto"
 summary = "Escolhe o perfil do CLP e converte o projeto para a nova marca ou norma."
-description = "O submenu Perfil do CLP lista os perfis prontos, como IEC, Siemens, SLC, Mitsubishi e CLIC. Ao escolher outro, a bancada converte o programa, os endereços das tags e a fiação para o dialeto e a memória do perfil escolhido. Se alguma instrução ou faixa de memória não existir no destino, a conversão é recusada e o projeto fica como estava. O mesmo menu aparece ao clicar no nome do perfil na barra de status."
+description = "O submenu Perfil do CLP lista os perfis prontos, como IEC, Siemens, SLC, Mitsubishi e CLIC. Ao escolher outro, a bancada converte o programa, os endereços das tags e a fiação para o dialeto e a memória do perfil escolhido. Se alguma instrução ou faixa de memória não existir no destino, a conversão é recusada e o projeto fica como estava. Com um Caça-falhas ativo, a troca pede confirmação antes de encerrar a rodada. O mesmo menu aparece ao clicar no nome do perfil na barra de status."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Use Projeto > Perfil do CLP, clique no perfil da barra de status ou busque Converter perfil na paleta Ctrl+K." },
 ]

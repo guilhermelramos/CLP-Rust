@@ -151,6 +151,8 @@ pub struct Workbench {
     selection: Option<platform::Selection>,
     open_path: Option<PathBuf>,
     pending: Option<Pending>,
+    /// Profile waiting for the student to confirm ending an active fault hunt.
+    profile_confirm: Option<Profile>,
     closing: bool,
     math_faults: [bool; 2],
     theme: egui::ThemePreference,
@@ -270,6 +272,7 @@ impl Workbench {
             selection: None,
             open_path: None,
             pending: None,
+            profile_confirm: None,
             closing: false,
             math_faults: [false; 2],
             theme: egui::ThemePreference::Light,
@@ -712,6 +715,12 @@ impl Workbench {
     }
 
     fn recompile(&mut self) -> bool {
+        self.recompile_inner(Some("o programa foi recompilado"))
+    }
+
+    /// Rebuilds the simulation, ending an active fault hunt with a visible notice unless the
+    /// caller is deliberately replacing it (`hunt_end: None`).
+    fn recompile_inner(&mut self, hunt_end: Option<&str>) -> bool {
         if !self.commit_text() {
             return false;
         }
@@ -722,7 +731,11 @@ impl Workbench {
         };
         sim.plc.breakpoints = self.sim.plc.breakpoints.clone();
         self.sim = sim;
-        self.hunt.active = None;
+        let ended_hunt = self.hunt.active.take().is_some();
+        if ended_hunt {
+            self.hunt.last_verdict = None;
+            self.hunt.revealed = None;
+        }
         self.references = build_references(&self.editor.project);
         self.compiled = Some(self.editor.revision);
         self.reset_monitor();
@@ -730,6 +743,9 @@ impl Workbench {
         self.log("Programa compilado", false);
         for warning in self.sim.warnings.clone() {
             self.log(warning, true);
+        }
+        if let (true, Some(reason)) = (ended_hunt, hunt_end) {
+            self.log(format!("Caça-falhas encerrado: {reason}."), true);
         }
         true
     }

@@ -99,7 +99,9 @@ Em **Aprender → Trilha de aulas**, **Abrir** mostra a solução da aula e **Pr
 | ★★ | Passar sem bobinas duplicadas |
 | ★★★ | Cumprir os critérios anteriores usando no máximo duas instruções a mais que a solução de referência |
 
-Em **Exercício → Caça-falhas**, escolha uma seed e inicie a rodada. A mesma seed na mesma planta repete a falha. Investigue os sinais e envie o diagnóstico. O tempo virtual, os forçamentos e os erros de diagnóstico reduzem a pontuação.
+Em **Aprender → Desafios**, ao cumprir todos os requisitos, a linha ao lado de **Avaliar** mostra **Desafio concluído** com as estrelas conquistadas; pedir dica ou passar do limite de instruções reduz as estrelas.
+
+Em **Exercício → Caça-falhas**, escolha uma seed e inicie a rodada. A mesma seed na mesma planta repete a falha. Investigue os sinais e envie o diagnóstico. O tempo virtual, os forçamentos e os erros de diagnóstico reduzem a pontuação. Trocar o perfil do CLP no meio da rodada pede confirmação; qualquer recompilação do programa, como editar o Ladder e colocar em RUN ou usar **Projeto → Validar e compilar**, encerra o Caça-falhas e mostra um aviso em português explicando o motivo.
 
 A bancada guarda o maior número de estrelas que você conquistou em cada aula e desafio, além do recorde do Caça-falhas. O progresso é salvo assim que a pontuação melhora.
 

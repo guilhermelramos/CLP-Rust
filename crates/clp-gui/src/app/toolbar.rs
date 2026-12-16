@@ -904,6 +904,7 @@ impl Workbench {
             self.block = None;
             self.comment = None;
             self.pending = None;
+            self.profile_confirm = None;
             self.search_open = false;
             self.command_palette = false;
             self.close_guided();
@@ -927,6 +928,7 @@ impl Workbench {
             || self.block.is_some()
             || self.comment.is_some()
             || self.pending.is_some()
+            || self.profile_confirm.is_some()
             || self.rename_dialog_open()
         {
             return;
