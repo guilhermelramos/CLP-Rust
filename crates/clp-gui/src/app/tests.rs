@@ -3994,6 +3994,99 @@ fn drag_palette_and_rung_with_history() -> TestResult {
 }
 
 #[test]
+fn new_free_panel_can_add_the_first_device_without_scrolling() -> TestResult {
+    for (w, h) in [(1324, 660), (920, 620)] {
+        let mut app = Workbench::new(Project::free("Bancada", "siemens")?)?;
+        app.apply_after_open(AfterOpen::NewProject);
+        let ctx = Context::default();
+        Workbench::configure(&ctx);
+        let mut draw = |events| {
+            let mut raw = viewport(w, h);
+            raw.events = events;
+            let mut output = ctx.run_ui(raw, |ui| app.show(ui));
+            output.textures_delta.clear();
+            output.shapes
+        };
+        for _ in 0..3 {
+            draw(vec![]);
+        }
+        let shapes = draw(vec![]);
+        let mut add = None;
+        for label in ["Botão", "botao1", "NA", "NF", "Retenção", "Adicionar"] {
+            let (bounds, clip) = shapes
+                .iter()
+                .find_map(|item| match &item.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => {
+                        Some((t.visual_bounding_rect(), item.clip_rect))
+                    }
+                    _ => None,
+                })
+                .ok_or_else(|| format!("Missing {label} at {w} x {h}"))?;
+            assert!(
+                clip.contains_rect(bounds),
+                "{label} clipped at {w} x {h}: {bounds:?} vs {clip:?}"
+            );
+            if label == "Adicionar" {
+                add = Some(bounds.center());
+            }
+        }
+        let pos = add.ok_or("missing Add button")?;
+        for pressed in [true, false] {
+            draw(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        draw(vec![key_event(Key::F5, true), key_event(Key::F5, false)]);
+        assert!(!has_text(&draw(vec![]), "para testar o painel"));
+        assert_eq!(app.editor.project.wiring["botao1"], "I0.0");
+        assert!(
+            app.sim
+                .panel
+                .as_ref()
+                .and_then(|panel| panel.element("botao1"))
+                .is_some()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn removing_a_free_panel_device_clears_its_wiring_error() -> TestResult {
+    let mut project = Project::free("Bancada", "siemens")?;
+    project.add_io(IoElement::new("sel1", IoKind::Selector { positions: 3 }))?;
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "I0.0")?;
+    frame(&mut app, &ctx, vec![egui::Event::Text("Z9".into())]);
+    frame(
+        &mut app,
+        &ctx,
+        vec![key_event(Key::Enter, true), key_event(Key::Enter, false)],
+    );
+    assert!(has_text(&frame(&mut app, &ctx, vec![]), "inválido"));
+    click(&mut app, &ctx, "Remover")?;
+    assert!(app.editor.project.wiring.is_empty());
+    assert!(!has_text(&frame(&mut app, &ctx, vec![]), "inválido"));
+    app.edit_history(true);
+    let restored = frame(&mut app, &ctx, vec![]);
+    for address in ["I0.0", "I0.1", "I0.2"] {
+        assert!(has_text(&restored, address));
+    }
+    assert!(!has_text(&restored, "Z9"));
+    Ok(())
+}
+
+#[test]
 fn new_project_shortcut_respects_cancel_and_unsaved_edits() -> TestResult {
     let mut app = Workbench::from_lesson("motor")?;
     let ctx = Context::default();
