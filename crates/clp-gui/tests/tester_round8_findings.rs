@@ -226,7 +226,6 @@ fn text_tab_applies_text_for_undo_redo_and_new_rung_shortcuts() -> Result<()> {
 /// Undo/Redo only updates the project. The window's edit buffer stays on the undone text, so the
 /// window shows the old (undone) address and clicking "Aplicar fiação" again re-applies it.
 #[test]
-#[ignore = "T-30: janela Fiação da planta mantém no campo o endereço desfeito após Desfazer e reaplica ao clicar de novo"]
 fn wiring_window_buffer_follows_undo_and_redo() -> Result<()> {
     let (mut app, ctx) = lesson("motor")?;
     palette_command(&mut app, &ctx, "Fiação da planta");
