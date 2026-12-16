@@ -121,9 +121,39 @@ impl Workbench {
 
     /// Momentary pushbutton: on now, released 180 ms of virtual time later.
     pub(super) fn press(&mut self, name: &str) {
-        self.control(name, Value::Bool(true));
-        self.release_at
-            .insert(name.into(), self.sim.next_scan_ms.saturating_add(180));
+        self.pulse(name, false);
+    }
+
+    /// Momentary contact: operate now and return to its rest value after 180 ms.
+    pub(super) fn pulse(&mut self, name: &str, rest: bool) {
+        self.release_at.remove(name);
+        self.control(name, Value::Bool(!rest));
+        self.release_at.insert(
+            name.into(),
+            (self.sim.next_scan_ms.saturating_add(180), Value::Bool(rest)),
+        );
+    }
+
+    /// Close one position of a free-panel selector and open its other positions.
+    pub(super) fn select_control(&mut self, port: &str) {
+        let siblings: Vec<String> = self
+            .sim
+            .panel
+            .as_ref()
+            .and_then(|panel| {
+                panel
+                    .elements
+                    .iter()
+                    .find(|element| element.ports().iter().any(|p| p.name == port))
+                    .map(|element| element.ports().into_iter().map(|p| p.name).collect())
+            })
+            .unwrap_or_default();
+        for name in siblings {
+            let desired = name == port;
+            if self.sim.plant.controls().get(name.as_str()) != Some(&Value::Bool(desired)) {
+                self.control(&name, Value::Bool(desired));
+            }
+        }
     }
 
     pub(super) fn controls(&mut self, ui: &mut Ui) {

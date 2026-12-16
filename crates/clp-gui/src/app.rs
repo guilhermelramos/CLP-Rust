@@ -142,7 +142,7 @@ pub struct Workbench {
     watch_input: String,
     plotted: BTreeSet<Address>,
     history: BTreeMap<Address, VecDeque<[f64; 2]>>,
-    release_at: BTreeMap<String, u64>,
+    release_at: BTreeMap<String, (u64, Value)>,
     demonstration: Option<VecDeque<Event>>,
     exercise: Option<(Project, Option<PathBuf>)>,
     report: Option<Report>,
@@ -778,12 +778,12 @@ impl Workbench {
         let releases: Vec<_> = self
             .release_at
             .iter()
-            .filter(|(_, at)| **at <= t)
-            .map(|(k, _)| k.clone())
+            .filter(|(_, (at, _))| *at <= t)
+            .map(|(k, (_, value))| (k.clone(), *value))
             .collect();
-        for name in releases {
+        for (name, value) in releases {
             self.release_at.remove(&name);
-            self.control(&name, Value::Bool(false));
+            self.control(&name, value);
         }
         while let Some(event) = self
             .demonstration

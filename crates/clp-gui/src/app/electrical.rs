@@ -5,6 +5,7 @@ use super::*;
 use crate::plant_view::electrical::{self as sym, Actuator, HALF, Ink};
 use crate::plant_view::power::{self, Part, PowerState, Xf};
 use clp_core::{Node, Operation};
+use clp_plant::{ContactForm, IoKind};
 use clp_scenario::{DeviceSymbol, Electrical, ElectricalDevice};
 use eframe::egui::{Align2, Pos2, Rect, Vec2, pos2};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -33,11 +34,12 @@ pub(super) struct ElectricalState {
 }
 
 /// What a click on a drawn device does.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Action {
     None,
-    Press(String),
+    Press { port: String, rest: bool },
     Toggle(String),
+    Select(String),
     Rung(usize),
 }
 
@@ -219,8 +221,9 @@ impl Workbench {
             }
         }
         match clicked {
-            Some(Action::Press(port)) => self.press(&port),
+            Some(Action::Press { port, rest }) => self.pulse(&port, rest),
             Some(Action::Toggle(port)) => self.toggle_control(&port),
+            Some(Action::Select(port)) => self.select_control(&port),
             Some(Action::Rung(rung)) => self.show_rung(rung),
             _ => {}
         }
@@ -245,11 +248,14 @@ impl Workbench {
             .ports()
             .iter()
             .any(|port| port.name == device.port && port.direction == Direction::Control);
-        if !control || self.editor.project.panel.is_some() {
+        if !control {
             return (Action::None, "");
         }
         if device.symbol == DeviceSymbol::Analog {
             return (Action::None, "Ajuste este valor no painel da planta.");
+        }
+        if self.sim.panel.is_some() {
+            return self.free_device_action(device.port);
         }
         if matches!(
             device.port,
@@ -261,15 +267,61 @@ impl Workbench {
             )
         } else {
             (
-                Action::Press(device.port.to_owned()),
+                Action::Press {
+                    port: device.port.to_owned(),
+                    rest: false,
+                },
                 "Clique para apertar (pulso de 180 ms).",
             )
+        }
+    }
+
+    /// Free-panel devices know their own contact form and latching behaviour.
+    fn free_device_action(&self, port: &str) -> (Action, &'static str) {
+        let Some(kind) = self.sim.panel.as_ref().and_then(|panel| {
+            panel.elements.iter().find_map(|element| {
+                element
+                    .ports()
+                    .iter()
+                    .any(|p| p.name == port)
+                    .then_some(element.kind)
+            })
+        }) else {
+            return (Action::None, "");
+        };
+        match kind {
+            IoKind::Button { latching: true, .. } => (
+                Action::Toggle(port.to_owned()),
+                "Clique para alternar o botão com retenção.",
+            ),
+            IoKind::Button {
+                form,
+                latching: false,
+            } => (
+                Action::Press {
+                    port: port.to_owned(),
+                    rest: form == ContactForm::NormallyClosed,
+                },
+                "Clique para apertar (pulso de 180 ms).",
+            ),
+            IoKind::Switch => (
+                Action::Toggle(port.to_owned()),
+                "Clique para ligar ou desligar.",
+            ),
+            IoKind::Selector { .. } => (
+                Action::Select(port.to_owned()),
+                "Clique para escolher esta posição da seletora.",
+            ),
+            IoKind::Potentiometer => (Action::None, "Ajuste este valor no painel da planta."),
+            _ => (Action::None, ""),
         }
     }
 
     fn device_tip(&self, device: &ElectricalDevice, value: Value, extra: &str) -> String {
         let state = match (device.symbol, value) {
             (DeviceSymbol::Analog | DeviceSymbol::Drive, Value::Real(r)) => format!("{r:.1}"),
+            (DeviceSymbol::PushNc, v) if truth(v) => "1 (repouso)".to_owned(),
+            (DeviceSymbol::PushNc, _) => "0 (acionado)".to_owned(),
             (_, v) if truth(v) => "1 (acionado)".to_owned(),
             _ => "0 (repouso)".to_owned(),
         };
@@ -883,10 +935,14 @@ fn power_footer(star_delta: bool, state: PowerState) -> &'static str {
         return "Conflito estrela-triângulo: K2 e K3 fechados ao mesmo tempo curto-circuitam as bobinas; o motor fica parado até um dos contatores abrir.";
     }
     if state.tripped {
-        return if state.k1 {
+        if !state.k1 {
+            return "Sobrecarga: o relé térmico F1 disparou e K1 está aberto; o motor fica parado até alguém rearmar.";
+        }
+        let turning = state.supply && (!star_delta || state.k2 != state.k3);
+        return if turning {
             "Sobrecarga: o relé térmico F1 disparou, mas K1 continua fechado e o motor segue girando; o comando precisa abrir K1 para parar."
         } else {
-            "Sobrecarga: o relé térmico F1 disparou e K1 está aberto; o motor fica parado até alguém rearmar."
+            "Sobrecarga: o relé térmico F1 disparou, mas K1 continua fechado e o motor está parado; o comando precisa abrir K1 para proteger o circuito."
         };
     }
     match (star_delta, state.k1, state.k2, state.k3) {
@@ -919,6 +975,7 @@ fn op_text(op: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clp_plant::IoElement;
 
     #[test]
     fn power_footer_reports_conflict_and_overload_honestly() {
@@ -957,5 +1014,102 @@ mod tests {
         );
         assert!(stopped.contains("K1 está aberto"));
         assert!(stopped.contains("fica parado"));
+
+        let stalled_with_k1_closed = power_footer(
+            true,
+            PowerState {
+                supply: true,
+                k1: true,
+                tripped: true,
+                ..PowerState::default()
+            },
+        );
+        assert!(stalled_with_k1_closed.contains("motor está parado"));
+        assert!(!stalled_with_k1_closed.contains("segue girando"));
+        let unpowered = power_footer(
+            false,
+            PowerState {
+                supply: false,
+                k1: true,
+                tripped: true,
+                ..PowerState::default()
+            },
+        );
+        assert!(unpowered.contains("motor está parado"));
+    }
+
+    #[test]
+    fn free_panel_devices_are_operated_according_to_their_kind()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut project = Project::free("Livre", "iec")?;
+        project.add_io(IoElement::new(
+            "bna",
+            IoKind::Button {
+                form: ContactForm::NormallyOpen,
+                latching: false,
+            },
+        ))?;
+        project.add_io(IoElement::new(
+            "bnf",
+            IoKind::Button {
+                form: ContactForm::NormallyClosed,
+                latching: false,
+            },
+        ))?;
+        project.add_io(IoElement::new(
+            "bret",
+            IoKind::Button {
+                form: ContactForm::NormallyOpen,
+                latching: true,
+            },
+        ))?;
+        project.add_io(IoElement::new("ch", IoKind::Switch))?;
+        project.add_io(IoElement::new("sel", IoKind::Selector { positions: 3 }))?;
+        project.add_io(IoElement::new("pot", IoKind::Potentiometer))?;
+        let mut app = Workbench::new(project)?;
+        assert_eq!(
+            app.free_device_action("bna").0,
+            Action::Press {
+                port: "bna".into(),
+                rest: false
+            }
+        );
+        assert_eq!(
+            app.free_device_action("bnf").0,
+            Action::Press {
+                port: "bnf".into(),
+                rest: true
+            }
+        );
+        assert_eq!(
+            app.free_device_action("bret").0,
+            Action::Toggle("bret".into())
+        );
+        assert_eq!(app.free_device_action("ch").0, Action::Toggle("ch".into()));
+        assert_eq!(
+            app.free_device_action("sel_2").0,
+            Action::Select("sel_2".into())
+        );
+        assert_eq!(app.free_device_action("pot").0, Action::None);
+
+        app.select_control("sel_2");
+        assert_eq!(
+            app.sim.plant.controls().get("sel_1"),
+            Some(&Value::Bool(false))
+        );
+        assert_eq!(
+            app.sim.plant.controls().get("sel_2"),
+            Some(&Value::Bool(true))
+        );
+        app.select_control("sel_3");
+        assert_eq!(
+            app.sim.plant.controls().get("sel_2"),
+            Some(&Value::Bool(false))
+        );
+        assert_eq!(
+            app.sim.plant.controls().get("sel_3"),
+            Some(&Value::Bool(true))
+        );
+        Ok(())
     }
 }
