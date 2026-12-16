@@ -2,7 +2,7 @@
 use crate::style::{label, palette};
 use clp_plant::{ContactForm, IoElement, IoKind};
 use clp_scenario::Project;
-use eframe::egui::{ComboBox, DragValue, Id, TextEdit, Ui};
+use eframe::egui::{ComboBox, DragValue, Id, TextEdit, Ui, text_edit::TextEditState};
 
 /// Draft of the device being added, kept between frames in egui memory.
 #[derive(Clone)]
@@ -63,6 +63,10 @@ fn suggestion(project: &Project, kind: IoKind) -> String {
         .unwrap_or_default()
 }
 
+fn wire_id(port: &str) -> Id {
+    Id::unique(("free_panel_editor", "wire", port))
+}
+
 /// Draw the editor and return the changed project, if the student changed anything.
 pub fn free_panel_editor(ui: &mut Ui, project: &Project) -> Option<Project> {
     let p = palette(ui);
@@ -78,25 +82,40 @@ pub fn free_panel_editor(ui: &mut Ui, project: &Project) -> Option<Project> {
         .unwrap_or_default();
     for element in &elements {
         ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.label(label(&element.name, 12.5, p.ink));
-            ui.label(label(element.kind.label(), 10.5, p.sub));
-            if ui
-                .small_button("Remover")
-                .on_hover_text("Tira o dispositivo e libera os endereços")
-                .clicked()
-                && edited.remove_io(&element.name).is_ok()
-            {
-                changed = true;
+        let remove = ui
+            .horizontal(|ui| {
+                ui.label(label(&element.name, 12.5, p.ink));
+                ui.label(label(element.kind.label(), 10.5, p.sub));
+                ui.small_button("Remover")
+                    .on_hover_text("Tira o dispositivo e libera os endereços")
+                    .clicked()
+            })
+            .inner;
+        if remove && edited.remove_io(&element.name).is_ok() {
+            for port in element.ports() {
+                let field = wire_id(&port.name);
+                ui.memory_mut(|memory| {
+                    memory.surrender_focus(field);
+                    memory.data.remove::<String>(field);
+                    memory.data.remove::<TextEditState>(field);
+                });
             }
-        });
+            draft.error = None;
+            changed = true;
+            // Losing focus must not submit an address for a port just removed.
+            continue;
+        }
         ui.horizontal_wrapped(|ui| {
             for port in element.ports() {
                 let current = project.wiring.get(&port.name).cloned().unwrap_or_default();
-                let field = Id::unique(("free_panel_editor", "wire", port.name.clone()));
+                let field = wire_id(&port.name);
                 let mut text: String = ui.data(|d| d.get_temp(field)).unwrap_or(current.clone());
                 ui.label(label(&port.name, 10.5, p.sub));
-                let response = ui.add(TextEdit::singleline(&mut text).desired_width(58.0));
+                let response = ui.add(
+                    TextEdit::singleline(&mut text)
+                        .id(field)
+                        .desired_width(58.0),
+                );
                 if response.has_focus() {
                     ui.data_mut(|d| d.insert_temp(field, text.clone()));
                 } else {

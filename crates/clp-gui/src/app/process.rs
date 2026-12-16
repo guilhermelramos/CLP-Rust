@@ -39,7 +39,20 @@ impl Workbench {
                                 }
                             });
                         });
-                        self.plant_canvas(ui, &plant, Placement::Width, LabelMode::Off);
+                        // Keep the first Add button in view until there is a panel to draw.
+                        if let Some(panel) = &self.editor.project.panel
+                            && (panel.elements.is_empty()
+                                || self.sim.panel.as_ref().is_none_or(|p| p.elements.is_empty()))
+                        {
+                            self.explain(
+                                ui,
+                                "Adicione dispositivos abaixo e pressione F5 para testar o painel.",
+                                12.5,
+                                p.sub,
+                            );
+                        } else {
+                            self.plant_canvas(ui, &plant, Placement::Width, LabelMode::Off);
+                        }
                     }
                     self.controls(ui);
                     if self.editor.project.panel.is_some()
