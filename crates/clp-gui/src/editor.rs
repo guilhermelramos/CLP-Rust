@@ -123,6 +123,12 @@ impl Editor {
         self.revision = self.next_revision;
         self.next_revision += 1;
     }
+    /// Inspect the target of the next history step without cloning the project.
+    pub(crate) fn history_target(&self, undo: bool) -> Option<&Project> {
+        let stack = if undo { &self.undo } else { &self.redo };
+        stack.last().map(|snapshot| &snapshot.project)
+    }
+
     pub fn history(&mut self, undo: bool) {
         let previous = if undo {
             self.undo.pop()
