@@ -66,8 +66,9 @@ fn semaphore_checks_reject_missing_yellow_b() -> Result<()> {
 
 /// T-43: a simulated power loss (`power_loss` fault) restarts the PLC with only retained memory,
 /// but when power returns the initial tag values of non-retentive cells are not applied. A TON
-/// preset configured with an initial value becomes zero, so the timer fires on the first scan,
-/// unlike STOP->RUN and the Partida a quente command, which both reapply initial values.
+/// preset configured with an initial value stays at zero (so a timer that gets its input would
+/// fire on the first scan), unlike STOP->RUN and the Partida a quente command, which both
+/// reapply initial values.
 #[test]
 fn power_loss_recovery_reapplies_initial_tag_values() -> Result<()> {
     let mut project = Project::free("Iniciais", "siemens")?;
