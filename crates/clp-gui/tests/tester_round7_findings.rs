@@ -182,7 +182,6 @@ fn has_log(lines: &[String], expected: &str) -> bool {
 /// STOP/PROGRAM clicking a held control does not invert it, and the Manual/Auto selector can keep
 /// both positions on at once. The plant panel and the I/O checkboxes do not behave that way.
 #[test]
-#[ignore = "T-22: Visão elétrica alterna controles mantidos pela imagem do CLP e deixa Manual+Auto juntos"]
 fn electrical_view_held_controls_follow_the_plant_and_selector_is_exclusive() -> Result<()> {
     let mut failures = Vec::new();
 

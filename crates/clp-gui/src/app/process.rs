@@ -94,10 +94,29 @@ impl Workbench {
     }
 
     pub(super) fn control(&mut self, name: &str, v: Value) {
+        // Manual and Auto are opposite positions of the same selector: closing one opens the other.
+        let other = match name {
+            "sel_manual" => Some("sel_auto"),
+            "sel_auto" => Some("sel_manual"),
+            _ => None,
+        };
+        if v == Value::Bool(true)
+            && self.editor.project.panel.is_none()
+            && let Some(other) = other
+            && self.sim.plant.controls().get(other) == Some(&Value::Bool(true))
+        {
+            self.control(other, Value::Bool(false));
+        }
         let result = self.sim.plant.set_control(name, v);
         if self.record_result(result).is_some() {
             self.log(format!("{} = {}", caption(name), display(v)), false);
         }
+    }
+
+    /// Flip a held control from the plant's physical state, not from the PLC input image.
+    pub(super) fn toggle_control(&mut self, name: &str) {
+        let on = self.sim.plant.controls().get(name) == Some(&Value::Bool(true));
+        self.control(name, Value::Bool(!on));
     }
 
     /// Momentary pushbutton: on now, released 180 ms of virtual time later.
@@ -125,16 +144,6 @@ impl Workbench {
                     "permit" | "automatic" | "estop" | "sel_manual" | "sel_auto" | "car"
                 ) {
                     if ui.checkbox(&mut on, caption(name)).changed() {
-                        if on && matches!(name, "sel_manual" | "sel_auto") {
-                            let other = if name == "sel_manual" {
-                                "sel_auto"
-                            } else {
-                                "sel_manual"
-                            };
-                            if self.sim.plant.controls().get(other) == Some(&Value::Bool(true)) {
-                                self.control(other, Value::Bool(false));
-                            }
-                        }
                         self.control(name, Value::Bool(on));
                     }
                 } else {
