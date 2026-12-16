@@ -376,3 +376,24 @@ fn a_project_file_must_agree_with_its_plant_about_the_panel() -> Result<(), Erro
     Project::parse_ron(&motor.to_ron()?)?;
     Ok(())
 }
+
+/// `rewire` treats an address named by another tag as in use, by address or by tag name (T-17).
+#[test]
+fn rewire_refuses_addresses_named_by_other_tags_but_keeps_free_ones() -> Result<(), Error> {
+    let mut project = Project::free("Bancada", "siemens")?;
+    project.tags.insert("SPARE".into(), "I0.1".into());
+    project.add_io(IoElement::new(
+        "start",
+        IoKind::Button {
+            form: ContactForm::NormallyOpen,
+            latching: false,
+        },
+    ))?;
+    assert!(project.rewire("start", "I0.1").is_err());
+    assert!(project.rewire("start", "SPARE").is_err());
+    assert_eq!(project.tags.get("START").map(String::as_str), Some("I0.0"));
+    project.rewire("start", "I0.5")?;
+    assert_eq!(project.tags.get("START").map(String::as_str), Some("I0.5"));
+    project.rewire("start", "I0.5")?;
+    Ok(())
+}

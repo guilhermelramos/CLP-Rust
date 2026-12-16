@@ -43,27 +43,31 @@ impl Project {
             .collect()
     }
 
+    /// Addresses named by tags other than `except`: in use even when nothing is wired to them.
+    fn tag_addresses(&self, except: &BTreeSet<String>) -> BTreeSet<Address> {
+        self.tags
+            .iter()
+            .filter(|(name, _)| !except.contains(*name))
+            .filter_map(|(_, token)| {
+                resolve_typed(&self.profile, &self.tags, &self.udts, token).ok()
+            })
+            .collect()
+    }
+
     /// Add a device, wire each of its signals to the first free address of the right area and
     /// create a tag per signal. Returns `(signal, address)` pairs. Nothing changes on error.
     pub fn add_io(&mut self, element: IoElement) -> Result<Vec<(String, String)>> {
         let mut panel = self.panel_mut()?.clone();
         panel.elements.push(element.clone());
         panel.validate()?;
-        let mut taken = self.wired();
-        // An address that a tag already names is in use even when nothing is wired to it. The
-        // tags of this device's own signals are left out: they keep the address they have.
+        // The tags of this device's own signals are left out: they keep the address they have.
         let own: BTreeSet<String> = element
             .ports()
             .iter()
             .map(|port| port.name.to_ascii_uppercase())
             .collect();
-        for (name, token) in &self.tags {
-            if !own.contains(name)
-                && let Ok(address) = resolve_typed(&self.profile, &self.tags, &self.udts, token)
-            {
-                taken.insert(address);
-            }
-        }
+        let mut taken = self.wired();
+        taken.extend(self.tag_addresses(&own));
         let mut wiring = self.wiring.clone();
         let mut tags = self.tags.clone();
         let mut assigned = vec![];
@@ -170,7 +174,8 @@ impl Project {
             .filter(|(name, _)| name.as_str() != port)
             .filter_map(|(_, t)| resolve_typed(&self.profile, &self.tags, &self.udts, t).ok())
             .collect();
-        if others.contains(&address) {
+        let own_tag = BTreeSet::from([port.to_ascii_uppercase()]);
+        if others.contains(&address) || self.tag_addresses(&own_tag).contains(&address) {
             return Err(Error::Invalid(format!(
                 "{token} já está ligado a outro sinal"
             )));
