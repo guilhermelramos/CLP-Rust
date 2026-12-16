@@ -2,6 +2,22 @@ use super::*;
 use crate::grid::Gesture;
 use clp_profiles::AddressStatus;
 
+/// Focus a newly shown field once. Ask before drawing so egui checks the previous pass,
+/// then grant focus after drawing to avoid typing the shortcut that opened the editor.
+pub(super) fn initial_field(
+    ui: &mut Ui,
+    salt: &'static str,
+    edit: TextEdit<'_>,
+) -> egui::text_edit::TextEditOutput {
+    let id = ui.make_persistent_id(salt);
+    let opening = ui.ctx().read_response(id).is_none();
+    let output = edit.id(id).show(ui);
+    if opening {
+        output.response.request_focus();
+    }
+    output
+}
+
 impl Workbench {
     pub(super) fn editor_ui(&mut self, ui: &mut Ui) {
         let p = palette(ui);
@@ -218,12 +234,15 @@ impl Workbench {
                     ui.label(RichText::new("Uma rede por linha").color(p.sub));
                 });
                 ScrollArea::both().id_salt("text").show(ui, |ui| {
-                    let mut output = TextEdit::multiline(&mut self.source)
-                        .id(ui.make_persistent_id("program_text"))
-                        .code_editor()
-                        .desired_rows(30)
-                        .desired_width(ui.available_width())
-                        .show(ui);
+                    let width = ui.available_width();
+                    let mut output = initial_field(
+                        ui,
+                        "program_text",
+                        TextEdit::multiline(&mut self.source)
+                            .code_editor()
+                            .desired_rows(30)
+                            .desired_width(width),
+                    );
                     if let Some(index) = self.take_diagnostic_line_jump() {
                         let cursor = egui::text::CCursor::new(index);
                         output
@@ -588,7 +607,7 @@ impl Workbench {
                 if assist.invalid.is_some() {
                     edit = edit.text_color(p.red);
                 }
-                let field = ui.add(edit);
+                let field = initial_field(ui, "operands", edit).response;
                 if assist.invalid.is_some() {
                     ui.painter().rect_stroke(
                         field.rect,
@@ -680,7 +699,12 @@ impl Workbench {
             egui::Window::new("Comentário da rede")
                 .collapsible(false)
                 .show(ctx, |ui| {
-                    let field = ui.add(TextEdit::singleline(&mut text).desired_width(360.0));
+                    let field = initial_field(
+                        ui,
+                        "rung_comment",
+                        TextEdit::singleline(&mut text).desired_width(360.0),
+                    )
+                    .response;
                     if ui.button("Aplicar").clicked()
                         || (field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
                     {

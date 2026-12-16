@@ -1778,14 +1778,14 @@ fn collection_window(
             );
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                let search = ui.add(
+                let width = (ui.available_width() - 230.0).clamp(150.0, 520.0);
+                edit::initial_field(
+                    ui,
+                    "collection_search",
                     TextEdit::singleline(&mut state.query)
                         .hint_text("Buscar por nome, mnemônico, categoria…")
-                        .desired_width((ui.available_width() - 230.0).clamp(150.0, 520.0)),
+                        .desired_width(width),
                 );
-                if search.changed() {
-                    // Query is live; the grid below re-filters on the same frame.
-                }
                 ComboBox::from_id_salt("cards-category-filter")
                     .width(220.0)
                     .selected_text(state.filter.title())
