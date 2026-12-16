@@ -1,7 +1,7 @@
 //! STOP to RUN is the industrial warm start: what is not retentive begins again (running timers,
 //! counters, markers), what is retentive stays, and the clock, the inputs and the forces go on.
 use clp_core::{Mode, ProcessImage, Value};
-use clp_scenario::{Project, Simulation};
+use clp_scenario::{Project, Simulation, TagMeta};
 use std::error::Error;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
@@ -154,5 +154,39 @@ fn a_single_step_from_program_is_refused_and_changes_nothing() -> Result {
     sim.mode(Mode::Run)?;
     ticks(&mut sim, 15)?;
     assert!(!lamp(&sim)?, "PROGRAM to RUN is a warm start as well");
+    Ok(())
+}
+
+#[test]
+fn warm_start_reapplies_tag_initial_values_to_non_retentive_cells() -> Result {
+    let mut project = Project::free("Inicial", "siemens")?;
+    for (name, address) in [("START", "I0.0"), ("LAMP", "Q0.0"), ("PT", "MT0")] {
+        project.tags.insert(name.into(), address.into());
+    }
+    project.tag_meta.insert(
+        "PT".into(),
+        TagMeta {
+            initial: Some("T#100ms".into()),
+            comment: String::new(),
+        },
+    );
+    project.program = "NO(START) TON(T1, PT) COIL(LAMP)".parse()?;
+    project.scenarios[0].scan_ms = 10;
+    project.scenarios[0].duration_ms = 1000;
+    let mut sim = Simulation::new(&project)?;
+    let pt = sim.profile.address("MT0")?;
+    sim.mode(Mode::Run)?;
+    assert_eq!(sim.plc.memory.read(pt)?, Value::Time(100));
+    sim.plc.memory.write(pt, Value::Time(900))?;
+    sim.mode(Mode::Stop)?;
+    sim.mode(Mode::Run)?;
+    assert_eq!(
+        sim.plc.memory.read(pt)?,
+        Value::Time(100),
+        "the initial value of the tag comes back, not zero and not the edited 900 ms"
+    );
+    set_start(&mut sim, true)?;
+    ticks(&mut sim, 15)?;
+    assert!(lamp(&sim)?, "the TON runs with the initial PT of 100 ms");
     Ok(())
 }

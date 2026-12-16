@@ -162,8 +162,9 @@ fn tp_after_expiry_tracks_current_pt_without_reenergizing_q() -> Result<()> {
     let mut sim = Simulation::new(&project)?;
     let pt = Address::new(Area::Time, 0);
     let et = Address::new(Area::TimerEt, 1);
-    sim.plc.memory.write(pt, Value::Time(100))?;
+    // STOP to RUN is a warm start that zeroes the non-retentive MT0: write PT after entering RUN.
     sim.mode(Mode::Run)?;
+    sim.plc.memory.write(pt, Value::Time(100))?;
     set_tag(&mut sim, "IN", true)?;
     assert_eq!(observe(&sim, "OUT")?, Value::Bool(false));
     sim.tick(false)?;
