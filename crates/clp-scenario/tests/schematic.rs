@@ -141,7 +141,8 @@ fn every_device_has_the_symbol_of_its_port_and_only_a_port_that_rests_at_one_is_
                 (Direction::Control, _) if analog => DeviceSymbol::Analog,
                 (Direction::Control, "estop") => DeviceSymbol::PushNc,
                 (Direction::Control, "car") => DeviceSymbol::Sensor,
-                (Direction::Control, "permit") => DeviceSymbol::Selector,
+                // Maintained two-position switches: the lift permit and the oven AUTO/MANUAL switch.
+                (Direction::Control, "permit" | "automatic") => DeviceSymbol::Selector,
                 (Direction::Control, name) if name.starts_with("sel_") => DeviceSymbol::Selector,
                 (Direction::Control, _) => DeviceSymbol::Push,
                 (Direction::Sensor, "thermal") => DeviceSymbol::Thermal,
@@ -219,5 +220,24 @@ fn indicator_lamps_and_analog_controls_get_their_own_symbols()
         );
     }
     assert_eq!(symbol("gate", "car", true)?, Some(DeviceSymbol::Sensor));
+    Ok(())
+}
+
+/// A command that powers up at 1 and is not the emergency stop is a maintained switch (T-24).
+#[test]
+fn the_oven_automatic_switch_is_drawn_as_a_selector() -> Result<(), Box<dyn std::error::Error>> {
+    let oven = LESSONS
+        .iter()
+        .find(|lesson| lesson.id == "oven")
+        .ok_or("aula oven")?
+        .project()?;
+    let model = electrical(&oven)?;
+    let automatic = model
+        .inputs
+        .iter()
+        .find(|device| device.port == "automatic")
+        .ok_or("automatic")?;
+    assert_eq!(automatic.symbol, DeviceSymbol::Selector);
+    assert!(!automatic.normally_closed);
     Ok(())
 }
