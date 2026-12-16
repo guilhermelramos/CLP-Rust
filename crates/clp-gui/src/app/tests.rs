@@ -6107,9 +6107,9 @@ fn ladder_clipboard_external_text_is_validated_and_pasted() -> TestResult {
 }
 
 #[test]
-fn ladder_clipboard_external_text_rejects_semantic_errors() -> TestResult {
+fn ladder_clipboard_external_text_reports_semantic_errors() -> TestResult {
     let project = clipboard_project(
-        "Texto inválido semanticamente",
+        "Texto com erros semânticos",
         "NO(A) COIL(LAMP) // Original\nNO(B) COIL(LAMP2)",
     )?;
     let mut app = Workbench::new(project)?;
@@ -6122,40 +6122,131 @@ fn ladder_clipboard_external_text_rejects_semantic_errors() -> TestResult {
     app.editor.selected = Cursor::root(0, 0);
     let original = app.editor.project.program.clone();
 
-    // Text that parses but fails compilation must not alter project or history.
+    // Text of the active profile that parses but has operand, arity or tag errors is
+    // pasted like in an industrial editor, marked by diagnostics and reported in Portuguese.
     for (bad, expected) in [
         ("COIL()", "COIL"),
         ("NO(A,B) COIL(LAMP)", "NO"),
         ("NO(Z999) COIL(LAMP)", "Z999"),
         ("TON(X)", "inválido"),
-        ("NO(C) COIL(LAMP3)\nCOIL()", "Rede 2"),
     ] {
+        app.last_notice = None;
         frame(&mut app, &ctx, vec![egui::Event::Paste(bad.into())]);
-        assert_eq!(app.editor.project.program, original, "{bad}");
-        assert!(!app.editor.can_undo(), "{bad}");
+        assert_eq!(app.editor.project.program.rungs.len(), 3, "{bad}");
+        assert_ne!(
+            app.editor.project.program.rungs[1], original.rungs[0],
+            "{bad}"
+        );
+        assert!(app.editor.can_undo(), "{bad}");
         let notice = app.last_notice.clone().unwrap_or_default();
         assert!(
-            notice.contains("O texto colado não é Ladder válido para o perfil"),
+            notice.starts_with("Rede colada com 1 erro(s): "),
             "{bad}: {notice}"
         );
-        assert!(notice.contains("Siemens"), "{bad}: {notice}");
         assert!(notice.contains(expected), "{bad}: {notice}");
+        assert_eq!(app.diagnostic_counts().0, 1, "{bad}");
+        let errors = app.diagnostic_errors();
+        assert_eq!(errors.len(), 1, "{bad}: {errors:?}");
+        assert_eq!(errors[0].0, Some(1), "{bad}: {errors:?}");
+        assert!(errors[0].1.contains(expected), "{bad}: {errors:?}");
+        app.execute_command(&ctx, palette::CommandAction::Undo);
+        assert_eq!(app.editor.project.program, original, "{bad}");
+        assert!(!app.editor.can_undo(), "{bad}");
+        app.refresh_diagnostics_now();
+        assert_eq!(app.diagnostic_counts().0, 0, "{bad}");
     }
 
-    // Multi-rung valid text pastes both rungs atomically and undo reverts both.
+    // Multi-rung paste with one valid and one invalid rung enters atomically in a single
+    // history step; the notice counts the new error and points to the pasted rung.
+    app.last_notice = None;
     frame(
         &mut app,
         &ctx,
         vec![egui::Event::Paste(
-            "NO(C) COIL(LAMP3) // Terceira\nNO(A) COIL(LAMP3) // Quarta".into(),
+            "NO(C) COIL(LAMP3) // Terceira\nCOIL() // Quarta".into(),
         )],
     );
     assert_eq!(app.editor.project.program.rungs.len(), 4);
     assert_eq!(app.editor.project.program.rungs[1].comment, "Terceira");
     assert_eq!(app.editor.project.program.rungs[2].comment, "Quarta");
+    assert_eq!(app.editor.project.program.rungs[2].elements.len(), 1);
+    let notice = app.last_notice.clone().unwrap_or_default();
+    assert!(
+        notice.starts_with("Rede colada com 1 erro(s): "),
+        "{notice}"
+    );
+    assert!(notice.contains("COIL"), "{notice}");
+    let errors = app.diagnostic_errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].0, Some(2), "{errors:?}");
+    assert_eq!(app.diagnostic_counts().0, 1);
     app.execute_command(&ctx, palette::CommandAction::Undo);
     assert_eq!(app.editor.project.program, original);
     assert!(!app.editor.can_undo());
+    Ok(())
+}
+
+#[test]
+fn ladder_clipboard_external_text_ignores_pre_existing_errors_in_notice() -> TestResult {
+    let project = clipboard_project(
+        "Erro pré-existente",
+        "NO(Z999) COIL(LAMP) // Já inválida\nNO(B) COIL(LAMP2)",
+    )?;
+    let mut app = Workbench::new(project)?;
+    app.mode(Mode::Program);
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.editor.selected = Cursor::root(0, 0);
+    let original = app.editor.project.program.clone();
+    assert_eq!(app.diagnostic_counts().0, 1);
+
+    // A valid external rung pastes without a paste-error notice; the old error remains.
+    app.last_notice = None;
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Paste("NO(C) COIL(LAMP3) // Externo".into())],
+    );
+    assert_eq!(app.editor.project.program.rungs.len(), 3);
+    assert!(app.last_notice.is_none(), "{:?}", app.last_notice);
+    assert_eq!(app.diagnostic_counts().0, 1);
+    app.execute_command(&ctx, palette::CommandAction::Undo);
+    assert_eq!(app.editor.project.program, original);
+
+    // An invalid external rung reports only its own new error, not the pre-existing one.
+    app.refresh_diagnostics_now();
+    app.last_notice = None;
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Paste("NO(Z999) COIL(LAMP)".into())],
+    );
+    assert_eq!(app.editor.project.program.rungs.len(), 3);
+    let notice = app.last_notice.clone().unwrap_or_default();
+    assert!(
+        notice.starts_with("Rede colada com 1 erro(s): "),
+        "{notice}"
+    );
+    assert!(notice.contains("Z999"), "{notice}");
+    assert_eq!(app.diagnostic_counts().0, 2);
+    let errors = app.diagnostic_errors();
+    assert!(
+        errors
+            .iter()
+            .any(|(rung, message)| *rung == Some(0) && message.contains("Z999")),
+        "{errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|(rung, message)| *rung == Some(1) && message.contains("Z999")),
+        "{errors:?}"
+    );
+    app.execute_command(&ctx, palette::CommandAction::Undo);
+    assert_eq!(app.editor.project.program, original);
     Ok(())
 }
 

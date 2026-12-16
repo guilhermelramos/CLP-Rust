@@ -48,40 +48,41 @@ fn semantic_errors(diagram: &Diagram, project: &Project) -> Vec<clp_ladder::Diag
         .collect()
 }
 
-/// First semantic error introduced by inserting `diagram` after `at`, as
-/// `(1-based pasted rung, message)`, ignoring errors already present in the project.
-fn pasted_semantic_error(
+/// Semantic errors introduced by inserting `diagram` after `at`, ignoring
+/// errors already present in the project. Returned rungs refer to the
+/// resulting program.
+fn pasted_semantic_errors(
     diagram: &Diagram,
     project: &Project,
     at: usize,
-) -> Option<(Option<usize>, String)> {
+) -> Vec<clp_ladder::Diagnostic> {
     let inserted = diagram.rungs.len();
     let mut candidate = project.program.clone();
     candidate
         .rungs
         .splice(at..at, diagram.rungs.iter().cloned());
     let mut baseline = semantic_errors(&project.program, project);
+    let mut introduced = Vec::new();
     for error in semantic_errors(&candidate, project) {
-        if let Some(rung) = error.rung
-            && rung >= at
-            && rung < at + inserted
-        {
-            return Some((Some(rung - at + 1), error.message));
+        let in_pasted = error
+            .rung
+            .is_some_and(|rung| rung >= at && rung < at + inserted);
+        if !in_pasted {
+            let mapped = match error.rung {
+                Some(rung) if rung >= at + inserted => Some(rung - inserted),
+                other => other,
+            };
+            if let Some(index) = baseline
+                .iter()
+                .position(|old| old.rung == mapped && old.message == error.message)
+            {
+                baseline.remove(index);
+                continue;
+            }
         }
-        let mapped = match error.rung {
-            Some(rung) if rung >= at + inserted => Some(rung - inserted),
-            other => other,
-        };
-        if let Some(index) = baseline
-            .iter()
-            .position(|old| old.rung == mapped && old.message == error.message)
-        {
-            baseline.remove(index);
-            continue;
-        }
-        return Some((None, error.message));
+        introduced.push(error);
     }
-    None
+    introduced
 }
 
 impl Workbench {
@@ -710,7 +711,10 @@ impl Workbench {
 
     /// Pastes text received from the system clipboard. If the text still matches the
     /// internal copy, the typed clip (rung, element or branch) is pasted; otherwise the
-    /// Ladder text is parsed and checked against the active profile before changing anything.
+    /// Ladder text is parsed and checked against the active profile. Syntax errors,
+    /// instructions unavailable in the profile and empty text are refused without
+    /// changing anything; semantic errors are pasted like in an industrial editor,
+    /// reported with a notice and marked by the diagnostics panel.
     pub(super) fn paste_from_text(&mut self, text: &str) -> bool {
         let text = text.replace("\r\n", "\n");
         if self
@@ -764,21 +768,22 @@ impl Workbench {
         } else {
             (self.editor.selected.rung + 1).min(len)
         };
-        if let Some((rung, message)) = pasted_semantic_error(&diagram, &self.editor.project, at) {
-            let location = rung.map_or_else(String::new, |rung| format!("Rede {rung}: "));
-            self.log(
-                format!(
-                    "O texto colado não é Ladder válido para o perfil {}: {location}{message}.",
-                    profile.name
-                ),
-                true,
-            );
-            return false;
-        }
+        let errors = pasted_semantic_errors(&diagram, &self.editor.project, at);
         if !self.editor.paste_rungs(diagram.rungs) {
             return false;
         }
         self.source = formatted_program(&self.editor.project);
+        self.refresh_diagnostics_now();
+        if let Some(first) = errors.first() {
+            self.log(
+                format!(
+                    "Rede colada com {} erro(s): {}",
+                    errors.len(),
+                    first.message
+                ),
+                true,
+            );
+        }
         true
     }
 

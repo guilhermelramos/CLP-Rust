@@ -98,6 +98,15 @@ impl Workbench {
         }
     }
 
+    /// Recompute diagnostics immediately, bypassing the idle debounce, for
+    /// actions like pasting external Ladder text that must report errors at once.
+    pub(super) fn refresh_diagnostics_now(&mut self) {
+        let key = self.diagnostics_key();
+        let issues = self.compute_issues();
+        self.diagnostics.scheduled = Some(key);
+        self.diagnostics.apply(key, issues);
+    }
+
     /// Recompute diagnostics after a short idle delay, so typing never blocks.
     /// Returns the delay until the next pending recomputation, if any.
     fn diagnostics_advance(&mut self, now: f64) -> Option<f64> {
@@ -134,6 +143,18 @@ impl Workbench {
 
     pub(super) fn diagnostic_counts(&self) -> (usize, usize) {
         self.diagnostics.counts()
+    }
+
+    /// Error diagnostics currently applied to the program, as
+    /// `(0-based rung, message)` pairs.
+    #[cfg(test)]
+    pub(super) fn diagnostic_errors(&self) -> Vec<(Option<usize>, String)> {
+        self.diagnostics
+            .issues
+            .iter()
+            .filter(|issue| issue.severity == Severity::Error)
+            .map(|issue| (issue.rung, issue.message.clone()))
+            .collect()
     }
 
     pub(super) fn toggle_diagnostics(&mut self) {

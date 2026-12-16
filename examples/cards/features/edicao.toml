@@ -422,7 +422,7 @@ id = "copiar_colar"
 name = "Copiar, recortar e colar"
 category = "Edição"
 summary = "Copia, recorta, cola ou duplica redes, elementos e ramos no editor Ladder."
-description = "Copia, recorta, cola ou duplica partes do programa Ladder usando a área de transferência interna da bancada. Com uma rede selecionada, Ctrl+C copia a rede com o comentário, Ctrl+X recorta, Ctrl+V cola uma cópia logo abaixo e Ctrl+D duplica a rede no mesmo lugar. O botão direito na grade, o menu Editar e a paleta Ctrl+K também copiam e colam um elemento ou um ramo paralelo selecionado. Copiar não altera o projeto; recortar, colar e duplicar entram no histórico e podem ser desfeitos em um passo."
+description = "Copia, recorta, cola ou duplica partes do programa Ladder usando a área de transferência interna da bancada. Com uma rede selecionada, Ctrl+C copia a rede com o comentário, Ctrl+X recorta, Ctrl+V cola uma cópia logo abaixo e Ctrl+D duplica a rede no mesmo lugar. O botão direito na grade, o menu Editar e a paleta Ctrl+K também copiam e colam um elemento ou um ramo paralelo selecionado. Texto Ladder externo do mesmo perfil também pode ser colado: sintaxe inválida, instrução de outro perfil ou texto vazio são recusados sem alterar o projeto; texto do perfil atual com erro de operando, aridade ou tag inexistente entra como num editor industrial, fica marcado nos diagnósticos e mostra o aviso com a contagem de erros. Copiar não altera o projeto; recortar, colar e duplicar entram no histórico e podem ser desfeitos em um passo."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Selecione a rede e use Ctrl+C, Ctrl+X, Ctrl+V ou Ctrl+D; para elementos e ramos use o botão direito, Editar ou Ctrl+K." },
 ]
@@ -432,7 +432,7 @@ outputs = [
 parameters = [
   { name = "Atalho", kind = "Teclado", description = "Ctrl+C copia a rede, Ctrl+X recorta, Ctrl+V cola e Ctrl+D duplica." },
   { name = "Onde fica", kind = "Menu", description = "Menu Editar, botão direito na grade, paleta Ctrl+K e ajuda de atalhos (F1)." },
-  { name = "Área de transferência", kind = "Dica", description = "A bancada usa uma área de transferência interna; ao copiar, o texto Ladder do item também vai para a área de transferência do sistema. Texto Ladder externo válido do mesmo perfil também pode ser colado; texto inválido ou de outro perfil é recusado com aviso, sem alterar o projeto." },
+  { name = "Área de transferência", kind = "Dica", description = "A bancada usa uma área de transferência interna; ao copiar, o texto Ladder do item também vai para a área de transferência do sistema. Texto Ladder externo do mesmo perfil entra abaixo da rede selecionada. Sintaxe inválida, instrução de outro perfil ou texto vazio são recusados sem alterar o projeto. Erro de operando, aridade ou tag inexistente do perfil atual é colado e marcado nos diagnósticos, com o aviso Rede colada com N erro(s): primeiro erro; erros já existentes no projeto não entram na contagem." },
 ]
 common_errors = [
   "Apertar Ctrl+C esperando copiar só um elemento selecionado: o atalho copia a rede inteira; use Copiar elemento no botão direito ou no menu Editar.",
