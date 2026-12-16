@@ -11,7 +11,6 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 /// merged files with a repeated key are silently accepted by the RON parser and only the last
 /// value survives, unlike repeated device names which are rejected with a clear error.
 #[test]
-#[ignore = "T-37: duplicate RON map keys silently keep the last value"]
 fn ron_rejects_duplicate_keys_in_project_maps() -> Result<()> {
     let mut project = Project::free("RON", "siemens")?;
     project.add_io(IoElement::new("lamp", IoKind::Lamp))?;
@@ -50,8 +49,8 @@ fn ron_rejects_duplicate_keys_in_project_maps() -> Result<()> {
     }
 
     let dup_scenario = ron.replacen(
-        "            tags: {},\n",
-        "            tags: {\n                \"START\": \"I0.0\",\n                \"START\": \"I0.1\",\n            },\n",
+        "            tags: {\n                \"LAMP\": \"Q0.0\",\n            },\n",
+        "            tags: {\n                \"LAMP\": \"Q0.0\",\n                \"LAMP\": \"Q0.1\",\n            },\n",
         1,
     );
     assert_ne!(
@@ -60,8 +59,8 @@ fn ron_rejects_duplicate_keys_in_project_maps() -> Result<()> {
     );
     if let Ok(parsed) = Project::parse_ron(&dup_scenario) {
         accepted.push(format!(
-            "scenario.tags: chave START repetida foi aceita e ficou com {:?}",
-            parsed.scenarios[0].tags.get("START")
+            "scenario.tags: chave LAMP repetida foi aceita e ficou com {:?}",
+            parsed.scenarios[0].tags.get("LAMP")
         ));
     }
 
@@ -201,7 +200,6 @@ fn fb_with_internal_timer_or_counter_supports_multiple_instances_independently()
 /// panel only touches project.tags/wiring: the exported RON keeps scenarios[0].tags/wiring empty
 /// or pointing at the removed device.
 #[test]
-#[ignore = "T-41: add_io/remove_io leave scenario tags/wiring copies stale"]
 fn free_panel_add_and_remove_device_keep_scenario_copies_in_sync() -> Result<()> {
     let mut issues = Vec::new();
     let mut project = Project::free("Livre", "siemens")?;

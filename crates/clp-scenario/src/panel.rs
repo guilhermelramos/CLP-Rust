@@ -54,6 +54,15 @@ impl Project {
             .collect()
     }
 
+    /// The active scenario keeps a copy of the tags and the wiring: keep it equal to the project's,
+    /// as a saved and reopened project would have it.
+    fn sync_active_copies(&mut self) {
+        if let Some(scenario) = self.scenarios.get_mut(self.active) {
+            scenario.tags.clone_from(&self.tags);
+            scenario.wiring.clone_from(&self.wiring);
+        }
+    }
+
     /// Add a device, wire each of its signals to the first free address of the right area and
     /// create a tag per signal. Returns `(signal, address)` pairs. Nothing changes on error.
     pub fn add_io(&mut self, element: IoElement) -> Result<Vec<(String, String)>> {
@@ -125,6 +134,7 @@ impl Project {
         self.wiring = wiring;
         self.tags = tags;
         *self.panel_mut()? = panel;
+        self.sync_active_copies();
         Ok(assigned)
     }
 
@@ -157,6 +167,7 @@ impl Project {
             self.tags.remove(&tag);
             self.tag_meta.remove(&tag);
         }
+        self.sync_active_copies();
         Ok(())
     }
 
@@ -208,6 +219,7 @@ impl Project {
             self.tags.insert(tag, formatted.clone());
         }
         self.wiring.insert(port.into(), formatted);
+        self.sync_active_copies();
         Ok(())
     }
 }

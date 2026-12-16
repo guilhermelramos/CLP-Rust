@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct UdtDef {
+    #[serde(deserialize_with = "crate::unique::udt_fields")]
     pub fields: BTreeMap<String, DataType>,
 }
 
