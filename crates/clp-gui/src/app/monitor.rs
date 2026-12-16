@@ -640,11 +640,7 @@ impl Workbench {
             hunt.force(&mut self.sim, a, value)
                 .map_err(|e| e.to_string())
         } else {
-            self.sim
-                .plc
-                .memory
-                .force(a, value)
-                .map_err(|e| e.to_string())
+            self.sim.force(a, value).map_err(|e| e.to_string())
         };
         if self.record_result(result).is_some() {
             if value.is_some() {

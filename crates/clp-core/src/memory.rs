@@ -37,6 +37,8 @@ impl Cell {
 pub struct Memory {
     banks: [Vec<Cell>; Area::ALL.len()],
     now: Clock,
+    /// Whether outputs are being published by a running scan (`false` in STOP/PROGRAM).
+    running: bool,
 }
 
 impl Memory {
@@ -58,6 +60,7 @@ impl Memory {
                 ]
             }),
             now: Clock::default(),
+            running: false,
         }
     }
 
@@ -120,14 +123,21 @@ impl Memory {
         Ok(self.cell(a)?.field)
     }
 
+    /// Forces or releases an I/O cell. While the PLC is stopped, an output
+    /// cell publishes its forced value (or zero after release) immediately, so
+    /// the field and the plant follow a force applied or removed in STOP.
     pub fn force(&mut self, a: Address, value: Option<Value>) -> Result<(), Error> {
         if !(a.area.is_input() || a.area.is_output()) {
             return Err(Error::Invalid("Somente E/S permitem forçamento".into()));
         }
         let now = self.now;
+        let running = self.running;
         let cell = self.cell_mut(a)?;
         cell.forced = value.map(|v| v.require(a.area.kind())).transpose()?;
         cell.observe(now);
+        if a.area.is_output() && !running {
+            cell.field = cell.forced.unwrap_or_else(|| a.area.kind().zero());
+        }
         Ok(())
     }
 
@@ -164,13 +174,17 @@ impl Memory {
         }
     }
 
+    /// Publishes outputs to the field. In RUN every output shows its effective
+    /// value; outside RUN non-forced outputs go to zero, while forced outputs
+    /// still send their forced value to the field and to the plant.
     pub(crate) fn publish(&mut self, running: bool) {
+        self.running = running;
         for area in [Area::Output, Area::AnalogOutput] {
             for cell in &mut self.banks[area as usize] {
                 cell.field = if running {
                     cell.effective()
                 } else {
-                    area.kind().zero()
+                    cell.forced.unwrap_or_else(|| area.kind().zero())
                 };
             }
         }

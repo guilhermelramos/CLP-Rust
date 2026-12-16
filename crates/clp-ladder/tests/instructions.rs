@@ -295,6 +295,37 @@ fn system_bits_follow_virtual_time_and_restart() -> Result {
 }
 
 #[test]
+fn stop_keeps_forced_output_in_the_field_and_release_clears_it() -> Result {
+    let mut rig = Rig::new("NO(I0.0) COIL(Q0.0)\nNO(I0.0) COIL(Q0.1)")?;
+    let forced = rig.profile.address("Q0.0")?;
+    let other = rig.profile.address("Q0.1")?;
+    rig.tick(&[true])?;
+    assert_eq!(rig.plc.memory.field(forced)?, Value::Bool(true));
+    assert_eq!(rig.plc.memory.field(other)?, Value::Bool(true));
+
+    rig.plc.memory.force(forced, Some(Value::Bool(true)))?;
+    rig.plc.set_mode(Mode::Stop)?;
+    assert_eq!(rig.plc.memory.field(forced)?, Value::Bool(true));
+    assert_eq!(rig.plc.memory.field(other)?, Value::Bool(false));
+    assert_eq!(rig.read("Q0.1")?, Value::Bool(true));
+
+    rig.plc.memory.force(forced, None)?;
+    assert_eq!(rig.plc.memory.field(forced)?, Value::Bool(false));
+
+    rig.plc.memory.force(forced, Some(Value::Bool(true)))?;
+    assert_eq!(rig.plc.memory.field(forced)?, Value::Bool(true));
+
+    rig.plc.set_mode(Mode::Run)?;
+    rig.tick(&[false])?;
+    assert_eq!(rig.plc.memory.field(forced)?, Value::Bool(true));
+    assert_eq!(rig.plc.memory.field(other)?, Value::Bool(false));
+    rig.plc.memory.force(forced, None)?;
+    rig.tick(&[false])?;
+    assert_eq!(rig.plc.memory.field(forced)?, Value::Bool(false));
+    Ok(())
+}
+
+#[test]
 fn stop_run_preserves_forces_and_power_loss_keeps_only_retained_cells() -> Result {
     let mut rig = Rig::new("NO(I0.0) COIL(Q0.0)\nNO(Q0.0) COIL(Q0.1)\nRTO(T0,T#1s)")?;
     let q = rig.profile.address("Q0.0")?;

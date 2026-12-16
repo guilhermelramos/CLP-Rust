@@ -355,6 +355,14 @@ impl Simulation {
         }
     }
 
+    /// Forces or releases an I/O address and sends the resulting outputs to
+    /// the plant right away. In STOP, a forced output keeps its forced value
+    /// in the field and plant; releasing it drives the output to zero.
+    pub fn force(&mut self, address: Address, value: Option<Value>) -> Result<()> {
+        self.plc.memory.force(address, value)?;
+        self.write_outputs()
+    }
+
     pub fn inject(&mut self, name: &str, fault: Option<Fault>) -> Result<()> {
         let before = self.plant.powered();
         self.plant.inject(name, fault)?;
@@ -402,7 +410,7 @@ impl Simulation {
                             )));
                         }
                     }
-                    _ => self.plc.memory.force(a, value)?,
+                    _ => self.force(a, value)?,
                 }
                 self.used.insert(a);
                 Ok(())

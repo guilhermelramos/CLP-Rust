@@ -26,13 +26,13 @@ common_errors = [
 id = "parar"
 name = "Parar (STOP)"
 category = "Simulação"
-summary = "Para o programa e desliga as saídas, como tirar o CLP de serviço."
-description = "Coloca o CLP no modo STOP. O programa deixa de ser executado e as saídas são desligadas, como acontece num CLP real parado. O programa e o projeto continuam intactos e você pode editá-los ou voltar ao RUN quando quiser. Voltar de STOP para RUN é uma partida a quente: temporizadores, contadores e memórias não retentivos começam do zero e só o que está retido no cenário continua, enquanto entradas, forças e tempo virtual não mudam. A troca de modo também entra no painel Eventos."
+summary = "Para o programa e desliga as saídas não forçadas, como tirar o CLP de serviço."
+description = "Coloca o CLP no modo STOP. O programa deixa de ser executado e as saídas não forçadas são desligadas, como acontece num CLP real parado; uma saída forçada continua mandando o valor forçado ao campo e à planta, e liberar a força em STOP leva a saída a 0. O programa e o projeto continuam intactos e você pode editá-los ou voltar ao RUN quando quiser. Voltar de STOP para RUN é uma partida a quente: temporizadores, contadores e memórias não retentivos começam do zero e só o que está retido no cenário continua, enquanto entradas, forças e tempo virtual não mudam. A troca de modo também entra no painel Eventos."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Clique no botão STOP da barra, use Simulação > Modo STOP, pressione F6 ou busque Parar na paleta Ctrl+K." },
 ]
 outputs = [
-  { name = "Resultado", kind = "Efeito", description = "O modo passa a STOP, a execução para e as saídas do CLP são desligadas." },
+  { name = "Resultado", kind = "Efeito", description = "O modo passa a STOP, a execução para e as saídas não forçadas do CLP são desligadas; saídas forçadas continuam com o valor forçado no campo e na planta." },
 ]
 parameters = [
   { name = "Atalho", kind = "Teclado", description = "F6." },
@@ -40,8 +40,8 @@ parameters = [
 ]
 common_errors = [
   "Achar que STOP apaga o programa ou as tags: ele só interrompe a execução.",
-  "Confundir STOP com Pausa: a Pausa mantém o CLP em RUN e congela o estado, enquanto STOP desliga as saídas e o RUN seguinte zera o que não é retentivo.",
-  "Ver uma saída continuar ligada e esquecer que ela pode estar forçada mesmo com o CLP em STOP.",
+  "Confundir STOP com Pausa: a Pausa mantém o CLP em RUN e congela o estado, enquanto STOP desliga as saídas não forçadas e o RUN seguinte zera o que não é retentivo.",
+  "Ver uma saída continuar ligada em STOP e achar que é defeito: ela está forçada e só desliga quando você liberar a força.",
 ]
 
 [[cards]]
@@ -70,7 +70,7 @@ id = "pausar"
 name = "Pausar"
 category = "Simulação"
 summary = "Congela a simulação sem sair do modo RUN, para você olhar com calma."
-description = "Congela o tempo virtual mantendo o CLP no modo RUN. O estado atual da memória, das saídas e da planta fica parado para você inspecionar com calma. A barra de status mostra Pausa em âmbar e o botão da barra vira Retomar. Diferente de STOP, a Pausa não desliga as saídas."
+description = "Congela o tempo virtual mantendo o CLP no modo RUN. O estado atual da memória, das saídas e da planta fica parado para você inspecionar com calma. A barra de status mostra Pausa em âmbar e o botão da barra vira Retomar. Diferente de STOP, a Pausa não desliga as saídas não forçadas."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Clique em Pausar na barra, use Simulação > Pausar, pressione Espaço ou busque na paleta Ctrl+K." },
 ]
@@ -82,7 +82,7 @@ parameters = [
   { name = "Onde fica", kind = "Barra e menu", description = "Barra de ferramentas, menu Simulação e paleta Ctrl+K." },
 ]
 common_errors = [
-  "Confundir Pausa com STOP: a Pausa mantém as saídas como estão, o STOP desliga tudo.",
+  "Confundir Pausa com STOP: a Pausa mantém as saídas como estão, o STOP desliga as saídas não forçadas.",
   "Tentar pausar com o CLP em PROGRAM ou STOP e o botão estar desabilitado.",
   "Apertar Espaço enquanto digita num campo de texto e não pausar a simulação.",
 ]

@@ -122,7 +122,7 @@ expr = "state.rpm > 500.0"
 message = "Verifique o comando e o retorno do motor."
 ```
 
-- `set` atribui `value` a um comando ou memória editável. `force` fixa uma E/S em `value` e `release` remove a força. O alvo pode ser uma porta, símbolo ou endereço.
+- `set` atribui `value` a um comando ou memória editável. `force` fixa uma E/S em `value` e `release` remove a força. O alvo pode ser uma porta, símbolo ou endereço. Em STOP, saídas não forçadas vão a 0 no campo e na planta; uma saída forçada continua com o valor forçado, e `release` em STOP leva a saída a 0.
 - `fault` aplica `fault = "stuck_low"`, `"stuck_high"`, `"intermittent"`, `"broken_wire"`, `"unresponsive"`, `"overload"` ou `"valve_stuck"` à porta correspondente. Para queda de energia use `target = "power"` com `fault = "power_loss"`. `clear` remove a falha do alvo. Consulte [diagnostic.toml](../examples/scenarios/diagnostic.toml).
 - `at` verifica no instante definido, `always` exige a expressão em todos os instantes avaliados e `by` aceita o primeiro sucesso até o prazo inclusive. As expressões aceitam `!`, `&&`, `||`, parênteses, `==`, `!=`, `<`, `<=`, `>` e `>=`. Use `powered`, símbolos, endereços, `port.nome` e `state.nome`.
 - O programa vê a imagem de entrada capturada no último scan. `port.nome` permite verificar a leitura de campo entre scans. `state.nome` mostra a variável física independentemente de falhas no sensor.
