@@ -8,6 +8,7 @@ pub mod features;
 pub mod grade;
 pub mod hunt;
 mod panel;
+mod ron_error;
 mod runner;
 mod schematic;
 mod simulation;
@@ -169,13 +170,14 @@ pub struct Scenario {
     pub plant: String,
     pub seed: u64,
     pub program: PathBuf,
+    #[serde(deserialize_with = "clp_ladder::unique::scenario_wiring")]
     pub wiring: Wiring,
     pub duration_ms: u64,
     #[serde(default = "default_scan")]
     pub scan_ms: u64,
     #[serde(default = "default_step")]
     pub step_ms: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "clp_ladder::unique::scenario_tags")]
     pub tags: Tags,
     #[serde(default)]
     pub retain: Vec<String>,
@@ -302,12 +304,22 @@ pub fn parse_initial_value(raw: &str, kind: DataType) -> Result<Value> {
 pub struct Project {
     pub profile: Profile,
     pub program: Diagram,
+    #[serde(deserialize_with = "clp_ladder::unique::tags")]
     pub tags: Tags,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "clp_ladder::unique::tag_meta"
+    )]
     pub tag_meta: BTreeMap<String, TagMeta>,
     /// User-defined structured types, omitted from RON when empty.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "clp_ladder::unique::udts"
+    )]
     pub udts: clp_ladder::UdtDefs,
+    #[serde(deserialize_with = "clp_ladder::unique::wiring")]
     pub wiring: Wiring,
     pub scenarios: Vec<Scenario>,
     #[serde(default)]
@@ -370,9 +382,17 @@ impl Project {
         }
     }
     pub fn scenario(&self) -> Result<&Scenario> {
-        self.scenarios
-            .get(self.active)
-            .ok_or_else(|| Error::Invalid("O projeto precisa de um cenário ativo".into()))
+        self.scenarios.get(self.active).ok_or_else(|| {
+            if self.scenarios.is_empty() {
+                Error::Invalid("O projeto não tem nenhum cenário".into())
+            } else {
+                Error::Invalid(format!(
+                    "O cenário ativo {} não existe (há {} cenários)",
+                    self.active,
+                    self.scenarios.len()
+                ))
+            }
+        })
     }
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
@@ -395,7 +415,8 @@ impl Project {
         Ok(Self::from_scenario(scenario, profile, program))
     }
     pub fn parse_ron(source: &str) -> Result<Self> {
-        let project: Self = ron::from_str(source).map_err(|e| Error::Project(e.to_string()))?;
+        let project: Self =
+            ron::from_str(source).map_err(|e| Error::Project(ron_error::describe(source, &e)))?;
         project.profile.validate()?;
         clp_ladder::validate_udts(&project.profile, &project.udts)?;
         let plant = project.scenario()?.plant.clone();

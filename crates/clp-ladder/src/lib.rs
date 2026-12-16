@@ -33,6 +33,7 @@ mod rename;
 pub use rename::{rename_operand, rename_tag};
 mod text;
 mod udts;
+pub mod unique;
 mod xref;
 pub use arrays::{ArrayDecl, Symbols, arrays, symbols};
 pub use compile::*;
