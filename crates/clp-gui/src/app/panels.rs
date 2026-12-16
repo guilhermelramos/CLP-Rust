@@ -427,7 +427,7 @@ impl Workbench {
     pub fn restore_layout(&mut self, storage: Option<&dyn eframe::Storage>) {
         self.restore_experience(storage);
         // Native sessions already read the theme from the configuration directory.
-        if !self.is_platform_storage()
+        if !self.uses_native_settings()
             && let Some(theme) = storage
                 .and_then(|s| s.get_string(THEME_KEY))
                 .and_then(|tag| platform::parse_theme(&tag))

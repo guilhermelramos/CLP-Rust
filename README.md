@@ -89,7 +89,9 @@ cargo xtask web
 python -m http.server 8000 --bind 127.0.0.1 --directory target/web
 ```
 
-Abra [a bancada local](http://127.0.0.1:8000/) em um navegador com WebGL. Em **Arquivo**, baixe o projeto `.ron` e confira o arquivo antes de fechar a aba. Você pode reabrir o RON, importar Ladder ou um perfil TOML e exportar LD, XML e CSV. O limite de entrada e de CSV é 16 MiB. Para cenários TOML com arquivos relativos ou mais de 100 mil intervalos de simulação na exportação, use a versão desktop. No navegador, o progresso e as edições ficam na aba atual. A recuperação de sessão e a exportação de GIF estão disponíveis no desktop. O Modbus fica na CLI.
+Abra [a bancada local](http://127.0.0.1:8000/) em um navegador com WebGL. Em **Arquivo**, baixe o projeto `.ron` e confira o arquivo antes de fechar a aba. Você pode reabrir o RON, importar Ladder ou um perfil TOML e exportar LD, XML e CSV. O limite de entrada e de CSV é 16 MiB. Para cenários TOML com arquivos relativos ou mais de 100 mil intervalos de simulação na exportação, use a versão desktop. A exportação de GIF está disponível no desktop. O Modbus fica na CLI.
+
+A versão web guarda o progresso e um rascunho no armazenamento local do site. Aguarde **Rascunho salvo** antes de recarregar. Limpar os dados do site apaga ambos. Se o navegador bloquear o armazenamento ou faltar espaço, use **Ctrl+S** para baixar uma cópia do projeto. Veja [como recuperar o rascunho e quais são os limites da versão web](docs/interface.md#pratique-e-guarde-o-progresso).
 
 <details>
 <summary><strong>Instalar no Windows 10/11 · PowerShell</strong></summary>

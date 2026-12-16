@@ -311,7 +311,7 @@ impl Workbench {
                 ui.separator();
                 if ui.button("Limpar recentes").clicked() {
                     self.recent_files.clear();
-                    if self.is_platform_storage() {
+                    if self.uses_native_settings() {
                         platform::clear_recent();
                     }
                     ui.close();

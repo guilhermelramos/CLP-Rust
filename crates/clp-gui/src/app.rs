@@ -115,6 +115,7 @@ enum Storage {
 }
 
 const AUTOSAVE_SECONDS: f64 = 5.0;
+const AUTOSAVE_ERROR: &str = "Falha ao salvar o rascunho. Use Ctrl+S para guardar o projeto.";
 const SLOW_PHASE_SECONDS: f32 = 0.65;
 
 pub struct Workbench {
@@ -340,7 +341,7 @@ impl Workbench {
         Ok(app)
     }
 
-    /// Enable disk-backed autosave, recent files, theme preference, and crash recovery.
+    /// Enable draft recovery and, on desktop, file history and the native theme preference.
     pub fn enable_session_persistence(&mut self, ctx: &egui::Context, check_recovery: bool) {
         self.storage = Storage::Platform;
         if let Some(pref) = platform::load_theme() {
@@ -391,8 +392,8 @@ impl Workbench {
         });
     }
 
-    pub(super) fn is_platform_storage(&self) -> bool {
-        matches!(self.storage, Storage::Platform)
+    pub(super) fn uses_native_settings(&self) -> bool {
+        cfg!(not(target_arch = "wasm32")) && matches!(self.storage, Storage::Platform)
     }
 
     fn write_autosave(
@@ -430,7 +431,7 @@ impl Workbench {
     }
 
     pub(super) fn record_recent(&mut self, path: &std::path::Path) {
-        if self.is_platform_storage() {
+        if self.uses_native_settings() {
             platform::remember(path);
             self.recent_files = platform::recent_files();
             return;
@@ -487,7 +488,8 @@ impl Workbench {
         let text_dirty =
             self.page == Page::Text && self.source != formatted_program(&self.editor.project);
         let up_to_date = self.autosaved_revision == Some(self.editor.revision)
-            && (!text_dirty || self.autosaved_source.as_deref() == Some(self.source.as_str()));
+            && self.autosaved_source.as_deref() == text_dirty.then_some(self.source.as_str());
+        self.autosaved_notice = up_to_date;
         if up_to_date {
             self.autosave_dirty_since = None;
             return;
@@ -502,6 +504,11 @@ impl Workbench {
                 self.autosaved_revision = Some(self.editor.revision);
                 self.autosaved_source = text_dirty.then(|| self.source.clone());
                 self.autosaved_notice = true;
+                if self.last_notice.as_deref() == Some(AUTOSAVE_ERROR) {
+                    self.last_notice = None;
+                }
+            } else if self.last_notice.as_deref() != Some(AUTOSAVE_ERROR) {
+                self.log(AUTOSAVE_ERROR, true);
             }
             self.autosave_dirty_since = None;
         } else {
@@ -1197,7 +1204,7 @@ const THEME_KEY: &str = "clpsim.theme.v1";
 
 impl Workbench {
     fn save_theme_preference(&self, storage: &mut dyn eframe::Storage) {
-        if !self.is_platform_storage() {
+        if !self.uses_native_settings() {
             storage.set_string(THEME_KEY, platform::theme_tag(self.theme).to_owned());
         }
     }

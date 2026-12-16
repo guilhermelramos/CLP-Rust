@@ -106,23 +106,41 @@ impl Progress {
 }
 
 pub fn load_progress() -> Progress {
-    data_dir()
-        .map(|dir| load_progress_in(&dir))
-        .unwrap_or_default()
+    if let Some(dir) = data_dir() {
+        return load_progress_in(&dir);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let saved = web::read(web::PROGRESS_KEY).unwrap_or_default();
+        merge_progress(Progress::default(), &saved)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    Progress::default()
 }
 
-pub fn save_progress(progress: &Progress) -> std::io::Result<()> {
-    let Some(dir) = data_dir() else {
-        return Ok(());
-    };
-    save_progress_in(&dir, progress)
+pub fn save_progress(progress: &Progress) -> io::Result<()> {
+    if let Some(dir) = data_dir() {
+        return save_progress_in(&dir, progress);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        // A second tab may have improved a different score since this one loaded.
+        let stored = web::read(web::PROGRESS_KEY).unwrap_or_default();
+        let best = merge_progress(progress.clone(), &stored);
+        web::write(web::PROGRESS_KEY, &encode_progress(&best))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn load_progress_in(dir: &Path) -> Progress {
     let Some(text) = read_with_backup(&dir.join("progress.txt")) else {
         return Progress::default();
     };
-    let mut progress = Progress::default();
+    merge_progress(Progress::default(), &text)
+}
+
+/// A fresh load starts from zero. A running tab keeps the best results from both sessions.
+fn merge_progress(mut progress: Progress, text: &str) -> Progress {
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
         if let Some(rest) = line.strip_prefix("lesson:")
             && let Some((id, raw)) = rest.split_once('=')
@@ -145,6 +163,10 @@ pub(crate) fn load_progress_in(dir: &Path) -> Progress {
 
 pub(crate) fn save_progress_in(dir: &Path, progress: &Progress) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
+    write_atomic(&dir.join("progress.txt"), encode_progress(progress))
+}
+
+fn encode_progress(progress: &Progress) -> String {
     let mut out = String::new();
     for (id, stars) in &progress.stars {
         out.push_str(&format!("lesson:{id}={stars}\n"));
@@ -153,7 +175,7 @@ pub(crate) fn save_progress_in(dir: &Path, progress: &Progress) -> std::io::Resu
         out.push_str(&format!("challenge:{id}={stars}\n"));
     }
     out.push_str(&format!("hunt_best={}\n", progress.hunt_best));
-    write_atomic(&dir.join("progress.txt"), out)
+    out
 }
 
 fn sibling_with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -278,22 +300,40 @@ pub fn save_autosave(
     origin: Option<&Path>,
     pending_text: Option<&str>,
 ) -> io::Result<bool> {
-    let Some(data) = data_dir() else {
-        return Ok(false);
-    };
-    save_autosave_in(&data, ron, origin, pending_text)?;
-    Ok(true)
+    if let Some(data) = data_dir() {
+        save_autosave_in(&data, ron, origin, pending_text)?;
+        return Ok(true);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let bundle = encode_autosave_draft(ron, None, pending_text);
+        web::write(web::DRAFT_KEY, &bundle)?;
+        Ok(true)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    Ok(false)
 }
 
 pub fn load_autosave() -> Option<SessionDraft> {
-    let data = data_dir()?;
-    load_autosave_in(&data)
+    if let Some(data) = data_dir() {
+        return load_autosave_in(&data);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut draft = decode_autosave_draft(&web::read(web::DRAFT_KEY)?)?;
+        draft.origin = None;
+        Some(draft)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    None
 }
 
 pub fn clear_autosave() {
     if let Some(data) = data_dir() {
         clear_autosave_in(&data);
     }
+    #[cfg(target_arch = "wasm32")]
+    eframe::web::storage::local_storage_remove(web::DRAFT_KEY);
 }
 
 pub fn save_theme(pref: ThemePreference) {
@@ -545,6 +585,28 @@ mod tests {
             std::env::temp_dir().join(format!("clpsim-{name}-{}-{stamp}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn browser_progress_survives_reload_and_merges_bests_across_tabs() {
+        let mut tank = Progress::default();
+        tank.record_stars("tank", 3);
+        tank.record_challenge("reversao", 2);
+        tank.record_hunt(850);
+        let saved = encode_progress(&tank);
+        assert_eq!(merge_progress(Progress::default(), &saved), tank);
+
+        let mut other_tab = Progress::default();
+        other_tab.record_stars("motor", 2);
+        other_tab.record_stars("tank", 1);
+        other_tab.record_challenge("reversao", 3);
+        other_tab.record_hunt(100);
+        let best = merge_progress(other_tab, &saved);
+        let restored = merge_progress(Progress::default(), &encode_progress(&best));
+        assert_eq!(restored.stars.get("tank"), Some(&3));
+        assert_eq!(restored.total_stars(), 5);
+        assert_eq!(restored.challenge_total(), 3);
+        assert_eq!(restored.hunt_best, 850);
     }
 
     #[test]
