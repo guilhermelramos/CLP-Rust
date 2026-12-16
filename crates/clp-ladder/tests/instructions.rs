@@ -441,6 +441,25 @@ fn fb_pin_substitutes_variable_array_index() -> Result {
         "USE(U,F,Idx,Out)\nFB(F,Index,Out)\nMOVE(2,Index)\nMOVE(7,Data[Index])\nEQ(Data[Index],7) COIL(Out)\nEND()",
         profile.address("MW2")?,
     )?;
+
+    // An actual argument with brackets is not re-scanned for pins: Target
+    // receives Data[I] and must not have its I replaced by the other pin.
+    let compiled = compile(
+        &"USE(U,F,Data[I],J)\nFB(F,Target,I)\nMOVE(7,Target)\nEND()".parse()?,
+        &profile,
+        &Tags::from([
+            ("Data".into(), "ARRAY[0..3] OF INT AT MW0".into()),
+            ("I".into(), "MW4".into()),
+            ("J".into(), "MW5".into()),
+        ]),
+    )?;
+    let mut plc = Plc::new(&profile.memory, compiled.program, profile.timing(10))?;
+    plc.memory.write(profile.address("MW4")?, Value::Int(2))?;
+    plc.memory.write(profile.address("MW5")?, Value::Int(1))?;
+    plc.set_mode(Mode::Run)?;
+    assert_eq!(plc.scan()?, Outcome::Complete);
+    assert_eq!(plc.memory.read(profile.address("MW2")?)?, Value::Int(7));
+    assert_eq!(plc.memory.read(profile.address("MW1")?)?, Value::Int(0));
     Ok(())
 }
 
