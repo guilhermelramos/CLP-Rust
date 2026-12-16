@@ -9,7 +9,6 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 /// T-25: The FB card says "O bloco precisa de pelo menos um parâmetro" and lists declaring an FB
 /// with no parameter as a common error, but `FB(F)` plus `USE(U,F)` compiles and runs.
 #[test]
-#[ignore = "T-25: compilador aceita FB sem nenhum parâmetro, contra a carta FB"]
 fn function_block_requires_at_least_one_parameter() -> Result<()> {
     let profile = Profile::builtin("iec")?;
     let source = "USE(U,F)\nFB(F)\nNO(%IX0.0) COIL(%QX0.0)\nEND()";
@@ -27,7 +26,6 @@ fn function_block_requires_at_least_one_parameter() -> Result<()> {
 /// forbidden constructs (USE inside an FB), type errors and duplicate labels pass with zero
 /// networks and no diagnostic, even though instantiating the same block fails.
 #[test]
-#[ignore = "T-26: corpos de FB nunca instanciados não são validados (USE dentro de FB, ADD inválido e LABEL duplicado passam com Erros 0)"]
 fn unused_function_blocks_are_validated_like_used_ones() -> Result<()> {
     let profile = Profile::builtin("iec")?;
     let tags = Tags::new();

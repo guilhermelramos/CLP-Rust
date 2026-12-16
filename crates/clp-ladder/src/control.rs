@@ -20,9 +20,55 @@ struct Body {
     rows: Vec<Row>,
 }
 
+pub(super) struct UnusedBlock {
+    pub pins: Vec<String>,
+    pub rows: Vec<Row>,
+}
+
 pub(super) struct Plan {
     pub rows: Vec<Row>,
     pub main_len: usize,
+    pub unused_blocks: Vec<UnusedBlock>,
+}
+
+fn uses_instruction(elements: &[Element], target: &str) -> bool {
+    elements.iter().any(|element| match element {
+        Element::Block { op, .. } => op == target,
+        Element::Parallel(paths) => paths.iter().any(|path| uses_instruction(path, target)),
+    })
+}
+
+fn validate_unused_block(body: &Body, starts: &BTreeMap<String, usize>) -> Result<(), Error> {
+    for row in &body.rows {
+        if uses_instruction(&row.elements, "USE") {
+            return Err(error(row.source, "USE dentro de FB não é permitido"));
+        }
+    }
+    let mut labels = BTreeMap::new();
+    for (index, row) in body.rows.iter().enumerate() {
+        if let [Element::Block { op, args }] = row.elements.as_slice()
+            && op == "LABEL"
+            && labels.insert(args[0].clone(), index).is_some()
+        {
+            return Err(error(row.source, format!("Rótulo duplicado: {}", args[0])));
+        }
+    }
+    for row in &body.rows {
+        if let Some(Element::Block { op, args }) = row.elements.last() {
+            let missing = match op.as_str() {
+                "JMP" => !labels.contains_key(&args[0]),
+                "CALL" => !starts.contains_key(&args[0]),
+                _ => false,
+            };
+            if missing {
+                return Err(error(
+                    row.source,
+                    format!("Destino inexistente: {}", args[0]),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn error(source: usize, reason: impl Into<String>) -> Error {
@@ -152,6 +198,12 @@ impl Plan {
                                 "Declaração aninhada ou nomes de parâmetros inválidos",
                             ));
                         }
+                        if op == "FB" && args.len() < 2 {
+                            return Err(error(
+                                source,
+                                format!("FB {} precisa de pelo menos um parâmetro", args[0]),
+                            ));
+                        }
                         if op == "FB"
                             && let Some(pin) = args.iter().skip(1).find(|v| literal(v).is_some())
                         {
@@ -205,6 +257,7 @@ impl Plan {
         }
 
         let mut instances = BTreeMap::new();
+        let mut used_blocks = BTreeSet::new();
         for body in std::iter::once(&mut main).chain(routines.values_mut()) {
             for row in &mut body.rows {
                 if let Some(Element::Block { op, args }) = row.elements.last_mut()
@@ -216,6 +269,7 @@ impl Plan {
                     let Some(def) = blocks.get(block) else {
                         return Err(error(row.source, format!("FB desconhecido: {block}")));
                     };
+                    used_blocks.insert(block.clone());
                     if !identifier(instance) || def.pins.len() != actuals.len() {
                         return Err(error(
                             row.source,
@@ -233,11 +287,7 @@ impl Plan {
                         .collect();
                     let mut rows = def.rows.clone();
                     for row in &mut rows {
-                        if row
-                            .elements
-                            .iter()
-                            .any(|e| matches!(e,Element::Block{op,..} if op=="USE"))
-                        {
+                        if uses_instruction(&row.elements, "USE") {
                             return Err(error(row.source, "USE dentro de FB não é permitido"));
                         }
                         substitute(&mut row.elements, &pins);
@@ -265,6 +315,19 @@ impl Plan {
             starts.insert(name.clone(), offset);
             offset += routine.rows.len();
         }
+        for (name, body) in &blocks {
+            if !used_blocks.contains(name) {
+                validate_unused_block(body, &starts)?;
+            }
+        }
+        let unused_blocks = blocks
+            .into_iter()
+            .filter(|(name, _)| !used_blocks.contains(name))
+            .map(|(_, body)| UnusedBlock {
+                pins: body.pins,
+                rows: body.rows,
+            })
+            .collect();
         let mut rows = Vec::with_capacity(offset);
         for mut body in std::iter::once(main).chain(routines.into_values()) {
             let mut labels = BTreeMap::new();
@@ -293,6 +356,10 @@ impl Plan {
             }
             rows.extend(body.rows);
         }
-        Ok(Self { rows, main_len })
+        Ok(Self {
+            rows,
+            main_len,
+            unused_blocks,
+        })
     }
 }
