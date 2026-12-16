@@ -894,30 +894,80 @@ mod tests {
         id: &str,
         time: f64,
         events: Vec<eframe::egui::Event>,
-    ) -> Vec<Touch> {
+    ) -> DrawReport {
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
             time: Some(time),
             events,
             ..Default::default()
         };
-        let mut touches = Vec::new();
-        let mut out = ctx.run_ui(input, |ui| touches = draw(ui, id, sim));
+        let mut report = DrawReport {
+            touches: Vec::new(),
+            hovered: None,
+            inspected: None,
+        };
+        let mut out = ctx.run_ui(input, |ui| report = draw_linked(ui, id, sim, None));
         out.textures_delta.clear();
-        touches
+        report
     }
 
     fn click(ctx: &Context, sim: &Simulation, id: &str, at: Pos2) -> Vec<Touch> {
-        use eframe::egui::{Event, Modifiers, PointerButton};
+        click_report(ctx, sim, id, at, eframe::egui::PointerButton::Primary).touches
+    }
+
+    fn click_report(
+        ctx: &Context,
+        sim: &Simulation,
+        id: &str,
+        at: Pos2,
+        button: eframe::egui::PointerButton,
+    ) -> DrawReport {
+        use eframe::egui::{Event, Modifiers};
         let button = |pressed| Event::PointerButton {
             pos: at,
-            button: PointerButton::Primary,
+            button,
             pressed,
             modifiers: Modifiers::NONE,
         };
         frame(ctx, sim, id, 0.0, vec![Event::PointerMoved(at)]);
         frame(ctx, sim, id, 0.05, vec![button(true)]);
         frame(ctx, sim, id, 0.10, vec![button(false)])
+    }
+
+    #[test]
+    fn panel_selector_latch_and_inspection() -> Result<(), Box<dyn std::error::Error>> {
+        use clp_core::Value::Bool;
+        let lesson = LESSONS.iter().find(|l| l.id == "panel").ok_or("panel")?;
+        let mut sim = Simulation::new(&lesson.project()?)?;
+        let mushroom = Pos2::new(258.0, 70.0);
+        let report = click_report(
+            &Context::default(),
+            &sim,
+            "panel",
+            mushroom,
+            eframe::egui::PointerButton::Secondary,
+        );
+        assert_eq!(report.inspected, Some("estop"));
+        assert!(report.touches.is_empty());
+        sim.plant.set_control("estop", Bool(false))?;
+        assert_eq!(
+            click(&Context::default(), &sim, "panel", mushroom),
+            vec![Touch::Set("estop", Bool(true))]
+        );
+        for (x, manual, auto) in [
+            (325.0, true, false),
+            (366.0, false, true),
+            (346.0, false, false),
+        ] {
+            for touch in click(&Context::default(), &sim, "panel", Pos2::new(x, 70.0)) {
+                if let Touch::Set(port, value) = touch {
+                    sim.plant.set_control(port, value)?;
+                }
+            }
+            assert_eq!(sim.plant.controls()["sel_manual"], Bool(manual));
+            assert_eq!(sim.plant.controls()["sel_auto"], Bool(auto));
+        }
+        Ok(())
     }
 
     #[test]
@@ -958,7 +1008,7 @@ mod tests {
             modifiers: Modifiers::NONE,
         };
         frame(&ctx, &sim, "oven", 0.05, vec![press]);
-        let touches = frame(&ctx, &sim, "oven", 0.10, vec![Event::PointerMoved(end)]);
+        let touches = frame(&ctx, &sim, "oven", 0.10, vec![Event::PointerMoved(end)]).touches;
         assert!(
             touches.iter().any(
                 |t| matches!(t, Touch::Set("setpoint", clp_core::Value::Real(v)) if *v >= 235.0)

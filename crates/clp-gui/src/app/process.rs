@@ -125,6 +125,16 @@ impl Workbench {
                     "permit" | "automatic" | "estop" | "sel_manual" | "sel_auto" | "car"
                 ) {
                     if ui.checkbox(&mut on, caption(name)).changed() {
+                        if on && matches!(name, "sel_manual" | "sel_auto") {
+                            let other = if name == "sel_manual" {
+                                "sel_auto"
+                            } else {
+                                "sel_manual"
+                            };
+                            if self.sim.plant.controls().get(other) == Some(&Value::Bool(true)) {
+                                self.control(other, Value::Bool(false));
+                            }
+                        }
                         self.control(name, Value::Bool(on));
                     }
                 } else {

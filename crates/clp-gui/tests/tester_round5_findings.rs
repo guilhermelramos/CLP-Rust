@@ -1,5 +1,4 @@
-//! Findings from CLP-Tester round 5, kept ignored until the owners fix them.
-//! Run with `cargo test -p clp-gui --test tester_round5_findings -- --ignored`.
+//! Regression test for the command panel (T-19).
 use clp_gui::Workbench;
 use eframe::egui;
 use std::error::Error;
@@ -108,7 +107,6 @@ fn click_scene(scene_x: f32, scene_y: f32) -> Result<Vec<String>> {
 }
 
 #[test]
-#[ignore = "T-19: controles desenhados da planta panel (cogumelo, Partida e Parada) não respondem ao clique; só abrem a ficha do equipamento"]
 fn drawn_panel_controls_respond_to_clicks_like_the_sidebar_buttons() -> Result<()> {
     // Scene coordinates from plant_view/panel.rs: mushroom (258, 70), start (258, 152), stop (302, 152).
     let cases = [
