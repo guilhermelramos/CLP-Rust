@@ -1,5 +1,5 @@
 name = "Cruzamento com pedestre"
-description = "Alterne os verdes das vias A e B, com 3 s de verde e 1 s de amarelo. Memorize o pedido e reserve 2 s com ambos os vermelhos para a travessia."
+description = "Alterne os verdes das vias A e B, com 3 s de verde e 1 s de amarelo em cada via (amarelo A e amarelo B). Memorize o pedido e reserve 2 s com ambos os vermelhos para a travessia."
 profile = "slc"
 plant = "traffic"
 program = "../programs/traffic.ld"
@@ -59,6 +59,18 @@ kind = "at"
 at_ms = 5000
 expr = "GREEN_B && RED_A"
 message = "Libere a via B."
+
+[[assertions]]
+kind = "at"
+at_ms = 7200
+expr = "YELLOW_B && RED_A && !GREEN_B"
+message = "Acenda o amarelo da via B ao fim do verde."
+
+[[assertions]]
+kind = "at"
+at_ms = 7800
+expr = "YELLOW_B && RED_A && !GREEN_B"
+message = "Mantenha o amarelo da via B por 1 s."
 
 [[assertions]]
 kind = "at"
