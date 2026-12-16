@@ -70,7 +70,13 @@ No modo Industrial, a tela acompanha o perfil do CLP escolhido: os painéis, o c
 | ![Modo Industrial Mitsubishi (claro)](images/marcas-mitsubishi-claro.png) | ![Modo Industrial Clic (claro)](images/marcas-clic-claro.png) | ![Modo Industrial IEC (claro)](images/marcas-iec-claro.png) |
 | ![Modo Industrial Mitsubishi (escuro)](images/marcas-mitsubishi-escuro.png) | ![Modo Industrial Clic (escuro)](images/marcas-clic-escuro.png) | ![Modo Industrial IEC (escuro)](images/marcas-iec-escuro.png) |
 
+## Crie uma tag pelo teclado
+
+Pressione **Ctrl+K**, digite **Nova tag** e tecle **Enter**. O painel **Tags** abre com o cursor em **Nome**, mesmo se estava minimizado. Digite o nome e pressione **Enter** para aceitar o endereço sugerido. Para escolher outro endereço, use **Tab**, digite o endereço e confirme com **Enter**.
+
 ## Investigue uma mudança de sinal
+
+Em **Observação e força** (**Ctrl+5**), o campo **Endereço ou símbolo** aceita também os nomes internos de um bloco de função (FB) listados no monitor. Por exemplo, digite `U1.T1.ET` e tecle **Enter** para observar o tempo decorrido do temporizador `T1` na instância `U1`. O monitor indica **Só leitura** nesses valores. Apenas entradas e saídas aceitam forçamento.
 
 1. Use **Ctrl+F** para localizar uma tag ou endereço. **Enter** e **Shift+Enter** percorrem os resultados. Clique em uma rede no **Mapa** para navegar até ela. **Ctrl+K** abre a paleta de comandos.
 2. Passe o mouse sobre um endereço no Ladder e observe os destaques na planta e na legenda do gráfico. No **Diagrama de bits**, clique no nome do sinal para ir à rede correspondente.

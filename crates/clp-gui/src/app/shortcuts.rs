@@ -64,6 +64,10 @@ fn overview(ui: &mut Ui, look: Look) {
         "Arquivo e navegação",
         commands(&["Arquivo", "Visão"]).chain([
             ("Ctrl+K", "Abrir a paleta de comandos"),
+            (
+                "Na paleta",
+                "Digite “Nova tag” e tecle Enter para ir ao campo Nome",
+            ),
             ("↑ ↓ e Enter", "Escolher e executar na paleta"),
             ("Enter", "Próximo resultado da busca"),
             ("Shift+Enter", "Resultado anterior da busca"),

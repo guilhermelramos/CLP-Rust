@@ -1684,6 +1684,112 @@ fn ctrl_f_search_and_minimap_navigate_rungs() -> TestResult {
 }
 
 #[test]
+fn tab_skips_the_minimap_rungs() -> TestResult {
+    let app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for first in [true, false] {
+        let mut input = viewport(920, 620);
+        if !first {
+            input.events.push(key_event(Key::Tab, true));
+        }
+        ctx.run_ui(input, |ui| {
+            let before = ui.button("Antes");
+            if first {
+                before.request_focus();
+            }
+            ui.allocate_ui(vec2(120.0, 180.0), |ui| {
+                grid::minimap(ui, &app.editor, &app.sim, true, &[]);
+            });
+            let after = ui.button("Depois");
+            if !first {
+                assert!(after.has_focus());
+            }
+        })
+        .textures_delta
+        .clear();
+    }
+    Ok(())
+}
+
+#[test]
+fn new_tag_palette_command_focuses_the_visible_name_and_accepts_keyboard_input() -> TestResult {
+    let mut project = Project::free("Teclado", "siemens")?;
+    for i in 0..24 {
+        project
+            .tags
+            .insert(format!("AUX_{i}"), format!("M{}.{}", i / 8, i % 8));
+    }
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let draw = |app: &mut Workbench, events| {
+        let mut input = viewport(920, 620);
+        input.events = events;
+        ctx.run_ui(input, |ui| app.show(ui)).textures_delta.clear();
+    };
+    let tap = |app: &mut Workbench, key| {
+        draw(app, vec![key_event(key, true)]);
+        draw(app, vec![key_event(key, false)]);
+    };
+    for _ in 0..3 {
+        draw(&mut app, vec![]);
+    }
+    app.inspector_set_tag_form_for_test(Some("AUX_0"), "AUX_0", "M0.0", "TRUE", "anterior");
+    app.minimize_panel(Pane::Tags);
+    for (name, address) in [
+        ("PARTIDA", Some("I0.3")),
+        ("LAMPADA", Some("Q0.0")),
+        ("AUXILIAR", None),
+    ] {
+        draw(
+            &mut app,
+            vec![egui::Event::Key {
+                key: Key::K,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+        );
+        draw(&mut app, vec![key_event(Key::K, false)]);
+        draw(&mut app, vec![egui::Event::Text("Nova tag".into())]);
+        tap(&mut app, Key::Enter);
+        // Let the newly revealed grid measure its rows and apply the scroll target.
+        for _ in 0..3 {
+            draw(&mut app, vec![]);
+        }
+        assert!(app.is_pane_active(Pane::Tags));
+        let id = ctx.memory(|m| m.focused()).ok_or("no focus")?;
+        let field = ctx.read_response(id).ok_or("missing name field")?;
+        let panel = app
+            .tutorial_anchors
+            .tags_panel
+            .ok_or("missing Tags panel")?;
+        assert!(
+            panel.contains_rect(field.rect),
+            "field {:?} outside panel {panel:?}",
+            field.rect
+        );
+        draw(&mut app, vec![egui::Event::Text(name.into())]);
+        if let Some(token) = address {
+            tap(&mut app, Key::Tab);
+            draw(&mut app, vec![egui::Event::Text(token.into())]);
+        }
+        tap(&mut app, Key::Enter);
+        let token = app.editor.project.tags.get(name).ok_or("missing new tag")?;
+        if let Some(expected) = address {
+            assert_eq!(token, expected);
+        } else {
+            assert!(app.editor.project.profile.address(token).is_ok());
+        }
+        assert!(!app.editor.project.tag_meta.contains_key(name));
+    }
+    assert_eq!(app.editor.project.tags["AUX_0"], "M0.0");
+    Ok(())
+}
+
+#[test]
 fn ctrl_k_command_palette_filters_and_executes_actions() -> TestResult {
     let mut app = Workbench::from_lesson("tank")?;
     let ctx = Context::default();
@@ -5598,6 +5704,11 @@ fn f1_includes_every_shortcut_from_the_command_palette() -> TestResult {
         frame(&mut app, &ctx, vec![]);
     }
     let labels = all_rendered_texts(&frame(&mut app, &ctx, vec![]));
+    assert!(
+        labels
+            .iter()
+            .any(|text| text.contains("Nova tag") && text.contains("Nome"))
+    );
     for cmd in palette::all_commands()
         .into_iter()
         .filter(|cmd| !cmd.shortcut.is_empty())

@@ -371,13 +371,14 @@ impl Workbench {
         }
     }
 
-    pub(super) fn observe_tag(&mut self, token: &str) -> Result<(), String> {
-        if let Some(a) = self.watch_target(token)? {
+    pub(super) fn observe_tag(&mut self, token: &str) -> Result<Option<Address>, String> {
+        let target = self.watch_target(token)?;
+        if let Some(a) = target {
             self.history.entry(a).or_default();
             self.additional_watch.insert(a);
         }
         self.structured.collapsed.remove(structured::base(token));
-        Ok(())
+        Ok(target)
     }
 
     pub(super) fn release_forces(&mut self) {
@@ -420,6 +421,7 @@ impl Workbench {
                 &self.sim.udts,
             )
         };
+        let mut observed = None;
         ui.horizontal(|ui| {
             let mut input = TextEdit::singleline(&mut self.watch_input)
                 .hint_text("Endereço ou símbolo")
@@ -448,7 +450,8 @@ impl Workbench {
             {
                 let token = self.watch_input.trim().to_owned();
                 let result = self.observe_tag(&token);
-                if self.record_result(result).is_some() {
+                if let Some(address) = self.record_result(result) {
+                    observed = address;
                     self.watch_input.clear();
                 }
             }
@@ -553,6 +556,9 @@ impl Workbench {
                             .add(egui::Label::new(text).sense(Sense::click()))
                             .on_hover_text("Clique para ir à rede no Ladder")
                             .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if observed == Some(a) {
+                            resp.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+                        }
                         if resp.hovered() {
                             self.next_hovered_address = Some(a);
                         }

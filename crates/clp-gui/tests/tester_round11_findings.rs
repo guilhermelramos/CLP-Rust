@@ -142,6 +142,11 @@ fn watch_field_accepts_internal_fb_instance_labels() -> Result<()> {
         submitted.iter().any(|text| text == "Endereço ou símbolo"),
         "successful submission must clear the watch field"
     );
+    assert!(
+        submitted.iter().any(|text| text == "U1.T1.ET"),
+        "the submitted timer member must appear in the watch table"
+    );
+    assert!(submitted.iter().any(|text| text == "Só leitura"));
     if let Some(error) = submitted
         .iter()
         .find(|text| text.contains("U1.T1.ET") && text.contains("inválido"))
