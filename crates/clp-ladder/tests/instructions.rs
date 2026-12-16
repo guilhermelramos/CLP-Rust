@@ -410,6 +410,41 @@ fn ret_in_main_is_rejected() -> Result {
 }
 
 #[test]
+fn fb_pin_substitutes_variable_array_index() -> Result {
+    let profile = Profile::builtin("siemens")?;
+    let tags: Tags = [
+        ("Data".into(), "ARRAY[0..3] OF INT AT MW0".into()),
+        ("Idx".into(), "MW4".into()),
+        ("Out".into(), "Q0.0".into()),
+    ]
+    .into();
+    let run = |source: &str, expected_word: Address| -> Result<Plc> {
+        let compiled = compile(&source.parse()?, &profile, &tags)?;
+        let mut plc = Plc::new(&profile.memory, compiled.program, profile.timing(10))?;
+        plc.set_mode(Mode::Run)?;
+        assert_eq!(plc.scan()?, Outcome::Complete);
+        assert_eq!(plc.memory.read(expected_word)?, Value::Int(7));
+        assert_eq!(plc.memory.read(profile.address("MW4")?)?, Value::Int(2));
+        assert_eq!(
+            plc.memory.read(profile.address("Q0.0")?)?,
+            Value::Bool(true)
+        );
+        Ok(plc)
+    };
+    // Both the array and the index are pins of the FB.
+    run(
+        "USE(U,F,Data,Idx,Out)\nFB(F,Arr,Index,Out)\nMOVE(2,Index)\nMOVE(7,Arr[Index])\nEQ(Arr[Index],7) COIL(Out)\nEND()",
+        profile.address("MW2")?,
+    )?;
+    // Only the index is a pin; the array is a project tag.
+    run(
+        "USE(U,F,Idx,Out)\nFB(F,Index,Out)\nMOVE(2,Index)\nMOVE(7,Data[Index])\nEQ(Data[Index],7) COIL(Out)\nEND()",
+        profile.address("MW2")?,
+    )?;
+    Ok(())
+}
+
+#[test]
 fn watchdog_is_latched_until_restart() -> Result {
     let mut rig = Rig::new("LABEL(back)\nNO(I0.0) JMP(back)\nCOIL(Q0.0)")?;
     rig.plc.timing.watchdog_us = 50;

@@ -82,17 +82,35 @@ fn validate(
     Ok(())
 }
 
+fn substitute_pin(arg: &str, pins: &BTreeMap<&str, &str>) -> String {
+    // Bind the pin prefix before a UDT field dot or an array subscript.
+    let end = arg.find(['.', '[']).unwrap_or(arg.len());
+    let (base, suffix) = arg.split_at(end);
+    let bound = match pins.get(base) {
+        Some(value) => format!("{value}{suffix}"),
+        None => arg.to_string(),
+    };
+    let Some((array, index)) = bound.split_once('[') else {
+        return bound;
+    };
+    let Some(index) = index.strip_suffix(']') else {
+        return bound;
+    };
+    let index = index.trim();
+    let end = index.find('.').unwrap_or(index.len());
+    let (base, suffix) = index.split_at(end);
+    match pins.get(base) {
+        Some(value) => format!("{array}[{value}{suffix}]"),
+        None => bound,
+    }
+}
+
 fn substitute(elements: &mut [Element], pins: &BTreeMap<&str, &str>) {
     for element in elements {
         match element {
             Element::Block { op, args } if !matches!(op.as_str(), "LABEL" | "JMP" | "CALL") => {
                 for arg in args {
-                    // Bind the pin prefix before a UDT field dot or an array subscript.
-                    let end = arg.find(['.', '[']).unwrap_or(arg.len());
-                    let (base, suffix) = arg.split_at(end);
-                    if let Some(value) = pins.get(base) {
-                        *arg = format!("{value}{suffix}");
-                    }
+                    *arg = substitute_pin(arg, pins);
                 }
             }
             Element::Parallel(paths) => {
