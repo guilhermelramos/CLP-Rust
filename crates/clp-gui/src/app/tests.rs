@@ -5591,3 +5591,78 @@ fn tab_completes_an_operand_once_then_resumes_navigation() -> TestResult {
     assert_ne!(ctx.memory(|m| m.focused()), Some(field));
     Ok(())
 }
+
+/// T-45: on the web both tabs share one localStorage draft. When an open tab A has an autosaved
+/// dirty project, opening/refreshing tab B shows the recovery banner for A's draft; clicking
+/// "Descartar" in B removes the shared draft. Tab A keeps announcing "Rascunho salvo" and never
+/// rewrites the deleted draft because its autosaved revision looks up to date, so reloading A
+/// loses the unsaved work without warning.
+#[test]
+#[ignore = "T-45: discarding the draft in a second tab erases an open tab's autosaved draft"]
+fn second_tab_discard_does_not_lose_open_tab_draft() -> TestResult {
+    let dir = std::env::temp_dir().join(format!("clpsim-gui-r11-t45-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir)?;
+
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let run_at = |app: &mut Workbench, t: f64| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1400.0, 880.0),
+            )),
+            time: Some(t),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            app.advance(ui.ctx());
+            app.show(ui);
+        });
+        out.textures_delta.clear();
+    };
+
+    // Tab A: edit the project and let the automatic draft save at 5 s.
+    let mut tab_a = Workbench::from_lesson("tank")?;
+    tab_a.storage = Storage::Dir(dir.clone());
+    tab_a.editor.add_rung();
+    assert!(tab_a.dirty());
+    run_at(&mut tab_a, 10.0);
+    run_at(&mut tab_a, 15.05);
+    assert!(tab_a.autosaved_notice);
+    assert!(
+        platform::load_autosave_in(&dir).is_some(),
+        "tab A should have written its draft"
+    );
+
+    // Tab B loads in the same browser profile and decides to discard the draft it was offered.
+    let mut tab_b = Workbench::from_lesson("motor")?;
+    tab_b.storage = Storage::Dir(dir.clone());
+    tab_b.load_pending_recovery();
+    assert!(
+        tab_b.recovery.is_some(),
+        "tab B should see the shared draft"
+    );
+    tab_b.discard_recovery();
+    assert!(platform::load_autosave_in(&dir).is_none());
+
+    // Tab A is still open, dirty and showing "Rascunho salvo". Time passes: it should notice the
+    // draft vanished and save it again (or tab B should not have discarded an open tab's draft).
+    run_at(&mut tab_a, 20.0);
+    run_at(&mut tab_a, 26.0);
+    let saved = platform::load_autosave_in(&dir);
+    if saved.is_none() {
+        let mut tab_c = Workbench::from_lesson("motor")?;
+        tab_c.storage = Storage::Dir(dir.clone());
+        tab_c.load_pending_recovery();
+        let notice = tab_a.autosaved_notice;
+        let _ = fs::remove_dir_all(&dir);
+        return Err(format!(
+            "T-45: 'Descartar' na aba B apagou o rascunho da aba A ainda aberta e suja; a aba A continua com autosaved_notice={notice} (mostra 'Rascunho salvo'), mas não reescreve o rascunho apagado; uma aba C/reload não encontra nada para recuperar (recovery={}).",
+            tab_c.recovery.is_some()
+        )
+        .into());
+    }
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
