@@ -1,5 +1,6 @@
 //! Interactive Ladder editor and process monitor.
 mod editor;
+pub(crate) use editor::{Clip, ClipKind};
 pub use editor::{Cursor, Editor};
 mod app;
 #[cfg(not(target_arch = "wasm32"))]

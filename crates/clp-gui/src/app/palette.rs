@@ -74,6 +74,8 @@ pub(super) enum EditCmd {
     Insert,
     EditElement,
     Properties,
+    CopyElement,
+    PasteElement,
     RemoveElement,
     MoveLeft,
     MoveRight,
@@ -81,16 +83,24 @@ pub(super) enum EditCmd {
     BranchUp,
     BranchDown,
     RemoveBranch,
+    CopyBranch,
+    PasteBranch,
     EditComment,
     RungUp,
     RungDown,
     RemoveRung,
+    CopyRung,
+    CutRung,
+    PasteRung,
+    DuplicateRung,
 }
 
-pub(super) const EDIT_COMMANDS: [EditCmd; 14] = [
+pub(super) const EDIT_COMMANDS: [EditCmd; 22] = [
     EditCmd::Insert,
     EditCmd::EditElement,
     EditCmd::Properties,
+    EditCmd::CopyElement,
+    EditCmd::PasteElement,
     EditCmd::RemoveElement,
     EditCmd::MoveLeft,
     EditCmd::MoveRight,
@@ -98,10 +108,16 @@ pub(super) const EDIT_COMMANDS: [EditCmd; 14] = [
     EditCmd::BranchUp,
     EditCmd::BranchDown,
     EditCmd::RemoveBranch,
+    EditCmd::CopyBranch,
+    EditCmd::PasteBranch,
     EditCmd::EditComment,
     EditCmd::RungUp,
     EditCmd::RungDown,
     EditCmd::RemoveRung,
+    EditCmd::CopyRung,
+    EditCmd::CutRung,
+    EditCmd::PasteRung,
+    EditCmd::DuplicateRung,
 ];
 
 impl EditCmd {
@@ -125,6 +141,18 @@ impl EditCmd {
                 "Propriedades do elemento",
                 "Ctrl+4",
                 "propriedades elemento inspetor",
+            ),
+            Self::CopyElement => (
+                "Elemento",
+                "Copiar elemento",
+                "",
+                "copiar elemento contato bobina bloco area transferencia",
+            ),
+            Self::PasteElement => (
+                "Elemento",
+                "Colar elemento",
+                "",
+                "colar elemento contato bobina bloco area transferencia",
             ),
             Self::RemoveElement => (
                 "Elemento",
@@ -158,6 +186,18 @@ impl EditCmd {
                 "Shift+Del",
                 "remover apagar ramo paralelo",
             ),
+            Self::CopyBranch => (
+                "Ramo",
+                "Copiar ramo",
+                "",
+                "copiar ramo paralelo selo area transferencia",
+            ),
+            Self::PasteBranch => (
+                "Ramo",
+                "Colar ramo",
+                "",
+                "colar ramo paralelo selo area transferencia",
+            ),
             Self::EditComment => (
                 "Rede",
                 "Editar comentário da rede",
@@ -171,6 +211,30 @@ impl EditCmd {
                 "Remover rede",
                 "Ctrl+Del",
                 "remover apagar rede linha",
+            ),
+            Self::CopyRung => (
+                "Rede",
+                "Copiar rede",
+                "Ctrl+C",
+                "copiar rede ladder area transferencia",
+            ),
+            Self::CutRung => (
+                "Rede",
+                "Recortar rede",
+                "Ctrl+X",
+                "recortar cortar mover rede ladder area transferencia",
+            ),
+            Self::PasteRung => (
+                "Rede",
+                "Colar rede",
+                "Ctrl+V",
+                "colar rede inserir abaixo comentario ladder area transferencia",
+            ),
+            Self::DuplicateRung => (
+                "Rede",
+                "Duplicar rede",
+                "Ctrl+D",
+                "duplicar copiar rede repetir",
             ),
         }
     }
@@ -1244,7 +1308,7 @@ impl Workbench {
                     }
                 }
             }
-            CommandAction::Edit(cmd) => self.edit_command(cmd),
+            CommandAction::Edit(cmd) => self.edit_command(ctx, cmd),
         }
     }
 
@@ -1282,7 +1346,7 @@ impl Workbench {
         }
     }
 
-    fn edit_command(&mut self, cmd: EditCmd) {
+    fn edit_command(&mut self, ctx: &egui::Context, cmd: EditCmd) {
         if cmd == EditCmd::Properties {
             // Only reveals a panel: it must not leave the Texto tab nor depend on parsing it.
             self.reveal(Pane::Properties);
@@ -1296,6 +1360,12 @@ impl Workbench {
             EditCmd::Insert => self.new_block("NO"),
             EditCmd::EditElement => self.edit_selected(),
             EditCmd::Properties => {}
+            EditCmd::CopyElement => {
+                self.copy_element(ctx);
+            }
+            EditCmd::PasteElement => {
+                self.paste_element();
+            }
             EditCmd::RemoveElement => self.editor.remove(),
             EditCmd::MoveLeft => self.editor.shift(-1),
             EditCmd::MoveRight => self.editor.shift(1),
@@ -1307,10 +1377,28 @@ impl Workbench {
             EditCmd::BranchUp => self.editor.shift_branch(-1),
             EditCmd::BranchDown => self.editor.shift_branch(1),
             EditCmd::RemoveBranch => self.editor.remove_branch(),
+            EditCmd::CopyBranch => {
+                self.copy_branch(ctx);
+            }
+            EditCmd::PasteBranch => {
+                self.paste_branch();
+            }
             EditCmd::EditComment => self.comment_dialog(self.editor.selected.rung),
             EditCmd::RungUp => self.editor.shift_rung(-1),
             EditCmd::RungDown => self.editor.shift_rung(1),
             EditCmd::RemoveRung => self.editor.delete_rung(),
+            EditCmd::CopyRung => {
+                self.copy_rung(ctx);
+            }
+            EditCmd::CutRung => {
+                self.cut_rung(ctx);
+            }
+            EditCmd::PasteRung => {
+                self.paste_rung();
+            }
+            EditCmd::DuplicateRung => {
+                self.duplicate_rung();
+            }
         }
         self.source = formatted_program(&self.editor.project);
     }

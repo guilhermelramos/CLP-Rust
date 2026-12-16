@@ -1006,6 +1006,9 @@ impl Workbench {
         if ctx.egui_wants_keyboard_input() || self.page != Page::Ladder {
             return;
         }
+        if self.clipboard_shortcuts(ctx) {
+            return;
+        }
         if pressed(Key::F9) {
             self.toggle_breakpoint(self.editor.selected.rung);
         }
@@ -1075,6 +1078,62 @@ impl Workbench {
                 self.new_block(op);
             }
         }
+    }
+
+    /// Desktop sends Ctrl+C/X/V as clipboard events; the web fires paste events with the
+    /// system text and delivers the shortcuts as keys, where the app's internal clipboard applies.
+    fn clipboard_shortcuts(&mut self, ctx: &egui::Context) -> bool {
+        let paste_text = ctx.input(|i| {
+            i.events.iter().find_map(|event| match event {
+                egui::Event::Paste(text) => Some(text.clone()),
+                _ => None,
+            })
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (copy, cut) = ctx.input(|i| {
+                let mut copy = false;
+                let mut cut = false;
+                for event in &i.events {
+                    match event {
+                        egui::Event::Copy => copy = true,
+                        egui::Event::Cut => cut = true,
+                        _ => {}
+                    }
+                }
+                (copy, cut)
+            });
+            if cut {
+                self.cut_rung(ctx);
+                return true;
+            }
+            if copy {
+                self.copy_rung(ctx);
+                return true;
+            }
+        }
+        if let Some(text) = paste_text {
+            self.paste_from_text(&text);
+            return true;
+        }
+        let command = egui::Modifiers::COMMAND;
+        if ctx.input_mut(|i| i.consume_key(command, Key::X)) {
+            self.cut_rung(ctx);
+            return true;
+        }
+        if ctx.input_mut(|i| i.consume_key(command, Key::C)) {
+            self.copy_rung(ctx);
+            return true;
+        }
+        if ctx.input_mut(|i| i.consume_key(command, Key::V)) {
+            self.paste_clipboard();
+            return true;
+        }
+        if ctx.input_mut(|i| i.consume_key(command, Key::D)) {
+            self.duplicate_rung();
+            return true;
+        }
+        false
     }
 }
 

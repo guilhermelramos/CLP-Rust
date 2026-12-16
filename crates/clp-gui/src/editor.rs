@@ -6,6 +6,50 @@ use clp_scenario::Project;
 /// The most recent changes kept in the undo/redo stacks (see the Desfazer/Refazer cards).
 const HISTORY_LIMIT: usize = 1000;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Clip {
+    Rung(Rung),
+    Element(Element),
+    Branch(Vec<Element>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClipKind {
+    Rung,
+    Element,
+    Branch,
+}
+
+impl Clip {
+    pub(crate) fn kind(&self) -> ClipKind {
+        match self {
+            Self::Rung(_) => ClipKind::Rung,
+            Self::Element(_) => ClipKind::Element,
+            Self::Branch(_) => ClipKind::Branch,
+        }
+    }
+}
+
+const MAX_BRANCH_DEPTH: usize = 32;
+
+fn parallel_depth(element: &Element) -> usize {
+    match element {
+        Element::Block { .. } => 0,
+        Element::Parallel(paths) => {
+            1 + paths
+                .iter()
+                .flatten()
+                .map(parallel_depth)
+                .max()
+                .unwrap_or(0)
+        }
+    }
+}
+
+fn series_depth(elements: &[Element]) -> usize {
+    elements.iter().map(parallel_depth).max().unwrap_or(0)
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Cursor {
     pub rung: usize,
@@ -169,6 +213,115 @@ impl Editor {
                 }
             }
         });
+    }
+
+    pub(crate) fn selected_rung(&self) -> Option<&Rung> {
+        self.project.program.rungs.get(self.selected.rung)
+    }
+
+    /// Inserts rungs immediately below the selected one, keeping their order, as one history step.
+    pub(crate) fn paste_rungs(&mut self, rungs: Vec<Rung>) -> bool {
+        if rungs.is_empty() {
+            return false;
+        }
+        let len = self.project.program.rungs.len();
+        let at = if len == 0 {
+            0
+        } else {
+            (self.selected.rung + 1).min(len)
+        };
+        self.change(move |p, c| {
+            p.program.rungs.splice(at..at, rungs);
+            *c = Cursor::root(at, 0);
+        });
+        true
+    }
+
+    pub(crate) fn duplicate_rung(&mut self) -> bool {
+        let Some(rung) = self.selected_rung().cloned() else {
+            return false;
+        };
+        self.paste_rungs(vec![rung])
+    }
+
+    /// Copies the elements of the branch where the selection is, if it is inside a parallel branch.
+    pub(crate) fn selected_branch(&self) -> Option<Vec<Element>> {
+        if self.selected.path.is_empty() {
+            return None;
+        }
+        self.selected.series(&self.project.program).cloned()
+    }
+
+    /// Inserts an element after the selected one (or at the empty cursor) as one history step.
+    pub(crate) fn paste_element(&mut self, element: Element) -> Result<(), String> {
+        if self.selected.series(&self.project.program).is_none() {
+            return Err("Selecione uma rede antes de colar o elemento.".into());
+        }
+        if self.selected.path.len() + parallel_depth(&element) > MAX_BRANCH_DEPTH {
+            return Err("Máximo de 32 níveis de ramos".into());
+        }
+        self.insert(element, false);
+        Ok(())
+    }
+
+    /// Adds a copied branch next to the current branch or to the selected parallel junction.
+    pub(crate) fn paste_branch(&mut self, branch: Vec<Element>) -> Result<(), String> {
+        if let Some(Element::Parallel(paths)) = self.selected.element(&self.project.program) {
+            let at = paths.len();
+            if self.selected.path.len() + 1 + series_depth(&branch) > MAX_BRANCH_DEPTH {
+                return Err("Máximo de 32 níveis de ramos".into());
+            }
+            let target = self.selected.clone();
+            self.change(move |p, c| {
+                let Some(Element::Parallel(paths)) = target
+                    .series_mut(&mut p.program)
+                    .and_then(|series| series.get_mut(target.index))
+                else {
+                    return;
+                };
+                let at = at.min(paths.len());
+                paths.insert(at, branch);
+                let mut child = target.clone();
+                child.path.push((target.index, at));
+                child.index = 0;
+                *c = child;
+            });
+            return Ok(());
+        }
+        if self.selected.series(&self.project.program).is_none() {
+            return Err("Selecione um ramo paralelo para colar o ramo.".into());
+        }
+        if self.selected.path.is_empty() {
+            return Err("Selecione um ramo paralelo ou a junção para colar o ramo.".into());
+        }
+        if self.selected.path.len() + series_depth(&branch) > MAX_BRANCH_DEPTH {
+            return Err("Máximo de 32 níveis de ramos".into());
+        }
+        let Some(parent) = self.selected.parent() else {
+            return Err("Selecione um ramo paralelo para colar o ramo.".into());
+        };
+        let branch_index = self
+            .selected
+            .path
+            .last()
+            .map(|&(_, branch)| branch)
+            .unwrap_or(0);
+        let at = branch_index + 1;
+        self.change(move |p, c| {
+            let Some(series) = parent.series_mut(&mut p.program) else {
+                return;
+            };
+            let Some(Element::Parallel(paths)) = series.get_mut(parent.index) else {
+                return;
+            };
+            let at = at.min(paths.len());
+            paths.insert(at, branch);
+            let mut child = parent.clone();
+            child.path.push((parent.index, at));
+            child.index = 0;
+            *c = child;
+        });
+        Ok(())
     }
 
     /// Commit the exact previewed gap or fork and its first block together.

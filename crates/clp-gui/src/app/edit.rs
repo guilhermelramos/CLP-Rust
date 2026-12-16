@@ -1,5 +1,5 @@
 use super::*;
-use crate::grid::Gesture;
+use crate::grid::{ContextAction, Gesture};
 use clp_profiles::AddressStatus;
 
 /// Focus a newly shown field once. Ask before drawing so egui checks the previous pass,
@@ -16,6 +16,73 @@ pub(super) fn initial_field(
         output.response.request_focus();
     }
     output
+}
+
+fn unsupported_instruction(diagram: &Diagram, profile: &Profile) -> Option<String> {
+    fn check(elements: &[Element], profile: &Profile) -> Option<String> {
+        for element in elements {
+            match element {
+                Element::Block { op, .. } if !profile.instructions.contains(op) => {
+                    return Some(op.clone());
+                }
+                Element::Block { .. } => {}
+                Element::Parallel(paths) => {
+                    if let Some(op) = paths.iter().find_map(|path| check(path, profile)) {
+                        return Some(op);
+                    }
+                }
+            }
+        }
+        None
+    }
+    diagram
+        .rungs
+        .iter()
+        .find_map(|rung| check(&rung.elements, profile))
+}
+
+fn semantic_errors(diagram: &Diagram, project: &Project) -> Vec<clp_ladder::Diagnostic> {
+    clp_ladder::diagnose_with_udts(diagram, &project.profile, &project.tags, &project.udts)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == clp_ladder::Severity::Error)
+        .collect()
+}
+
+/// Semantic errors introduced by inserting `diagram` after `at`, ignoring
+/// errors already present in the project. Returned rungs refer to the
+/// resulting program.
+fn pasted_semantic_errors(
+    diagram: &Diagram,
+    project: &Project,
+    at: usize,
+) -> Vec<clp_ladder::Diagnostic> {
+    let inserted = diagram.rungs.len();
+    let mut candidate = project.program.clone();
+    candidate
+        .rungs
+        .splice(at..at, diagram.rungs.iter().cloned());
+    let mut baseline = semantic_errors(&project.program, project);
+    let mut introduced = Vec::new();
+    for error in semantic_errors(&candidate, project) {
+        let in_pasted = error
+            .rung
+            .is_some_and(|rung| rung >= at && rung < at + inserted);
+        if !in_pasted {
+            let mapped = match error.rung {
+                Some(rung) if rung >= at + inserted => Some(rung - inserted),
+                other => other,
+            };
+            if let Some(index) = baseline
+                .iter()
+                .position(|old| old.rung == mapped && old.message == error.message)
+            {
+                baseline.remove(index);
+                continue;
+            }
+        }
+        introduced.push(error);
+    }
+    introduced
 }
 
 impl Workbench {
@@ -112,6 +179,7 @@ impl Workbench {
                     online,
                     zoom: self.zoom,
                     highlighted: &matches,
+                    clipboard: self.clipboard.as_ref().map(Clip::kind),
                     linked_hover: self.hovered_address,
                     scroll_to_rung: scroll_to,
                     active_phase,
@@ -190,6 +258,10 @@ impl Workbench {
                         Gesture::Branch(c) => {
                             self.editor.selected = c;
                             self.editor.branch();
+                        }
+                        Gesture::Action(c, action) => {
+                            self.editor.selected = c;
+                            self.context_action(ui.ctx(), action);
                         }
                         Gesture::Move(from, to) => self.editor.drag(from, to),
                         Gesture::Place(op, placement) => {
@@ -564,6 +636,250 @@ impl Workbench {
             replace: false,
         });
     }
+    fn clipboard_text(&self, clip: &Clip) -> String {
+        let rung = match clip {
+            Clip::Rung(rung) => rung.clone(),
+            Clip::Element(element) => clp_ladder::Rung {
+                elements: vec![element.clone()],
+                comment: String::new(),
+            },
+            Clip::Branch(branch) => clp_ladder::Rung {
+                elements: branch.clone(),
+                comment: String::new(),
+            },
+        };
+        Diagram { rungs: vec![rung] }
+            .format_for_profile(&self.editor.project.profile)
+            .trim_end_matches('\n')
+            .to_owned()
+    }
+    fn store_clipboard(&mut self, ctx: &egui::Context, clip: Clip) {
+        let text = self.clipboard_text(&clip);
+        ctx.copy_text(text);
+        self.clipboard = Some(clip);
+    }
+
+    pub(super) fn copy_rung(&mut self, ctx: &egui::Context) -> bool {
+        let Some(rung) = self.editor.selected_rung().cloned() else {
+            self.log("Selecione uma rede para copiar.", true);
+            return false;
+        };
+        self.store_clipboard(ctx, Clip::Rung(rung));
+        true
+    }
+
+    pub(super) fn cut_rung(&mut self, ctx: &egui::Context) -> bool {
+        let Some(rung) = self.editor.selected_rung().cloned() else {
+            self.log("Selecione uma rede para recortar.", true);
+            return false;
+        };
+        self.store_clipboard(ctx, Clip::Rung(rung));
+        self.editor.delete_rung();
+        self.source = formatted_program(&self.editor.project);
+        true
+    }
+
+    pub(super) fn paste_rung(&mut self) -> bool {
+        let Some(Clip::Rung(rung)) = self.clipboard.clone() else {
+            self.log("Copie uma rede antes de colar (Ctrl+C).", true);
+            return false;
+        };
+        if !self.editor.paste_rungs(vec![rung]) {
+            return false;
+        }
+        self.source = formatted_program(&self.editor.project);
+        true
+    }
+
+    pub(super) fn paste_clipboard(&mut self) -> bool {
+        match self.clipboard.clone() {
+            Some(Clip::Rung(rung)) => {
+                if !self.editor.paste_rungs(vec![rung]) {
+                    return false;
+                }
+                self.source = formatted_program(&self.editor.project);
+                true
+            }
+            Some(Clip::Element(_)) => self.paste_element(),
+            Some(Clip::Branch(_)) => self.paste_branch(),
+            None => {
+                self.log("Nada para colar.", true);
+                false
+            }
+        }
+    }
+
+    /// Pastes text received from the system clipboard. If the text still matches the
+    /// internal copy, the typed clip (rung, element or branch) is pasted; otherwise the
+    /// Ladder text is parsed and checked against the active profile. Syntax errors,
+    /// instructions unavailable in the profile and empty text are refused without
+    /// changing anything; semantic errors are pasted like in an industrial editor,
+    /// reported with a notice and marked by the diagnostics panel.
+    pub(super) fn paste_from_text(&mut self, text: &str) -> bool {
+        let text = text.replace("\r\n", "\n");
+        if self
+            .clipboard
+            .as_ref()
+            .is_some_and(|clip| text.trim() == self.clipboard_text(clip))
+        {
+            return self.paste_clipboard();
+        }
+        if text.trim().is_empty() {
+            self.log("Nada para colar: a área de transferência está vazia.", true);
+            return false;
+        }
+        let profile = self.editor.project.profile.clone();
+        let diagram = match Diagram::parse_for_profile(&text, &profile) {
+            Ok(diagram) => diagram,
+            Err(error) => {
+                self.log(
+                    format!(
+                        "O texto colado não é Ladder válido para o perfil {}: {error}.",
+                        profile.name
+                    ),
+                    true,
+                );
+                return false;
+            }
+        };
+        if let Some(op) = unsupported_instruction(&diagram, &profile) {
+            self.log(
+                format!(
+                    "O texto colado não é Ladder válido para o perfil {}: instrução {op} não disponível.",
+                    profile.name
+                ),
+                true,
+            );
+            return false;
+        }
+        if diagram.rungs.is_empty() {
+            self.log(
+                format!(
+                    "O texto colado não é Ladder válido para o perfil {}: nenhuma rede encontrada.",
+                    profile.name
+                ),
+                true,
+            );
+            return false;
+        }
+        let len = self.editor.project.program.rungs.len();
+        let at = if len == 0 {
+            0
+        } else {
+            (self.editor.selected.rung + 1).min(len)
+        };
+        let errors = pasted_semantic_errors(&diagram, &self.editor.project, at);
+        if !self.editor.paste_rungs(diagram.rungs) {
+            return false;
+        }
+        self.source = formatted_program(&self.editor.project);
+        self.refresh_diagnostics_now();
+        if let Some(first) = errors.first() {
+            self.log(
+                format!(
+                    "Rede colada com {} erro(s): {}",
+                    errors.len(),
+                    first.message
+                ),
+                true,
+            );
+        }
+        true
+    }
+
+    pub(super) fn duplicate_rung(&mut self) -> bool {
+        if !self.editor.duplicate_rung() {
+            self.log("Selecione uma rede para duplicar.", true);
+            return false;
+        }
+        self.source = formatted_program(&self.editor.project);
+        true
+    }
+
+    pub(super) fn copy_element(&mut self, ctx: &egui::Context) -> bool {
+        let Some(element) = self
+            .editor
+            .selected
+            .element(&self.editor.project.program)
+            .cloned()
+        else {
+            self.log("Selecione um elemento para copiar.", true);
+            return false;
+        };
+        self.store_clipboard(ctx, Clip::Element(element));
+        true
+    }
+
+    pub(super) fn paste_element(&mut self) -> bool {
+        let Some(Clip::Element(element)) = self.clipboard.clone() else {
+            self.log(
+                "Copie um elemento antes de colar (Editar → Elemento → Copiar elemento).",
+                true,
+            );
+            return false;
+        };
+        if let Err(error) = self.editor.paste_element(element) {
+            self.log(error, true);
+            return false;
+        }
+        self.source = formatted_program(&self.editor.project);
+        true
+    }
+
+    pub(super) fn copy_branch(&mut self, ctx: &egui::Context) -> bool {
+        let Some(branch) = self.editor.selected_branch() else {
+            self.log("Selecione um ramo paralelo para copiar.", true);
+            return false;
+        };
+        self.store_clipboard(ctx, Clip::Branch(branch));
+        true
+    }
+
+    pub(super) fn paste_branch(&mut self) -> bool {
+        let Some(Clip::Branch(branch)) = self.clipboard.clone() else {
+            self.log(
+                "Copie um ramo antes de colar (Editar → Ramo → Copiar ramo).",
+                true,
+            );
+            return false;
+        };
+        if let Err(error) = self.editor.paste_branch(branch) {
+            self.log(error, true);
+            return false;
+        }
+        self.source = formatted_program(&self.editor.project);
+        true
+    }
+
+    pub(super) fn context_action(&mut self, ctx: &egui::Context, action: ContextAction) {
+        match action {
+            ContextAction::CopyRung => {
+                self.copy_rung(ctx);
+            }
+            ContextAction::CutRung => {
+                self.cut_rung(ctx);
+            }
+            ContextAction::PasteRung => {
+                self.paste_rung();
+            }
+            ContextAction::DuplicateRung => {
+                self.duplicate_rung();
+            }
+            ContextAction::CopyElement => {
+                self.copy_element(ctx);
+            }
+            ContextAction::PasteElement => {
+                self.paste_element();
+            }
+            ContextAction::CopyBranch => {
+                self.copy_branch(ctx);
+            }
+            ContextAction::PasteBranch => {
+                self.paste_branch();
+            }
+        }
+    }
+
     pub(super) fn edit_selected(&mut self) {
         match self.editor.selected.element(&self.editor.project.program) {
             Some(Element::Block { op, args }) => {

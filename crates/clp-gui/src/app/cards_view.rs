@@ -2582,6 +2582,14 @@ fn feature_for_edit(cmd: palette::EditCmd) -> &'static str {
         EditCmd::RungUp => "subir_rede",
         EditCmd::RungDown => "descer_rede",
         EditCmd::RemoveRung => "remover_rede",
+        EditCmd::CopyElement
+        | EditCmd::PasteElement
+        | EditCmd::CopyBranch
+        | EditCmd::PasteBranch
+        | EditCmd::CopyRung
+        | EditCmd::CutRung
+        | EditCmd::PasteRung
+        | EditCmd::DuplicateRung => "copiar_colar",
     }
 }
 
