@@ -47,7 +47,6 @@ fn click_at(app: &mut Workbench, ctx: &egui::Context, pos: egui::Pos2, height: f
 }
 
 #[test]
-#[ignore = "T-15: RON com painel livre numa planta pronta é aceito e deixa a bancada num estado híbrido"]
 fn inconsistent_panel_and_builtin_plant_do_not_open_a_broken_workbench() -> Result<()> {
     let mut project = LESSONS
         .iter()
