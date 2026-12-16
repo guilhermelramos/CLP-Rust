@@ -2,7 +2,8 @@
 //! plant and, when the plant has a main contactor, the three-phase power circuit.
 //! Pure text from the project, so the same project always gives the same drawing.
 use crate::{Project, Result};
-use clp_plant::Direction;
+use clp_plant::{ContactForm, Direction, IoKind};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 const WIDTH: f32 = 960.0;
@@ -70,6 +71,29 @@ fn input_symbol(port: &str, analog: bool, control: bool, rests_on: bool) -> Symb
         (false, false) if port == "thermal" => Symbol::Thermal,
         (false, false) => Symbol::Sensor,
     }
+}
+
+/// Symbol of each command port of a free panel, taken from the kind of its device: a pushbutton
+/// is a momentary NO or NC contact, a switch and every position of a selector are maintained.
+/// It does not depend on the power-up value or on the port name. Analog commands are left to
+/// [`input_symbol`].
+fn panel_symbols(project: &Project) -> BTreeMap<String, Symbol> {
+    let mut symbols = BTreeMap::new();
+    for element in project.panel.iter().flat_map(|p| &p.elements) {
+        let symbol = match element.kind {
+            IoKind::Button {
+                form: ContactForm::NormallyClosed,
+                ..
+            } => Symbol::PushNc,
+            IoKind::Button { .. } => Symbol::Push,
+            IoKind::Switch | IoKind::Selector { .. } => Symbol::Selector,
+            _ => continue,
+        };
+        for port in element.ports() {
+            symbols.insert(port.name, symbol);
+        }
+    }
+    symbols
 }
 
 /// Indicator lamps of the plants. A name that starts with one of these prefixes is a lamp too.
@@ -311,6 +335,7 @@ fn designations(devices: &mut [Device]) {
 fn devices(project: &Project) -> Result<(Vec<Device>, Vec<Device>)> {
     let engine = project.engine()?;
     let (mut inputs, mut outputs) = (vec![], vec![]);
+    let free_symbols = panel_symbols(project);
     for port in engine.ports() {
         let Some(address) = project.wiring.get(port.name) else {
             continue;
@@ -324,6 +349,8 @@ fn devices(project: &Project) -> Result<(Vec<Device>, Vec<Device>)> {
         let control = port.direction == Direction::Control;
         let symbol = if port.direction == Direction::Actuator {
             output_symbol(port.name, analog)
+        } else if let Some(&symbol) = free_symbols.get(port.name) {
+            symbol
         } else {
             input_symbol(
                 port.name,

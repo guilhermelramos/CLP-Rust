@@ -1,4 +1,6 @@
-use clp_scenario::{DeviceSymbol, Error, LESSONS, electrical, schematic};
+use clp_scenario::{
+    ContactForm, DeviceSymbol, Error, IoElement, IoKind, LESSONS, Project, electrical, schematic,
+};
 
 fn svg(id: &str) -> Result<String, Error> {
     let lesson = LESSONS
@@ -239,5 +241,74 @@ fn the_oven_automatic_switch_is_drawn_as_a_selector() -> Result<(), Box<dyn std:
         .ok_or("automatic")?;
     assert_eq!(automatic.symbol, DeviceSymbol::Selector);
     assert!(!automatic.normally_closed);
+    Ok(())
+}
+
+/// A free panel draws each command from the kind of its device, whatever the power-up value or
+/// the name (T-28): the NC pushbutton keeps its NF mark and every selector position is a selector.
+#[test]
+fn a_free_panel_draws_its_commands_from_the_device_kind() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mut project = Project::free("Livre", "siemens")?;
+    for (name, kind) in [
+        (
+            "go",
+            IoKind::Button {
+                form: ContactForm::NormallyOpen,
+                latching: false,
+            },
+        ),
+        (
+            "stop",
+            IoKind::Button {
+                form: ContactForm::NormallyClosed,
+                latching: false,
+            },
+        ),
+        ("chave", IoKind::Switch),
+        ("seletora", IoKind::Selector { positions: 3 }),
+        (
+            "sel_dose",
+            IoKind::Button {
+                form: ContactForm::NormallyOpen,
+                latching: false,
+            },
+        ),
+        (
+            "estop",
+            IoKind::Button {
+                form: ContactForm::NormallyOpen,
+                latching: false,
+            },
+        ),
+        ("pot", IoKind::Potentiometer),
+        ("lamp", IoKind::Lamp),
+    ] {
+        project.add_io(IoElement::new(name, kind))?;
+    }
+    let model = electrical(&project)?;
+    let find = |port: &str| {
+        model
+            .inputs
+            .iter()
+            .find(|device| device.port == port)
+            .ok_or_else(|| format!("sem o dispositivo {port}"))
+    };
+    for (port, symbol, nc) in [
+        ("go", DeviceSymbol::Push, false),
+        ("stop", DeviceSymbol::PushNc, true),
+        ("chave", DeviceSymbol::Selector, false),
+        ("seletora_1", DeviceSymbol::Selector, false),
+        ("seletora_2", DeviceSymbol::Selector, false),
+        ("seletora_3", DeviceSymbol::Selector, false),
+        // Neither the `sel_` prefix nor the name `estop` decide: the device kind does.
+        ("sel_dose", DeviceSymbol::Push, false),
+        ("estop", DeviceSymbol::Push, false),
+        ("pot", DeviceSymbol::Analog, false),
+    ] {
+        let device = find(port)?;
+        assert_eq!(device.symbol, symbol, "{port}");
+        assert_eq!(device.normally_closed, nc, "{port}");
+    }
     Ok(())
 }
