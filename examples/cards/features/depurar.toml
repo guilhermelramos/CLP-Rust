@@ -18,7 +18,7 @@ parameters = [
 ]
 common_errors = [
   "Esperar que o Passo avance só uma rede: um scan completo inclui todas as redes; para uma fase use Avançar fase.",
-  "Apertar F10 com o foco num campo de texto e o passo não acontecer.",
+  "Achar que F10 não funciona com o cursor no editor Texto: ele funciona, como F5 e F6; só os atalhos de uma tecla (I, N, B, Enter e setas) ficam presos ao campo de texto.",
   "Achar que o Passo guarda um histórico de todos os scans: ele executa um scan por vez.",
 ]
 

@@ -16,7 +16,7 @@ parameters = [
   { name = "Onde fica", kind = "Menu e status", description = "Menu Projeto > Perfil do CLP, barra de status e paleta Ctrl+K." },
 ]
 common_errors = [
-  "Trocar de perfil no meio de uma edição e não recompilar antes de rodar o programa.",
+  "Trocar de perfil com o CLP em RUN e esperar que ele continue rodando: a troca recompila na hora e a bancada volta para PROG, então coloque em RUN de novo.",
   "Escolher um perfil sem a instrução usada no programa e ver a conversão ser recusada.",
   "Achar que trocar o perfil muda só os nomes na tela: os endereços e a memória do CLP também mudam.",
 ]

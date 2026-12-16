@@ -276,5 +276,5 @@ parameters = [
 common_errors = [
   "Apertar F1 com o mouse sobre um botão da barra e estranhar ver a carta do botão em vez da lista de atalhos.",
   "Procurar a lista de atalhos no menu Exibir, de onde ela saiu na barra nova.",
-  "Achar que os atalhos da lista valem dentro de campos de texto: enquanto você digita, as teclas vão para o campo.",
+  "Achar que todos os atalhos da lista são bloqueados num campo de texto: F1, F5, F6, F10 e Ctrl+S, O, N e F continuam valendo, como nas IDEs industriais, mas os atalhos de uma tecla (I, N, B, Enter e setas) vão para o campo enquanto você digita.",
 ]
