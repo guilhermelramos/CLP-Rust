@@ -1,5 +1,5 @@
 use clp_core::{Address, Area, Error as RuntimeError, Mode, Outcome, Plc, ProcessImage, Value};
-use clp_ladder::{Tags, compile};
+use clp_ladder::{Diagram, Tags, compile};
 use clp_profiles::Profile;
 use std::error::Error;
 
@@ -460,6 +460,22 @@ fn fb_pin_substitutes_variable_array_index() -> Result {
     assert_eq!(plc.scan()?, Outcome::Complete);
     assert_eq!(plc.memory.read(profile.address("MW2")?)?, Value::Int(7));
     assert_eq!(plc.memory.read(profile.address("MW1")?)?, Value::Int(0));
+    Ok(())
+}
+
+#[test]
+fn unused_fb_is_validated_without_creating_networks() -> Result {
+    let profile = Profile::builtin("siemens")?;
+    let diagram: Diagram = "FB(Mixed, Run, Input, Output)\nNO(Run) MOVE(Input, Output)\nADD(Output, 1, Output)\nLABEL(Again)\nJMP(Again)\nEND()\nFB(Wait, Timer)\nTON(Timer, T#10ms)\nNO(Timer) COIL(Q0.0)\nEND()"
+        .parse()?;
+    let compiled = compile(&diagram, &profile, &Tags::new())?;
+    assert!(compiled.program.networks.is_empty());
+    assert_eq!(compiled.program.main_len, 0);
+    assert!(
+        compiled.diagnostics.is_empty(),
+        "{:#?}",
+        compiled.diagnostics
+    );
     Ok(())
 }
 

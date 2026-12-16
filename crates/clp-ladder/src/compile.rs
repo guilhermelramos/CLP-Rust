@@ -4,7 +4,7 @@ use crate::metrics::{ProgramMetrics, compute};
 use crate::udts::{UdtDecl, UdtDefs};
 use crate::{Access, CrossReference, Diagram, Element, Error, Tags};
 use clp_core::{
-    Address, ArrayAccess, ArrayIndex, DataType, Network, Node, Operand, Operation, Program,
+    Address, Area, ArrayAccess, ArrayIndex, DataType, Network, Node, Operand, Operation, Program,
     Registry, Value,
 };
 use clp_profiles::Profile;
@@ -248,6 +248,9 @@ fn compile_full(
         }
     }
     let plan = crate::control::Plan::build(diagram, profile)?;
+    for block in &plan.unused_blocks {
+        compiler.validate_unused_block(block)?;
+    }
     let mut networks = Vec::new();
     for rung in plan.rows {
         let source = rung.source;
@@ -306,12 +309,313 @@ struct Compiler<'a> {
     instances: BTreeSet<Address>,
 }
 
+const PIN_CANDIDATES: [Area; 7] = [
+    Area::Output,
+    Area::Word,
+    Area::DWord,
+    Area::Real,
+    Area::Time,
+    Area::TimerQ,
+    Area::CounterQ,
+];
+
+#[derive(Clone, Copy)]
+enum Slot {
+    Fixed(Operand),
+    Pin(usize),
+    ArrayIndex {
+        base: Address,
+        low: i32,
+        high: i32,
+        pin: usize,
+    },
+}
+
+struct PreparedElement<'a> {
+    source: usize,
+    op: &'a str,
+    slots: Vec<Slot>,
+    order: Vec<Area>,
+}
+
+fn token_prefix(token: &str) -> &str {
+    let end = token.find(['.', '[']).unwrap_or(token.len());
+    &token[..end]
+}
+
+fn pin_index(token: &str, pins: &[String]) -> Option<usize> {
+    let base = token_prefix(token);
+    pins.iter().position(|pin| pin == base)
+}
+
+fn collect_prepared<'a>(
+    elements: &'a [Element],
+    source: usize,
+    pins: &[String],
+    scratch: &mut Compiler<'_>,
+    out: &mut Vec<PreparedElement<'a>>,
+) -> Result<(), Error> {
+    for element in elements {
+        match element {
+            Element::Parallel(paths) => {
+                for path in paths {
+                    collect_prepared(path, source, pins, scratch, out)?;
+                }
+            }
+            Element::Block { op, args } => {
+                scratch.rung = source + 1;
+                if matches!(
+                    op.as_str(),
+                    "JMP" | "CALL" | "RET" | "LABEL" | "USE" | "FB" | "SUBROUTINE" | "END"
+                ) {
+                    continue;
+                }
+                let mut slots = Vec::with_capacity(args.len());
+                for arg in args {
+                    if let Some(index) = pins.iter().position(|pin| pin == arg) {
+                        slots.push(Slot::Pin(index));
+                        continue;
+                    }
+                    if let Some(index) = pin_index(arg, pins) {
+                        // `Pin.Field`, `Pin[0]` and `Pin[Idx]` take the kind of the
+                        // actual pin value; the field/index is validated at USE.
+                        slots.push(Slot::Pin(index));
+                        continue;
+                    }
+                    let indexed = match indexed_parts(arg) {
+                        Ok(indexed) => indexed,
+                        Err(error) => return Err(scratch.error(error)),
+                    };
+                    if let Some((base, inner)) = indexed
+                        && let Some(pin) = pin_index(inner.trim(), pins)
+                    {
+                        let Some(decl) = scratch.arrays.get(base) else {
+                            return Err(scratch.error(format!("'{base}' não é um array declarado")));
+                        };
+                        slots.push(Slot::ArrayIndex {
+                            base: decl.base,
+                            low: decl.low,
+                            high: decl.high,
+                            pin,
+                        });
+                    } else if let Some(value) = literal(arg) {
+                        slots.push(Slot::Fixed(Operand::Literal(value)));
+                    } else {
+                        slots.push(Slot::Fixed(scratch.operand(arg)?));
+                    }
+                }
+                let mut hints = Vec::new();
+                for slot in &slots {
+                    if let Slot::Fixed(operand) = slot
+                        && let Ok(kind) = operand.kind()
+                        && !hints.contains(&kind)
+                    {
+                        hints.push(kind);
+                    }
+                }
+                let mut order = Vec::new();
+                for kind in &hints {
+                    for area in PIN_CANDIDATES {
+                        if area.kind() == *kind && !order.contains(&area) {
+                            order.push(area);
+                        }
+                    }
+                }
+                for area in PIN_CANDIDATES {
+                    if !order.contains(&area) {
+                        order.push(area);
+                    }
+                }
+                out.push(PreparedElement {
+                    source,
+                    op,
+                    slots,
+                    order,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Compiler<'_> {
     fn error(&self, reason: impl ToString) -> Error {
         Error::Compile {
             rung: self.rung,
             reason: reason.to_string(),
         }
+    }
+
+    fn validator(&self) -> Compiler<'_> {
+        Compiler {
+            profile: self.profile,
+            tags: self.tags,
+            registry: self.registry,
+            arrays: self.arrays.clone(),
+            udts: self.udts.clone(),
+            warnings: vec![],
+            addresses: BTreeSet::new(),
+            references: CrossReference::default(),
+            coils: BTreeMap::new(),
+            diagnostics: vec![],
+            rung: 0,
+            target: None,
+            instances: BTreeSet::new(),
+        }
+    }
+
+    fn check_prepared(
+        &self,
+        element: &PreparedElement<'_>,
+        assignment: &[Option<Area>],
+    ) -> Result<(), Error> {
+        let mut operands = Vec::with_capacity(element.slots.len());
+        for slot in &element.slots {
+            match *slot {
+                Slot::Fixed(operand) => operands.push(operand),
+                Slot::Pin(index) => {
+                    let Some(area) = assignment[index] else {
+                        return Err(Error::Compile {
+                            rung: element.source + 1,
+                            reason: "Tipo de pino não resolvido".into(),
+                        });
+                    };
+                    operands.push(Operand::Ref(Address::new(area, 1_000_000 + index)));
+                }
+                Slot::ArrayIndex {
+                    base,
+                    low,
+                    high,
+                    pin,
+                } => {
+                    let Some(area) = assignment[pin] else {
+                        return Err(Error::Compile {
+                            rung: element.source + 1,
+                            reason: "Tipo de índice não resolvido".into(),
+                        });
+                    };
+                    let kind = area.kind();
+                    if !matches!(kind, DataType::Int | DataType::DInt) {
+                        return Err(Error::Compile {
+                            rung: element.source + 1,
+                            reason: format!(
+                                "Índice de array precisa ser INT ou DINT, não {kind:?}"
+                            ),
+                        });
+                    }
+                    operands.push(Operand::Array(ArrayAccess {
+                        base,
+                        low,
+                        high,
+                        index: ArrayIndex::Ref(Address::new(area, 1_000_000 + pin)),
+                    }));
+                }
+            }
+        }
+        self.registry
+            .create(element.op, &operands)
+            .map_err(|error| Error::Compile {
+                rung: element.source + 1,
+                reason: format!("{}: {error}", element.op),
+            })?;
+        Ok(())
+    }
+
+    fn find_assignment(
+        &self,
+        elements: &[PreparedElement<'_>],
+        position: usize,
+        assignment: &mut [Option<Area>],
+        last_error: &mut Option<Error>,
+    ) -> bool {
+        if position == elements.len() {
+            return true;
+        }
+        let element = &elements[position];
+        let mut variables = Vec::new();
+        for slot in &element.slots {
+            let index = match *slot {
+                Slot::Pin(index) => Some(index),
+                Slot::ArrayIndex { pin, .. } => Some(pin),
+                Slot::Fixed(_) => None,
+            };
+            if let Some(index) = index
+                && assignment[index].is_none()
+                && !variables.contains(&index)
+            {
+                variables.push(index);
+            }
+        }
+        self.try_element(
+            elements, position, element, &variables, 0, assignment, last_error,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn try_element(
+        &self,
+        elements: &[PreparedElement<'_>],
+        position: usize,
+        element: &PreparedElement<'_>,
+        variables: &[usize],
+        depth: usize,
+        assignment: &mut [Option<Area>],
+        last_error: &mut Option<Error>,
+    ) -> bool {
+        if depth == variables.len() {
+            match self.check_prepared(element, assignment) {
+                Ok(()) => {
+                    return self.find_assignment(elements, position + 1, assignment, last_error);
+                }
+                Err(error) => {
+                    if last_error.is_none() {
+                        *last_error = Some(error);
+                    }
+                    return false;
+                }
+            }
+        }
+        let pin = variables[depth];
+        for &area in &element.order {
+            assignment[pin] = Some(area);
+            if self.try_element(
+                elements,
+                position,
+                element,
+                variables,
+                depth + 1,
+                assignment,
+                last_error,
+            ) {
+                assignment[pin] = None;
+                return true;
+            }
+        }
+        assignment[pin] = None;
+        false
+    }
+
+    fn validate_unused_block(&self, block: &crate::control::UnusedBlock) -> Result<(), Error> {
+        let mut scratch = self.validator();
+        let mut prepared = Vec::new();
+        for row in &block.rows {
+            collect_prepared(
+                &row.elements,
+                row.source,
+                &block.pins,
+                &mut scratch,
+                &mut prepared,
+            )?;
+        }
+        let mut assignment = vec![None; block.pins.len()];
+        let mut last_error = None;
+        if self.find_assignment(&prepared, 0, &mut assignment, &mut last_error) {
+            return Ok(());
+        }
+        Err(last_error.unwrap_or_else(|| Error::Compile {
+            rung: 1,
+            reason: "Corpo de FB inválido".into(),
+        }))
     }
 
     fn series(&mut self, elements: &[Element], depth: usize) -> Result<Vec<Node>, Error> {

@@ -313,6 +313,38 @@ fn ret_in_main_is_reported_alongside_other_static_errors() -> Result {
 }
 
 #[test]
+fn function_block_requires_parameter_and_unused_bodies_are_diagnosed() -> Result {
+    let cases = [
+        ("FB(F)\nEND()", "FB F precisa de pelo menos um parâmetro"),
+        (
+            "FB(Outer, A)\nUSE(I, Inner, A)\nEND()\nFB(Inner, X)\nNO(X) COIL(%QX0.0)\nEND()",
+            "USE dentro de FB não é permitido",
+        ),
+        (
+            "FB(Bad, In)\nADD(In, 1.0, %QX0.0)\nEND()",
+            "ADD: Esperado Real, encontrado Bool",
+        ),
+        (
+            "FB(Bad, Arr)\nADD(Arr[0], 1.0, %QX0.0)\nEND()",
+            "ADD: Esperado Real, encontrado Bool",
+        ),
+        (
+            "FB(Dup, A)\nLABEL(X)\nLABEL(X)\nEND()",
+            "Rótulo duplicado: X",
+        ),
+    ];
+    for (source, needle) in cases {
+        let d = run("iec", source, &[])?;
+        let e = errors(&d);
+        assert!(
+            e.iter().any(|d| d.message.contains(needle)),
+            "{source}: {d:#?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn invalid_program_still_lists_static_problems_and_duplicate_coils() -> Result {
     let d = run(
         "siemens",

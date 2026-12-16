@@ -300,6 +300,7 @@ struct Scope {
     pins: BTreeSet<String>,
     labels: BTreeSet<String>,
     jumps: Vec<(usize, String)>,
+    fb: bool,
 }
 
 fn static_diagnostics(
@@ -352,6 +353,7 @@ fn static_diagnostics(
         pins: BTreeSet::new(),
         labels: BTreeSet::new(),
         jumps: vec![],
+        fb: false,
     }];
     let mut current = 0usize;
     let mut calls: Vec<(usize, String)> = Vec::new();
@@ -367,6 +369,17 @@ fn static_diagnostics(
                             format!("Instrução {op} não disponível no perfil {}", profile.name),
                         ));
                     }
+                    if op == "FB" && args.len() < 2 {
+                        diagnostics.push(Diagnostic::error(
+                            Some(source),
+                            match args.first() {
+                                Some(name) => {
+                                    format!("FB {name} precisa de pelo menos um parâmetro")
+                                }
+                                None => "FB precisa de pelo menos um parâmetro".into(),
+                            },
+                        ));
+                    }
                     scopes.push(Scope {
                         pins: if op == "FB" {
                             args.iter().skip(1).cloned().collect()
@@ -375,6 +388,7 @@ fn static_diagnostics(
                         },
                         labels: BTreeSet::new(),
                         jumps: vec![],
+                        fb: op == "FB",
                     });
                     current = scopes.len() - 1;
                     continue;
@@ -409,6 +423,7 @@ fn static_diagnostics(
             }
         }
         let pins = scopes[current].pins.clone();
+        let in_fb = scopes[current].fb;
         walk_elements(&rung.elements, &mut |op, args| {
             if !profile.instructions.contains(op) {
                 diagnostics.push(Diagnostic::error(
@@ -435,6 +450,12 @@ fn static_diagnostics(
                             "RET só pode ser usado dentro de FB ou SUBROUTINE",
                         ));
                     }
+                }
+                "USE" if in_fb => {
+                    diagnostics.push(Diagnostic::error(
+                        Some(source),
+                        "USE dentro de FB não é permitido",
+                    ));
                 }
                 "COIL" | "NOT_COIL" => {
                     if let Some(token) = args.first()
