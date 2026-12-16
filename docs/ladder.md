@@ -12,6 +12,8 @@ NO(T0.Q) COIL(Q0.1)
 
 O exemplo usa Siemens. As tags são identificadores que diferenciam maiúsculas de minúsculas. Cadastre-as no painel **Tags** ou na tabela `[tags]` do cenário. Endereços e mnemônicos ignoram caixa. A seção de [perfis](../DECISIONS.md) mostra os equivalentes em cada sintaxe.
 
+Renomear uma tag pelo motor (`clp_ladder::rename_tag`) troca o nome no mapa de tags e atualiza referências em operandos, campos de UDT, índices de array e argumentos de `USE`, sem mexer em comentários, literais, endereços do perfil nem em nomes que apenas contêm o antigo. O nome novo precisa ser um identificador válido, livre, diferente de literal/endereço do perfil e de pinos de `FB`; em caso de erro, diagrama e tags ficam inalterados.
+
 | Tipo | Literais | Exemplo de memória |
 | --- | --- | --- |
 | BOOL | `TRUE`, `FALSE` | `I0.0`, `M0.0`, `Q0.0` |
