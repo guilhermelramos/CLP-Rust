@@ -458,6 +458,8 @@ impl Workbench {
         let Some(project) = self.record_result(result) else {
             return;
         };
+        self.inspector
+            .restore_tag_form(&self.editor.project, &project);
         self.editor.change(|p, _| *p = project);
         self.refresh_profile();
     }

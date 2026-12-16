@@ -193,7 +193,6 @@ fn rename_tag_via_dialog(
 /// every renamed operand is drawn in red as "inválido" (and loses its live value) until RUN/F5
 /// recompiles, even though the project compiles cleanly and the status bar says 0 errors.
 #[test]
-#[ignore = "T-36: Ladder shows renamed tags as inválido until F5/RUN"]
 fn rename_tag_does_not_show_renamed_operands_as_invalid_in_ladder() -> Result<()> {
     let mut project = Project::free("Memória", "siemens")?;
     project.add_io(IoElement::new(
@@ -226,7 +225,6 @@ fn rename_tag_does_not_show_renamed_operands_as_invalid_in_ladder() -> Result<()
 /// without replacing them by the actual USE arguments. Every pin in a reusable block is drawn
 /// in red as "inválido" even though the project compiles and runs (the cards' Edge example).
 #[test]
-#[ignore = "T-38: FB pins shown as inválido in Ladder"]
 fn fb_formal_pins_are_not_rendered_as_invalid_in_ladder() -> Result<()> {
     let mut project = Project::free("Bloco", "siemens")?;
     project.tags.insert("START".into(), "I0.0".into());
@@ -253,7 +251,6 @@ fn fb_formal_pins_are_not_rendered_as_invalid_in_ladder() -> Result<()> {
 /// old profile address and shows the red error "Endereço inválido para o perfil atual." (and the
 /// Atualizar tag button fails until the user retypes a valid address).
 #[test]
-#[ignore = "T-39: Tags form keeps old address after profile switch"]
 fn changing_profile_refreshes_selected_tag_form_address() -> Result<()> {
     let mut project = Project::free("Perfil", "siemens")?;
     project.add_io(IoElement::new("lamp", IoKind::Lamp))?;
