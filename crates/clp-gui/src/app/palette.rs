@@ -1187,11 +1187,7 @@ impl Workbench {
                 self.wiring_edit = self.editor.project.wiring.clone();
                 self.wiring_open = true;
             }
-            CommandAction::RenameTag => {
-                if self.commit_text() {
-                    self.open_rename_tag_dialog();
-                }
-            }
+            CommandAction::RenameTag => self.open_rename_tag_dialog(),
             CommandAction::Tutorial => self.start_tutorial_persisted(),
             CommandAction::ImportLadder => {
                 self.selection = Some(platform::select(platform::Kind::Ladder, ctx));

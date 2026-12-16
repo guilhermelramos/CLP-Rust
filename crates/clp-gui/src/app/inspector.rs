@@ -323,7 +323,7 @@ fn format_time_ms(ms: u64) -> String {
     }
 }
 
-fn renamed_meta_key(key: &str, old: &str, new: &str) -> Option<String> {
+fn renamed_tag_path(key: &str, old: &str, new: &str) -> Option<String> {
     if key == old {
         Some(new.to_owned())
     } else if let Some(rest) = key.strip_prefix(old)
@@ -335,14 +335,20 @@ fn renamed_meta_key(key: &str, old: &str, new: &str) -> Option<String> {
     }
 }
 
+fn rename_wiring_tag(wiring: &mut BTreeMap<String, String>, old: &str, new: &str) {
+    for token in wiring.values_mut() {
+        if let Some(renamed) = renamed_tag_path(token.trim(), old, new) {
+            *token = renamed;
+        }
+    }
+}
+
 fn rename_tag_project(
     project: &Project,
     old: &str,
     new: &str,
     fields: Option<(&str, &str, &str)>,
 ) -> Result<Project, String> {
-    let old = old.trim();
-    let new = new.trim();
     if old.is_empty() {
         return Err("Informe a tag atual.".into());
     }
@@ -366,16 +372,12 @@ fn rename_tag_project(
         .iter()
         .map(|(key, meta)| {
             (
-                renamed_meta_key(key, old, new).unwrap_or_else(|| key.clone()),
+                renamed_tag_path(key, old, new).unwrap_or_else(|| key.clone()),
                 meta.clone(),
             )
         })
         .collect();
-    for token in next.wiring.values_mut() {
-        if token == old {
-            *token = new.to_owned();
-        }
-    }
+    rename_wiring_tag(&mut next.wiring, old, new);
     if let Some((address, initial, comment)) = fields {
         let address = address.trim().to_owned();
         let initial = initial.trim();
@@ -527,6 +529,9 @@ impl Workbench {
     }
 
     pub(super) fn open_rename_tag_dialog(&mut self) {
+        if !self.commit_text() {
+            return;
+        }
         let tags = &self.editor.project.tags;
         let selected = self
             .inspector
@@ -552,36 +557,25 @@ impl Workbench {
 
     /// Rename a tag in the whole program and tag table. This is one undo step.
     pub(super) fn rename_tag(&mut self, old: &str, new: &str) -> Result<(), String> {
-        let old = old.trim().to_owned();
-        let new = new.trim().to_owned();
-        let candidate = rename_tag_project(&self.editor.project, &old, &new, None)?;
-        self.finish_rename_tag(&old, &new, candidate);
-        Ok(())
+        self.apply_tag_rename(old, new, None)
     }
 
-    /// Rename from the Tags form, also saving the address and metadata shown there.
-    pub(super) fn rename_tag_with_fields(
+    fn apply_tag_rename(
         &mut self,
         old: &str,
         new: &str,
-        address: &str,
-        initial: &str,
-        comment: &str,
+        fields: Option<(&str, &str, &str)>,
     ) -> Result<(), String> {
-        let old = old.trim().to_owned();
-        let new = new.trim().to_owned();
-        let candidate = rename_tag_project(
-            &self.editor.project,
-            &old,
-            &new,
-            Some((address, initial, comment)),
-        )?;
-        self.finish_rename_tag(&old, &new, candidate);
-        Ok(())
-    }
-
-    fn finish_rename_tag(&mut self, old: &str, new: &str, project: Project) {
+        // The form skips the dialog, and the text tab stays editable while it is open.
+        if !self.commit_text() {
+            return Err("Corrija o erro na aba Texto antes de renomear a tag.".into());
+        }
+        let old = old.trim();
+        let new = new.trim();
+        let project = rename_tag_project(&self.editor.project, old, new, fields)?;
         self.editor.change(|p, _| *p = project);
+        // Preserve unrelated edits still pending in the wiring window.
+        rename_wiring_tag(&mut self.wiring_edit, old, new);
         self.references = build_references(&self.editor.project);
         self.source = formatted_program(&self.editor.project);
         let meta = self
@@ -621,6 +615,7 @@ impl Workbench {
         self.inspector.rename_new.clear();
         self.inspector.rename_error = None;
         self.log(format!("Tag '{old}' renomeada para '{new}'"), false);
+        Ok(())
     }
 
     pub(super) fn rename_tag_window(&mut self, ctx: &egui::Context) {
@@ -881,33 +876,31 @@ impl Workbench {
                     .size(12.5)
                     .color(p.sub),
             );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let has_tags = !self.editor.project.tags.is_empty();
-                if ui
-                    .add_enabled(has_tags, egui::Button::new("Renomear tag…").small())
-                    .on_hover_text("Troca o nome de uma tag no programa inteiro")
-                    .clicked()
-                {
-                    self.open_rename_tag_dialog();
-                }
-                if ui
-                    .small_button(format!("+ {}", self.look.term("Nova tag")))
-                    .on_hover_text("Limpar formulário para criar nova tag")
-                    .clicked()
-                {
-                    self.inspector.tag_name.clear();
-                    self.inspector.tag_address = suggest_next_free_address(
-                        "NO",
-                        &self.editor.project.profile,
-                        &self.editor.project.tags,
-                        &self.occupied_addresses(),
-                    );
-                    self.inspector.tag_initial.clear();
-                    self.inspector.tag_comment.clear();
-                    self.inspector.tag_form_error = None;
-                    self.inspector.tag_editing = None;
-                }
-            });
+            if ui
+                .small_button(format!("+ {}", self.look.term("Nova tag")))
+                .on_hover_text("Limpar formulário para criar nova tag")
+                .clicked()
+            {
+                self.inspector.tag_name.clear();
+                self.inspector.tag_address = suggest_next_free_address(
+                    "NO",
+                    &self.editor.project.profile,
+                    &self.editor.project.tags,
+                    &self.occupied_addresses(),
+                );
+                self.inspector.tag_initial.clear();
+                self.inspector.tag_comment.clear();
+                self.inspector.tag_form_error = None;
+                self.inspector.tag_editing = None;
+            }
+            let has_tags = !self.editor.project.tags.is_empty();
+            if ui
+                .add_enabled(has_tags, egui::Button::new("Renomear tag…").small())
+                .on_hover_text("Troca o nome de uma tag no programa inteiro")
+                .clicked()
+            {
+                self.open_rename_tag_dialog();
+            }
         });
         ui.add(
             TextEdit::singleline(&mut self.inspector.tag_filter)
@@ -1362,7 +1355,7 @@ impl Workbench {
             let addr = self.inspector.tag_address.clone();
             let init = self.inspector.tag_initial.clone();
             let comm = self.inspector.tag_comment.clone();
-            match self.rename_tag_with_fields(&old, &name, &addr, &init, &comm) {
+            match self.apply_tag_rename(&old, &name, Some((&addr, &init, &comm))) {
                 Ok(()) => self.inspector.tag_form_error = None,
                 Err(err) => self.inspector.tag_form_error = Some(err),
             }

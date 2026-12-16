@@ -3579,19 +3579,147 @@ fn rename_tag_errors_leave_project_untouched() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn tags_form_makes_rename_and_new_tag_choices_clear() -> TestResult {
+fn tag_rename_panel(page: Page) -> Result<(Workbench, Context), Box<dyn Error>> {
     let mut project = Project::free("Renomear", "siemens")?;
     project.tags.insert("START".into(), "I0.0".into());
     project.program = "NO(START) COIL(Q0.0)".parse()?;
     let mut app = Workbench::new(project)?;
     let ctx = Context::default();
     Workbench::configure(&ctx);
+    app.page = page;
     app.reveal(Pane::Tags);
     app.inspector_set_tag_form_for_test(Some("START"), "PARTIDA", "I0.0", "", "");
     for _ in 0..3 {
         frame(&mut app, &ctx, vec![]);
     }
+    Ok((app, ctx))
+}
+
+#[test]
+fn rename_tag_header_fits_a_narrow_panel() -> TestResult {
+    let (mut app, ctx) = tag_rename_panel(Page::Ladder)?;
+    for zoom in [1.0, 1.5] {
+        ctx.set_zoom_factor(zoom);
+        for _ in 0..3 {
+            ctx.run_ui(viewport(920, 620), |ui| app.show(ui))
+                .textures_delta
+                .clear();
+        }
+        let shapes = ctx.run_ui(viewport(920, 620), |ui| app.show(ui)).shapes;
+        let bounds = |title: &str| {
+            shapes
+                .iter()
+                .find_map(|item| match &item.shape {
+                    egui::Shape::Text(t) if t.galley.text() == title => {
+                        Some(t.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+                .ok_or_else(|| format!("Missing label {title} at zoom {zoom}"))
+        };
+        let title = bounds("Tabela de tags")?;
+        let create = bounds("+ Nova tag")?;
+        let rename = bounds("Renomear tag…")?;
+        assert!(!title.intersects(create) && !title.intersects(rename));
+        assert!(!create.intersects(rename));
+    }
+    Ok(())
+}
+
+#[test]
+fn rename_tag_form_applies_pending_text_before_renaming() -> TestResult {
+    let (mut app, ctx) = tag_rename_panel(Page::Text)?;
+    app.source = "NC(START) COIL(Q0.1)".into();
+    click(&mut app, &ctx, "Renomear tag")?;
+    assert_eq!(app.source, formatted_program(&app.editor.project));
+    assert_eq!(app.source.trim(), "NC(PARTIDA) COIL(Q0.1)");
+
+    // Undo only the rename, keeping the edit made in the text tab.
+    app.execute_command(&ctx, palette::CommandAction::Undo);
+    assert!(app.editor.project.tags.contains_key("START"));
+    assert_eq!(app.source.trim(), "NC(START) COIL(Q0.1)");
+    Ok(())
+}
+
+#[test]
+fn rename_tag_panel_preserves_invalid_text_and_history() -> TestResult {
+    let (mut app, ctx) = tag_rename_panel(Page::Text)?;
+    let before = app.editor.project.clone();
+    app.source = "NO(START".into();
+    click(&mut app, &ctx, "Renomear tag…")?;
+    assert!(!app.rename_dialog_open());
+    assert!(app.last_notice.is_some());
+    click(&mut app, &ctx, "Renomear tag")?;
+    assert!(has_text(
+        &frame(&mut app, &ctx, vec![]),
+        "Corrija o erro na aba Texto"
+    ));
+    assert!(app.page == Page::Text);
+    assert_eq!(app.source, "NO(START");
+    assert_eq!(app.editor.project, before);
+    assert!(!app.editor.can_undo());
+    Ok(())
+}
+
+#[test]
+fn rename_tag_dialog_rechecks_text_edited_while_open() -> TestResult {
+    let (mut app, ctx) = tag_rename_panel(Page::Text)?;
+    app.source = "NC(START) COIL(Q0.1)".into();
+    click(&mut app, &ctx, "Renomear tag…")?;
+    assert!(app.rename_dialog_open());
+    assert_eq!(
+        formatted_program(&app.editor.project).trim(),
+        "NC(START) COIL(Q0.1)"
+    );
+    let before = app.editor.project.clone();
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "Ex.: PARTIDA")?;
+    frame(&mut app, &ctx, vec![egui::Event::Text("LIGAR".into())]);
+    app.source = "NC(START".into();
+    click(&mut app, &ctx, "Renomear")?;
+    assert!(app.rename_dialog_open());
+    assert_eq!(app.source, "NC(START");
+    assert_eq!(app.editor.project, before);
+    assert!(has_text(
+        &frame(&mut app, &ctx, vec![]),
+        "Corrija o erro na aba Texto"
+    ));
+
+    app.source = "NC(START) COIL(Q0.2)".into();
+    click(&mut app, &ctx, "Renomear")?;
+    assert!(!app.rename_dialog_open());
+    assert_eq!(app.source.trim(), "NC(LIGAR) COIL(Q0.2)");
+    assert_eq!(app.source, formatted_program(&app.editor.project));
+    Ok(())
+}
+
+#[test]
+fn rename_tag_updates_open_wiring_without_discarding_other_edits() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    app.editor
+        .project
+        .wiring
+        .insert("start".into(), "START".into());
+    app.execute_command(&Context::default(), palette::CommandAction::Wiring);
+    app.wiring_edit.insert("stop".into(), "I0.5".into());
+    app.rename_tag("START", "PARTIDA")?;
+    assert_eq!(app.editor.project.wiring["start"], "PARTIDA");
+    assert_eq!(app.wiring_edit["start"], "PARTIDA");
+    assert_eq!(app.editor.project.wiring["stop"], "I0.1");
+    assert_eq!(app.wiring_edit["stop"], "I0.5");
+    Simulation::new(&app.editor.project)?;
+    app.edit_history(true);
+    assert_eq!(app.wiring_edit["start"], "START");
+    app.edit_history(false);
+    assert_eq!(app.wiring_edit["start"], "PARTIDA");
+    Ok(())
+}
+
+#[test]
+fn tags_form_makes_rename_and_new_tag_choices_clear() -> TestResult {
+    let (mut app, ctx) = tag_rename_panel(Page::Ladder)?;
     let shapes = frame(&mut app, &ctx, vec![]);
     assert!(has_text(&shapes, "Editar nome da tag"));
     assert!(has_text(&shapes, "Renomear tag"));

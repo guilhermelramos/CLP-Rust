@@ -90,7 +90,7 @@ id = "renomear_tag"
 name = "Renomear tag"
 category = "Projeto"
 summary = "Troca o nome de uma tag no programa Ladder inteiro."
-description = "Abre a janela Renomear tag, onde você escolhe a tag atual e digita o nome novo. A troca atualiza todas as referências da tag no programa, nas instruções e nos membros de UDT ou arrays, preservando endereço, valor inicial, comentário e a fiação que usava o nome. O nome novo precisa ser um identificador livre; se não servir, a bancada explica e nada muda. Você também pode renomear pelo formulário do painel Tags ao editar o nome de uma tag existente."
+description = "Escolha a tag atual e digite um nome livre na janela Renomear tag. O programa e a fiação passam a usar o novo nome, inclusive nas referências a membros de UDT e elementos de arrays. A tag conserva o endereço, o valor inicial e o comentário. No formulário do painel Tags, escolha Renomear tag para trocar o nome ou Criar nova tag para manter a original e adicionar outra."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Use Projeto > Renomear tag…, a paleta Ctrl+K ou o botão Renomear tag no formulário do painel Tags." },
 ]
@@ -99,7 +99,8 @@ outputs = [
 ]
 parameters = [
   { name = "Onde fica", kind = "Menu e janela", description = "Menu Projeto, painel Tags e paleta Ctrl+K." },
-  { name = "Escopo", kind = "Comportamento", description = "Atualiza referências no programa e o mapa de tags; comentários e nomes de fluxo ficam como estão." },
+  { name = "Escopo", kind = "Comportamento", description = "Atualiza o mapa de tags e as referências no programa. Comentários e nomes de fluxo ficam como estão." },
+  { name = "Aba Texto", kind = "Edição", description = "A bancada aplica o texto antes de renomear. Se houver erro de sintaxe, a troca é interrompida e o texto fica disponível para correção. Desfazer a troca mantém a edição do programa." },
 ]
 common_errors = [
   "Usar um nome que já é de outra tag ou que coincide com um pino de FB: a troca é recusada.",
