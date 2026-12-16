@@ -278,7 +278,14 @@ impl FreePlant {
         let ports = panel
             .ports()
             .into_iter()
-            .map(|p| Port::new(intern(&p.name), p.direction, p.initial))
+            .map(|p| {
+                let port = Port::new(intern(&p.name), p.direction, p.initial);
+                if p.direction == Direction::Control && p.kind == DataType::Real {
+                    port.ranged(0.0, 100.0, "")
+                } else {
+                    port
+                }
+            })
             .collect();
         let devices = panel
             .elements

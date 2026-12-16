@@ -247,7 +247,7 @@ impl Workbench {
                 format!(
                     "Gabarito do caça-falhas: {} — {}",
                     process::caption(port),
-                    fault.label()
+                    self.fault_label(port, fault)
                 ),
                 false,
             );
@@ -484,15 +484,17 @@ impl Workbench {
                                 );
                             }
                         });
+                    let fault_names: Vec<String> = allowed_faults
+                        .iter()
+                        .map(|f| self.fault_label(&self.hunt.guess_port, *f))
+                        .collect();
                     ComboBox::from_id_salt("hunt-fault")
-                        .selected_text(self.hunt.guess_fault.label())
+                        .selected_text(
+                            self.fault_label(&self.hunt.guess_port, self.hunt.guess_fault),
+                        )
                         .show_ui(ui, |ui| {
-                            for fault in &allowed_faults {
-                                ui.selectable_value(
-                                    &mut self.hunt.guess_fault,
-                                    *fault,
-                                    fault.label(),
-                                );
+                            for (fault, name) in allowed_faults.iter().zip(fault_names) {
+                                ui.selectable_value(&mut self.hunt.guess_fault, *fault, name);
                             }
                         });
                     if ui.add(button("Enviar diagnóstico", LIVE)).clicked() {
@@ -539,7 +541,7 @@ impl Workbench {
             }
             if let Some((port, fault)) = self.hunt.revealed {
                 ui.label(label(
-                    format!("Gabarito: {} ({port}) — {}", process::caption(port), fault.label()),
+                    format!("Gabarito: {} ({port}) — {}", process::caption(port), self.fault_label(port, fault)),
                     12.5,
                     p.ink,
                 ));

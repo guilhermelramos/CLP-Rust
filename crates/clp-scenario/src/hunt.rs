@@ -48,11 +48,13 @@ fn splitmix(seed: u64) -> u64 {
 
 impl Hunt {
     /// Every `(port, fault)` pair the plant accepts, in a stable order.
+    ///
+    /// `Frozen` is left out so that a seed keeps drawing the same fault it always drew.
     pub fn suspects(sim: &Simulation) -> Vec<(&'static str, Fault)> {
         let mut list = vec![];
         for port in sim.plant.ports() {
             for fault in Fault::PORT_FAULTS {
-                if fault.allowed(port) {
+                if fault != Fault::Frozen && fault.allowed(port) {
                     list.push((port.name, fault));
                 }
             }

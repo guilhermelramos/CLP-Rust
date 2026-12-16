@@ -61,7 +61,7 @@ impl ColdRoom {
 impl Plant for ColdRoom {
     fn ports(&self) -> Vec<Port> {
         vec![
-            measurement("temp"),
+            measurement("temp", -20.0, 40.0, " °C"),
             sensor("door"),
             sensor("ice"),
             output("compressor"),

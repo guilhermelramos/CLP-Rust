@@ -49,7 +49,7 @@ id = "painel_falhas"
 name = "Painel Falhas"
 category = "Exibir"
 summary = "Injeta falhas nos componentes da planta para testar proteções."
-description = "O painel Falhas permite simular queda de energia e falhas específicas em cada porta da planta, como fio rompido, curto ou equipamento sem resposta. Ao escolher uma falha, o cenário reage na hora e você observa como o programa se protege. O botão Retirar todas as falhas limpa tudo de uma vez. Durante o Caça-falhas, o painel fica bloqueado para não revelar a falha sorteada."
+description = "O painel Falhas permite simular queda de energia e falhas específicas em cada porta da planta, como fio rompido, sensor travado, sensor congelado ou equipamento sem resposta. Em um sensor analógico, Travado no máximo e Travado no mínimo levam a leitura ao fim da faixa do transmissor, e Congelado no valor atual mantém a última leitura enquanto a física continua. Ao escolher uma falha, o cenário reage na hora e você observa como o programa se protege. O botão Retirar todas as falhas limpa tudo de uma vez. Durante o Caça-falhas, o painel fica bloqueado para não revelar a falha sorteada."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Abra Exibir > Painéis > Falhas, escolha o componente e o tipo de falha na lista." },
 ]
@@ -58,6 +58,7 @@ outputs = [
 ]
 parameters = [
   { name = "Onde fica", kind = "Painel acoplável", description = "Aba Falhas, menu Exibir > Painéis e paleta Ctrl+K." },
+  { name = "Tipos de falha", kind = "Lista", description = "Em bits: Travado em 1 ou 0. Em medidas analógicas: Travado no máximo ou no mínimo, com o valor e a unidade da faixa. Congelado no valor atual vale para bits e medidas." },
   { name = "Aba", kind = "Contagem", description = "O título Falhas mostra entre parênteses quantas falhas estão ativas." },
 ]
 common_errors = [

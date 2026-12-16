@@ -36,6 +36,10 @@ pub struct Port {
     pub name: &'static str,
     pub direction: Direction,
     pub initial: Value,
+    /// Full scale of an analog signal, as a transmitter would report it; `None` for digital ports.
+    pub range: Option<(f32, f32)>,
+    /// Engineering unit of the range, appended to a value as written (for example `" °C"`).
+    pub unit: &'static str,
 }
 
 impl Port {
@@ -44,7 +48,27 @@ impl Port {
             name,
             direction,
             initial,
+            range: None,
+            unit: "",
         }
+    }
+    /// Declares the full scale and unit of an analog port.
+    pub const fn ranged(mut self, min: f32, max: f32, unit: &'static str) -> Self {
+        self.range = Some((min, max));
+        self.unit = unit;
+        self
+    }
+    /// Whether the port carries a REAL (a measurement or an analog setting) instead of a bit.
+    pub fn is_analog(&self) -> bool {
+        self.kind() == DataType::Real
+    }
+    /// Lower end of the full scale; a REAL port without a declared range counts as 0 to 1.
+    pub fn low(&self) -> f32 {
+        self.range.map_or(0.0, |(min, _)| min)
+    }
+    /// Upper end of the full scale.
+    pub fn high(&self) -> f32 {
+        self.range.map_or(1.0, |(_, max)| max)
     }
     pub fn kind(&self) -> DataType {
         self.initial.kind()
@@ -80,6 +104,8 @@ pub enum Fault {
     Overload,
     ValveStuck,
     PowerLoss,
+    /// Holds the sensor at the value it had when the fault began, digital or analog.
+    Frozen,
 }
 
 impl std::str::FromStr for Fault {
@@ -96,6 +122,7 @@ impl std::str::FromStr for Fault {
                 "overload" => Self::Overload,
                 "valvestuck" => Self::ValveStuck,
                 "powerloss" => Self::PowerLoss,
+                "frozen" => Self::Frozen,
                 other => return Err(Error::Config(format!("Falha desconhecida: {other}"))),
             },
         )
@@ -114,6 +141,7 @@ impl Fault {
             Self::Overload => "overload",
             Self::ValveStuck => "valve_stuck",
             Self::PowerLoss => "power_loss",
+            Self::Frozen => "frozen",
         }
     }
     pub fn label(self) -> &'static str {
@@ -126,11 +154,24 @@ impl Fault {
             Self::Overload => "Sobrecarga térmica",
             Self::ValveStuck => "Válvula presa",
             Self::PowerLoss => "Queda de energia",
+            Self::Frozen => "Congelado no valor atual",
+        }
+    }
+    /// The menu text for `port`: bits read "Travado em 1/0"; analog ports name the end of their scale.
+    pub fn label_for(self, port: &Port) -> String {
+        match self {
+            Self::StuckHigh if port.is_analog() => {
+                format!("Travado no máximo ({})", scale_text(port.high(), port.unit))
+            }
+            Self::StuckLow if port.is_analog() => {
+                format!("Travado no mínimo ({})", scale_text(port.low(), port.unit))
+            }
+            other => other.label().to_owned(),
         }
     }
     pub fn allowed(self, port: &Port) -> bool {
         match self {
-            Self::StuckLow | Self::StuckHigh | Self::Intermittent => {
+            Self::StuckLow | Self::StuckHigh | Self::Intermittent | Self::Frozen => {
                 port.direction != Direction::Actuator
             }
             Self::BrokenWire => true,
@@ -140,7 +181,7 @@ impl Fault {
             Self::PowerLoss => false,
         }
     }
-    pub const PORT_FAULTS: [Fault; 7] = [
+    pub const PORT_FAULTS: [Fault; 8] = [
         Self::StuckLow,
         Self::StuckHigh,
         Self::Intermittent,
@@ -148,7 +189,18 @@ impl Fault {
         Self::Unresponsive,
         Self::Overload,
         Self::ValveStuck,
+        Self::Frozen,
     ];
+}
+
+/// A scale end for display: decimal comma, no trailing zeros, then the unit.
+fn scale_text(value: f32, unit: &str) -> String {
+    let number = if value.fract() == 0.0 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.1}").replace('.', ",")
+    };
+    format!("{number}{unit}")
 }
 
 pub const PLANTS: [(&str, &str); 15] = [
@@ -304,9 +356,13 @@ impl Engine {
                     f.label()
                 )));
             }
-            if f == Fault::ValveStuck
-                && let Some(v) = self.applied.get(name)
-            {
+            self.frozen.remove(name);
+            let held = match f {
+                Fault::ValveStuck => self.applied.get(name),
+                Fault::Frozen => self.controls.get(name).or_else(|| self.raw.get(name)),
+                _ => None,
+            };
+            if let Some(v) = held {
                 self.frozen.insert(name.to_owned(), *v);
             }
             self.faults.insert(name.to_owned(), f);
@@ -331,15 +387,19 @@ impl Engine {
             .or_else(|| self.raw.get(name))
             .ok_or_else(|| Error::Port(name.into()))?;
         let fault = self.faults.get(name);
+        let port = self.ports.iter().find(|p| p.name == name);
         Ok(match fault {
-            Some(Fault::StuckHigh | Fault::Overload) => {
-                if value.kind() == DataType::Real {
-                    Value::Real(1.0)
-                } else {
-                    Value::Bool(true)
-                }
-            }
-            Some(Fault::BrokenWire | Fault::StuckLow) => value.kind().zero(),
+            Some(Fault::StuckHigh | Fault::Overload) => match (value.kind(), port) {
+                (DataType::Real, Some(p)) => Value::Real(p.high()),
+                (DataType::Real, None) => Value::Real(1.0),
+                _ => Value::Bool(true),
+            },
+            Some(Fault::StuckLow) => match (value.kind(), port) {
+                (DataType::Real, Some(p)) => Value::Real(p.low()),
+                _ => value.kind().zero(),
+            },
+            Some(Fault::Frozen) => self.frozen.get(name).copied().unwrap_or(value),
+            Some(Fault::BrokenWire) => value.kind().zero(),
             Some(Fault::Intermittent) if self.time_ms % 500 < 250 => value.kind().zero(),
             _ => value,
         })

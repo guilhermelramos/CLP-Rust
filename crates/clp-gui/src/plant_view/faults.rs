@@ -105,10 +105,16 @@ impl Scene<'_> {
                     spare += 1.0;
                     (394.0 - 24.0 * spare, 26.0)
                 });
+            let analog = self
+                .sim
+                .plant
+                .port(name)
+                .is_ok_and(clp_plant::Port::is_analog);
             match fault {
                 Fault::BrokenWire => self.broken_wire(x, y),
-                Fault::StuckLow => self.padlock(x, y, Some("0")),
-                Fault::StuckHigh => self.padlock(x, y, Some("1")),
+                Fault::StuckLow => self.padlock(x, y, Some(if analog { "mín" } else { "0" })),
+                Fault::StuckHigh => self.padlock(x, y, Some(if analog { "máx" } else { "1" })),
+                Fault::Frozen => self.padlock(x, y, Some("II")),
                 Fault::ValveStuck => self.padlock(x, y, None),
                 Fault::Intermittent => self.flicker(x, y),
                 Fault::Unresponsive => self.dead(x, y),
@@ -163,8 +169,9 @@ impl Scene<'_> {
         self.fill(bx - 7.0, by, 14.0, 10.0, 2.0, AMBER);
         self.dot(bx, by + 5.0, 1.6, WHITE);
         if let Some(text) = state {
-            self.fill(bx + 8.0, by - 3.0, 12.0, 13.0, 3.0, INK);
-            self.text(bx + 14.0, by + 3.5, text, 11.0, WHITE);
+            let width = 6.0 + 6.0 * text.chars().count() as f32;
+            self.fill(bx + 8.0, by - 3.0, width, 13.0, 3.0, INK);
+            self.text(bx + 8.0 + width * 0.5, by + 3.5, text, 11.0, WHITE);
         }
     }
 
