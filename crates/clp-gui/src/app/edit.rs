@@ -973,6 +973,7 @@ fn draw_palette_symbol(painter: &egui::Painter, center: egui::Pos2, op: &str, co
     }
 }
 
+#[derive(Default)]
 pub(super) struct OperandAssist {
     pub invalid: Option<String>,
     pub suggestions: Vec<(String, String)>,

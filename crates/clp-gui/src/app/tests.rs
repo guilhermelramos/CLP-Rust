@@ -2332,6 +2332,51 @@ fn session_recovery_banner_and_recent_files_work() -> TestResult {
 }
 
 #[test]
+fn watch_uses_simulation_addresses_for_fb_timers_and_counters() -> TestResult {
+    let mut project = Project::free("FB", "siemens")?;
+    project.program = "USE(U1, Delay, I0.0, Q0.0)
+USE(U2, Count, I0.1, Q0.1)
+FB(Delay, IN, OUT)
+NO(IN) TON(T1, T#100ms) COIL(OUT)
+END()
+FB(Count, IN, OUT)
+NO(IN) CTU(C0, 2) COIL(OUT)
+END()"
+        .parse()?;
+    let mut app = Workbench::new(project)?;
+    for token in [
+        "U1.T1", "U1.T1.Q", "U1.T1.ET", "U1.T1.PT", "U1.T1.IN", "U2.C0", "U2.C0.CV", "U2.C0.QD",
+        "U2.C0.QU",
+    ] {
+        let clp_scenario::Variable::Address(address) = app.sim.variable(token)? else {
+            return Err(format!("expected a PLC address for {token}").into());
+        };
+        // Force manual observation to add the row, even if it was listed automatically.
+        app.history.remove(&address);
+        app.additional_watch.remove(&address);
+        app.observe_tag(token)?;
+        assert!(app.additional_watch.contains(&address), "{token}");
+        assert!(app.history.contains_key(&address), "{token}");
+    }
+    assert!(app.observe_tag("U1.T1.CV").is_err());
+    assert!(app.observe_tag("U2.T1").is_err());
+    assert!(app.observe_tag("powered").is_err());
+    let timer = app
+        .sim
+        .internal_instances
+        .resolve("U1.T1")
+        .ok_or("missing timer")?;
+    app.force(timer, Some(Value::Bool(true)));
+    assert!(
+        app.last_notice
+            .as_deref()
+            .is_some_and(|s| s.contains("Somente E/S"))
+    );
+    assert_eq!(app.sim.plc.memory.forced(timer), None);
+    Ok(())
+}
+
+#[test]
 fn io_pane_points_to_watch_instead_of_duplicating_force_buttons() -> TestResult {
     let mut app = Workbench::from_lesson("tank")?;
     let ctx = Context::default();

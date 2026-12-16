@@ -1,4 +1,5 @@
 use super::*;
+use clp_scenario::Variable;
 use eframe::egui::{Align2, FontId, Rect, Sense, pos2};
 use egui_plot::{Line, Plot, VLine};
 
@@ -357,21 +358,25 @@ impl Workbench {
         }
     }
 
+    // A whole array or UDT expands its group instead of adding a single address.
+    fn watch_target(&self, token: &str) -> Result<Option<Address>, String> {
+        if self.structured.watch.contains_key(token) {
+            return Ok(None);
+        }
+        match self.sim.variable(token).map_err(|e| e.to_string())? {
+            Variable::Address(a) => Ok(Some(a)),
+            _ => Err(format!(
+                "'{token}' é da planta. Informe uma tag ou endereço do CLP."
+            )),
+        }
+    }
+
     pub(super) fn observe_tag(&mut self, token: &str) -> Result<(), String> {
-        let group = structured::base(token);
-        if !self.structured.watch.contains_key(token) {
-            let a = clp_ladder::resolve_typed_with_index(
-                &self.sim.profile,
-                &self.sim.tags,
-                &self.sim.udts,
-                token,
-                &|a| self.sim.plc.memory.read(a),
-            )
-            .map_err(|e| e.to_string())?;
+        if let Some(a) = self.watch_target(token)? {
             self.history.entry(a).or_default();
             self.additional_watch.insert(a);
         }
-        self.structured.collapsed.remove(group);
+        self.structured.collapsed.remove(structured::base(token));
         Ok(())
     }
 
@@ -403,13 +408,18 @@ impl Workbench {
             return;
         }
         let p = palette(ui);
-        let watch_assist = edit::assist_operands(
-            "NO",
-            &self.watch_input,
-            &self.sim.profile,
-            &self.sim.tags,
-            &self.sim.udts,
-        );
+        let token = self.watch_input.trim();
+        let watch_assist = if token.is_empty() || self.watch_target(token).is_ok() {
+            edit::OperandAssist::default()
+        } else {
+            edit::assist_operands(
+                "NO",
+                token,
+                &self.sim.profile,
+                &self.sim.tags,
+                &self.sim.udts,
+            )
+        };
         ui.horizontal(|ui| {
             let mut input = TextEdit::singleline(&mut self.watch_input)
                 .hint_text("Endereço ou símbolo")
@@ -453,9 +463,7 @@ impl Workbench {
                         .size(12.0)
                         .color(p.red),
                 );
-            } else if !watch_assist.suggestions.is_empty()
-                && self.sim.variable(self.watch_input.trim()).is_err()
-            {
+            } else if !watch_assist.suggestions.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     for (insert, caption) in watch_assist.suggestions.iter().take(6) {
                         if ui.small_button(caption).clicked() {
@@ -589,11 +597,16 @@ impl Workbench {
     }
 
     pub(super) fn force_buttons(&mut self, ui: &mut Ui, a: Address, value: Value) {
-        let forced = self.sim.plc.memory.forced(a);
         if !a.area.is_output() && !a.area.is_input() {
-            ui.label("—");
+            if self.sim.internal_instances.base_label(a).is_some() {
+                ui.label("Só leitura")
+                    .on_hover_text("Só é possível forçar entradas e saídas.");
+            } else {
+                ui.label("—");
+            }
             return;
         }
+        let forced = self.sim.plc.memory.forced(a);
         let p = palette(ui);
         ui.push_id(a, |ui| {
             if let Some(v) = forced {
