@@ -49,7 +49,7 @@ id = "painel_falhas"
 name = "Painel Falhas"
 category = "Exibir"
 summary = "Injeta falhas nos componentes da planta para testar proteções."
-description = "O painel Falhas permite simular queda de energia e falhas específicas em cada porta da planta, como fio rompido, sensor travado, sensor congelado ou equipamento sem resposta. Em um sensor analógico, Travado no máximo e Travado no mínimo levam a leitura ao fim da faixa do transmissor, e Congelado no valor atual mantém a última leitura enquanto a física continua. Ao escolher uma falha, o cenário reage na hora e você observa como o programa se protege. O botão Retirar todas as falhas limpa tudo de uma vez. Durante o Caça-falhas, o painel fica bloqueado para não revelar a falha sorteada."
+description = "O painel Falhas simula queda de energia e falhas em cada sensor e comando da planta, como fio rompido, valor travado, valor congelado ou intermitência, e em atuadores, como equipamento sem resposta. A falha muda o sinal que chega ao CLP, seja leitura ou comando, e a física da planta segue o seu curso. Em uma medida analógica, Travado no máximo e Travado no mínimo levam o sinal ao fim da faixa da porta, e Congelado no valor atual guarda o valor que ela tinha no instante da falha. Ao escolher uma falha, o cenário reage na hora e você observa como o programa se protege. O botão Retirar todas as falhas limpa tudo de uma vez, e durante o Caça-falhas o painel fica bloqueado para não revelar a falha sorteada."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Abra Exibir > Painéis > Falhas, escolha o componente e o tipo de falha na lista." },
 ]
@@ -58,12 +58,12 @@ outputs = [
 ]
 parameters = [
   { name = "Onde fica", kind = "Painel acoplável", description = "Aba Falhas, menu Exibir > Painéis e paleta Ctrl+K." },
-  { name = "Tipos de falha", kind = "Lista", description = "Em bits: Travado em 1 ou 0. Em medidas analógicas: Travado no máximo ou no mínimo, com o valor e a unidade da faixa. Congelado no valor atual vale para bits e medidas." },
+  { name = "Tipos de falha", kind = "Lista", description = "Em bits (sensores e comandos): Travado em 1 ou 0. Em medidas analógicas: Travado no máximo ou no mínimo, com o valor e a unidade da faixa, por exemplo 100 % ou 300 °C. Congelado no valor atual vale para bits e medidas. Atuadores e a energia não aceitam essas falhas; o Caça-falhas não sorteia Congelado." },
   { name = "Aba", kind = "Contagem", description = "O título Falhas mostra entre parênteses quantas falhas estão ativas." },
 ]
 common_errors = [
   "Deixar uma falha injetada ligada e depois estranhar o programa que não responde.",
-  "Confundir falha de componente com forçamento de sinal: a falha muda o comportamento físico, o forçamento trava o valor lido pelo CLP.",
+  "Confundir falha de componente com forçamento de sinal: a falha muda o que o CLP lê ou recebe, enquanto a planta continua a sua física; o forçamento trava o valor do lado do CLP.",
   "Tentar usar o painel durante o Caça-falhas e não encontrar as opções, porque a falha do desafio fica oculta.",
 ]
 
