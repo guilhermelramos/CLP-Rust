@@ -266,7 +266,6 @@ fn rename_tag_keeps_scenario_assertions_events_and_retain_working() -> Result<()
 /// Tags form stays on the new name and its button turns into "Adicionar tag", ready to create a
 /// second tag instead of showing the restored tag.
 #[test]
-#[ignore = "T-34: Desfazer um Renomear tag deixa o formulário do painel Tags com o nome novo e 'Adicionar tag'"]
 fn undo_rename_restores_tags_form_to_the_old_tag() -> Result<()> {
     let (mut app, ctx) = lesson("motor")?;
     rename_tag_via_dialog(&mut app, &ctx, "START", "PARTIDA")?;
@@ -278,6 +277,11 @@ fn undo_rename_restores_tags_form_to_the_old_tag() -> Result<()> {
         !(offers_add && stale_name),
         "T-34: após Desfazer START -> PARTIDA, o projeto voltou para START, mas o formulário do painel Tags ainda mostra PARTIDA e o botão 'Adicionar tag' (em vez da tag restaurada)"
     );
+    assert!(!stale_name && after.iter().any(|text| text == "Editar tag"));
+    palette_command(&mut app, &ctx, "Refazer");
+    let redone = current_texts(&mut app, &ctx);
+    assert!(redone.iter().any(|text| text == "Editar tag"));
+    assert!(redone.iter().any(|text| text == "PARTIDA"));
     Ok(())
 }
 
@@ -285,7 +289,6 @@ fn undo_rename_restores_tags_form_to_the_old_tag() -> Result<()> {
 /// another field has keyboard focus. With the Tags filter focused on the Text tab, Ctrl+Z leaves
 /// the Text tab and undoes the last Ladder edit instead of staying in the field.
 #[test]
-#[ignore = "T-35: Ctrl+Z/Ctrl+Y/Ctrl+Enter na aba Texto roubam o teclado de outros campos (ex.: filtro de Tags) e desfazem o Ladder"]
 fn text_tab_shortcuts_respect_other_focused_fields() -> Result<()> {
     let (mut app, ctx) = lesson("motor")?;
     tap(&mut app, &ctx, egui::Key::Enter, egui::Modifiers::COMMAND);
@@ -301,24 +304,59 @@ fn text_tab_shortcuts_respect_other_focused_fields() -> Result<()> {
         |text| text.contains("Filtrar por nome"),
         "campo de filtro do painel Tags",
     )?;
-    tap(&mut app, &ctx, egui::Key::Z, egui::Modifiers::COMMAND);
-    let after = current_texts(&mut app, &ctx);
-    let mut failures = Vec::new();
-    if !after.iter().any(|text| text == "Aplicar texto") {
-        failures
-            .push("Ctrl+Z no filtro de Tags (aba Texto) tirou a bancada da aba Texto".to_owned());
+    let command = egui::Modifiers::COMMAND;
+    frame(&mut app, &ctx, vec![egui::Event::Text("TERM".into())]);
+    tap(&mut app, &ctx, egui::Key::Z, command);
+    assert!(
+        current_texts(&mut app, &ctx)
+            .iter()
+            .any(|text| text.contains("Filtrar por nome")),
+        "Ctrl+Z não desfez o texto do filtro"
+    );
+    tap(&mut app, &ctx, egui::Key::Y, command);
+    assert!(
+        current_texts(&mut app, &ctx)
+            .iter()
+            .any(|text| text == "TERM")
+    );
+    for (key, modifiers) in [
+        (egui::Key::Z, command | egui::Modifiers::SHIFT),
+        (egui::Key::Enter, command),
+    ] {
+        assert!(ctx.egui_wants_keyboard_input());
+        tap(&mut app, &ctx, key, modifiers);
+        let after = current_texts(&mut app, &ctx);
+        assert!(
+            after.iter().any(|text| text == "Aplicar texto"),
+            "T-35: {modifiers:?}+{key:?} no filtro de Tags saiu da aba Texto"
+        );
     }
     palette_command(&mut app, &ctx, "Abrir aba Ladder");
     let ladder = current_texts(&mut app, &ctx);
-    if !ladder.iter().any(|text| text == "+ Inserir") {
-        failures.push(
-            "Ctrl+Z no filtro de Tags (aba Texto) desfez a rede vazia criada no Ladder".to_owned(),
+    assert_eq!(
+        ladder.iter().filter(|text| *text == "+ Inserir").count(),
+        1,
+        "T-35: os atalhos no filtro de Tags mudaram as redes do programa"
+    );
+    Ok(())
+}
+
+#[test]
+fn text_tab_does_not_run_program_shortcuts_without_focus() -> Result<()> {
+    let (mut app, ctx) = lesson("motor")?;
+    palette_command(&mut app, &ctx, "Abrir aba Texto");
+    let editor = ctx
+        .memory(|m| m.focused())
+        .ok_or("editor sem foco inicial")?;
+    ctx.memory_mut(|m| m.surrender_focus(editor));
+    for key in [egui::Key::Z, egui::Key::Y, egui::Key::Enter] {
+        assert!(!ctx.egui_wants_keyboard_input());
+        tap(&mut app, &ctx, key, egui::Modifiers::COMMAND);
+        assert!(
+            current_texts(&mut app, &ctx)
+                .iter()
+                .any(|text| text == "Aplicar texto")
         );
     }
-    assert!(
-        failures.is_empty(),
-        "T-35: atalhos da aba Texto ignoram o campo focado: {}",
-        failures.join("; ")
-    );
     Ok(())
 }

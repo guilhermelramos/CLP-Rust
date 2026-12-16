@@ -36,6 +36,77 @@ pub(super) struct InspectorState {
     rename_error: Option<String>,
 }
 
+fn tag_token(project: &Project, name: &str) -> Option<String> {
+    project.tags.get(name).cloned().or_else(|| {
+        clp_ladder::resolve_typed(&project.profile, &project.tags, &project.udts, name)
+            .ok()
+            .map(|a| project.profile.format(a))
+    })
+}
+
+impl InspectorState {
+    fn clear_tag_form(&mut self) {
+        self.tag_editing = None;
+        self.tag_name.clear();
+        self.tag_address.clear();
+        self.tag_initial.clear();
+        self.tag_comment.clear();
+        self.tag_form_error = None;
+    }
+
+    fn select_tag(&mut self, name: String, address: String, meta: TagMeta) {
+        self.tag_editing = Some(name.clone());
+        self.tag_name = name;
+        self.tag_address = address;
+        self.tag_initial = meta.initial.unwrap_or_default();
+        self.tag_comment = meta.comment;
+        self.tag_form_error = None;
+    }
+
+    fn load_tag_form(&mut self, project: &Project, name: String) {
+        if let Some(address) = tag_token(project, &name) {
+            let meta = project.tag_meta.get(&name).cloned().unwrap_or_default();
+            self.select_tag(name, address, meta);
+        } else {
+            self.clear_tag_form();
+        }
+    }
+
+    pub(super) fn restore_tag_form(&mut self, current: &Project, target: &Project) {
+        let Some(name) = self.tag_editing.as_deref() else {
+            return;
+        };
+        let base = structured::base(name);
+        let restored = if target.tags.contains_key(base) {
+            // A history step unrelated to this tag must not overwrite a draft.
+            if current.tag_meta.get(name) == target.tag_meta.get(name)
+                && tag_token(current, name) == tag_token(target, name)
+            {
+                return;
+            }
+            Some(name.to_owned())
+        } else if current.tags.contains_key(base) && current.tags.len() == target.tags.len() {
+            // A rename replaces exactly one key. Addresses can change in the same edit
+            // or be shared by multiple tags, so they cannot identify the restored row.
+            let mut added = target
+                .tags
+                .keys()
+                .filter(|key| !current.tags.contains_key(*key));
+            match (added.next(), added.next()) {
+                (Some(new), None) => renamed_tag_path(name, base, new),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(key) = restored {
+            self.load_tag_form(target, key);
+        } else {
+            self.clear_tag_form();
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ElementFormKind {
     Single,
@@ -560,35 +631,14 @@ impl Workbench {
         rename_wiring_tag(&mut self.wiring_edit, old, new);
         self.references = build_references(&self.editor.project);
         self.source = formatted_program(&self.editor.project);
-        let meta = self
-            .editor
-            .project
-            .tag_meta
-            .get(new)
-            .cloned()
-            .unwrap_or_default();
-        let address = self
-            .editor
-            .project
-            .tags
-            .get(new)
-            .cloned()
-            .unwrap_or_default();
-        if self.inspector.tag_editing.as_deref() == Some(old)
-            || self.inspector.tag_name.trim() == old
-        {
-            self.inspector.tag_editing = Some(new.to_owned());
-            self.inspector.tag_name = new.to_owned();
-            self.inspector.tag_address = address;
-            self.inspector.tag_initial = meta.initial.clone().unwrap_or_default();
-            self.inspector.tag_comment = meta.comment.clone();
-            self.inspector.tag_form_error = None;
-        }
-        if self.inspector.selected_tag_name.as_deref() == Some(old) {
-            self.inspector.selected_tag_name = Some(new.to_owned());
-            self.inspector.selected_tag_initial = meta.initial.clone().unwrap_or_default();
-            self.inspector.selected_tag_comment = meta.comment.clone();
-            self.inspector.synced_tag_meta = meta;
+        self.sync_properties();
+        let selected = self
+            .inspector
+            .tag_editing
+            .as_deref()
+            .unwrap_or(self.inspector.tag_name.trim());
+        if let Some(name) = renamed_tag_path(selected, old, new) {
+            self.inspector.load_tag_form(&self.editor.project, name);
         }
         if self.inspector.rename_old.trim() == old {
             self.inspector.rename_old = new.to_owned();
@@ -863,17 +913,13 @@ impl Workbench {
                 .on_hover_text("Limpar formulário para criar nova tag")
                 .clicked()
             {
-                self.inspector.tag_name.clear();
+                self.inspector.clear_tag_form();
                 self.inspector.tag_address = suggest_next_free_address(
                     "NO",
                     &self.editor.project.profile,
                     &self.editor.project.tags,
                     &self.occupied_addresses(),
                 );
-                self.inspector.tag_initial.clear();
-                self.inspector.tag_comment.clear();
-                self.inspector.tag_form_error = None;
-                self.inspector.tag_editing = None;
             }
             let has_tags = !self.editor.project.tags.is_empty();
             if ui
@@ -1054,23 +1100,14 @@ impl Workbench {
         }
 
         if let Some((name, addr_str, meta)) = select_row {
-            self.inspector.tag_editing = Some(name.clone());
-            self.inspector.tag_name = name;
-            self.inspector.tag_address = addr_str;
-            self.inspector.tag_initial = meta.initial.unwrap_or_default();
-            self.inspector.tag_comment = meta.comment;
-            self.inspector.tag_form_error = None;
+            self.inspector.select_tag(name, addr_str, meta);
         }
         if let Some(addr) = jump_addr {
             self.jump_to_address(addr);
         }
         if let Some(name) = remove_name {
             if structured::base(&self.inspector.tag_name) == name {
-                self.inspector.tag_name.clear();
-                self.inspector.tag_address.clear();
-                self.inspector.tag_initial.clear();
-                self.inspector.tag_comment.clear();
-                self.inspector.tag_editing = None;
+                self.inspector.clear_tag_form();
             }
             self.remove_tag(&name);
         }
@@ -1097,12 +1134,7 @@ impl Workbench {
                                         .get(name)
                                         .cloned()
                                         .unwrap_or_default();
-                                    self.inspector.tag_editing = Some(name.clone());
-                                    self.inspector.tag_name.clone_from(name);
-                                    self.inspector.tag_address.clone_from(&addr);
-                                    self.inspector.tag_initial = meta.initial.unwrap_or_default();
-                                    self.inspector.tag_comment = meta.comment;
-                                    self.inspector.tag_form_error = None;
+                                    self.inspector.select_tag(name.clone(), addr.clone(), meta);
                                 }
                                 ui.monospace(addr);
                                 ui.label(tag_type_label(*a));
@@ -1323,12 +1355,7 @@ impl Workbench {
                 }
             }
             if ui.button("Limpar").clicked() {
-                self.inspector.tag_name.clear();
-                self.inspector.tag_address.clear();
-                self.inspector.tag_initial.clear();
-                self.inspector.tag_comment.clear();
-                self.inspector.tag_form_error = None;
-                self.inspector.tag_editing = None;
+                self.inspector.clear_tag_form();
             }
         });
         if rename || (renaming && submit) {
@@ -1353,12 +1380,7 @@ impl Workbench {
                 let comm = self.inspector.tag_comment.clone();
                 match self.upsert_tag(&name, &addr, &init, &comm) {
                     Ok(()) => {
-                        self.inspector.tag_form_error = None;
-                        self.inspector.tag_name.clear();
-                        self.inspector.tag_address.clear();
-                        self.inspector.tag_initial.clear();
-                        self.inspector.tag_comment.clear();
-                        self.inspector.tag_editing = None;
+                        self.inspector.clear_tag_form();
                         self.log(format!("Tag '{name}' salva"), false);
                     }
                     Err(err) => self.inspector.tag_form_error = Some(err),
@@ -1375,11 +1397,7 @@ impl Workbench {
                     if editing_existing {
                         self.inspector.tag_editing = Some(name.clone());
                     } else {
-                        self.inspector.tag_name.clear();
-                        self.inspector.tag_address.clear();
-                        self.inspector.tag_initial.clear();
-                        self.inspector.tag_comment.clear();
-                        self.inspector.tag_editing = None;
+                        self.inspector.clear_tag_form();
                     }
                     self.log(format!("Tag '{name}' salva"), false);
                 }
@@ -1388,16 +1406,7 @@ impl Workbench {
         }
     }
 
-    fn tag_token(&self, name: &str) -> Option<String> {
-        let project = &self.editor.project;
-        project.tags.get(name).cloned().or_else(|| {
-            clp_ladder::resolve_typed(&project.profile, &project.tags, &project.udts, name)
-                .ok()
-                .map(|a| project.profile.format(a))
-        })
-    }
-
-    fn sync_properties(&mut self) {
+    pub(super) fn sync_properties(&mut self) {
         let cursor_changed = !self.inspector.synced_initialized
             || self.inspector.synced_cursor != self.editor.selected;
         self.inspector.synced_cursor = self.editor.selected.clone();
@@ -1453,7 +1462,7 @@ impl Workbench {
             .project
             .tags
             .contains_key(structured::base(&primary_trimmed))
-            && self.tag_token(&primary_trimmed).is_some()
+            && tag_token(&self.editor.project, &primary_trimmed).is_some()
         {
             let meta = self
                 .editor
@@ -1919,7 +1928,7 @@ impl Workbench {
 
         // Linked tag metadata editor when the primary operand is a defined tag.
         if let Some(tag_name) = self.inspector.selected_tag_name.clone()
-            && let Some(addr_str) = self.tag_token(&tag_name)
+            && let Some(addr_str) = tag_token(&self.editor.project, &tag_name)
         {
             ui.add_space(6.0);
             ui.separator();
@@ -2036,5 +2045,57 @@ impl Workbench {
         self.inspector.tag_address = address.to_owned();
         self.inspector.tag_initial = initial.to_owned();
         self.inspector.tag_comment = comment.to_owned();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tag_history_follows_a_rename_even_with_an_alias_and_new_address()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut project = Project::free("Histórico", "siemens")?;
+        project.tags.insert("START".into(), "I0.0".into());
+        project.tags.insert("ALIAS".into(), "I0.0".into());
+        project.program = "NO(START) COIL(Q0.0)".parse()?;
+        let mut app = Workbench::new(project)?;
+        app.inspector_set_tag_form_for_test(Some("START"), "PARTIDA", "I0.1", "TRUE", "Liga");
+        app.apply_tag_rename("START", "PARTIDA", Some(("I0.1", "TRUE", "Liga")))?;
+        for (undo, name, address, initial, comment) in [
+            (true, "START", "I0.0", "", ""),
+            (false, "PARTIDA", "I0.1", "TRUE", "Liga"),
+        ] {
+            app.edit_history(undo);
+            let form = &app.inspector;
+            assert_eq!(form.tag_editing.as_deref(), Some(name));
+            assert_eq!(form.tag_name, name);
+            assert_eq!(form.tag_address, address);
+            assert_eq!(form.tag_initial, initial);
+            assert_eq!(form.tag_comment, comment);
+            assert_eq!(form.selected_tag_name.as_deref(), Some(name));
+            assert_eq!(form.selected_tag_initial, initial);
+            assert_eq!(form.selected_tag_comment, comment);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn tag_history_preserves_unrelated_drafts_and_clears_a_removed_selection()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut app = Workbench::new(Project::free("Histórico", "siemens")?)?;
+        app.upsert_tag("AUX", "M0.0", "", "")?;
+        app.inspector_set_tag_form_for_test(Some("AUX"), "OUTRO", "M0.1", "TRUE", "Rascunho");
+        app.editor.add_rung();
+        app.edit_history(true);
+        assert_eq!(app.inspector.tag_name, "OUTRO");
+        assert_eq!(app.inspector.tag_comment, "Rascunho");
+        app.edit_history(true);
+        assert!(app.inspector.tag_editing.is_none());
+        assert!(app.inspector.tag_name.is_empty());
+        assert!(app.inspector.tag_address.is_empty());
+        assert!(app.inspector.tag_initial.is_empty());
+        assert!(app.inspector.tag_comment.is_empty());
+        Ok(())
     }
 }

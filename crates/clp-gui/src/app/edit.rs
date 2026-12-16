@@ -243,6 +243,7 @@ impl Workbench {
                             .desired_rows(30)
                             .desired_width(width),
                     );
+                    self.source_id = Some(output.response.id);
                     if let Some(index) = self.take_diagnostic_line_jump() {
                         let cursor = egui::text::CCursor::new(index);
                         output
@@ -462,7 +463,13 @@ impl Workbench {
     }
 
     pub(super) fn edit_history(&mut self, undo: bool) {
+        let Some(target) = self.editor.history_target(undo) else {
+            return;
+        };
+        self.inspector
+            .restore_tag_form(&self.editor.project, target);
         self.editor.history(undo);
+        self.sync_properties();
         self.refresh_profile();
         // Undo/Redo can change the wiring without changing the profile; the open
         // wiring window must show the restored addresses instead of the undone ones.

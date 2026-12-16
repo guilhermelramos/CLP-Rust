@@ -975,31 +975,33 @@ impl Workbench {
                 self.show_shortcuts = true;
             }
         }
-        // The Text tab is not Ladder, but the edit shortcuts documented for it apply the
-        // text first and then run the same commands as the menu and palette.
+        // Only the program editor routes its editing keys to the project history.
+        // Leave them in egui's input queue for filters, address fields and other editors.
         if self.page == Page::Text {
-            let redo = ctx.input_mut(|i| {
-                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z)
-                    || i.consume_key(egui::Modifiers::COMMAND, Key::Y)
-            });
-            let undo = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Z));
-            let new_rung = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
-            if undo || redo || new_rung {
-                if !self.commit_text() {
-                    return;
-                }
-                self.page = Page::Ladder;
-                if undo {
-                    self.edit_history(true);
-                } else if redo {
-                    self.edit_history(false);
-                } else {
-                    self.editor.add_rung();
-                }
-                self.source = formatted_program(&self.editor.project);
-                self.edited();
+            if !self
+                .source_id
+                .is_some_and(|id| ctx.memory(|m| m.has_focus(id)))
+            {
                 return;
             }
+            let command = egui::Modifiers::COMMAND;
+            let action = ctx.input_mut(|i| {
+                if i.consume_key(command | egui::Modifiers::SHIFT, Key::Z)
+                    || i.consume_key(command, Key::Y)
+                {
+                    Some(CommandAction::Redo)
+                } else if i.consume_key(command, Key::Z) {
+                    Some(CommandAction::Undo)
+                } else if i.consume_key(command, Key::Enter) {
+                    Some(CommandAction::AddRung)
+                } else {
+                    None
+                }
+            });
+            if let Some(action) = action {
+                self.execute_command(ctx, action);
+            }
+            return;
         }
         if ctx.egui_wants_keyboard_input() || self.page != Page::Ladder {
             return;
