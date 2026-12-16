@@ -1,5 +1,6 @@
-//! Findings from CLP-Tester round 12, kept ignored until the owners fix them.
-//! Run with `cargo test -p clp-scenario --test tester_round12_findings -- --ignored`.
+//! Regression tests for the CLP-Tester round 12 findings, both fixed: power return reapplies the
+//! initial tag values in every mode (T-46), and a power loss during Pause or Step returns the PLC
+//! still paused (T-47).
 use clp_core::{Mode, ProcessImage, Value};
 use clp_plant::Fault;
 use clp_scenario::{Project, Simulation, TagMeta, Variable};

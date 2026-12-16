@@ -230,7 +230,7 @@ Renomear uma tag é uma operação do projeto, `Project::rename_tag` em `clp-sce
 
 - **T-46.** O retorno da energia é uma partida a quente em qualquer modo, não só em RUN: `Simulation::inject` põe o CLP de volta no modo que ele tinha (`Plc::set_mode`) e chama `Simulation::warm_start`, a mesma função que `Simulation::mode` usa ao entrar em RUN. Ela zera o não retentivo, mantém o `retain` e reaplica os valores iniciais das tags, sem rodar scan. Assim um CLP que voltou em STOP ou PROGRAM já mostra os valores iniciais, e o RUN seguinte parte deles. Entrar em RUN e reiniciar a memória a quente são dois passos separados.
 - **T-47.** Se a energia cai com o CLP em RUN e pausado (Pausa ou Passo), ele volta em RUN pausado (`Plc::paused`), sem rodar scan no tick. A barra e o menu leem `Plc::paused`, então mostram Pausa e Retomar sem mudança na interface. Quem pediu RUN com a planta sem energia não volta pausado.
-- **D-32.** O servidor Modbus somente leitura responde exceção 01 (função ilegal) a qualquer função de escrita (05, 06, 0F, 10), e a ponte (`modbus/guard.rs`) verifica o modo antes de validar o campo de dados: bobina com valor `0x1234` recebe 01 em somente leitura e 03 com `--write`, como antes. A conexão continua aberta nos dois casos.
+- **D-32.** O servidor Modbus somente leitura responde exceção 01 (função ilegal) a qualquer função de escrita (05, 06, 15 e 16), e a ponte (`modbus/guard.rs`) verifica o modo antes de validar o campo de dados: bobina com valor `0x1234` recebe 01 em somente leitura e 03 com `--write`, como antes. A conexão continua aberta nos dois casos.
 
 ## Planta ampliada e rótulos
 
