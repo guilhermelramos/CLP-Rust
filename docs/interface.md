@@ -95,6 +95,7 @@ Cerca de cinco segundos depois de uma alteração, procure **Rascunho salvo** na
 
 ### Limites da versão web
 
+- **Tamanho da tela.** Use um computador ou tablet na horizontal com pelo menos **920 × 620 px** de área útil no navegador. Em janelas menores, um aviso aparece acima da bancada. Arraste para o lado para alcançar o painel Planta ou para cima para ver a barra de estado. Um toque curto continua acionando os comandos.
 - **Dados locais.** Volte ao mesmo site no mesmo perfil do navegador. As abas compartilham um único rascunho, então edite em uma por vez. Você pode perder o progresso e o rascunho ao limpar os dados do site ou fechar uma sessão privada. Bloqueios de armazenamento ou falta de espaço podem impedir a gravação. Use **Ctrl+S** e confira o arquivo `.ron` baixado antes de fechar a aba.
 - **Leitores de tela.** O navegador apresenta a bancada como uma área de desenho (canvas). Menus, botões, rótulos, aulas e cartas ainda não aparecem como itens individuais para leitores de tela. O leitor pode anunciar apenas a área de desenho ou um campo sem nome, mesmo quando você usa os atalhos do teclado.
 

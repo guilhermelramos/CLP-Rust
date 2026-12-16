@@ -80,6 +80,8 @@ cargo run --locked -p clp-cli -- run examples/scenarios/motor.toml --no-trace
 
 ### Usar no navegador
 
+Use um computador ou tablet na horizontal. A bancada precisa de **920 × 620 px** de área útil no navegador para aparecer inteira. Em janelas menores, arraste para o lado ou use as barras de rolagem para acessar os outros painéis.
+
 Na raiz do projeto, instale o alvo WebAssembly e a versão do `wasm-bindgen-cli` que corresponde ao `Cargo.lock`. Gere a página e sirva a pasta localmente com Python 3.
 
 ```text
