@@ -81,6 +81,39 @@ fn structural_edits_restore_nested_branches_and_history() -> TestResult {
 }
 
 #[test]
+fn editor_keeps_one_thousand_changes_in_history() -> TestResult {
+    let mut e = Editor::new(Project::free("Histórico", "iec")?);
+    for i in 0..1000 {
+        e.change(|project, _| {
+            project.tags.insert("COUNT".into(), i.to_string());
+        });
+    }
+    assert_eq!(e.project.tags.get("COUNT").map(String::as_str), Some("999"));
+    for _ in 0..1000 {
+        assert!(e.can_undo());
+        e.history(true);
+    }
+    assert!(!e.can_undo());
+    assert_eq!(e.project.tags.get("COUNT"), None);
+    for _ in 0..1000 {
+        assert!(e.can_redo());
+        e.history(false);
+    }
+    assert_eq!(e.project.tags.get("COUNT").map(String::as_str), Some("999"));
+
+    e.change(|project, _| {
+        project.tags.insert("COUNT".into(), "1000".into());
+    });
+    for _ in 0..1000 {
+        assert!(e.can_undo());
+        e.history(true);
+    }
+    assert!(!e.can_undo());
+    assert_eq!(e.project.tags.get("COUNT").map(String::as_str), Some("0"));
+    Ok(())
+}
+
+#[test]
 fn breakpoints_recompile_and_exercise_mode() -> TestResult {
     let mut app = Workbench::from_lesson("motor")?;
     app.toggle_breakpoint(0);

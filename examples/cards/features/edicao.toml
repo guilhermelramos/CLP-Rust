@@ -5,7 +5,7 @@ id = "desfazer"
 name = "Desfazer"
 category = "Edição"
 summary = "Volta a última alteração feita no programa Ladder."
-description = "Desfaz a alteração mais recente no programa Ladder, como inserir, mover ou remover um elemento. O histórico cobre edições do programa, não comandos da planta nem forçamentos. Se você estiver na aba Texto, a bancada aplica o texto antes de desfazer. O botão fica desabilitado quando não há nada para desfazer."
+description = "Desfaz a alteração mais recente no programa Ladder, como inserir, mover ou remover um elemento. O histórico cobre edições do programa, não comandos da planta nem forçamentos. Se você estiver na aba Texto, a bancada aplica o texto antes de desfazer. O botão fica desabilitado quando não há nada para desfazer. O histórico guarda até 1000 alterações; além disso, as mais antigas saem da pilha."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Clique em Desfazer na barra ou use Editar > Desfazer (Ctrl+Z)." },
 ]
@@ -27,7 +27,7 @@ id = "refazer"
 name = "Refazer"
 category = "Edição"
 summary = "Refaz a alteração que você acabou de desfazer."
-description = "Volta uma alteração que tinha sido desfeita com Desfazer, na ordem inversa. Uma nova edição no programa limpa a pilha de refazer. O botão fica desabilitado quando não há alteração desfeita para recuperar."
+description = "Volta uma alteração que tinha sido desfeita com Desfazer, na ordem inversa. Uma nova edição no programa limpa a pilha de refazer. O botão fica desabilitado quando não há alteração desfeita para recuperar. O histórico de refazer também guarda até 1000 alterações."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Clique em Refazer na barra ou use Editar > Refazer (Ctrl+Y)." },
 ]
