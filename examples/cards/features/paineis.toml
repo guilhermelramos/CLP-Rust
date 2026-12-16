@@ -267,7 +267,7 @@ id = "painel_visao_eletrica"
 name = "Painel Visão elétrica"
 category = "Exibir"
 summary = "Mostra o esquema elétrico da planta com contatos, bobinas e força."
-description = "A Visão elétrica desenha o que um eletricista veria no painel, com as mesmas tags da planta e do Ladder. Ela tem as abas Painel de comando, Diagrama de comando e, quando a planta tem motor, Força com o circuito trifásico e a partida estrela-triângulo. Os fios acendem quando há corrente e cada contato aparece fechado exatamente quando o sinal vale 1, então você acompanha a simulação no esquema. O painel nasce oculto: abra pelo botão do painel Planta, por Exibir > Painéis ou pelo Ctrl+K."
+description = "A Visão elétrica desenha o que um eletricista veria no painel, com as mesmas tags da planta e do Ladder. Ela tem as abas Painel de comando, Diagrama de comando e, quando a planta tem contator principal (saída `main`), como Partida direta e Estrela-triângulo, Força com o circuito trifásico e a partida estrela-triângulo. Os fios acendem quando há corrente e cada contato aparece fechado exatamente quando o sinal vale 1, então você acompanha a simulação no esquema. O painel nasce oculto: abra pelo botão do painel Planta, por Exibir > Painéis ou pelo Ctrl+K."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Clique em Visão elétrica no painel Planta, escolha Exibir > Painéis > Visão elétrica ou procure o comando no Ctrl+K." },
 ]

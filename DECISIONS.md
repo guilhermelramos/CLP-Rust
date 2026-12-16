@@ -189,6 +189,10 @@ A ponte do T-18 guarda uma fila de respostas por conexão: a exceção 03 de um 
 
 No esquema elétrico e na Visão elétrica, um comando que liga em 1 e não é a emergência (NF) é desenhado como seletora, e não como botoeira: a botoeira repousa em 0 e volta sozinha, e a chave mantida fica onde o aluno a deixa. A regra usa o valor inicial da porta em vez de só o nome, então `automatic` (AUTO/MANUAL do forno) e `permit` (permissão do elevador) seguem a mesma regra, junto com os `sel_*`.
 
+## Atalhos globais valem no editor Texto; textos das cartas ajustados (D-16, D-17, D-18)
+
+F1, F5, F6, F10 e Ctrl+S/O/N/F continuam funcionando com o editor Texto focado, como nas IDEs industriais; só os atalhos de edição de uma tecla (I, N, B, Enter e setas) ficam presos ao campo de texto. As cartas dizem isso. A aba Força da Visão elétrica existe só nas plantas com contator principal (saída `main`), e o erro comum da carta Perfil do CLP agora fala do que ainda é verdade: trocar de perfil recompila na hora e leva a bancada para PROG.
+
 ## Planta ampliada e rótulos
 
 A planta ampliada é uma janela flutuante do egui, com um modo de tela cheia (Esc volta à janela), e não uma janela do sistema operacional: assim ela funciona igual no navegador (WASM) e deixa o Ladder à vista para o destaque cruzado. Zoom (Ctrl + roda, botões, Ajustar) e arrasto mexem só na câmera; a simulação, os comandos e as zonas de toque são os mesmos da barra lateral. Cada sensor e atuador ligado ganha um rótulo `TAG · endereço`, azul para entrada e laranja para saída. A tag vem da tabela de tags do projeto, o endereço sai do perfil ativo e as redes do Ladder que usam o endereço vêm das mesmas referências do editor. Os equipamentos de cada planta ficam numa tabela só (`plant_view/equipment.rs`): área de toque, nome em português e posição do rótulo, escolhida à mão para não cobrir os textos do desenho. O destaque cruzado reaproveita `hovered_address`: passar o mouse num contato, numa tag ou num rótulo acende o equipamento, e passar o mouse no equipamento pinta as redes que o usam (faixa azul na grade). A planta livre (`free`) desenha e nomeia os próprios dispositivos e não recebe rótulos.
