@@ -1,7 +1,7 @@
 use super::{Action, Error, Event, Project, Result, parse_initial_value};
 use clp_core::{Address, Area, Mode, Outcome, Plc, ProcessImage, Value};
 use clp_ladder::{Tags, compile_with_udts, resolve_typed, resolve_typed_with_index};
-use clp_plant::{Direction, Engine, Fault, IoPanel, Signals, Variation};
+use clp_plant::{Direction, Engine, Fault, IoKind, IoPanel, Signals, Variation};
 use clp_profiles::Profile;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -266,9 +266,50 @@ impl Simulation {
         self.write_outputs()
     }
 
+    /// Every position of the selector switch that `port` belongs to, `port` included; empty when
+    /// the port is not a selector position. This is the one place that knows which ports are
+    /// sibling positions: the Manual/Auto switch of the control panel lesson and each selector
+    /// device of a free panel. Only one position of a selector is closed at a time.
+    pub fn selector_positions(&self, port: &str) -> Vec<String> {
+        if let Some(panel) = &self.panel {
+            return panel
+                .elements
+                .iter()
+                .filter(|element| matches!(element.kind, IoKind::Selector { .. }))
+                .map(|element| element.ports())
+                .find(|ports| ports.iter().any(|p| p.name == port))
+                .map(|ports| ports.into_iter().map(|p| p.name).collect())
+                .unwrap_or_default();
+        }
+        match port {
+            "sel_manual" | "sel_auto" => vec!["sel_manual".into(), "sel_auto".into()],
+            _ => vec![],
+        }
+    }
+
+    /// Set a command of the plant. Closing a position of a selector opens the other positions
+    /// first, so no path (panel click, scenario event, Modbus write) leaves two closed.
+    pub fn set_control(&mut self, name: &str, value: Value) -> Result<()> {
+        if value == Value::Bool(true) {
+            for other in self.selector_positions(name) {
+                if other != name
+                    && self.plant.controls().get(other.as_str()) == Some(&Value::Bool(true))
+                {
+                    self.plant.set_control(&other, Value::Bool(false))?;
+                }
+            }
+        }
+        Ok(self.plant.set_control(name, value)?)
+    }
+
     pub fn input(&mut self, address: Address, value: Value) -> Result<()> {
-        if let Some((name, _)) = self.inputs.iter().find(|(_, addr)| *addr == address) {
-            self.plant.set_control(name, value)?;
+        if let Some(name) = self
+            .inputs
+            .iter()
+            .find(|(_, addr)| *addr == address)
+            .map(|(name, _)| name.clone())
+        {
+            self.set_control(&name, value)?;
             self.read_inputs()
         } else {
             Ok(self.plc.memory.set_input(address, value)?)

@@ -94,21 +94,28 @@ impl Workbench {
     }
 
     pub(super) fn control(&mut self, name: &str, v: Value) {
-        // Manual and Auto are opposite positions of the same selector: closing one opens the other.
-        let other = match name {
-            "sel_manual" => Some("sel_auto"),
-            "sel_auto" => Some("sel_manual"),
-            _ => None,
+        // Closing one position of a selector opens the others; the simulation owns that rule, so
+        // the panel, the scenario events and Modbus all agree. Here only the log is kept.
+        let opened: Vec<String> = if v == Value::Bool(true) {
+            let controls = self.sim.plant.controls();
+            self.sim
+                .selector_positions(name)
+                .into_iter()
+                .filter(|other| {
+                    other != name && controls.get(other.as_str()) == Some(&Value::Bool(true))
+                })
+                .collect()
+        } else {
+            vec![]
         };
-        if v == Value::Bool(true)
-            && self.editor.project.panel.is_none()
-            && let Some(other) = other
-            && self.sim.plant.controls().get(other) == Some(&Value::Bool(true))
-        {
-            self.control(other, Value::Bool(false));
-        }
-        let result = self.sim.plant.set_control(name, v);
+        let result = self.sim.set_control(name, v);
         if self.record_result(result).is_some() {
+            for other in opened {
+                self.log(
+                    format!("{} = {}", caption(&other), display(Value::Bool(false))),
+                    false,
+                );
+            }
             self.log(format!("{} = {}", caption(name), display(v)), false);
         }
     }
@@ -136,18 +143,7 @@ impl Workbench {
 
     /// Close one position of a free-panel selector and open its other positions.
     pub(super) fn select_control(&mut self, port: &str) {
-        let siblings: Vec<String> = self
-            .sim
-            .panel
-            .as_ref()
-            .and_then(|panel| {
-                panel
-                    .elements
-                    .iter()
-                    .find(|element| element.ports().iter().any(|p| p.name == port))
-                    .map(|element| element.ports().into_iter().map(|p| p.name).collect())
-            })
-            .unwrap_or_default();
+        let siblings = self.sim.selector_positions(port);
         for name in siblings {
             let desired = name == port;
             if self.sim.plant.controls().get(name.as_str()) != Some(&Value::Bool(desired)) {
