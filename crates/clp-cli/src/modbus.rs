@@ -1,4 +1,5 @@
 //! Virtual device. Each request sees a single, committed scan.
+mod guard;
 mod map;
 #[cfg(test)]
 mod tests;
@@ -16,10 +17,7 @@ use std::{
 use tokio::{net::TcpListener, time::MissedTickBehavior};
 use tokio_modbus::{
     ExceptionCode, Request, Response,
-    server::{
-        Service,
-        tcp::{Server, accept_tcp_connection},
-    },
+    server::{Service, tcp::Server},
 };
 
 struct Device {
@@ -75,7 +73,7 @@ impl Service for Device {
 async fn listen(listener: TcpListener, device: Arc<Device>) -> std::io::Result<()> {
     let connect = move |stream, peer| {
         let device = Arc::clone(&device);
-        async move { accept_tcp_connection(stream, peer, |_| Ok(Some(Arc::clone(&device)))) }
+        async move { Ok(Some((Arc::clone(&device), guard::guarded(stream, peer)))) }
     };
     Server::new(listener)
         .serve(&connect, |error| eprintln!("Conexão Modbus: {error}"))

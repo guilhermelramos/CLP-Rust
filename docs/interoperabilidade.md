@@ -39,7 +39,7 @@ A coluna de endereço usa o deslocamento de protocolo, com base zero. Se a IHM u
 
 As funções de escrita são 05, 06, 15 e 16, em decimal. Use a 16 para escrever valores de várias palavras inteiros e alinhados. DINT e REAL ocupam duas palavras, TIME ocupa quatro. A palavra mais significativa vem primeiro. INT e DINT usam complemento de dois e REAL usa IEEE 754 de 32 bits. A leitura de entradas considera o forçamento. Sensores ligados à planta e saídas estão protegidos contra escrita direta.
 
-O servidor verifica a requisição inteira antes de aplicar uma escrita múltipla. Rejeita quantidades inválidas, mudanças de faixa, NaN, infinito e escritas parciais. As leituras e escritas ocorrem entre scans. Os limites por requisição seguem a [especificação Modbus V1.1b3](https://www.modbus.org/docs/Modbus_Application_Protocol_V1_1b3.pdf).
+O servidor verifica a requisição inteira antes de aplicar uma escrita múltipla. Rejeita quantidades inválidas, mudanças de faixa, NaN, infinito e escritas parciais. As leituras e escritas ocorrem entre scans. Os limites por requisição seguem a [especificação Modbus V1.1b3](https://www.modbus.org/docs/Modbus_Application_Protocol_V1_1b3.pdf). Um campo de dados inválido (valor de bobina diferente de `FF00`/`0000`, byte count que não bate com a quantidade) recebe a exceção 03 e a conexão continua aberta.
 
 ## PLCopen XML
 

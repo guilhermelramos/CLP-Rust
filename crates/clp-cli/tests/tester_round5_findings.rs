@@ -74,7 +74,6 @@ fn ask(port: u16, pdu: &[u8]) -> std::io::Result<Vec<u8>> {
 }
 
 #[test]
-#[ignore = "T-18: Modbus TCP fecha a conexão em vez de responder exceção 03 para WriteSingleCoil inválido e WriteMultipleRegisters com byte count errado"]
 fn modbus_invalid_requests_answer_with_exception_instead_of_closing_the_connection() -> TestResult {
     let port = free_port()?;
     let _server = start_server(port)?;
