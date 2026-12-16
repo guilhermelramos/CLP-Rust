@@ -266,15 +266,11 @@ impl Editor {
 
     /// Adds a copied branch next to the current branch or to the selected parallel junction.
     pub(crate) fn paste_branch(&mut self, branch: Vec<Element>) -> Result<(), String> {
-        if self.selected.path.is_empty() {
-            let Some(Element::Parallel(paths)) = self.selected.element(&self.project.program)
-            else {
-                return Err("Selecione um ramo paralelo ou a junção para colar o ramo.".into());
-            };
+        if let Some(Element::Parallel(paths)) = self.selected.element(&self.project.program) {
+            let at = paths.len();
             if self.selected.path.len() + 1 + series_depth(&branch) > MAX_BRANCH_DEPTH {
                 return Err("Máximo de 32 níveis de ramos".into());
             }
-            let at = paths.len();
             let target = self.selected.clone();
             self.change(move |p, c| {
                 let Some(Element::Parallel(paths)) = target
@@ -283,7 +279,8 @@ impl Editor {
                 else {
                     return;
                 };
-                paths.insert(at.min(paths.len()), branch);
+                let at = at.min(paths.len());
+                paths.insert(at, branch);
                 let mut child = target.clone();
                 child.path.push((target.index, at));
                 child.index = 0;
@@ -293,6 +290,9 @@ impl Editor {
         }
         if self.selected.series(&self.project.program).is_none() {
             return Err("Selecione um ramo paralelo para colar o ramo.".into());
+        }
+        if self.selected.path.is_empty() {
+            return Err("Selecione um ramo paralelo ou a junção para colar o ramo.".into());
         }
         if self.selected.path.len() + series_depth(&branch) > MAX_BRANCH_DEPTH {
             return Err("Máximo de 32 níveis de ramos".into());

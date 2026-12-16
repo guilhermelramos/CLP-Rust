@@ -1080,24 +1080,28 @@ impl Workbench {
         }
     }
 
-    /// Desktop sends Ctrl+C/X/V as clipboard events (egui-winit or the browser); the web also
-    /// delivers the keys, so there the key path drives the app's internal clipboard.
+    /// Desktop sends Ctrl+C/X/V as clipboard events; the web fires paste events with the
+    /// system text and delivers the shortcuts as keys, where the app's internal clipboard applies.
     fn clipboard_shortcuts(&mut self, ctx: &egui::Context) -> bool {
+        let paste_text = ctx.input(|i| {
+            i.events.iter().find_map(|event| match event {
+                egui::Event::Paste(text) => Some(text.clone()),
+                _ => None,
+            })
+        });
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let (copy, cut, paste) = ctx.input(|i| {
+            let (copy, cut) = ctx.input(|i| {
                 let mut copy = false;
                 let mut cut = false;
-                let mut paste = false;
                 for event in &i.events {
                     match event {
                         egui::Event::Copy => copy = true,
                         egui::Event::Cut => cut = true,
-                        egui::Event::Paste(_) => paste = true,
                         _ => {}
                     }
                 }
-                (copy, cut, paste)
+                (copy, cut)
             });
             if cut {
                 self.cut_rung(ctx);
@@ -1107,10 +1111,10 @@ impl Workbench {
                 self.copy_rung(ctx);
                 return true;
             }
-            if paste {
-                self.paste_clipboard();
-                return true;
-            }
+        }
+        if let Some(text) = paste_text {
+            self.paste_from_text(&text);
+            return true;
         }
         let command = egui::Modifiers::COMMAND;
         if ctx.input_mut(|i| i.consume_key(command, Key::X)) {

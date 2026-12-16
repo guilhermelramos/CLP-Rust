@@ -432,7 +432,7 @@ outputs = [
 parameters = [
   { name = "Atalho", kind = "Teclado", description = "Ctrl+C copia a rede, Ctrl+X recorta, Ctrl+V cola e Ctrl+D duplica." },
   { name = "Onde fica", kind = "Menu", description = "Menu Editar, botão direito na grade, paleta Ctrl+K e ajuda de atalhos (F1)." },
-  { name = "Área de transferência", kind = "Dica", description = "A bancada usa uma área de transferência interna; ao copiar, o texto Ladder do item também vai para a área de transferência do sistema." },
+  { name = "Área de transferência", kind = "Dica", description = "A bancada usa uma área de transferência interna; ao copiar, o texto Ladder do item também vai para a área de transferência do sistema. Texto Ladder externo válido do mesmo perfil também pode ser colado; texto inválido ou de outro perfil é recusado com aviso, sem alterar o projeto." },
 ]
 common_errors = [
   "Apertar Ctrl+C esperando copiar só um elemento selecionado: o atalho copia a rede inteira; use Copiar elemento no botão direito ou no menu Editar.",

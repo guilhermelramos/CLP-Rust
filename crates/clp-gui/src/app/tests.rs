@@ -5957,11 +5957,13 @@ fn ladder_clipboard_rung_shortcuts_keep_comments_and_undo_as_one_step() -> TestR
     assert_eq!(app.editor.project.program, original);
     assert!(!app.editor.can_undo());
 
-    // Paste event puts a copy with its comment immediately below the selected rung.
+    // Paste event carrying that same Ladder text uses the internal typed copy.
     frame(
         &mut app,
         &ctx,
-        vec![egui::Event::Paste("outro texto qualquer".into())],
+        vec![egui::Event::Paste(
+            expected.trim_end_matches('\n').to_owned(),
+        )],
     );
     assert_eq!(app.editor.project.program.rungs.len(), 4);
     assert_eq!(app.editor.project.program.rungs[1], original.rungs[0]);
@@ -6012,6 +6014,156 @@ fn ladder_clipboard_rung_shortcuts_keep_comments_and_undo_as_one_step() -> TestR
     app.editor.selected = Cursor::root(0, 0);
     tap_shortcut(&mut app, &ctx, Key::C, egui::Modifiers::COMMAND);
     assert_eq!(app.clipboard, Some(Clip::Rung(original.rungs[0].clone())));
+    Ok(())
+}
+
+#[test]
+fn ladder_clipboard_external_text_is_validated_and_pasted() -> TestResult {
+    let project = clipboard_project(
+        "Texto externo",
+        "NO(A) COIL(LAMP) // Original\nNO(B) COIL(LAMP2)",
+    )?;
+    let mut app = Workbench::new(project)?;
+    app.mode(Mode::Program);
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.editor.selected = Cursor::root(0, 0);
+    let original = app.editor.project.program.clone();
+
+    // Invalid external text: clear Portuguese error, project untouched, no history entry.
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Paste("isto nao e ladder".into())],
+    );
+    assert_eq!(app.editor.project.program, original);
+    assert!(!app.editor.can_undo());
+    let notice = app.last_notice.clone().unwrap_or_default();
+    assert!(notice.contains("Não foi possível colar"), "{notice}");
+    assert!(notice.contains("Ladder"), "{notice}");
+
+    // Text from another dialect (SLC mnemonic under Siemens) is rejected the same way.
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Paste("XIC(A) OTE(LAMP)".into())],
+    );
+    assert_eq!(app.editor.project.program, original);
+    assert!(!app.editor.can_undo());
+    let notice = app.last_notice.clone().unwrap_or_default();
+    assert!(notice.contains("XIC"), "{notice}");
+    assert!(notice.contains("Siemens"), "{notice}");
+
+    // Valid Ladder text of the active profile pastes below the selected rung as one step.
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Paste("NO(C) COIL(LAMP3) // Externo".into())],
+    );
+    assert_eq!(app.editor.project.program.rungs.len(), 3);
+    assert_eq!(app.editor.project.program.rungs[1].comment, "Externo");
+    assert_eq!(app.editor.project.program.rungs[1].elements.len(), 2);
+    app.execute_command(&ctx, palette::CommandAction::Undo);
+    assert_eq!(app.editor.project.program, original);
+    assert!(!app.editor.can_undo());
+
+    // With an old internal copy, different external text must not paste the old copy.
+    app.execute_command(
+        &ctx,
+        palette::CommandAction::Edit(palette::EditCmd::CopyRung),
+    );
+    assert_eq!(app.clipboard, Some(Clip::Rung(original.rungs[0].clone())));
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Paste("isto nao e ladder".into())],
+    );
+    assert_eq!(app.editor.project.program, original);
+    assert!(!app.editor.can_undo());
+    assert_eq!(app.clipboard, Some(Clip::Rung(original.rungs[0].clone())));
+    frame(&mut app, &ctx, vec![egui::Event::Paste("   ".into())]);
+    assert_eq!(app.editor.project.program, original);
+    assert!(!app.editor.can_undo());
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Paste("NO(C) COIL(LAMP3) // Externo".into())],
+    );
+    assert_eq!(app.editor.project.program.rungs.len(), 3);
+    assert_eq!(app.editor.project.program.rungs[1].comment, "Externo");
+    app.execute_command(&ctx, palette::CommandAction::Undo);
+    assert_eq!(app.editor.project.program, original);
+    Ok(())
+}
+
+#[test]
+fn ladder_clipboard_branch_pastes_at_selected_nested_junction() -> TestResult {
+    let project = clipboard_project(
+        "Ramo aninhado",
+        "NO(A) { NO(B) { NO(C) | NO(D) } | NO(E) } COIL(LAMP)",
+    )?;
+    let mut app = Workbench::new(project)?;
+    app.mode(Mode::Program);
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let original = app.editor.project.program.clone();
+    let Element::Parallel(original_outer) = &original.rungs[0].elements[1] else {
+        return Err("missing outer parallel".into());
+    };
+    let Element::Parallel(original_inner) = &original_outer[0][1] else {
+        return Err("missing inner parallel".into());
+    };
+    let copied_branch = original_inner[0].clone();
+    let outer_second_branch = original_outer[1].clone();
+
+    // Copy the NO(C) branch inside the nested parallel junction.
+    app.editor.selected = Cursor {
+        rung: 0,
+        path: vec![(1, 0), (1, 0)],
+        index: 0,
+    };
+    app.execute_command(
+        &ctx,
+        palette::CommandAction::Edit(palette::EditCmd::CopyBranch),
+    );
+    assert_eq!(app.clipboard, Some(Clip::Branch(copied_branch.clone())));
+
+    // Select the nested junction itself and paste: the sibling goes into the inner junction.
+    app.editor.selected = Cursor {
+        rung: 0,
+        path: vec![(1, 0)],
+        index: 1,
+    };
+    app.execute_command(
+        &ctx,
+        palette::CommandAction::Edit(palette::EditCmd::PasteBranch),
+    );
+    let Element::Parallel(outer) = &app.editor.project.program.rungs[0].elements[1] else {
+        return Err("missing outer parallel".into());
+    };
+    assert_eq!(outer.len(), 2);
+    assert_eq!(outer[1], outer_second_branch);
+    let Element::Parallel(inner) = &outer[0][1] else {
+        return Err("missing inner parallel".into());
+    };
+    assert_eq!(inner.len(), 3);
+    assert_eq!(inner[2], copied_branch);
+    assert_eq!(
+        app.editor.selected,
+        Cursor {
+            rung: 0,
+            path: vec![(1, 0), (1, 2)],
+            index: 0,
+        }
+    );
+    app.execute_command(&ctx, palette::CommandAction::Undo);
+    assert_eq!(app.editor.project.program, original);
     Ok(())
 }
 

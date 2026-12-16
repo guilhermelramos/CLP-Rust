@@ -18,6 +18,29 @@ pub(super) fn initial_field(
     output
 }
 
+fn unsupported_instruction(diagram: &Diagram, profile: &Profile) -> Option<String> {
+    fn check(elements: &[Element], profile: &Profile) -> Option<String> {
+        for element in elements {
+            match element {
+                Element::Block { op, .. } if !profile.instructions.contains(op) => {
+                    return Some(op.clone());
+                }
+                Element::Block { .. } => {}
+                Element::Parallel(paths) => {
+                    if let Some(op) = paths.iter().find_map(|path| check(path, profile)) {
+                        return Some(op);
+                    }
+                }
+            }
+        }
+        None
+    }
+    diagram
+        .rungs
+        .iter()
+        .find_map(|rung| check(&rung.elements, profile))
+}
+
 impl Workbench {
     pub(super) fn editor_ui(&mut self, ui: &mut Ui) {
         let p = palette(ui);
@@ -569,8 +592,8 @@ impl Workbench {
             replace: false,
         });
     }
-    fn store_clipboard(&mut self, ctx: &egui::Context, clip: Clip) {
-        let rung = match &clip {
+    fn clipboard_text(&self, clip: &Clip) -> String {
+        let rung = match clip {
             Clip::Rung(rung) => rung.clone(),
             Clip::Element(element) => clp_ladder::Rung {
                 elements: vec![element.clone()],
@@ -581,8 +604,14 @@ impl Workbench {
                 comment: String::new(),
             },
         };
-        let text = Diagram { rungs: vec![rung] }.format_for_profile(&self.editor.project.profile);
-        ctx.copy_text(text.trim_end_matches('\n').to_owned());
+        Diagram { rungs: vec![rung] }
+            .format_for_profile(&self.editor.project.profile)
+            .trim_end_matches('\n')
+            .to_owned()
+    }
+    fn store_clipboard(&mut self, ctx: &egui::Context, clip: Clip) {
+        let text = self.clipboard_text(&clip);
+        ctx.copy_text(text);
         self.clipboard = Some(clip);
     }
 
@@ -634,6 +663,57 @@ impl Workbench {
                 false
             }
         }
+    }
+
+    /// Pastes text received from the system clipboard. If the text still matches the
+    /// internal copy, the typed clip (rung, element or branch) is pasted; otherwise the
+    /// Ladder text is parsed and checked against the active profile before changing anything.
+    pub(super) fn paste_from_text(&mut self, text: &str) -> bool {
+        let text = text.replace("\r\n", "\n");
+        if self
+            .clipboard
+            .as_ref()
+            .is_some_and(|clip| text.trim() == self.clipboard_text(clip))
+        {
+            return self.paste_clipboard();
+        }
+        if text.trim().is_empty() {
+            self.log("Nada para colar: a área de transferência está vazia.", true);
+            return false;
+        }
+        let profile = self.editor.project.profile.clone();
+        let diagram = match Diagram::parse_for_profile(&text, &profile) {
+            Ok(diagram) => diagram,
+            Err(error) => {
+                self.log(
+                    format!("Não foi possível colar: texto Ladder inválido ({error})."),
+                    true,
+                );
+                return false;
+            }
+        };
+        if let Some(op) = unsupported_instruction(&diagram, &profile) {
+            self.log(
+                format!(
+                    "Não foi possível colar: a instrução {op} não está disponível no perfil {}.",
+                    profile.name
+                ),
+                true,
+            );
+            return false;
+        }
+        if diagram.rungs.is_empty() {
+            self.log(
+                "Não foi possível colar: o texto não contém redes Ladder.",
+                true,
+            );
+            return false;
+        }
+        if !self.editor.paste_rungs(diagram.rungs) {
+            return false;
+        }
+        self.source = formatted_program(&self.editor.project);
+        true
     }
 
     pub(super) fn duplicate_rung(&mut self) -> bool {

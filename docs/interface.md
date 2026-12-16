@@ -76,7 +76,7 @@ Pressione **Ctrl+K**, digite **Nova tag** e tecle **Enter**. O painel **Tags** a
 
 ## Copie, recorte, cole e duplique no Ladder
 
-Selecione uma rede e use **Ctrl+C** para copiar, **Ctrl+X** para recortar, **Ctrl+V** para colar uma cópia logo abaixo da rede selecionada (com o comentário) e **Ctrl+D** para duplicar a rede. Para copiar e colar um elemento ou um ramo paralelo, use o botão direito na grade, o menu **Editar** ou a paleta **Ctrl+K** (*Copiar elemento*, *Colar elemento*, *Copiar ramo*, *Colar ramo*). A área de transferência interna funciona também no site; o texto copiado segue o formato Ladder da aba Texto. Recortar, colar e duplicar entram no histórico e podem ser desfeitos em um passo.
+Selecione uma rede e use **Ctrl+C** para copiar, **Ctrl+X** para recortar, **Ctrl+V** para colar uma cópia logo abaixo da rede selecionada (com o comentário) e **Ctrl+D** para duplicar a rede. Para copiar e colar um elemento ou um ramo paralelo, use o botão direito na grade, o menu **Editar** ou a paleta **Ctrl+K** (*Copiar elemento*, *Colar elemento*, *Copiar ramo*, *Colar ramo*). A área de transferência interna funciona também no site; o texto copiado segue o formato Ladder da aba Texto. Se você colar um texto Ladder externo válido do mesmo perfil, ele entra abaixo da rede selecionada; texto inválido ou de outro perfil é recusado com aviso e não altera o projeto. Recortar, colar e duplicar entram no histórico e podem ser desfeitos em um passo.
 
 ## Investigue uma mudança de sinal
 
