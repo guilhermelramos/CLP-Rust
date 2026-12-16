@@ -346,3 +346,33 @@ fn a_new_device_skips_the_addresses_that_existing_tags_already_name() -> Result<
     assert_eq!(wired, vec![("stop".to_owned(), "I0.5".to_owned())]);
     Ok(())
 }
+
+/// A saved project must agree with its plant: only `free` has a panel (T-15).
+#[test]
+fn a_project_file_must_agree_with_its_plant_about_the_panel() -> Result<(), Error> {
+    let mut motor = LESSONS
+        .iter()
+        .find(|l| l.id == "motor")
+        .ok_or_else(|| Error::Invalid("aula motor ausente".into()))?
+        .project()?;
+    motor.panel = Some(IoPanel {
+        elements: vec![IoElement::new("lamp", IoKind::Lamp)],
+    });
+    let err = Project::parse_ron(&motor.to_ron()?).err();
+    assert!(
+        err.is_some_and(|e| e.to_string().contains("não tem painel de E/S livre")),
+        "a ready plant with a panel is refused"
+    );
+    let mut free = Project::free("Bancada", "siemens")?;
+    free.panel = None;
+    let err = Project::parse_ron(&free.to_ron()?).err();
+    assert!(
+        err.is_some_and(|e| e.to_string().contains("precisa de um painel")),
+        "a free project without a panel is refused"
+    );
+    // The consistent shapes still load.
+    Project::parse_ron(&Project::free("Bancada", "siemens")?.to_ron()?)?;
+    motor.panel = None;
+    Project::parse_ron(&motor.to_ron()?)?;
+    Ok(())
+}

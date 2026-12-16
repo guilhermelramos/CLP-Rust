@@ -398,7 +398,21 @@ impl Project {
         let project: Self = ron::from_str(source).map_err(|e| Error::Project(e.to_string()))?;
         project.profile.validate()?;
         clp_ladder::validate_udts(&project.profile, &project.udts)?;
-        project.scenario()?;
+        let plant = project.scenario()?.plant.clone();
+        match (&project.panel, plant == FREE) {
+            (Some(_), false) => {
+                return Err(Error::Invalid(format!(
+                    "O projeto usa a planta pronta '{plant}', que não tem painel de E/S livre; \
+                     remova o painel ou troque a planta para 'free'"
+                )));
+            }
+            (None, true) => {
+                return Err(Error::Invalid(
+                    "O projeto livre precisa de um painel de E/S".into(),
+                ));
+            }
+            _ => {}
+        }
         if let Some(panel) = &project.panel {
             panel.validate()?;
         }
