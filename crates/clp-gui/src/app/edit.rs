@@ -464,6 +464,9 @@ impl Workbench {
     pub(super) fn edit_history(&mut self, undo: bool) {
         self.editor.history(undo);
         self.refresh_profile();
+        // Undo/Redo can change the wiring without changing the profile; the open
+        // wiring window must show the restored addresses instead of the undone ones.
+        self.wiring_edit.clone_from(&self.editor.project.wiring);
     }
 
     /// The status bar, grid and watches all read the compiled profile. A profile change
@@ -517,16 +520,22 @@ impl Workbench {
                             });
                     });
                 if ui.button("Aplicar fiação").clicked() {
-                    let mut project = self.editor.project.clone();
-                    project.wiring = self.wiring_edit.clone();
-                    let check = Simulation::new(&project);
-                    if self.record_result(check).is_some() {
-                        self.editor.change(|p, _| *p = project);
-                    }
+                    self.apply_wiring_edit();
                 }
             });
         if !open {
             self.wiring_open = false;
+        }
+    }
+
+    pub(super) fn apply_wiring_edit(&mut self) {
+        let result = wiring_update(&self.editor.project, &self.wiring_edit).and_then(|project| {
+            Simulation::new(&project)?;
+            Ok(project)
+        });
+        if let Some(project) = self.record_result(result) {
+            self.editor.change(|p, _| *p = project);
+            self.wiring_edit.clone_from(&self.editor.project.wiring);
         }
     }
 
@@ -1118,6 +1127,61 @@ pub(super) fn assist_operands(
         invalid,
         suggestions,
     }
+}
+
+/// Apply an edited wiring map to a copy of the project. Like `Project::rewire` on
+/// the free panel, each signal's own tag follows when it pointed at the old address.
+/// A moved tag cannot land on an address already named by another tag.
+fn wiring_update(
+    project: &Project,
+    edited: &BTreeMap<String, String>,
+) -> clp_scenario::Result<Project> {
+    let resolve = |tags: &BTreeMap<String, String>, token: &str| {
+        clp_ladder::resolve_typed(&project.profile, tags, &project.udts, token.trim())
+    };
+    let mut next = project.clone();
+    let mut wiring = BTreeMap::new();
+    let mut changed = Vec::new();
+    for (port, token) in edited {
+        let address = resolve(&project.tags, token)?;
+        let formatted = project.profile.format(address);
+        let tag = port.to_ascii_uppercase();
+        let old = project
+            .wiring
+            .get(port)
+            .and_then(|old| resolve(&project.tags, old).ok());
+        let follows = matches!(
+            (
+                old,
+                project
+                    .tags
+                    .get(&tag)
+                    .map(|current| resolve(&project.tags, current)),
+            ),
+            (Some(old), Some(Ok(current))) if old == current
+        );
+        if follows {
+            next.tags.insert(tag.clone(), formatted.clone());
+        }
+        if old != Some(address) {
+            changed.push((port.clone(), tag, address));
+        }
+        wiring.insert(port.clone(), formatted);
+    }
+    for (port, tag, address) in &changed {
+        let conflict = next.tags.iter().find_map(|(other, token)| {
+            (other != tag && resolve(&next.tags, token).ok() == Some(*address))
+                .then_some(other.clone())
+        });
+        if let Some(other) = conflict {
+            return Err(clp_scenario::Error::Invalid(format!(
+                "Conflito na fiação: {} já está ligado à tag {other}; a porta {port} precisa de outro endereço e a fiação não foi aplicada",
+                project.profile.format(*address)
+            )));
+        }
+    }
+    next.wiring = wiring;
+    Ok(next)
 }
 
 pub(super) fn hint(op: &str) -> &'static str {

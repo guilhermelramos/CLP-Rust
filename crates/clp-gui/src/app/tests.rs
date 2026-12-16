@@ -4363,6 +4363,90 @@ fn wiring_window_opens_and_closes_with_escape() -> TestResult {
     assert!(!app.wiring_open);
     Ok(())
 }
+
+#[test]
+fn lesson_wiring_apply_moves_signal_tag_and_undoes_both_in_one_step() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let before = app.editor.revision;
+    app.wiring_edit.insert("start".into(), "I0.5".into());
+    app.apply_wiring_edit();
+    assert_eq!(
+        app.editor.project.wiring.get("start").map(String::as_str),
+        Some("I0.5")
+    );
+    assert_eq!(
+        app.editor.project.tags.get("START").map(String::as_str),
+        Some("I0.5")
+    );
+    assert_eq!(
+        app.wiring_edit.get("start").map(String::as_str),
+        Some("I0.5")
+    );
+    assert_eq!(app.editor.revision, before + 1);
+    let sim = Simulation::new(&app.editor.project)?;
+    assert_eq!(
+        sim.links.get("start"),
+        Some(&app.editor.project.profile.address("I0.5")?)
+    );
+
+    app.edit_history(true);
+    assert_eq!(
+        app.editor.project.wiring.get("start").map(String::as_str),
+        Some("I0.0")
+    );
+    assert_eq!(
+        app.editor.project.tags.get("START").map(String::as_str),
+        Some("I0.0")
+    );
+    assert_eq!(
+        app.wiring_edit.get("start").map(String::as_str),
+        Some("I0.0")
+    );
+    assert_eq!(app.editor.revision, before);
+
+    app.edit_history(false);
+    assert_eq!(
+        app.editor.project.wiring.get("start").map(String::as_str),
+        Some("I0.5")
+    );
+    assert_eq!(
+        app.editor.project.tags.get("START").map(String::as_str),
+        Some("I0.5")
+    );
+    assert_eq!(
+        app.wiring_edit.get("start").map(String::as_str),
+        Some("I0.5")
+    );
+    Ok(())
+}
+
+#[test]
+fn lesson_wiring_apply_logs_conflict_without_changing_project() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    app.editor.change(|project, _| {
+        project.tags.insert("SPARE".into(), "I0.5".into());
+    });
+    let before = app.editor.project.clone();
+    let revision = app.editor.revision;
+    app.wiring_edit.insert("start".into(), "I0.5".into());
+    app.apply_wiring_edit();
+    assert_eq!(app.editor.project, before);
+    assert_eq!(app.editor.revision, revision);
+    assert_eq!(
+        app.wiring_edit.get("start").map(String::as_str),
+        Some("I0.5")
+    );
+    assert!(app.logs.iter().any(|entry| entry.warning
+        && entry.text.contains("Conflito na fiação")
+        && entry.text.contains("SPARE")));
+    assert!(
+        app.last_notice
+            .as_deref()
+            .is_some_and(|text| text.contains("SPARE"))
+    );
+    Ok(())
+}
+
 fn all_rendered_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
     shapes
         .iter()
