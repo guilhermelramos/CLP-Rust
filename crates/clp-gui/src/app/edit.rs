@@ -41,6 +41,49 @@ fn unsupported_instruction(diagram: &Diagram, profile: &Profile) -> Option<Strin
         .find_map(|rung| check(&rung.elements, profile))
 }
 
+fn semantic_errors(diagram: &Diagram, project: &Project) -> Vec<clp_ladder::Diagnostic> {
+    clp_ladder::diagnose_with_udts(diagram, &project.profile, &project.tags, &project.udts)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == clp_ladder::Severity::Error)
+        .collect()
+}
+
+/// First semantic error introduced by inserting `diagram` after `at`, as
+/// `(1-based pasted rung, message)`, ignoring errors already present in the project.
+fn pasted_semantic_error(
+    diagram: &Diagram,
+    project: &Project,
+    at: usize,
+) -> Option<(Option<usize>, String)> {
+    let inserted = diagram.rungs.len();
+    let mut candidate = project.program.clone();
+    candidate
+        .rungs
+        .splice(at..at, diagram.rungs.iter().cloned());
+    let mut baseline = semantic_errors(&project.program, project);
+    for error in semantic_errors(&candidate, project) {
+        if let Some(rung) = error.rung
+            && rung >= at
+            && rung < at + inserted
+        {
+            return Some((Some(rung - at + 1), error.message));
+        }
+        let mapped = match error.rung {
+            Some(rung) if rung >= at + inserted => Some(rung - inserted),
+            other => other,
+        };
+        if let Some(index) = baseline
+            .iter()
+            .position(|old| old.rung == mapped && old.message == error.message)
+        {
+            baseline.remove(index);
+            continue;
+        }
+        return Some((None, error.message));
+    }
+    None
+}
+
 impl Workbench {
     pub(super) fn editor_ui(&mut self, ui: &mut Ui) {
         let p = palette(ui);
@@ -709,6 +752,23 @@ impl Workbench {
             self.log(
                 format!(
                     "O texto colado não é Ladder válido para o perfil {}: nenhuma rede encontrada.",
+                    profile.name
+                ),
+                true,
+            );
+            return false;
+        }
+        let len = self.editor.project.program.rungs.len();
+        let at = if len == 0 {
+            0
+        } else {
+            (self.editor.selected.rung + 1).min(len)
+        };
+        if let Some((rung, message)) = pasted_semantic_error(&diagram, &self.editor.project, at) {
+            let location = rung.map_or_else(String::new, |rung| format!("Rede {rung}: "));
+            self.log(
+                format!(
+                    "O texto colado não é Ladder válido para o perfil {}: {location}{message}.",
                     profile.name
                 ),
                 true,

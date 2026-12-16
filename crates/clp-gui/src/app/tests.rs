@@ -6107,6 +6107,59 @@ fn ladder_clipboard_external_text_is_validated_and_pasted() -> TestResult {
 }
 
 #[test]
+fn ladder_clipboard_external_text_rejects_semantic_errors() -> TestResult {
+    let project = clipboard_project(
+        "Texto inválido semanticamente",
+        "NO(A) COIL(LAMP) // Original\nNO(B) COIL(LAMP2)",
+    )?;
+    let mut app = Workbench::new(project)?;
+    app.mode(Mode::Program);
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.editor.selected = Cursor::root(0, 0);
+    let original = app.editor.project.program.clone();
+
+    // Text that parses but fails compilation must not alter project or history.
+    for (bad, expected) in [
+        ("COIL()", "COIL"),
+        ("NO(A,B) COIL(LAMP)", "NO"),
+        ("NO(Z999) COIL(LAMP)", "Z999"),
+        ("TON(X)", "inválido"),
+        ("NO(C) COIL(LAMP3)\nCOIL()", "Rede 2"),
+    ] {
+        frame(&mut app, &ctx, vec![egui::Event::Paste(bad.into())]);
+        assert_eq!(app.editor.project.program, original, "{bad}");
+        assert!(!app.editor.can_undo(), "{bad}");
+        let notice = app.last_notice.clone().unwrap_or_default();
+        assert!(
+            notice.contains("O texto colado não é Ladder válido para o perfil"),
+            "{bad}: {notice}"
+        );
+        assert!(notice.contains("Siemens"), "{bad}: {notice}");
+        assert!(notice.contains(expected), "{bad}: {notice}");
+    }
+
+    // Multi-rung valid text pastes both rungs atomically and undo reverts both.
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Paste(
+            "NO(C) COIL(LAMP3) // Terceira\nNO(A) COIL(LAMP3) // Quarta".into(),
+        )],
+    );
+    assert_eq!(app.editor.project.program.rungs.len(), 4);
+    assert_eq!(app.editor.project.program.rungs[1].comment, "Terceira");
+    assert_eq!(app.editor.project.program.rungs[2].comment, "Quarta");
+    app.execute_command(&ctx, palette::CommandAction::Undo);
+    assert_eq!(app.editor.project.program, original);
+    assert!(!app.editor.can_undo());
+    Ok(())
+}
+
+#[test]
 fn ladder_clipboard_branch_pastes_at_selected_nested_junction() -> TestResult {
     let project = clipboard_project(
         "Ramo aninhado",
