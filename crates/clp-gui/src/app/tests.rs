@@ -334,6 +334,76 @@ fn industrial_brand_switches_terms_panels_headers_and_accent() -> TestResult {
 }
 
 #[test]
+fn profile_conversion_updates_status_and_ladder_before_run() -> TestResult {
+    use palette::CommandAction;
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.toggle_breakpoint(0);
+    for (action, profile, addresses, old) in [
+        (
+            CommandAction::Profile("slc"),
+            "slc",
+            ["I:0/0", "O:0/0", "B3:0/0"],
+            "siemens",
+        ),
+        (
+            CommandAction::Undo,
+            "siemens",
+            ["I0.0", "Q0.0", "M0.0"],
+            "slc",
+        ),
+        (
+            CommandAction::Redo,
+            "slc",
+            ["I:0/0", "O:0/0", "B3:0/0"],
+            "siemens",
+        ),
+    ] {
+        app.execute_command(&ctx, action);
+        let visible = all_rendered_texts(&frame(&mut app, &ctx, vec![]));
+        let expected = Profile::builtin(profile)?;
+        assert!(
+            visible.contains(&expected.name),
+            "status should show {}",
+            expected.name
+        );
+        assert!(!visible.contains(&Profile::builtin(old)?.name));
+        for address in addresses {
+            assert!(
+                visible.iter().any(|s| s.contains(address)),
+                "missing {address}"
+            );
+        }
+        assert!(!visible.iter().any(|s| s.contains("Alterações pendentes")));
+        assert_eq!(app.sim.profile, expected);
+        assert_eq!(app.sim.tags, app.editor.project.tags);
+        assert_eq!(app.wiring_edit, app.editor.project.wiring);
+        assert_eq!(app.look.brand(), brand::Brand::from_syntax(expected.syntax));
+        assert_eq!(app.source, formatted_program(&app.editor.project));
+        assert_eq!(app.sim.plc.mode(), Mode::Program);
+        assert_eq!(app.sim.plc.clock.scans, 0);
+        assert!(app.sim.plc.breakpoints.contains(&0));
+        assert!(!app.playing);
+        assert_eq!(app.dirty(), profile == "slc");
+    }
+
+    // CLIC has no space for the tank's analog output. A refusal leaves the current view usable.
+    let revision = app.editor.revision;
+    app.change_profile(Profile::builtin("clic")?);
+    assert_eq!(app.editor.revision, revision);
+    assert_eq!(app.sim.profile, Profile::builtin("slc")?);
+    assert_eq!(app.compiled, Some(revision));
+    assert!(app.last_notice.is_some());
+    app.mode(Mode::Run);
+    assert!(app.playing);
+    Ok(())
+}
+
+#[test]
 fn slc_brand_uses_rslogix_500_label_and_terms() -> TestResult {
     assert_eq!(
         brand::Brand::Slc.name(),

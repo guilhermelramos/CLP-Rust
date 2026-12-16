@@ -997,10 +997,10 @@ impl Workbench {
         }
         if mods.command {
             if pressed(Key::Z) {
-                self.editor.history(!mods.shift);
+                self.edit_history(!mods.shift);
             }
             if pressed(Key::Y) {
-                self.editor.history(false);
+                self.edit_history(false);
             }
             if pressed(Key::Enter) {
                 self.editor.add_rung();
