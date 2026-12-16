@@ -128,7 +128,8 @@ impl Project {
         Ok(assigned)
     }
 
-    /// Remove a device with its wiring and the tags that still point at its addresses.
+    /// Remove a device with its wiring and every tag that names one of its addresses, whatever the
+    /// tag is called now (it may have been renamed), so the addresses are free for the next device.
     pub fn remove_io(&mut self, name: &str) -> Result<()> {
         let panel = self.panel_mut()?;
         let at = panel
@@ -137,13 +138,24 @@ impl Project {
             .position(|e| e.name == name)
             .ok_or_else(|| Error::Invalid(format!("Dispositivo '{name}' não existe")))?;
         let element = panel.elements.remove(at);
-        for port in element.ports() {
-            let tag = port.name.to_ascii_uppercase();
-            if let Some(token) = self.wiring.remove(&port.name)
-                && self.tags.get(&tag) == Some(&token)
-            {
-                self.tags.remove(&tag);
-            }
+        let freed: BTreeSet<Address> = element
+            .ports()
+            .iter()
+            .filter_map(|port| self.wiring.remove(&port.name))
+            .filter_map(|token| resolve_typed(&self.profile, &self.tags, &self.udts, &token).ok())
+            .collect();
+        let orphans: Vec<String> = self
+            .tags
+            .iter()
+            .filter(|(_, token)| {
+                resolve_typed(&self.profile, &self.tags, &self.udts, token)
+                    .is_ok_and(|address| freed.contains(&address))
+            })
+            .map(|(tag, _)| tag.clone())
+            .collect();
+        for tag in orphans {
+            self.tags.remove(&tag);
+            self.tag_meta.remove(&tag);
         }
         Ok(())
     }

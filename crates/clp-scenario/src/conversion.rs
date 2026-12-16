@@ -138,3 +138,76 @@ impl Project {
         Ok(next)
     }
 }
+
+/// Rename the text of an assertion: every term is an operand, the rest is operators and spaces.
+fn rename_expression(source: &str, old: &str, new: &str, profile: &Profile) -> String {
+    let rename = |term: &str| clp_ladder::rename_operand(term, old, new, profile);
+    let mut start = 0;
+    let mut text = String::new();
+    for (offset, c) in source.char_indices() {
+        if c.is_whitespace() || "!<>=()&|".contains(c) {
+            text.push_str(&rename(&source[start..offset]));
+            text.push(c);
+            start = offset + c.len_utf8();
+        }
+    }
+    text.push_str(&rename(&source[start..]));
+    text
+}
+
+/// The new name of a key of `tag_meta` (a tag, one of its members or one of its elements).
+fn renamed_key(key: &str, old: &str, new: &str) -> Option<String> {
+    let rest = key.strip_prefix(old)?;
+    (rest.is_empty() || rest.starts_with(['.', '['])).then(|| format!("{new}{rest}"))
+}
+
+impl Project {
+    /// Rename a tag everywhere the project uses it: the program, the tag map, its comment and
+    /// initial value, the wiring, and each scenario's copies of the tags and the wiring, its
+    /// retained addresses, the targets of its events and its assertions. Nothing changes on error.
+    pub fn rename_tag(&mut self, old: &str, new: &str) -> Result<()> {
+        let mut next = self.clone();
+        clp_ladder::rename_tag(&mut next.program, &mut next.tags, &self.profile, old, new)?;
+        next.tag_meta = self
+            .tag_meta
+            .iter()
+            .map(|(key, meta)| {
+                (
+                    renamed_key(key, old, new).unwrap_or_else(|| key.clone()),
+                    meta.clone(),
+                )
+            })
+            .collect();
+        let profile = &self.profile;
+        let ports: BTreeSet<String> = self.wiring.keys().cloned().collect();
+        let operand = |token: &str| clp_ladder::rename_operand(token.trim(), old, new, profile);
+        for token in next.wiring.values_mut() {
+            *token = operand(token);
+        }
+        for s in &mut next.scenarios {
+            if let Some(value) = s.tags.remove(old) {
+                s.tags.insert(new.to_owned(), value);
+            }
+            for token in s.wiring.values_mut() {
+                *token = operand(token);
+            }
+            for token in &mut s.retain {
+                *token = operand(token);
+            }
+            for event in &mut s.events {
+                // A fault names a failure and a wired port names a signal; only a tag is renamed.
+                if !matches!(event.action, Action::Fault | Action::Clear)
+                    && !ports.contains(&event.target)
+                    && !s.wiring.contains_key(&event.target)
+                {
+                    event.target = operand(&event.target);
+                }
+            }
+            for check in &mut s.assertions {
+                check.expr = rename_expression(&check.expr, old, new, profile);
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+}
