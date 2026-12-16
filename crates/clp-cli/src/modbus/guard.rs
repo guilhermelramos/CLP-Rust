@@ -4,10 +4,11 @@
 //! count that does not match the quantity) and the server loop then closes the socket. The
 //! specification (V1.1b3, section 7) asks for exception 03 (Illegal Data Value) and a live
 //! connection. Each client socket therefore goes through a bridge: well-formed frames pass to the
-//! service unchanged, and an invalid data field is answered here.
-use std::net::SocketAddr;
+//! service unchanged, and an invalid data field is answered here. Replies leave in the order the
+//! requests arrived, as simple clients expect, even when one was answered by the bridge itself.
+use std::{collections::VecDeque, net::SocketAddr};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, duplex},
     net::TcpStream,
 };
 
@@ -96,8 +97,44 @@ pub(super) fn guarded(stream: TcpStream, peer: SocketAddr) -> DuplexStream {
     service
 }
 
-async fn relay(mut client: TcpStream, mut service: DuplexStream) -> std::io::Result<()> {
+/// Replies owed to the client, oldest first. `None` waits for the service; `Some` is ready.
+#[derive(Default)]
+struct Replies(VecDeque<Option<Vec<u8>>>);
+
+impl Replies {
+    fn expect_service(&mut self) {
+        self.0.push_back(None);
+    }
+
+    fn answer_now(&mut self, reply: Vec<u8>) {
+        self.0.push_back(Some(reply));
+    }
+
+    /// The service answers in the order it was asked, so its reply fills the oldest open slot.
+    fn service_replied(&mut self, reply: Vec<u8>) {
+        match self.0.iter_mut().find(|slot| slot.is_none()) {
+            Some(slot) => *slot = Some(reply),
+            None => self.0.push_back(Some(reply)),
+        }
+    }
+
+    /// Replies that can leave now without passing one that is still open.
+    fn ready(&mut self) -> Vec<Vec<u8>> {
+        let mut ready = vec![];
+        while let Some(Some(_)) = self.0.front() {
+            ready.extend(self.0.pop_front().flatten());
+        }
+        ready
+    }
+}
+
+async fn relay<C>(mut client: C, mut service: DuplexStream) -> std::io::Result<()>
+where
+    C: AsyncRead + AsyncWrite + Unpin,
+{
     let mut pending: Vec<u8> = vec![];
+    let mut produced: Vec<u8> = vec![];
+    let mut replies = Replies::default();
     let mut inbound = [0_u8; 2048];
     let mut outbound = [0_u8; 2048];
     loop {
@@ -119,8 +156,9 @@ async fn relay(mut client: TcpStream, mut service: DuplexStream) -> std::io::Res
                         Next::Frame(total) => {
                             let frame: Vec<u8> = pending.drain(..total).collect();
                             if has_illegal_data(&frame[HEADER..]) {
-                                client.write_all(&exception(&frame)).await?;
+                                replies.answer_now(exception(&frame).to_vec());
                             } else {
+                                replies.expect_service();
                                 service.write_all(&frame).await?;
                             }
                         }
@@ -132,8 +170,24 @@ async fn relay(mut client: TcpStream, mut service: DuplexStream) -> std::io::Res
                 if read == 0 {
                     return Ok(());
                 }
-                client.write_all(&outbound[..read]).await?;
+                produced.extend_from_slice(&outbound[..read]);
+                loop {
+                    match next_frame(&produced) {
+                        Next::Wait => break,
+                        Next::Raw => {
+                            client.write_all(&produced).await?;
+                            produced.clear();
+                            break;
+                        }
+                        Next::Frame(total) => {
+                            replies.service_replied(produced.drain(..total).collect());
+                        }
+                    }
+                }
             }
+        }
+        for reply in replies.ready() {
+            client.write_all(&reply).await?;
         }
     }
 }
@@ -180,5 +234,40 @@ mod tests {
     fn the_exception_echoes_transaction_unit_and_function() {
         let bytes = frame(&[0x05, 0x03, 0xE8, 0x12, 0x34]);
         assert_eq!(exception(&bytes), [0, 7, 0, 0, 0, 3, 1, 0x85, 3]);
+    }
+
+    #[tokio::test]
+    async fn replies_keep_the_order_of_the_requests() -> std::io::Result<()> {
+        let (mut client, client_end) = duplex(PIPE);
+        let (mut service, bridge_end) = duplex(PIPE);
+        let relaying = tokio::spawn(relay(client_end, bridge_end));
+        // Valid, invalid, valid: transactions 1, 2 and 3 in a single write.
+        let mut request = vec![];
+        for (tx, pdu) in [
+            (1_u8, [0x01, 0, 0, 0, 1]),
+            (2, [0x05, 0x03, 0xE8, 0x12, 0x34]),
+            (3, [0x01, 0, 0, 0, 1]),
+        ] {
+            let mut bytes = frame(&pdu);
+            bytes[1] = tx;
+            request.extend(bytes);
+        }
+        client.write_all(&request).await?;
+        // The service answers each request it receives with a one-coil read response.
+        let mut forwarded = [0_u8; 24];
+        service.read_exact(&mut forwarded).await?;
+        assert_eq!([forwarded[1], forwarded[13]], [1, 3]);
+        for tx in [1_u8, 3] {
+            service.write_all(&[0, tx, 0, 0, 0, 4, 1, 1, 1, 0]).await?;
+        }
+        let mut answers = [0_u8; 29];
+        client.read_exact(&mut answers).await?;
+        let order: Vec<u8> = [0, 10, 19].iter().map(|at| answers[at + 1]).collect();
+        assert_eq!(order, [1, 2, 3]);
+        assert_eq!(&answers[16..19], &[1, 0x85, 3]);
+        drop(client);
+        drop(service);
+        relaying.await.map_err(std::io::Error::other)??;
+        Ok(())
     }
 }
