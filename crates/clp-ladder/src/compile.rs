@@ -309,25 +309,59 @@ struct Compiler<'a> {
     instances: BTreeSet<Address>,
 }
 
-const PIN_CANDIDATES: [Area; 7] = [
+const DEFAULT_ORDER: [Area; 7] = [
+    Area::Real,
     Area::Output,
     Area::Word,
     Area::DWord,
-    Area::Real,
     Area::Time,
     Area::TimerQ,
     Area::CounterQ,
 ];
 
+const ORDINARY_MASK: u8 = 0b0001_1111;
+const INDEX_MASK: u8 = 0b0000_0110;
+const TIMER_MASK: u8 = 0b0010_0000;
+const COUNTER_MASK: u8 = 0b0100_0000;
+
+const LOCAL_STEP_LIMIT: usize = 16_384;
+const TOTAL_LOCAL_LIMIT: usize = 131_072;
+const COMPONENT_STEP_LIMIT: usize = 32_768;
+const TOTAL_STEP_LIMIT: usize = 131_072;
+
+fn area_bit(area: Area) -> u8 {
+    match area {
+        Area::Output => 1 << 0,
+        Area::Word => 1 << 1,
+        Area::DWord => 1 << 2,
+        Area::Real => 1 << 3,
+        Area::Time => 1 << 4,
+        Area::TimerQ => 1 << 5,
+        Area::CounterQ => 1 << 6,
+        _ => 0,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum IndexSlot {
+    Const(i64),
+    Fixed(Address),
+    Sym(usize),
+}
+
 #[derive(Clone, Copy)]
 enum Slot {
     Fixed(Operand),
-    Pin(usize),
-    ArrayIndex {
+    Sym(usize),
+    GlobalArray {
         base: Address,
         low: i32,
         high: i32,
-        pin: usize,
+        index: IndexSlot,
+    },
+    PinArray {
+        elem: usize,
+        index: IndexSlot,
     },
 }
 
@@ -335,7 +369,85 @@ struct PreparedElement<'a> {
     source: usize,
     op: &'a str,
     slots: Vec<Slot>,
-    order: Vec<Area>,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum SymKey {
+    Value(String),
+    Element(String),
+}
+
+struct SymInfo {
+    special_allowed: bool,
+    indexed: bool,
+    special: Option<u8>,
+    invalid: bool,
+}
+
+impl SymInfo {
+    fn domain(&self) -> u8 {
+        if self.invalid || (self.indexed && self.special.is_some()) {
+            0
+        } else if let Some(special) = self.special {
+            special
+        } else if self.indexed {
+            INDEX_MASK
+        } else {
+            ORDINARY_MASK
+        }
+    }
+}
+
+#[derive(Default)]
+struct SymbolTable {
+    ids: BTreeMap<SymKey, usize>,
+    symbols: Vec<SymInfo>,
+}
+
+impl SymbolTable {
+    fn value(&mut self, path: &str, pins: &[String]) -> usize {
+        let direct = !path.contains('.') && pins.iter().any(|pin| pin == path);
+        self.entry(SymKey::Value(path.to_string()), direct)
+    }
+
+    fn element(&mut self, path: &str) -> usize {
+        self.entry(SymKey::Element(path.to_string()), false)
+    }
+
+    fn entry(&mut self, key: SymKey, special_allowed: bool) -> usize {
+        if let Some(&id) = self.ids.get(&key) {
+            return id;
+        }
+        let id = self.symbols.len();
+        self.symbols.push(SymInfo {
+            special_allowed,
+            indexed: false,
+            special: None,
+            invalid: false,
+        });
+        self.ids.insert(key, id);
+        id
+    }
+
+    fn mark_indexed(&mut self, id: usize) {
+        if let Some(symbol) = self.symbols.get_mut(id) {
+            symbol.indexed = true;
+        }
+    }
+
+    fn require_special(&mut self, id: usize, mask: u8) {
+        let Some(symbol) = self.symbols.get_mut(id) else {
+            return;
+        };
+        if !symbol.special_allowed {
+            symbol.invalid = true;
+            return;
+        }
+        symbol.special = Some(match symbol.special {
+            Some(current) => current & mask,
+            None => mask,
+        });
+    }
 }
 
 fn token_prefix(token: &str) -> &str {
@@ -343,99 +455,224 @@ fn token_prefix(token: &str) -> &str {
     &token[..end]
 }
 
-fn pin_index(token: &str, pins: &[String]) -> Option<usize> {
+fn is_pin_path(token: &str, pins: &[String]) -> bool {
     let base = token_prefix(token);
-    pins.iter().position(|pin| pin == base)
+    pins.iter().any(|pin| pin == base)
 }
 
-fn collect_prepared<'a>(
-    elements: &'a [Element],
-    source: usize,
-    pins: &[String],
-    scratch: &mut Compiler<'_>,
-    out: &mut Vec<PreparedElement<'a>>,
-) -> Result<(), Error> {
-    for element in elements {
-        match element {
-            Element::Parallel(paths) => {
-                for path in paths {
-                    collect_prepared(path, source, pins, scratch, out)?;
-                }
+fn is_timer(op: &str) -> bool {
+    matches!(op, "TON" | "TOF" | "TP" | "RTO" | "TONR")
+}
+
+fn is_counter(op: &str) -> bool {
+    matches!(op, "CTU" | "CTD" | "CTUD")
+}
+
+struct Collector<'d, 'c> {
+    scratch: Compiler<'c>,
+    symbols: SymbolTable,
+    elements: Vec<PreparedElement<'d>>,
+}
+
+impl<'d, 'c> Collector<'d, 'c> {
+    fn index_slot(&mut self, inner: &str, pins: &[String]) -> Result<IndexSlot, Error> {
+        if let Some(value) = parse_const_index(inner) {
+            return Ok(IndexSlot::Const(value));
+        }
+        if is_pin_path(inner, pins) {
+            let id = self.symbols.value(inner, pins);
+            self.symbols.mark_indexed(id);
+            return Ok(IndexSlot::Sym(id));
+        }
+        let register = self.scratch.scalar(inner)?;
+        let kind = register.area.kind();
+        if !matches!(kind, DataType::Int | DataType::DInt) {
+            return Err(self.scratch.error(format!(
+                "Índice de array precisa ser INT ou DINT, não {kind:?}"
+            )));
+        }
+        Ok(IndexSlot::Fixed(register))
+    }
+
+    fn parse_arg(&mut self, arg: &str, pins: &[String]) -> Result<Slot, Error> {
+        if let Some(value) = literal(arg) {
+            return Ok(Slot::Fixed(Operand::Literal(value)));
+        }
+        if is_pin_path(arg, pins) {
+            let indexed = indexed_parts(arg).map_err(|error| self.scratch.error(error))?;
+            if let Some((base, inner)) = indexed {
+                let elem = self.symbols.element(base);
+                let index = self.index_slot(inner, pins)?;
+                return Ok(Slot::PinArray { elem, index });
             }
-            Element::Block { op, args } => {
-                scratch.rung = source + 1;
-                if matches!(
-                    op.as_str(),
-                    "JMP" | "CALL" | "RET" | "LABEL" | "USE" | "FB" | "SUBROUTINE" | "END"
-                ) {
-                    continue;
-                }
-                let mut slots = Vec::with_capacity(args.len());
-                for arg in args {
-                    if let Some(index) = pins.iter().position(|pin| pin == arg) {
-                        slots.push(Slot::Pin(index));
-                        continue;
-                    }
-                    if let Some(index) = pin_index(arg, pins) {
-                        // `Pin.Field`, `Pin[0]` and `Pin[Idx]` take the kind of the
-                        // actual pin value; the field/index is validated at USE.
-                        slots.push(Slot::Pin(index));
-                        continue;
-                    }
-                    let indexed = match indexed_parts(arg) {
-                        Ok(indexed) => indexed,
-                        Err(error) => return Err(scratch.error(error)),
-                    };
-                    if let Some((base, inner)) = indexed
-                        && let Some(pin) = pin_index(inner.trim(), pins)
-                    {
-                        let Some(decl) = scratch.arrays.get(base) else {
-                            return Err(scratch.error(format!("'{base}' não é um array declarado")));
-                        };
-                        slots.push(Slot::ArrayIndex {
-                            base: decl.base,
-                            low: decl.low,
-                            high: decl.high,
-                            pin,
-                        });
-                    } else if let Some(value) = literal(arg) {
-                        slots.push(Slot::Fixed(Operand::Literal(value)));
-                    } else {
-                        slots.push(Slot::Fixed(scratch.operand(arg)?));
-                    }
-                }
-                let mut hints = Vec::new();
-                for slot in &slots {
-                    if let Slot::Fixed(operand) = slot
-                        && let Ok(kind) = operand.kind()
-                        && !hints.contains(&kind)
-                    {
-                        hints.push(kind);
-                    }
-                }
-                let mut order = Vec::new();
-                for kind in &hints {
-                    for area in PIN_CANDIDATES {
-                        if area.kind() == *kind && !order.contains(&area) {
-                            order.push(area);
-                        }
-                    }
-                }
-                for area in PIN_CANDIDATES {
-                    if !order.contains(&area) {
-                        order.push(area);
-                    }
-                }
-                out.push(PreparedElement {
-                    source,
-                    op,
-                    slots,
-                    order,
+            let id = self.symbols.value(arg, pins);
+            return Ok(Slot::Sym(id));
+        }
+        let indexed = indexed_parts(arg).map_err(|error| self.scratch.error(error))?;
+        if let Some((base, inner)) = indexed {
+            let decl = self
+                .scratch
+                .arrays
+                .get(base)
+                .map(|decl| (decl.base, decl.low, decl.high));
+            if let Some((base_addr, low, high)) = decl
+                && is_pin_path(inner, pins)
+            {
+                let id = self.symbols.value(inner, pins);
+                self.symbols.mark_indexed(id);
+                return Ok(Slot::GlobalArray {
+                    base: base_addr,
+                    low,
+                    high,
+                    index: IndexSlot::Sym(id),
                 });
             }
         }
+        Ok(Slot::Fixed(self.scratch.operand(arg)?))
     }
-    Ok(())
+
+    fn collect(
+        &mut self,
+        elements: &'d [Element],
+        source: usize,
+        pins: &[String],
+    ) -> Result<(), Error> {
+        for element in elements {
+            match element {
+                Element::Parallel(paths) => {
+                    for path in paths {
+                        self.collect(path, source, pins)?;
+                    }
+                }
+                Element::Block { op, args } => {
+                    self.scratch.rung = source + 1;
+                    if matches!(
+                        op.as_str(),
+                        "JMP" | "CALL" | "RET" | "LABEL" | "USE" | "FB" | "SUBROUTINE" | "END"
+                    ) {
+                        continue;
+                    }
+                    let mut slots = Vec::with_capacity(args.len());
+                    for arg in args {
+                        slots.push(self.parse_arg(arg, pins)?);
+                    }
+                    if (is_timer(op) || is_counter(op))
+                        && let Some(&Slot::Sym(id)) = slots.first()
+                    {
+                        self.symbols.require_special(
+                            id,
+                            if is_timer(op) {
+                                TIMER_MASK
+                            } else {
+                                COUNTER_MASK
+                            },
+                        );
+                    }
+                    self.elements.push(PreparedElement { source, op, slots });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn candidate_order(slots: &[Slot]) -> Vec<Area> {
+    let mut hints = Vec::new();
+    for slot in slots {
+        if let Slot::Fixed(operand) = slot
+            && let Ok(kind) = operand.kind()
+            && !hints.contains(&kind)
+        {
+            hints.push(kind);
+        }
+    }
+    let mut order = Vec::with_capacity(DEFAULT_ORDER.len());
+    for kind in hints {
+        for area in DEFAULT_ORDER {
+            if area.kind() == kind && !order.contains(&area) {
+                order.push(area);
+            }
+        }
+    }
+    for area in DEFAULT_ORDER {
+        if !order.contains(&area) {
+            order.push(area);
+        }
+    }
+    order
+}
+
+fn element_variables(element: &PreparedElement<'_>) -> Vec<usize> {
+    let mut vars = Vec::new();
+    for slot in &element.slots {
+        match *slot {
+            Slot::Fixed(_) => {}
+            Slot::Sym(id) => push_unique(&mut vars, id),
+            Slot::PinArray { elem, index } => {
+                push_unique(&mut vars, elem);
+                if let IndexSlot::Sym(id) = index {
+                    push_unique(&mut vars, id);
+                }
+            }
+            Slot::GlobalArray { index, .. } => {
+                if let IndexSlot::Sym(id) = index {
+                    push_unique(&mut vars, id);
+                }
+            }
+        }
+    }
+    vars
+}
+
+fn push_unique(values: &mut Vec<usize>, value: usize) {
+    if !values.contains(&value) {
+        values.push(value);
+    }
+}
+
+fn find_root(parent: &mut [usize], mut value: usize) -> usize {
+    while parent[value] != value {
+        let next = parent[value];
+        parent[value] = parent[next];
+        value = parent[value];
+    }
+    value
+}
+
+fn join(parent: &mut [usize], left: usize, right: usize) {
+    let left = find_root(parent, left);
+    let right = find_root(parent, right);
+    if left != right {
+        parent[right] = left;
+    }
+}
+
+fn index_operand(index: IndexSlot, assignment: &[Option<Area>]) -> ArrayIndex {
+    match index {
+        IndexSlot::Const(value) => ArrayIndex::Const(value),
+        IndexSlot::Fixed(address) => ArrayIndex::Ref(address),
+        IndexSlot::Sym(id) => {
+            let area = assigned_area(assignment, id, Area::Word);
+            ArrayIndex::Ref(Address::new(area, 1_000_000 + id))
+        }
+    }
+}
+
+fn assigned_area(assignment: &[Option<Area>], id: usize, fallback: Area) -> Area {
+    assignment.get(id).copied().flatten().unwrap_or(fallback)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchOutcome {
+    Solved,
+    Unsat,
+    Limit,
+}
+
+struct ElementPlan {
+    element: usize,
+    vars: Vec<usize>,
+    choices: Vec<Vec<Area>>,
 }
 
 impl Compiler<'_> {
@@ -473,41 +710,30 @@ impl Compiler<'_> {
         for slot in &element.slots {
             match *slot {
                 Slot::Fixed(operand) => operands.push(operand),
-                Slot::Pin(index) => {
-                    let Some(area) = assignment[index] else {
-                        return Err(Error::Compile {
-                            rung: element.source + 1,
-                            reason: "Tipo de pino não resolvido".into(),
-                        });
-                    };
-                    operands.push(Operand::Ref(Address::new(area, 1_000_000 + index)));
+                Slot::Sym(id) => {
+                    let area = assigned_area(assignment, id, Area::Output);
+                    operands.push(Operand::Ref(Address::new(area, 1_000_000 + id)));
                 }
-                Slot::ArrayIndex {
+                Slot::GlobalArray {
                     base,
                     low,
                     high,
-                    pin,
+                    index,
                 } => {
-                    let Some(area) = assignment[pin] else {
-                        return Err(Error::Compile {
-                            rung: element.source + 1,
-                            reason: "Tipo de índice não resolvido".into(),
-                        });
-                    };
-                    let kind = area.kind();
-                    if !matches!(kind, DataType::Int | DataType::DInt) {
-                        return Err(Error::Compile {
-                            rung: element.source + 1,
-                            reason: format!(
-                                "Índice de array precisa ser INT ou DINT, não {kind:?}"
-                            ),
-                        });
-                    }
                     operands.push(Operand::Array(ArrayAccess {
                         base,
                         low,
                         high,
-                        index: ArrayIndex::Ref(Address::new(area, 1_000_000 + pin)),
+                        index: index_operand(index, assignment),
+                    }));
+                }
+                Slot::PinArray { elem, index } => {
+                    let area = assigned_area(assignment, elem, Area::Output);
+                    operands.push(Operand::Array(ArrayAccess {
+                        base: Address::new(area, 1_000_000 + elem),
+                        low: 0,
+                        high: 0,
+                        index: index_operand(index, assignment),
                     }));
                 }
             }
@@ -521,101 +747,267 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    fn find_assignment(
+    fn search_local(
         &self,
-        elements: &[PreparedElement<'_>],
-        position: usize,
+        element: &PreparedElement<'_>,
+        plan: &ElementPlan,
+        depth: usize,
         assignment: &mut [Option<Area>],
-        last_error: &mut Option<Error>,
-    ) -> bool {
-        if position == elements.len() {
-            return true;
-        }
-        let element = &elements[position];
-        let mut variables = Vec::new();
-        for slot in &element.slots {
-            let index = match *slot {
-                Slot::Pin(index) => Some(index),
-                Slot::ArrayIndex { pin, .. } => Some(pin),
-                Slot::Fixed(_) => None,
+        first_error: &mut Option<Error>,
+        steps: &mut usize,
+    ) -> SearchOutcome {
+        if depth == plan.vars.len() {
+            if *steps == 0 {
+                return SearchOutcome::Limit;
+            }
+            *steps -= 1;
+            return match self.check_prepared(element, assignment) {
+                Ok(()) => SearchOutcome::Solved,
+                Err(error) => {
+                    if first_error.is_none() {
+                        *first_error = Some(error);
+                    }
+                    SearchOutcome::Unsat
+                }
             };
-            if let Some(index) = index
-                && assignment[index].is_none()
-                && !variables.contains(&index)
-            {
-                variables.push(index);
+        }
+        let id = plan.vars[depth];
+        for &area in &plan.choices[depth] {
+            assignment[id] = Some(area);
+            let outcome =
+                self.search_local(element, plan, depth + 1, assignment, first_error, steps);
+            assignment[id] = None;
+            match outcome {
+                SearchOutcome::Solved | SearchOutcome::Limit => return outcome,
+                SearchOutcome::Unsat => {}
             }
         }
-        self.try_element(
-            elements, position, element, &variables, 0, assignment, last_error,
-        )
+        SearchOutcome::Unsat
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn try_element(
+    fn assign_component(
         &self,
-        elements: &[PreparedElement<'_>],
+        prepared: &[PreparedElement<'_>],
+        plans: &[ElementPlan],
+        group: &[usize],
         position: usize,
         element: &PreparedElement<'_>,
-        variables: &[usize],
+        unassigned: &[(usize, &[Area])],
         depth: usize,
         assignment: &mut [Option<Area>],
-        last_error: &mut Option<Error>,
-    ) -> bool {
-        if depth == variables.len() {
-            match self.check_prepared(element, assignment) {
-                Ok(()) => {
-                    return self.find_assignment(elements, position + 1, assignment, last_error);
-                }
-                Err(error) => {
-                    if last_error.is_none() {
-                        *last_error = Some(error);
-                    }
-                    return false;
-                }
+        first_error: &mut Option<Error>,
+        steps: &mut usize,
+    ) -> SearchOutcome {
+        if depth == unassigned.len() {
+            if *steps == 0 {
+                return SearchOutcome::Limit;
             }
+            *steps -= 1;
+            return match self.check_prepared(element, assignment) {
+                Ok(()) => self.solve_component(
+                    prepared,
+                    plans,
+                    group,
+                    position + 1,
+                    assignment,
+                    first_error,
+                    steps,
+                ),
+                Err(error) => {
+                    if first_error.is_none() {
+                        *first_error = Some(error);
+                    }
+                    SearchOutcome::Unsat
+                }
+            };
         }
-        let pin = variables[depth];
-        for &area in &element.order {
-            assignment[pin] = Some(area);
-            if self.try_element(
-                elements,
+        let (id, choices) = unassigned[depth];
+        for &area in choices {
+            assignment[id] = Some(area);
+            let outcome = self.assign_component(
+                prepared,
+                plans,
+                group,
                 position,
                 element,
-                variables,
+                unassigned,
                 depth + 1,
                 assignment,
-                last_error,
-            ) {
-                assignment[pin] = None;
-                return true;
+                first_error,
+                steps,
+            );
+            assignment[id] = None;
+            match outcome {
+                SearchOutcome::Unsat => {}
+                other => return other,
             }
         }
-        assignment[pin] = None;
-        false
+        SearchOutcome::Unsat
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn solve_component(
+        &self,
+        prepared: &[PreparedElement<'_>],
+        plans: &[ElementPlan],
+        group: &[usize],
+        position: usize,
+        assignment: &mut [Option<Area>],
+        first_error: &mut Option<Error>,
+        steps: &mut usize,
+    ) -> SearchOutcome {
+        if position == group.len() {
+            return SearchOutcome::Solved;
+        }
+        let plan = &plans[group[position]];
+        let element = &prepared[plan.element];
+        let mut unassigned: Vec<(usize, &[Area])> = Vec::new();
+        for (index, &id) in plan.vars.iter().enumerate() {
+            if assignment[id].is_none() {
+                let choices = plan.choices.get(index).map_or(&[][..], Vec::as_slice);
+                unassigned.push((id, choices));
+            }
+        }
+        self.assign_component(
+            prepared,
+            plans,
+            group,
+            position,
+            element,
+            &unassigned,
+            0,
+            assignment,
+            first_error,
+            steps,
+        )
     }
 
     fn validate_unused_block(&self, block: &crate::control::UnusedBlock) -> Result<(), Error> {
-        let mut scratch = self.validator();
-        let mut prepared = Vec::new();
+        let mut collector = Collector {
+            scratch: self.validator(),
+            symbols: SymbolTable::default(),
+            elements: Vec::new(),
+        };
         for row in &block.rows {
-            collect_prepared(
-                &row.elements,
-                row.source,
-                &block.pins,
-                &mut scratch,
-                &mut prepared,
-            )?;
+            collector.collect(&row.elements, row.source, &block.pins)?;
         }
-        let mut assignment = vec![None; block.pins.len()];
-        let mut last_error = None;
-        if self.find_assignment(&prepared, 0, &mut assignment, &mut last_error) {
-            return Ok(());
+        let domains: Vec<u8> = collector
+            .symbols
+            .symbols
+            .iter()
+            .map(SymInfo::domain)
+            .collect();
+        let mut plans = Vec::with_capacity(collector.elements.len());
+        for (index, element) in collector.elements.iter().enumerate() {
+            let vars = element_variables(element);
+            let order = candidate_order(&element.slots);
+            let choices = vars
+                .iter()
+                .map(|&id| {
+                    let domain = domains.get(id).copied().unwrap_or(0);
+                    order
+                        .iter()
+                        .copied()
+                        .filter(|&area| area_bit(area) & domain != 0)
+                        .collect::<Vec<Area>>()
+                })
+                .collect();
+            plans.push(ElementPlan {
+                element: index,
+                vars,
+                choices,
+            });
         }
-        Err(last_error.unwrap_or_else(|| Error::Compile {
-            rung: 1,
-            reason: "Corpo de FB inválido".into(),
-        }))
+        let mut assignment = vec![None; domains.len()];
+        let mut local_budget = TOTAL_LOCAL_LIMIT;
+        for plan in &plans {
+            let element = &collector.elements[plan.element];
+            if plan.choices.iter().any(Vec::is_empty) {
+                let error = self
+                    .check_prepared(element, &assignment)
+                    .err()
+                    .unwrap_or_else(|| Error::Compile {
+                        rung: element.source + 1,
+                        reason: "Tipo de pino inválido no corpo do FB".into(),
+                    });
+                return Err(error);
+            }
+            if plan.vars.is_empty() {
+                self.check_prepared(element, &assignment)?;
+                continue;
+            }
+            if local_budget == 0 {
+                continue;
+            }
+            let mut first_error = None;
+            let mut steps = LOCAL_STEP_LIMIT.min(local_budget);
+            let cap = steps;
+            let outcome = self.search_local(
+                element,
+                plan,
+                0,
+                &mut assignment,
+                &mut first_error,
+                &mut steps,
+            );
+            local_budget = local_budget.saturating_sub(cap - steps);
+            match outcome {
+                SearchOutcome::Solved | SearchOutcome::Limit => {}
+                SearchOutcome::Unsat => {
+                    return Err(first_error.unwrap_or_else(|| Error::Compile {
+                        rung: element.source + 1,
+                        reason: "Corpo de FB inválido".into(),
+                    }));
+                }
+            }
+        }
+        let mut parent: Vec<usize> = (0..domains.len()).collect();
+        for plan in &plans {
+            if let Some((&first, rest)) = plan.vars.split_first() {
+                for &other in rest {
+                    join(&mut parent, first, other);
+                }
+            }
+        }
+        let mut groups: Vec<(usize, Vec<usize>)> = Vec::new();
+        for (index, plan) in plans.iter().enumerate() {
+            if plan.vars.is_empty() {
+                continue;
+            }
+            let root = find_root(&mut parent, plan.vars[0]);
+            if let Some(group) = groups.iter_mut().find(|(value, _)| *value == root) {
+                group.1.push(index);
+            } else {
+                groups.push((root, vec![index]));
+            }
+        }
+        let mut total_budget = TOTAL_STEP_LIMIT;
+        for (_, group) in groups {
+            if group.len() == 1 || total_budget == 0 {
+                continue;
+            }
+            let mut steps = COMPONENT_STEP_LIMIT.min(total_budget);
+            let cap = steps;
+            let mut first_error = None;
+            let outcome = self.solve_component(
+                &collector.elements,
+                &plans,
+                &group,
+                0,
+                &mut assignment,
+                &mut first_error,
+                &mut steps,
+            );
+            total_budget = total_budget.saturating_sub(cap - steps);
+            if outcome == SearchOutcome::Unsat {
+                return Err(first_error.unwrap_or_else(|| Error::Compile {
+                    rung: 1,
+                    reason: "Corpo de FB inválido".into(),
+                }));
+            }
+        }
+        Ok(())
     }
 
     fn series(&mut self, elements: &[Element], depth: usize) -> Result<Vec<Node>, Error> {

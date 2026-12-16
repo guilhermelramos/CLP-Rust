@@ -1,5 +1,7 @@
-use clp_core::{Address, Area, Error as RuntimeError, Mode, Outcome, Plc, ProcessImage, Value};
-use clp_ladder::{Diagram, Tags, compile};
+use clp_core::{
+    Address, Area, DataType, Error as RuntimeError, Mode, Outcome, Plc, ProcessImage, Value,
+};
+use clp_ladder::{Diagram, Tags, UdtDef, UdtDefs, compile, compile_with_udts};
 use clp_profiles::Profile;
 use std::error::Error;
 
@@ -476,6 +478,56 @@ fn unused_fb_is_validated_without_creating_networks() -> Result {
         "{:#?}",
         compiled.diagnostics
     );
+    Ok(())
+}
+
+#[test]
+fn unused_fb_keeps_distinct_udt_fields_and_array_indices() -> Result {
+    let profile = Profile::builtin("siemens")?;
+    let motor: UdtDefs = [(
+        "Motor".into(),
+        UdtDef {
+            fields: [
+                ("Run".into(), DataType::Bool),
+                ("Speed".into(), DataType::Int),
+            ]
+            .into(),
+        },
+    )]
+    .into();
+    let tags: Tags = [("Data".into(), "ARRAY[0..3] OF INT AT MW0".into())].into();
+    let diagram: Diagram = "FB(Drive, M)\nNO(M.Run) MOVE(100, M.Speed)\nEND()\nFB(Indexed, Cfg)\nMOVE(2, Cfg.Idx)\nNO(Cfg.Enable) COIL(Q0.0)\nMOVE(7, Data[Cfg.Idx])\nEND()"
+        .parse()?;
+    let compiled = compile_with_udts(&diagram, &profile, &tags, &motor)?;
+    assert!(compiled.program.networks.is_empty());
+    assert_eq!(compiled.program.main_len, 0);
+    assert!(
+        compiled.diagnostics.is_empty(),
+        "{:#?}",
+        compiled.diagnostics
+    );
+    Ok(())
+}
+
+#[test]
+fn unused_fb_reports_deep_error_after_many_pins_without_search_explosion() -> Result {
+    let profile = Profile::builtin("siemens")?;
+    let invalid: Diagram = "FB(Many, A1, B1, A2, B2, A3, B3, A4, B4, Bad)\nNO(A1) COIL(B1)\nMOVE(A2, B2)\nMOVE(A3, B3)\nNO(A4) COIL(B4)\nADD(Bad, 1.0, Q0.0)\nEND()"
+        .parse()?;
+    let error = compile(&invalid, &profile, &Tags::new())
+        .err()
+        .ok_or("unused FB with a type error in the last rung must be rejected")?;
+    assert!(
+        error
+            .to_string()
+            .contains("ADD: Esperado Real, encontrado Bool"),
+        "{error}"
+    );
+    let valid: Diagram = "FB(Many, A1, B1, A2, B2, A3, B3, A4, B4, Bad)\nNO(A1) COIL(B1)\nMOVE(A2, B2)\nMOVE(A3, B3)\nNO(A4) COIL(B4)\nMOVE(1, Bad)\nEND()"
+        .parse()?;
+    let compiled = compile(&valid, &profile, &Tags::new())?;
+    assert!(compiled.program.networks.is_empty());
+    assert_eq!(compiled.program.main_len, 0);
     Ok(())
 }
 
