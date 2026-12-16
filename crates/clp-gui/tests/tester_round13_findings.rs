@@ -257,49 +257,66 @@ fn fast_control_chords_use_the_key_event_modifiers() -> Result<()> {
     .into())
 }
 
-/// T-49: at the minimum supported window (920x620) the Plant panel header draws the plant name
-/// from x=640 to x=815 while the "Visão elétrica" button covers x=731 to x=819, so only
-/// "Tanque li" of "Tanque liga-desliga" is readable (at 1024x700, "Tanque liga-d"); at 1920 the
-/// title fits. The full name must be readable: wrapped above the buttons, truncated with an
-/// ellipsis and tooltip, or with the buttons moved to another row.
+/// T-49: at the minimum supported window (920x620) the Plant panel header used to draw the plant
+/// name under the "Visão elétrica" button ("Tanque li" instead of "Tanque liga-desliga"), and
+/// long names such as "Estacionamento com vagas" and "Cruzamento com pedestre" still overlapped
+/// at 1240x800, 1280x720, 1366x768 and 1400x880. The full name must stay readable, wrapped in
+/// at most two lines (or elided with a tooltip if even two lines do not fit), never under the
+/// buttons.
 #[test]
 fn plant_panel_title_does_not_overlap_buttons_at_minimum_width() -> Result<()> {
-    let mut app = Workbench::from_lesson("tank")?;
     let ctx = egui::Context::default();
     Workbench::configure(&ctx);
     let mut failures: Vec<String> = Vec::new();
-    for (width, height) in [(920.0_f32, 620.0_f32), (1024.0, 700.0)] {
-        for _ in 0..4 {
-            frame(&mut app, &ctx, width, height, vec![]);
-        }
-        let shapes = frame(&mut app, &ctx, width, height, vec![]);
-        let title = panel_text_rect(&shapes, "Tanque liga-desliga");
-        let button = panel_text_rect(&shapes, "Visão elétrica");
-        let (Some(title), Some(button)) = (title, button) else {
-            failures.push(format!(
-                "em {width:.0}x{height:.0}: título presente={}, botão Visão elétrica presente={}",
-                title.is_some(),
-                button.is_some()
-            ));
-            continue;
-        };
-        let overlap = title.right() - button.left();
-        if overlap > 0.5 {
-            failures.push(format!(
-                "em {width:.0}x{height:.0}: o título ocupa x={:.0}..{:.0} e o botão Visão elétrica x={:.0}..{:.0} (sobreposição de {overlap:.0} px; só aparecem {:.0} px do nome, 'Tanque li' em vez de 'Tanque liga-desliga')",
-                title.left(),
-                title.right(),
-                button.left(),
-                button.right(),
-                (button.left() - title.left()).max(0.0)
-            ));
+    for (lesson, name) in [
+        ("tank", "Tanque liga-desliga"),
+        ("traffic", "Cruzamento com pedestre"),
+        ("parking", "Estacionamento com vagas"),
+        ("pneumatic", "Cilindros pneumáticos"),
+        ("elevator", "Elevador de três andares"),
+        ("mixer", "Misturador por batelada"),
+        ("diagnostic", "Diagnóstico da partida"),
+    ] {
+        let mut app = Workbench::from_lesson(lesson)?;
+        for (width, height) in [
+            (920.0_f32, 620.0_f32),
+            (1024.0, 700.0),
+            (1240.0, 800.0),
+            (1280.0, 720.0),
+            (1366.0, 768.0),
+            (1400.0, 880.0),
+        ] {
+            for _ in 0..4 {
+                frame(&mut app, &ctx, width, height, vec![]);
+            }
+            let shapes = frame(&mut app, &ctx, width, height, vec![]);
+            let title = panel_text_rect(&shapes, name);
+            let button = panel_text_rect(&shapes, "Visão elétrica");
+            let (Some(title), Some(button)) = (title, button) else {
+                failures.push(format!(
+                    "{lesson} em {width:.0}x{height:.0}: título {name:?} presente={}, botão Visão elétrica presente={}",
+                    title.is_some(),
+                    button.is_some()
+                ));
+                continue;
+            };
+            let overlap = title.right() - button.left();
+            if overlap > 0.5 {
+                failures.push(format!(
+                    "{lesson} em {width:.0}x{height:.0}: o título {name:?} ocupa x={:.0}..{:.0} e o botão Visão elétrica x={:.0}..{:.0} (sobreposição de {overlap:.0} px)",
+                    title.left(),
+                    title.right(),
+                    button.left(),
+                    button.right(),
+                ));
+            }
         }
     }
     if failures.is_empty() {
         return Ok(());
     }
     Err(format!(
-        "T-49: o nome da planta fica coberto pelos botões no painel Planta em janela mínima: {}",
+        "T-49: o nome da planta fica coberto pelos botões no painel Planta: {}",
         failures.join("; ")
     )
     .into())

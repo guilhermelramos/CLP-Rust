@@ -15,7 +15,17 @@ impl Workbench {
                         .scenario()
                         .map(|s| (s.name.to_string(), s.plant.to_string()))
                     {
-                        if ui.available_width() >= 360.0 {
+                        // Buttons keep their full width plus the row spacing; the title may only
+                        // use what is left, even for long plant names in wide windows.
+                        const HEADER_BUTTONS: f32 = 184.0;
+                        let available = ui.available_width();
+                        let natural_title = ui
+                            .fonts_mut(|fonts| {
+                                fonts.layout_no_wrap(name.clone(), bold(16.0), p.ink)
+                            })
+                            .size()
+                            .x;
+                        if natural_title + HEADER_BUTTONS <= available {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(label(&name, 16.0, p.ink));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -23,12 +33,12 @@ impl Workbench {
                                 });
                             });
                         } else {
-                            // Narrow panel: reserve the button row's width for the title, which
-                            // wraps in up to two lines (elided with a tooltip only if even two
-                            // lines do not fit) and stays left of the buttons instead of under
-                            // them, so the plant name is never covered and the panel keeps its
-                            // height close to the single-line header.
-                            let title_width = (ui.available_width() - 184.0).max(80.0);
+                            // Reserve the button row's width for the title, which wraps in up to
+                            // two lines (elided with a tooltip only if even two lines do not fit)
+                            // and stays left of the buttons instead of under them, so the plant
+                            // name is never covered and the panel keeps its height close to the
+                            // single-line header.
+                            let title_width = (available - HEADER_BUTTONS).max(80.0);
                             let mut job = egui::text::LayoutJob::simple(
                                 name.clone(),
                                 bold(16.0),
