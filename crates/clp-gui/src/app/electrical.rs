@@ -523,24 +523,7 @@ impl Workbench {
                 action: Action::None,
             });
         }
-        let text = match (motor.star_delta, state.k1, state.k2, state.k3) {
-            _ if state.tripped => {
-                "Relé térmico disparou: o comando abre K1 e o motor para até alguém rearmar."
-            }
-            (true, true, true, _) => {
-                "Partida em estrela: K1 e K2 fechados, cada bobina recebe a tensão reduzida (fase dividida por raiz de 3)."
-            }
-            (true, true, _, true) => {
-                "Em triângulo: K1 e K3 fechados, cada bobina recebe a tensão plena da linha."
-            }
-            (true, ..) => {
-                "Parado: nenhum contator de partida fechado, K1 e K2 ou K3 juntos ligam o motor."
-            }
-            (false, true, ..) => {
-                "Partida direta: K1 fechado leva as três fases ao motor (U1, V1 e W1)."
-            }
-            (false, false, ..) => "Parado: K1 aberto, o motor não recebe as três fases.",
-        };
+        let text = power_footer(motor.star_delta, state);
         ui.add_space(4.0);
         ui.label(label(text, 11.5, p.ink));
         self.electrical_hits(ui, hits);
@@ -893,11 +876,86 @@ impl Rungs<'_> {
     }
 }
 
+/// Footer of the power view: describes what the plant is really doing, including contactor
+/// conflict and an overload relay whose trip the program has not used to open K1.
+fn power_footer(star_delta: bool, state: PowerState) -> &'static str {
+    if star_delta && state.k2 && state.k3 {
+        return "Conflito estrela-triângulo: K2 e K3 fechados ao mesmo tempo curto-circuitam as bobinas; o motor fica parado até um dos contatores abrir.";
+    }
+    if state.tripped {
+        return if state.k1 {
+            "Sobrecarga: o relé térmico F1 disparou, mas K1 continua fechado e o motor segue girando; o comando precisa abrir K1 para parar."
+        } else {
+            "Sobrecarga: o relé térmico F1 disparou e K1 está aberto; o motor fica parado até alguém rearmar."
+        };
+    }
+    match (star_delta, state.k1, state.k2, state.k3) {
+        (true, true, true, false) => {
+            "Partida em estrela: K1 e K2 fechados, cada bobina recebe a tensão reduzida (fase dividida por raiz de 3)."
+        }
+        (true, true, false, true) => {
+            "Em triângulo: K1 e K3 fechados, cada bobina recebe a tensão plena da linha."
+        }
+        (true, true, ..) => {
+            "Parado: K1 fechado, mas K2 e K3 abertos; falta fechar um dos contatores de partida."
+        }
+        (true, false, ..) => "Parado: K1 aberto, o motor não recebe as três fases.",
+        (false, true, ..) => {
+            "Partida direta: K1 fechado leva as três fases ao motor (U1, V1 e W1)."
+        }
+        (false, false, ..) => "Parado: K1 aberto, o motor não recebe as três fases.",
+    }
+}
+
 fn op_text(op: &str) -> &'static str {
     match op {
         "NO" => "NA: fecha quando o sinal vale 1",
         "NC" => "NF: fecha quando o sinal vale 0",
         "P" => "borda de subida: fecha por um scan",
         _ => "borda de descida: fecha por um scan",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_footer_reports_conflict_and_overload_honestly() {
+        let base = PowerState {
+            supply: true,
+            k1: true,
+            k2: true,
+            k3: true,
+            tripped: false,
+        };
+        let conflict = power_footer(true, base);
+        assert!(conflict.contains("Conflito estrela-triângulo"));
+        assert!(!conflict.contains("Partida em estrela"));
+
+        let overload = power_footer(
+            false,
+            PowerState {
+                supply: true,
+                k1: true,
+                tripped: true,
+                ..PowerState::default()
+            },
+        );
+        assert!(overload.contains("K1 continua fechado"));
+        assert!(overload.contains("motor segue girando"));
+        assert!(!overload.contains("o comando abre K1 e o motor para"));
+
+        let stopped = power_footer(
+            false,
+            PowerState {
+                supply: true,
+                k1: false,
+                tripped: true,
+                ..PowerState::default()
+            },
+        );
+        assert!(stopped.contains("K1 está aberto"));
+        assert!(stopped.contains("fica parado"));
     }
 }

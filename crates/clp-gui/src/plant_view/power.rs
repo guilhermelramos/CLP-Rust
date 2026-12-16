@@ -393,7 +393,8 @@ impl Layout {
         }
     }
 
-    /// Whether current reaches the top terminals of the motor.
+    /// Whether the motor is turning. In star-delta, K2 and K3 closed together short the windings
+    /// and the plant model holds the motor stopped even though current reaches the terminals.
     pub fn running(&self, state: PowerState) -> bool {
         let live = self.live(state);
         let fed = self
@@ -401,7 +402,7 @@ impl Layout {
             .iter()
             .take(3)
             .all(|t| live.contains(&key(t.at)));
-        fed && (!self.star_delta || state.k2 || state.k3)
+        fed && (!self.star_delta || state.k2 != state.k3)
     }
 }
 
@@ -794,6 +795,30 @@ mod tests {
         assert!(l.running(delta));
         assert!(!l.running(PowerState { k1: true, ..base }));
         assert!(!l.running(PowerState { k1: false, ..star }));
+    }
+
+    #[test]
+    fn star_delta_conflict_stops_the_motor_but_a_tripped_relay_does_not() {
+        let l = layout(true, true);
+        let base = all_open();
+        let conflict = PowerState {
+            k1: true,
+            k2: true,
+            k3: true,
+            ..base
+        };
+        assert!(!l.running(conflict), "K2 and K3 together stop the motor");
+        let bypassed_overload = PowerState {
+            k1: true,
+            k2: true,
+            tripped: true,
+            ..base
+        };
+        assert!(
+            l.running(bypassed_overload),
+            "a tripped relay does not stop the motor while K1 stays closed"
+        );
+        assert!(!l.running(PowerState { k1: true, ..base }));
     }
 
     #[test]
