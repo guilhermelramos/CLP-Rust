@@ -190,3 +190,31 @@ fn warm_start_reapplies_tag_initial_values_to_non_retentive_cells() -> Result {
     assert!(lamp(&sim)?, "the TON runs with the initial PT of 100 ms");
     Ok(())
 }
+
+#[test]
+fn power_returning_is_a_warm_start_and_keeps_the_mode() -> Result {
+    let mut sim = simulation("NO(START) TON(T1, T#200ms) COIL(LAMP)", &[])?;
+    set_start(&mut sim, true)?;
+    ticks(&mut sim, 10)?;
+    sim.inject("power", Some(clp_plant::Fault::PowerLoss))?;
+    sim.inject("power", None)?;
+    assert_eq!(
+        sim.plc.mode(),
+        Mode::Run,
+        "the PLC returns to the mode it had"
+    );
+    ticks(&mut sim, 15)?;
+    assert!(!lamp(&sim)?, "the running timer began again with the power");
+    ticks(&mut sim, 10)?;
+    assert!(lamp(&sim)?);
+
+    sim.mode(Mode::Stop)?;
+    sim.inject("power", Some(clp_plant::Fault::PowerLoss))?;
+    sim.inject("power", None)?;
+    assert_eq!(
+        sim.plc.mode(),
+        Mode::Stop,
+        "a stopped PLC comes back stopped"
+    );
+    Ok(())
+}

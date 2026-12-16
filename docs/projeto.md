@@ -72,7 +72,7 @@ A aba lateral **Tags** centraliza a tabela de símbolos do projeto (nome, tipo, 
 
 ### Metadados e valores iniciais
 
-Cada tag (ou campo de UDT, como `Motor1.Speed`) aceita um **valor inicial** e um **comentário**. Os valores iniciais são aplicados ao abrir a simulação e em toda **partida a frio**; na **partida a quente**, endereços listados em `retain` mantêm o valor retido. Entradas ligadas a uma porta física continuam obedecendo ao sinal da planta, e bits de sistema não aceitam valor inicial.
+Cada tag (ou campo de UDT, como `Motor1.Speed`) aceita um **valor inicial** e um **comentário**. Os valores iniciais são aplicados ao abrir a simulação, na **partida a frio**, ao passar de STOP para RUN (inclusive pelo **Passo** saindo de STOP), na **partida a quente** e quando a energia volta depois de uma queda; a única exceção são os endereços listados em `retain`, que mantêm o valor retido (exceto na partida a frio). Entradas ligadas a uma porta física continuam obedecendo ao sinal da planta, e bits de sistema não aceitam valor inicial.
 
 ### Arrays
 

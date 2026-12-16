@@ -69,7 +69,6 @@ fn semaphore_checks_reject_missing_yellow_b() -> Result<()> {
 /// preset configured with an initial value becomes zero, so the timer fires on the first scan,
 /// unlike STOP->RUN and the Partida a quente command, which both reapply initial values.
 #[test]
-#[ignore = "T-43: power loss recovery does not reapply initial tag values"]
 fn power_loss_recovery_reapplies_initial_tag_values() -> Result<()> {
     let mut project = Project::free("Iniciais", "siemens")?;
     for (name, address) in [
