@@ -929,7 +929,10 @@ impl Workbench {
             }
             let has_tags = !self.editor.project.tags.is_empty();
             if ui
-                .add_enabled(has_tags, egui::Button::new("Renomear tag…").small())
+                .add_enabled(
+                    has_tags,
+                    egui::Button::new(self.look.term("Renomear tag…")).small(),
+                )
                 .on_hover_text("Troca o nome de uma tag no programa inteiro")
                 .clicked()
             {

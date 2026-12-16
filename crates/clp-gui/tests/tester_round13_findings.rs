@@ -1,5 +1,5 @@
-//! Findings from CLP-Tester round 13, kept ignored until the owners fix them.
-//! Run with `cargo test -p clp-gui --test tester_round13_findings -- --ignored`.
+//! Findings from CLP-Tester round 13, fixed and kept as regression tests.
+//! Run with `cargo test -p clp-gui --test tester_round13_findings`.
 use clp_gui::Workbench;
 use clp_scenario::Project;
 use eframe::egui;
@@ -171,19 +171,12 @@ fn select_first_element(app: &mut Workbench, ctx: &egui::Context) -> Result<()> 
     Ok(())
 }
 
-/// T-48: the Ladder shortcuts that use the global `input.modifiers` snapshot instead of the
-/// modifiers of the key event (`Ctrl+Z`, `Ctrl+Y`, `Ctrl+Enter`, `Ctrl+Delete`, `Ctrl+S`,
-/// `Ctrl+O`) read the modifier state left after the whole event batch. When Ctrl-down, the key
-/// and the key-up land in the same frame (fast typing, a slow frame, or automation such as the
-/// site test harness), `mods.command` is already false, so the key falls through to the
-/// unmodified shortcut: Ctrl+Z does not undo, Ctrl+Delete removes the selected element instead
-/// of the rung, Ctrl+Enter opens "Editar elemento" instead of adding a rung and Ctrl+O opens
-/// the COIL insert dialog instead of the file picker (verified on the site on 2026-12-16:
-/// `press('Ctrl+Z')` kept 6 rungs after a duplicate; `press('Ctrl+Delete')` removed the LIGA
-/// contact of rung 01 instead of the rung; `press('Control+O')` opened "Inserir elemento").
-/// The shortcuts must read the modifiers of their own key event, as Ctrl+C/X/V/D already do.
+/// T-48 regression: Ctrl+Z, Ctrl+Delete and Ctrl+Enter delivered in a single frame (modifiers,
+/// key-down and key-up together) must act as their chords, never fall through to the unmodified
+/// key. Before the fix the shortcuts read the end-of-frame global modifier snapshot instead of
+/// the modifiers of their own key event: Ctrl+Z did not undo, Ctrl+Delete removed the selected
+/// element instead of the rung and Ctrl+Enter opened "Editar elemento" instead of adding a rung.
 #[test]
-#[ignore = "T-48: Ctrl+Z/Ctrl+Delete/Ctrl+Enter fail or run the wrong action when the chord arrives in one frame"]
 fn fast_control_chords_use_the_key_event_modifiers() -> Result<()> {
     let mut failures: Vec<String> = Vec::new();
 
@@ -264,50 +257,66 @@ fn fast_control_chords_use_the_key_event_modifiers() -> Result<()> {
     .into())
 }
 
-/// T-49: at the minimum supported window (920x620) the Plant panel header draws the plant name
-/// from x=640 to x=815 while the "Visão elétrica" button covers x=731 to x=819, so only
-/// "Tanque li" of "Tanque liga-desliga" is readable (at 1024x700, "Tanque liga-d"); at 1920 the
-/// title fits. The full name must be readable: wrapped above the buttons, truncated with an
-/// ellipsis and tooltip, or with the buttons moved to another row.
+/// T-49: at the minimum supported window (920x620) the Plant panel header used to draw the plant
+/// name under the "Visão elétrica" button ("Tanque li" instead of "Tanque liga-desliga"), and
+/// long names such as "Estacionamento com vagas" and "Cruzamento com pedestre" still overlapped
+/// at 1240x800, 1280x720, 1366x768 and 1400x880. The full name must stay readable, wrapped in
+/// at most two lines (or elided with a tooltip if even two lines do not fit), never under the
+/// buttons.
 #[test]
-#[ignore = "T-49: plant panel title is covered by the buttons at 920x620 and 1024x700"]
 fn plant_panel_title_does_not_overlap_buttons_at_minimum_width() -> Result<()> {
-    let mut app = Workbench::from_lesson("tank")?;
     let ctx = egui::Context::default();
     Workbench::configure(&ctx);
     let mut failures: Vec<String> = Vec::new();
-    for (width, height) in [(920.0_f32, 620.0_f32), (1024.0, 700.0)] {
-        for _ in 0..4 {
-            frame(&mut app, &ctx, width, height, vec![]);
-        }
-        let shapes = frame(&mut app, &ctx, width, height, vec![]);
-        let title = panel_text_rect(&shapes, "Tanque liga-desliga");
-        let button = panel_text_rect(&shapes, "Visão elétrica");
-        let (Some(title), Some(button)) = (title, button) else {
-            failures.push(format!(
-                "em {width:.0}x{height:.0}: título presente={}, botão Visão elétrica presente={}",
-                title.is_some(),
-                button.is_some()
-            ));
-            continue;
-        };
-        let overlap = title.right() - button.left();
-        if overlap > 0.5 {
-            failures.push(format!(
-                "em {width:.0}x{height:.0}: o título ocupa x={:.0}..{:.0} e o botão Visão elétrica x={:.0}..{:.0} (sobreposição de {overlap:.0} px; só aparecem {:.0} px do nome, 'Tanque li' em vez de 'Tanque liga-desliga')",
-                title.left(),
-                title.right(),
-                button.left(),
-                button.right(),
-                (button.left() - title.left()).max(0.0)
-            ));
+    for (lesson, name) in [
+        ("tank", "Tanque liga-desliga"),
+        ("traffic", "Cruzamento com pedestre"),
+        ("parking", "Estacionamento com vagas"),
+        ("pneumatic", "Cilindros pneumáticos"),
+        ("elevator", "Elevador de três andares"),
+        ("mixer", "Misturador por batelada"),
+        ("diagnostic", "Diagnóstico da partida"),
+    ] {
+        let mut app = Workbench::from_lesson(lesson)?;
+        for (width, height) in [
+            (920.0_f32, 620.0_f32),
+            (1024.0, 700.0),
+            (1240.0, 800.0),
+            (1280.0, 720.0),
+            (1366.0, 768.0),
+            (1400.0, 880.0),
+        ] {
+            for _ in 0..4 {
+                frame(&mut app, &ctx, width, height, vec![]);
+            }
+            let shapes = frame(&mut app, &ctx, width, height, vec![]);
+            let title = panel_text_rect(&shapes, name);
+            let button = panel_text_rect(&shapes, "Visão elétrica");
+            let (Some(title), Some(button)) = (title, button) else {
+                failures.push(format!(
+                    "{lesson} em {width:.0}x{height:.0}: título {name:?} presente={}, botão Visão elétrica presente={}",
+                    title.is_some(),
+                    button.is_some()
+                ));
+                continue;
+            };
+            let overlap = title.right() - button.left();
+            if overlap > 0.5 {
+                failures.push(format!(
+                    "{lesson} em {width:.0}x{height:.0}: o título {name:?} ocupa x={:.0}..{:.0} e o botão Visão elétrica x={:.0}..{:.0} (sobreposição de {overlap:.0} px)",
+                    title.left(),
+                    title.right(),
+                    button.left(),
+                    button.right(),
+                ));
+            }
         }
     }
     if failures.is_empty() {
         return Ok(());
     }
     Err(format!(
-        "T-49: o nome da planta fica coberto pelos botões no painel Planta em janela mínima: {}",
+        "T-49: o nome da planta fica coberto pelos botões no painel Planta: {}",
         failures.join("; ")
     )
     .into())

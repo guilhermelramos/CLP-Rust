@@ -185,6 +185,87 @@ impl Brand {
                 Clic => "Eventos",
                 Iec => "Log",
             },
+            "Diagnósticos" => match self {
+                Clic => "Diagnósticos",
+                _ => "Diagnostics",
+            },
+            "Paleta de instruções" => match self {
+                Clic => "Paleta de instruções",
+                _ => "Instructions",
+            },
+            "Exercício" => match self {
+                Clic => "Exercício",
+                _ => "Exercise",
+            },
+            // The electrical view is intentionally neutral in Portuguese in every family.
+            "Visão elétrica" => "Visão elétrica",
+            "Linha" => match self {
+                Clic => "Linha",
+                _ => "Line",
+            },
+            "erro" => match self {
+                Clic => "erro",
+                _ => "error",
+            },
+            "erros" => match self {
+                Clic => "erros",
+                _ => "errors",
+            },
+            "aviso" => match self {
+                Clic => "aviso",
+                _ => "warning",
+            },
+            "avisos" => match self {
+                Clic => "avisos",
+                _ => "warnings",
+            },
+            "Erro" => match self {
+                Clic => "Erro",
+                _ => "Error",
+            },
+            "Aviso" => match self {
+                Clic => "Aviso",
+                _ => "Warning",
+            },
+            "Erros" => match self {
+                Clic => "Erros",
+                _ => "Errors",
+            },
+            "Avisos" => match self {
+                Clic => "Avisos",
+                _ => "Warnings",
+            },
+            "Atualizando…" => match self {
+                Clic => "Atualizando…",
+                _ => "Updating…",
+            },
+            "Analisando o programa…" => match self {
+                Clic => "Analisando o programa…",
+                _ => "Analyzing program…",
+            },
+            "Nenhum erro ou aviso encontrado." => match self {
+                Clic => "Nenhum erro ou aviso encontrado.",
+                _ => "No errors or warnings found.",
+            },
+            "Bloco" => match self {
+                Clic => "Bloco",
+                _ => "Block",
+            },
+            "Ramo" => match self {
+                Clic => "Ramo",
+                _ => "Branch",
+            },
+            "Voltar ao Ladder" => match self {
+                Clic => "Voltar ao Ladder",
+                _ => "Back to Ladder",
+            },
+            "Renomear tag…" => match self {
+                Siemens => "Rename tag…",
+                Slc => "Rename symbol…",
+                Mitsubishi => "Rename device…",
+                Clic => "Renomear tag…",
+                Iec => "Rename variable…",
+            },
             _ => generic,
         }
     }
