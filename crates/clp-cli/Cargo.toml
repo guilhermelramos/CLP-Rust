@@ -14,7 +14,7 @@ clp-profiles.workspace = true
 clp-ladder.workspace = true
 anyhow.workspace = true
 clp-scenario.workspace = true
-tokio = { version = "1", features = ["rt", "net", "macros", "time", "signal"] }
+tokio = { version = "1", features = ["rt", "net", "macros", "time", "signal", "io-util"] }
 rumqttc = { version = "0.25", default-features = false, optional = true }
 tokio-modbus = { version = "0.16.1", default-features = false, features = ["tcp-server"] }
 
