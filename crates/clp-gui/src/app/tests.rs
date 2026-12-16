@@ -1684,6 +1684,112 @@ fn ctrl_f_search_and_minimap_navigate_rungs() -> TestResult {
 }
 
 #[test]
+fn tab_skips_the_minimap_rungs() -> TestResult {
+    let app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for first in [true, false] {
+        let mut input = viewport(920, 620);
+        if !first {
+            input.events.push(key_event(Key::Tab, true));
+        }
+        ctx.run_ui(input, |ui| {
+            let before = ui.button("Antes");
+            if first {
+                before.request_focus();
+            }
+            ui.allocate_ui(vec2(120.0, 180.0), |ui| {
+                grid::minimap(ui, &app.editor, &app.sim, true, &[]);
+            });
+            let after = ui.button("Depois");
+            if !first {
+                assert!(after.has_focus());
+            }
+        })
+        .textures_delta
+        .clear();
+    }
+    Ok(())
+}
+
+#[test]
+fn new_tag_palette_command_focuses_the_visible_name_and_accepts_keyboard_input() -> TestResult {
+    let mut project = Project::free("Teclado", "siemens")?;
+    for i in 0..24 {
+        project
+            .tags
+            .insert(format!("AUX_{i}"), format!("M{}.{}", i / 8, i % 8));
+    }
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let draw = |app: &mut Workbench, events| {
+        let mut input = viewport(920, 620);
+        input.events = events;
+        ctx.run_ui(input, |ui| app.show(ui)).textures_delta.clear();
+    };
+    let tap = |app: &mut Workbench, key| {
+        draw(app, vec![key_event(key, true)]);
+        draw(app, vec![key_event(key, false)]);
+    };
+    for _ in 0..3 {
+        draw(&mut app, vec![]);
+    }
+    app.inspector_set_tag_form_for_test(Some("AUX_0"), "AUX_0", "M0.0", "TRUE", "anterior");
+    app.minimize_panel(Pane::Tags);
+    for (name, address) in [
+        ("PARTIDA", Some("I0.3")),
+        ("LAMPADA", Some("Q0.0")),
+        ("AUXILIAR", None),
+    ] {
+        draw(
+            &mut app,
+            vec![egui::Event::Key {
+                key: Key::K,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+        );
+        draw(&mut app, vec![key_event(Key::K, false)]);
+        draw(&mut app, vec![egui::Event::Text("Nova tag".into())]);
+        tap(&mut app, Key::Enter);
+        // Let the newly revealed grid measure its rows and apply the scroll target.
+        for _ in 0..3 {
+            draw(&mut app, vec![]);
+        }
+        assert!(app.is_pane_active(Pane::Tags));
+        let id = ctx.memory(|m| m.focused()).ok_or("no focus")?;
+        let field = ctx.read_response(id).ok_or("missing name field")?;
+        let panel = app
+            .tutorial_anchors
+            .tags_panel
+            .ok_or("missing Tags panel")?;
+        assert!(
+            panel.contains_rect(field.rect),
+            "field {:?} outside panel {panel:?}",
+            field.rect
+        );
+        draw(&mut app, vec![egui::Event::Text(name.into())]);
+        if let Some(token) = address {
+            tap(&mut app, Key::Tab);
+            draw(&mut app, vec![egui::Event::Text(token.into())]);
+        }
+        tap(&mut app, Key::Enter);
+        let token = app.editor.project.tags.get(name).ok_or("missing new tag")?;
+        if let Some(expected) = address {
+            assert_eq!(token, expected);
+        } else {
+            assert!(app.editor.project.profile.address(token).is_ok());
+        }
+        assert!(!app.editor.project.tag_meta.contains_key(name));
+    }
+    assert_eq!(app.editor.project.tags["AUX_0"], "M0.0");
+    Ok(())
+}
+
+#[test]
 fn ctrl_k_command_palette_filters_and_executes_actions() -> TestResult {
     let mut app = Workbench::from_lesson("tank")?;
     let ctx = Context::default();
@@ -2328,6 +2434,51 @@ fn session_recovery_banner_and_recent_files_work() -> TestResult {
     assert_eq!(app.recent_files.first(), Some(&saved));
 
     let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn watch_uses_simulation_addresses_for_fb_timers_and_counters() -> TestResult {
+    let mut project = Project::free("FB", "siemens")?;
+    project.program = "USE(U1, Delay, I0.0, Q0.0)
+USE(U2, Count, I0.1, Q0.1)
+FB(Delay, IN, OUT)
+NO(IN) TON(T1, T#100ms) COIL(OUT)
+END()
+FB(Count, IN, OUT)
+NO(IN) CTU(C0, 2) COIL(OUT)
+END()"
+        .parse()?;
+    let mut app = Workbench::new(project)?;
+    for token in [
+        "U1.T1", "U1.T1.Q", "U1.T1.ET", "U1.T1.PT", "U1.T1.IN", "U2.C0", "U2.C0.CV", "U2.C0.QD",
+        "U2.C0.QU",
+    ] {
+        let clp_scenario::Variable::Address(address) = app.sim.variable(token)? else {
+            return Err(format!("expected a PLC address for {token}").into());
+        };
+        // Force manual observation to add the row, even if it was listed automatically.
+        app.history.remove(&address);
+        app.additional_watch.remove(&address);
+        app.observe_tag(token)?;
+        assert!(app.additional_watch.contains(&address), "{token}");
+        assert!(app.history.contains_key(&address), "{token}");
+    }
+    assert!(app.observe_tag("U1.T1.CV").is_err());
+    assert!(app.observe_tag("U2.T1").is_err());
+    assert!(app.observe_tag("powered").is_err());
+    let timer = app
+        .sim
+        .internal_instances
+        .resolve("U1.T1")
+        .ok_or("missing timer")?;
+    app.force(timer, Some(Value::Bool(true)));
+    assert!(
+        app.last_notice
+            .as_deref()
+            .is_some_and(|s| s.contains("Somente E/S"))
+    );
+    assert_eq!(app.sim.plc.memory.forced(timer), None);
     Ok(())
 }
 
@@ -5553,6 +5704,11 @@ fn f1_includes_every_shortcut_from_the_command_palette() -> TestResult {
         frame(&mut app, &ctx, vec![]);
     }
     let labels = all_rendered_texts(&frame(&mut app, &ctx, vec![]));
+    assert!(
+        labels
+            .iter()
+            .any(|text| text.contains("Nova tag") && text.contains("Nome"))
+    );
     for cmd in palette::all_commands()
         .into_iter()
         .filter(|cmd| !cmd.shortcut.is_empty())
@@ -5592,17 +5748,11 @@ fn tab_completes_an_operand_once_then_resumes_navigation() -> TestResult {
     Ok(())
 }
 
-/// T-45: on the web both tabs share one localStorage draft. When an open tab A has an autosaved
-/// dirty project, opening/refreshing tab B shows the recovery banner for A's draft; clicking
-/// "Descartar" in B removes the shared draft. Tab A keeps announcing "Rascunho salvo" and never
-/// rewrites the deleted draft because its autosaved revision looks up to date, so reloading A
-/// loses the unsaved work without warning.
+/// T-45: two workbenches share the same storage, just like two browser tabs.
 #[test]
-#[ignore = "T-45: discarding the draft in a second tab erases an open tab's autosaved draft"]
 fn second_tab_discard_does_not_lose_open_tab_draft() -> TestResult {
-    let dir = std::env::temp_dir().join(format!("clpsim-gui-r11-t45-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir)?;
+    let storage = tempfile::tempdir()?;
+    let dir = storage.path().to_owned();
 
     let ctx = Context::default();
     Workbench::configure(&ctx);
@@ -5625,15 +5775,13 @@ fn second_tab_discard_does_not_lose_open_tab_draft() -> TestResult {
     // Tab A: edit the project and let the automatic draft save at 5 s.
     let mut tab_a = Workbench::from_lesson("tank")?;
     tab_a.storage = Storage::Dir(dir.clone());
+    tab_a.mode(Mode::Stop);
     tab_a.editor.add_rung();
     assert!(tab_a.dirty());
     run_at(&mut tab_a, 10.0);
     run_at(&mut tab_a, 15.05);
     assert!(tab_a.autosaved_notice);
-    assert!(
-        platform::load_autosave_in(&dir).is_some(),
-        "tab A should have written its draft"
-    );
+    let original = tab_a.read_autosave().ok_or("missing first draft")?;
 
     // Tab B loads in the same browser profile and decides to discard the draft it was offered.
     let mut tab_b = Workbench::from_lesson("motor")?;
@@ -5646,23 +5794,58 @@ fn second_tab_discard_does_not_lose_open_tab_draft() -> TestResult {
     tab_b.discard_recovery();
     assert!(platform::load_autosave_in(&dir).is_none());
 
-    // Tab A is still open, dirty and showing "Rascunho salvo". Time passes: it should notice the
-    // draft vanished and save it again (or tab B should not have discarded an open tab's draft).
+    // The next check must repair the draft even with a stopped PLC and no further edits.
     run_at(&mut tab_a, 20.0);
-    run_at(&mut tab_a, 26.0);
-    let saved = platform::load_autosave_in(&dir);
-    if saved.is_none() {
-        let mut tab_c = Workbench::from_lesson("motor")?;
-        tab_c.storage = Storage::Dir(dir.clone());
-        tab_c.load_pending_recovery();
-        let notice = tab_a.autosaved_notice;
-        let _ = fs::remove_dir_all(&dir);
-        return Err(format!(
-            "T-45: 'Descartar' na aba B apagou o rascunho da aba A ainda aberta e suja; a aba A continua com autosaved_notice={notice} (mostra 'Rascunho salvo'), mas não reescreve o rascunho apagado; uma aba C/reload não encontra nada para recuperar (recovery={}).",
-            tab_c.recovery.is_some()
-        )
-        .into());
-    }
-    let _ = fs::remove_dir_all(&dir);
+    run_at(&mut tab_a, 20.05);
+    assert_eq!(tab_a.read_autosave(), Some(original));
+    assert!(tab_a.autosaved_notice);
+    let mut tab_c = Workbench::from_lesson("motor")?;
+    tab_c.storage = Storage::Dir(dir);
+    tab_c.load_pending_recovery();
+    let recovered = tab_c.recovery.ok_or("missing draft after reload")?;
+    assert_eq!(recovered.project, tab_a.editor.project);
+    Ok(())
+}
+
+#[test]
+fn refocusing_restores_missing_text_but_respects_a_different_draft() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut app = Workbench::from_lesson("tank")?;
+    app.storage = Storage::Dir(dir.path().to_owned());
+    app.page = Page::Text;
+    app.source = "NO(BOMBA".into();
+    let ctx = Context::default();
+    let tick = |app: &mut Workbench, time, events| {
+        let raw = RawInput {
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| app.tick_autosave(ui.ctx()));
+        output.textures_delta.clear();
+    };
+    tick(&mut app, 0.0, vec![]);
+    tick(&mut app, 5.0, vec![]);
+    let original = app.read_autosave().ok_or("missing draft")?;
+    assert_eq!(original.pending_text.as_deref(), Some("NO(BOMBA"));
+    app.remove_autosave();
+    tick(&mut app, 5.1, vec![egui::Event::WindowFocused(true)]);
+    assert_eq!(app.read_autosave(), Some(original));
+    assert!(app.autosaved_notice);
+
+    let other = Project::free("Outra aba", "siemens")?.to_ron()?;
+    platform::save_autosave_in(dir.path(), &other, None, None)?;
+    tick(&mut app, 5.2, vec![egui::Event::WindowFocused(true)]);
+    assert!(!app.autosaved_notice);
+    tick(&mut app, 12.0, vec![]);
+    assert!(!app.autosaved_notice);
+    assert_eq!(app.read_autosave().ok_or("other draft lost")?.ron, other);
+
+    let blocked = dir.path().join("unavailable");
+    fs::write(&blocked, "")?;
+    app.storage = Storage::Dir(blocked);
+    tick(&mut app, 17.0, vec![]);
+    assert!(!app.autosaved_notice);
+    assert_eq!(app.last_notice.as_deref(), Some(AUTOSAVE_ERROR));
     Ok(())
 }

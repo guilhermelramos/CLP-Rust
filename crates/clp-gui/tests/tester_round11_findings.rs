@@ -1,5 +1,4 @@
-//! Findings from CLP-Tester round 11, kept ignored until the owners fix them.
-//! Run with `cargo test -p clp-gui --test tester_round11_findings -- --ignored`.
+//! GUI regressions from CLP-Tester round 11.
 use clp_gui::Workbench;
 use clp_scenario::Project;
 use eframe::egui;
@@ -92,11 +91,8 @@ fn click_at(app: &mut Workbench, ctx: &egui::Context, pos: egui::Pos2) {
     }
 }
 
-/// T-44: the Observação e força panel lists internal FB instances (`U1.T1`, `U1.T1.ET`) and
-/// `Simulation::variable` accepts those labels, but typing one in the watch field marks it as
-/// "Endereço inválido" and Enter answers "endereço inválido ou fora da faixa do perfil".
+/// T-44: the watch field must accept the same FB labels it displays.
 #[test]
-#[ignore = "T-44: monitor watch field rejects valid internal FB labels such as U1.T1.ET"]
 fn watch_field_accepts_internal_fb_instance_labels() -> Result<()> {
     let mut project = Project::free("FB", "siemens")?;
     project.tags.insert("START".into(), "I0.0".into());
@@ -130,6 +126,7 @@ fn watch_field_accepts_internal_fb_instance_labels() -> Result<()> {
         frame(&mut app, &ctx, vec![]);
     }
     let typed = texts(&frame(&mut app, &ctx, vec![]));
+    assert!(!typed.iter().any(|text| text == "Endereço ou símbolo"));
     if let Some(error) = typed.iter().find(|text| text.contains("Endereço inválido")) {
         return Err(format!(
             "T-44: o campo Observação e força rejeitou o rótulo interno U1.T1.ET ({error}); Simulation::variable aceita e o monitor lista U1.T1.ET"
@@ -141,6 +138,15 @@ fn watch_field_accepts_internal_fb_instance_labels() -> Result<()> {
         frame(&mut app, &ctx, vec![]);
     }
     let submitted = texts(&frame(&mut app, &ctx, vec![]));
+    assert!(
+        submitted.iter().any(|text| text == "Endereço ou símbolo"),
+        "successful submission must clear the watch field"
+    );
+    assert!(
+        submitted.iter().any(|text| text == "U1.T1.ET"),
+        "the submitted timer member must appear in the watch table"
+    );
+    assert!(submitted.iter().any(|text| text == "Só leitura"));
     if let Some(error) = submitted
         .iter()
         .find(|text| text.contains("U1.T1.ET") && text.contains("inválido"))

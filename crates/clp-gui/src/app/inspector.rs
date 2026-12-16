@@ -20,6 +20,7 @@ pub(super) struct InspectorState {
     synced_tag_meta: TagMeta,
     tag_filter: String,
     tag_name: String,
+    focus_tag_name: bool,
     tag_address: String,
     tag_initial: String,
     tag_comment: String,
@@ -899,6 +900,17 @@ impl Workbench {
         created
     }
 
+    pub(super) fn start_new_tag(&mut self) {
+        self.inspector.clear_tag_form();
+        self.inspector.tag_address = suggest_next_free_address(
+            "NO",
+            &self.editor.project.profile,
+            &self.editor.project.tags,
+            &self.occupied_addresses(),
+        );
+        self.inspector.focus_tag_name = true;
+    }
+
     pub(super) fn sidebar_tags(&mut self, ui: &mut Ui) {
         let p = palette(ui);
         ui.horizontal_wrapped(|ui| {
@@ -910,16 +922,10 @@ impl Workbench {
             );
             if ui
                 .small_button(format!("+ {}", self.look.term("Nova tag")))
-                .on_hover_text("Limpar formulário para criar nova tag")
+                .on_hover_text("Limpar formulário e ir ao campo Nome (Ctrl+K → Nova tag)")
                 .clicked()
             {
-                self.inspector.clear_tag_form();
-                self.inspector.tag_address = suggest_next_free_address(
-                    "NO",
-                    &self.editor.project.profile,
-                    &self.editor.project.tags,
-                    &self.occupied_addresses(),
-                );
+                self.start_new_tag();
             }
             let has_tags = !self.editor.project.tags.is_empty();
             if ui
@@ -1245,6 +1251,13 @@ impl Workbench {
                         .desired_width(175.0)
                         .hint_text("Ex.: BOMBA_AUX"),
                 );
+                if !ui.is_sizing_pass() && std::mem::take(&mut self.inspector.focus_tag_name) {
+                    f.request_focus();
+                    f.scroll_to_me_animation(
+                        Some(Align::Center),
+                        egui::style::ScrollAnimation::none(),
+                    );
+                }
                 if f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     submit = true;
                 }
@@ -1263,7 +1276,18 @@ impl Workbench {
                     if !aggregate && addr_assist.status == AddressStatus::Invalid {
                         edit = edit.text_color(p.red);
                     }
-                    let f = ui.add(edit);
+                    let mut output = edit.show(ui);
+                    let f = output.response;
+                    if !editing_existing
+                        && f.gained_focus()
+                        && ui.input(|i| i.key_pressed(Key::Tab))
+                    {
+                        // Typing after Tab replaces the suggestion. Enter keeps it.
+                        output.state.cursor.set_char_range(Some(
+                            egui::text::CCursorRange::select_all(&output.galley),
+                        ));
+                        output.state.store(ui.ctx(), f.id);
+                    }
                     if f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                         submit = true;
                     }

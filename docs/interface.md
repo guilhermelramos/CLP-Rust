@@ -70,7 +70,13 @@ No modo Industrial, a tela acompanha o perfil do CLP escolhido: os painéis, o c
 | ![Modo Industrial Mitsubishi (claro)](images/marcas-mitsubishi-claro.png) | ![Modo Industrial Clic (claro)](images/marcas-clic-claro.png) | ![Modo Industrial IEC (claro)](images/marcas-iec-claro.png) |
 | ![Modo Industrial Mitsubishi (escuro)](images/marcas-mitsubishi-escuro.png) | ![Modo Industrial Clic (escuro)](images/marcas-clic-escuro.png) | ![Modo Industrial IEC (escuro)](images/marcas-iec-escuro.png) |
 
+## Crie uma tag pelo teclado
+
+Pressione **Ctrl+K**, digite **Nova tag** e tecle **Enter**. O painel **Tags** abre com o cursor em **Nome**, mesmo se estava minimizado. Digite o nome e pressione **Enter** para aceitar o endereço sugerido. Para escolher outro endereço, use **Tab**, digite o endereço e confirme com **Enter**.
+
 ## Investigue uma mudança de sinal
+
+Em **Observação e força** (**Ctrl+5**), o campo **Endereço ou símbolo** aceita também os nomes internos de um bloco de função (FB) listados no monitor. Por exemplo, digite `U1.T1.ET` e tecle **Enter** para observar o tempo decorrido do temporizador `T1` na instância `U1`. O monitor indica **Só leitura** nesses valores. Apenas entradas e saídas aceitam forçamento.
 
 1. Use **Ctrl+F** para localizar uma tag ou endereço. **Enter** e **Shift+Enter** percorrem os resultados. Clique em uma rede no **Mapa** para navegar até ela. **Ctrl+K** abre a paleta de comandos.
 2. Passe o mouse sobre um endereço no Ladder e observe os destaques na planta e na legenda do gráfico. No **Diagrama de bits**, clique no nome do sinal para ir à rede correspondente.
@@ -96,7 +102,8 @@ Cerca de cinco segundos depois de uma alteração, procure **Rascunho salvo** na
 ### Limites da versão web
 
 - **Tamanho da tela.** Use um computador ou tablet na horizontal com pelo menos **920 × 620 px** de área útil no navegador. Em janelas menores, um aviso aparece acima da bancada. Arraste para o lado para alcançar o painel Planta ou para cima para ver a barra de estado. Um toque curto continua acionando os comandos.
-- **Dados locais.** Volte ao mesmo site no mesmo perfil do navegador. As abas compartilham um único rascunho, então edite em uma por vez. Você pode perder o progresso e o rascunho ao limpar os dados do site ou fechar uma sessão privada. Bloqueios de armazenamento ou falta de espaço podem impedir a gravação. Use **Ctrl+S** e confira o arquivo `.ron` baixado antes de fechar a aba.
+- **Rascunho entre abas.** As abas do mesmo site e perfil do navegador compartilham um único rascunho. Edite em uma por vez. Se você escolher **Descartar** em outra aba, a aba com alterações pendentes recria o rascunho ao voltar a ela ou na próxima verificação, a cada cinco segundos. Se outra aba já gravou um rascunho diferente, a verificação preserva essa cópia e o aviso **Rascunho salvo** desaparece da aba anterior.
+- **Dados locais.** Você pode perder o progresso e o rascunho ao limpar os dados do site ou fechar uma sessão privada. Bloqueios de armazenamento ou falta de espaço podem impedir a gravação. Use **Ctrl+S** e confira o arquivo `.ron` baixado antes de fechar a aba.
 - **Leitores de tela.** O navegador apresenta a bancada como uma área de desenho (canvas). Menus, botões, rótulos, aulas e cartas ainda não aparecem como itens individuais para leitores de tela. O leitor pode anunciar apenas a área de desenho ou um campo sem nome, mesmo quando você usa os atalhos do teclado.
 
 ## Visão elétrica

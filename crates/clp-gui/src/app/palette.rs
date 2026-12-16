@@ -55,6 +55,7 @@ pub(super) enum CommandAction {
     SetExperience(Experience),
     Validate,
     Wiring,
+    NewTag,
     RenameTag,
     Tutorial,
     ImportLadder,
@@ -706,6 +707,13 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
         ),
         item(
             "Projeto",
+            "Nova tag",
+            "",
+            "criar adicionar nome simbolo variavel endereco",
+            CommandAction::NewTag,
+        ),
+        item(
+            "Projeto",
             "Renomear tag…",
             "",
             "renomear tag nome trocar simbolo variavel programa",
@@ -1186,6 +1194,10 @@ impl Workbench {
             CommandAction::Wiring => {
                 self.wiring_edit = self.editor.project.wiring.clone();
                 self.wiring_open = true;
+            }
+            CommandAction::NewTag => {
+                self.reveal(Pane::Tags);
+                self.start_new_tag();
             }
             CommandAction::RenameTag => self.open_rename_tag_dialog(),
             CommandAction::Tutorial => self.start_tutorial_persisted(),

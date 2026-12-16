@@ -2565,7 +2565,8 @@ pub fn minimap(
                         let (id, slot) = ui.allocate_space(size);
                         let rect = ui.layout().align_size_within_rect(size, slot);
                         if ui.is_rect_visible(rect) {
-                            let response = ui.interact(slot, id, Sense::click_and_drag());
+                            // Keep pointer navigation without a Tab stop for every rung.
+                            let response = ui.interact(slot, id, Sense::CLICK | Sense::DRAG);
                             if response.clicked() || response.dragged() {
                                 jump = Some(i);
                             }
