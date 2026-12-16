@@ -144,7 +144,7 @@ A caixa de instruções do bloco e a paleta Ctrl+K passam a agrupar os comandos 
 
 ## Textos da parada e do térmico (U6d)
 
-As mini-aulas, a carta do `stop` (agora `botoeira_na`) e as cartas de equipamento seguem `control_rests_closed`: parada NA (vale 1 ao apertar, o Ladder usa `NC(STOP)`), térmico com contato auxiliar 97-98 NA (1 na sobrecarga). As cartas genéricas `botoeira_nf` e `rele_termico` continuam ensinando a ligação NF da indústria e avisam o que o simulador faz. O teste `texts_never_call_the_stop_or_the_thermal_relay_normally_closed` varre tours, mini-aulas e cartas.
+As mini-aulas e as cartas de equipamento seguem a polaridade definida por `control_rests_closed`. A parada (`stop`, carta `botoeira_na`) vale 1 ao apertar o botão, e o Ladder usa `NC(STOP)`. Na carta `rele_termico`, o simulador usa o contato auxiliar 97-98 normalmente aberto (NA). Na sobrecarga, o contato fecha, `THERMAL` passa de 0 para 1 e `NC(THERMAL)` interrompe o selo de `KM`. A carta cita o contato 95-96 normalmente fechado (NF) apenas como referência industrial. A carta `botoeira_nf` mostra a ligação NF usada na indústria. O teste `texts_never_call_the_stop_or_the_thermal_relay_normally_closed` varre tours, mini-aulas e cartas.
 
 ## Reinício volta ao começo do cenário (T-9)
 `Simulation::restart` (partida a frio e a quente) devolve o relógio virtual e o próximo scan a zero e reconstrói a planta com a mesma semente, então a nova execução repete a anterior. Só a memória do CLP muda entre as duas partidas: a quente conserva as retentivas, a frio não. Falhas já injetadas continuam: reiniciar o CLP não conserta um sensor quebrado, e a Caça-falhas depende disso. Os botões de comando voltam ao repouso da planta nova.
