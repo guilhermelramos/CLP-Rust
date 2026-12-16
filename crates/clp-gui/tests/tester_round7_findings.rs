@@ -366,7 +366,6 @@ fn power_view_reports_conflict_and_tripped_states_honestly() -> Result<()> {
 /// although the contact rests closed at 1 and opens when actuated (signal 0). The same tooltip
 /// repeats "fechado em repouso (sinal 1)" right below, contradicting itself.
 #[test]
-#[ignore = "T-27: dica da emergência NF chama o sinal 1 de acionado e o 0 de repouso"]
 fn emergency_stop_tooltip_labels_nf_rest_and_actuation_correctly() -> Result<()> {
     let (mut app, ctx) = open_electrical("panel")?;
     // One scan latches the released emergency input at 1 in the PLC image.

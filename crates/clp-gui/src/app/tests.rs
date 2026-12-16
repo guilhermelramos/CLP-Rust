@@ -1,4 +1,5 @@
 use super::*;
+use clp_plant::{ContactForm, IoElement, IoKind};
 use clp_scenario::DeviceSymbol;
 use egui::{Context, RawInput, Rect, pos2};
 use std::fs;
@@ -984,6 +985,51 @@ fn held_controls_toggle_from_physical_state_and_selector_is_exclusive() -> TestR
         other.toggle_control(name);
         assert_eq!(on(&other, name), !before, "{lesson}: {name}");
     }
+    Ok(())
+}
+
+#[test]
+fn electrical_view_operates_free_panel_devices() -> TestResult {
+    let mut project = Project::free("Painel livre", "iec")?;
+    project.add_io(IoElement::new(
+        "botao",
+        IoKind::Button {
+            form: ContactForm::NormallyOpen,
+            latching: false,
+        },
+    ))?;
+    project.add_io(IoElement::new("lamp", IoKind::Lamp))?;
+    project.program = "NO(BOTAO) COIL(LAMP)".parse()?;
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.reveal(Pane::Electrical);
+    app.electrical.view = electrical::View::Control;
+    for _ in 0..4 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let caption = shapes
+        .iter()
+        .find_map(|item| match &item.shape {
+            egui::Shape::Text(text) if text.galley.text().ends_with("· BOTAO") => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .ok_or("missing free-panel BOTAO caption")?;
+    let release_at = app.sim.next_scan_ms.saturating_add(180);
+    click_at(&mut app, &ctx, caption - egui::vec2(0.0, 22.0));
+    assert_eq!(
+        app.sim.plant.controls().get("botao"),
+        Some(&Value::Bool(true)),
+        "clicking the free-panel button operates its contact"
+    );
+    assert_eq!(
+        app.release_at.get("botao"),
+        Some(&(release_at, Value::Bool(false))),
+        "the momentary button returns to rest after the pulse"
+    );
     Ok(())
 }
 
