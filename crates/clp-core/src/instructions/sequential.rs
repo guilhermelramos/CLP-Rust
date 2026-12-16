@@ -77,6 +77,8 @@ struct Timer {
     started: Option<u64>,
     saved: u64,
     restore: bool,
+    /// TP expired with IN still high: ET follows the current PT until IN falls.
+    pulse_done: bool,
 }
 
 fn timer(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
@@ -101,6 +103,7 @@ fn timer(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
         started: None,
         saved: 0,
         restore: false,
+        pulse_done: false,
     }))
 }
 
@@ -144,10 +147,13 @@ impl Timer {
                         return (true, elapsed);
                     }
                     self.started = None;
-                    // With IN still high, ET holds PT until IN falls (IEC 61131-3).
+                    // With IN still high, ET shows the current PT until IN falls
+                    // (IEC 61131-3). A rising edge in this same scan starts a new pulse.
+                    self.pulse_done = input && self.previous;
                     self.saved = if input { pt } else { 0 };
                 }
                 if input && !self.previous {
+                    self.pulse_done = false;
                     self.started = Some(now);
                     self.saved = 0;
                     if pt == 0 {
@@ -157,8 +163,13 @@ impl Timer {
                     return (true, 0);
                 }
                 if input {
-                    (false, self.saved.min(pt))
+                    if self.pulse_done {
+                        (false, pt)
+                    } else {
+                        (false, self.saved.min(pt))
+                    }
                 } else {
+                    self.pulse_done = false;
                     self.saved = 0;
                     (false, 0)
                 }
@@ -203,6 +214,7 @@ impl Instruction for Timer {
         let (q, et) = if reset {
             self.started = None;
             self.saved = 0;
+            self.pulse_done = false;
             (false, 0)
         } else {
             self.tick(power, now, pt)
@@ -223,6 +235,7 @@ impl Instruction for Timer {
         self.previous = false;
         self.saved = 0;
         self.started = None;
+        self.pulse_done = false;
         self.restore = !cold;
     }
     fn snapshot(&self) -> Option<Vec<u8>> {
@@ -231,6 +244,7 @@ impl Instruction for Timer {
         writer.opt_u64(self.started);
         writer.u64(self.saved);
         writer.bool(self.restore);
+        writer.bool(self.pulse_done);
         Some(writer.finish())
     }
     fn restore(&mut self, state: Option<&[u8]>) -> Result<(), Error> {
@@ -239,11 +253,13 @@ impl Instruction for Timer {
         let started = reader.opt_u64()?;
         let saved = reader.u64()?;
         let restore = reader.bool()?;
+        let pulse_done = reader.bool()?;
         reader.finish()?;
         self.previous = previous;
         self.started = started;
         self.saved = saved;
         self.restore = restore;
+        self.pulse_done = pulse_done;
         Ok(())
     }
 }

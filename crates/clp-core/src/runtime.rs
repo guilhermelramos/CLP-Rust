@@ -142,11 +142,46 @@ pub struct Plc {
     generation: u64,
 }
 
+fn layout_with_internal(layout: &Layout, program: &Program) -> Layout {
+    fn visit(node: &Node, timers: &mut usize, counters: &mut usize) {
+        match &node.operation {
+            Operation::Block(block) => {
+                for address in block.writes() {
+                    match address.area {
+                        Area::TimerQ | Area::TimerIn | Area::TimerPt | Area::TimerEt => {
+                            *timers = (*timers).max(address.index.saturating_add(1));
+                        }
+                        Area::CounterQ | Area::CounterCv | Area::CounterDown => {
+                            *counters = (*counters).max(address.index.saturating_add(1));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Operation::Parallel(paths) => {
+                for path in paths {
+                    for child in path {
+                        visit(child, timers, counters);
+                    }
+                }
+            }
+        }
+    }
+    let mut expanded = layout.clone();
+    for network in &program.networks {
+        for node in &network.nodes {
+            visit(node, &mut expanded.timers, &mut expanded.counters);
+        }
+    }
+    expanded
+}
+
 impl Plc {
     pub fn new(layout: &Layout, program: Program, timing: Timing) -> Result<Self, Error> {
         timing.validate()?;
+        let expanded = layout_with_internal(layout, &program);
         Ok(Self {
-            memory: Memory::new(layout),
+            memory: Memory::new(&expanded),
             program,
             timing,
             clock: Clock::default(),

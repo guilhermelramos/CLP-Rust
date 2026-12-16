@@ -117,7 +117,6 @@ fn lamp(sim: &Simulation, name: &str) -> Result<bool> {
 /// C0 operands unchanged, so compiling a second USE fails with "Instância T1/C0 já usada em
 /// outra instrução" instead of giving each instance its own timer/counter.
 #[test]
-#[ignore = "T-40: FB with internal timer/counter rejects a second USE instance"]
 fn fb_with_internal_timer_or_counter_supports_multiple_instances_independently() -> Result<()> {
     let mut failures = Vec::new();
 
