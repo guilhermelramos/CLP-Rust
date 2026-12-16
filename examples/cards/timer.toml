@@ -40,7 +40,7 @@ description = "Endereço da instância na área de timers."
 [[cards.parameters]]
 name = "PT"
 kind = "TIME"
-description = "Tempo de espera ajustado para ligar a saída."
+description = "Tempo de espera ajustado para ligar a saída. O PT é relido a cada scan: se ele mudar em RUN, o Q passa a ser comparado com o novo PT. Aumentar o PT acima do tempo já decorrido desliga o Q e a contagem continua até o novo PT; diminuir o PT para igual ou abaixo do ET mantém ou liga o Q, com ET limitado ao PT. A contagem não zera por trocar o PT."
 
 [cards.example]
 program = "NO(Start) TON(T1, T#300ms) COIL(Lamp)"
@@ -126,7 +126,7 @@ description = "Endereço da instância na área de timers."
 [[cards.parameters]]
 name = "PT"
 kind = "TIME"
-description = "Tempo em que a saída permanece ligada após a queda."
+description = "Tempo em que a saída permanece ligada após a queda. O PT é relido a cada scan: durante a contagem iniciada quando IN cai, mudar o PT para um valor maior estende o tempo com Q em 1; mudar para um valor igual ou menor que o ET já decorrido desliga o Q na hora. Depois de vencido, trocar o PT não religa o Q."
 
 [cards.example]
 program = "NO(Start) TOF(T1, T#300ms) COIL(Lamp)"
@@ -212,7 +212,7 @@ description = "Endereço da instância na área de timers."
 [[cards.parameters]]
 name = "PT"
 kind = "TIME"
-description = "Duração fixa do pulso."
+description = "Duração do pulso. O PT é relido a cada scan: durante o pulso, um PT menor que o ET encerra o pulso na hora e um PT maior o estende até o novo valor. Depois que o pulso vence com IN ainda em 1, o ET acompanha o PT atual (sem voltar ao valor antigo) e trocar o PT não religa o Q; é preciso IN cair e subir para um novo pulso."
 
 [cards.example]
 program = "NO(Start) TP(T1, T#300ms) COIL(Lamp)"
@@ -308,7 +308,7 @@ description = "Endereço da instância retentiva na área de timers."
 [[cards.parameters]]
 name = "PT"
 kind = "TIME"
-description = "Tempo total a acumular."
+description = "Tempo total a acumular. O PT é relido a cada scan: se ele aumentar acima do tempo já acumulado, o Q desliga e a acumulação continua até o novo PT; se diminuir para igual ou abaixo do ET acumulado, o Q liga ou permanece ligado, com ET limitado ao PT. A acumulação não zera por trocar o PT."
 
 [cards.example]
 program = "NO(Start) RTO(T1, T#200ms, Reset) COIL(Lamp)"
@@ -410,7 +410,7 @@ description = "Endereço da instância retentiva na área de timers."
 [[cards.parameters]]
 name = "PT"
 kind = "TIME"
-description = "Tempo total a acumular."
+description = "Tempo total a acumular. O PT é relido a cada scan: se ele aumentar acima do tempo já acumulado, o Q desliga e a acumulação continua até o novo PT; se diminuir para igual ou abaixo do ET acumulado, o Q liga ou permanece ligado, com ET limitado ao PT. A acumulação não zera por trocar o PT."
 
 [cards.example]
 program = "NO(Start) TONR(T1, T#200ms, Reset) COIL(Lamp)"
