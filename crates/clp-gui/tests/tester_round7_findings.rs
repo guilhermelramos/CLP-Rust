@@ -287,7 +287,6 @@ fn open_power_tab(app: &mut Workbench, ctx: &egui::Context) -> Result<()> {
 /// keeps running. The view still says "Partida em estrela..." and "o comando abre K1 e o motor
 /// para...", contradicting the plant state and the contactor card (star+delta = short circuit).
 #[test]
-#[ignore = "T-23: Visão elétrica/Força mostra partida normal em conflito estrela-triângulo e com térmico disparado"]
 fn power_view_reports_conflict_and_tripped_states_honestly() -> Result<()> {
     let mut failures = Vec::new();
 
