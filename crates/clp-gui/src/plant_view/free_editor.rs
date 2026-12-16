@@ -104,7 +104,10 @@ pub fn free_panel_editor(ui: &mut Ui, project: &Project) -> Option<Project> {
                 }
                 if response.lost_focus() && text != current {
                     match edited.rewire(&port.name, text.trim()) {
-                        Ok(()) => changed = true,
+                        Ok(()) => {
+                            draft.error = None;
+                            changed = true;
+                        }
                         Err(e) => draft.error = Some(e.to_string()),
                     }
                 }
