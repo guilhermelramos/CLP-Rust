@@ -295,7 +295,7 @@ impl Workbench {
                                     .on_hover_text(tip);
                             }
                             if let Some(f) = fault {
-                                ui.label(label(f.label(), 11.0, p.red));
+                                ui.label(label(f.label_for(&port), 11.0, p.red));
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if port.direction == Direction::Control
@@ -364,6 +364,14 @@ impl Workbench {
         }
     }
 
+    /// Name of `fault` as it reads on `port`: bits say "Travado em 1", analog ports name the scale end.
+    pub(super) fn fault_label(&self, port: &str, fault: Fault) -> String {
+        self.sim
+            .plant
+            .port(port)
+            .map_or_else(|_| fault.label().to_owned(), |p| fault.label_for(p))
+    }
+
     fn fault(&mut self, name: &str, fault: Option<Fault>) {
         let result = self.sim.inject(name, fault);
         if self.record_result(result).is_some() {
@@ -371,7 +379,10 @@ impl Workbench {
                 format!(
                     "{} · {}",
                     caption(name),
-                    fault.map_or("falha retirada", Fault::label)
+                    fault.map_or_else(
+                        || "falha retirada".to_owned(),
+                        |f| self.fault_label(name, f)
+                    )
                 ),
                 fault.is_some(),
             );
@@ -408,15 +419,21 @@ impl Workbench {
                 ui.label(caption(name));
                 ComboBox::from_id_salt(("fault", name))
                     .selected_text(
-                        RichText::new(current.map_or("Normal", Fault::label))
-                            .color(if current.is_some() { p.red } else { p.sub }),
+                        RichText::new(
+                            current.map_or_else(|| "Normal".to_owned(), |f| f.label_for(&port)),
+                        )
+                        .color(if current.is_some() {
+                            p.red
+                        } else {
+                            p.sub
+                        }),
                     )
                     .width(172.0)
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut next, None, "Normal");
                         for f in Fault::PORT_FAULTS {
                             if f.allowed(&port) {
-                                ui.selectable_value(&mut next, Some(f), f.label());
+                                ui.selectable_value(&mut next, Some(f), f.label_for(&port));
                             }
                         }
                     });

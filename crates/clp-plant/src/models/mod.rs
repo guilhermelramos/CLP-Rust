@@ -22,8 +22,9 @@ fn sensor(name: &'static str) -> Port {
 fn output(name: &'static str) -> Port {
     Port::new(name, Direction::Actuator, Bool(false))
 }
-fn measurement(name: &'static str) -> Port {
-    Port::new(name, Direction::Sensor, Real(0.0))
+/// A transmitter reading over its full scale (`min` to `max`, in `unit`).
+fn measurement(name: &'static str, min: f32, max: f32, unit: &'static str) -> Port {
+    Port::new(name, Direction::Sensor, Real(0.0)).ranged(min, max, unit)
 }
 fn drive(name: &'static str) -> Port {
     Port::new(name, Direction::Actuator, Real(0.0))

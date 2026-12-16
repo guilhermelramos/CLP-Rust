@@ -24,7 +24,7 @@ impl Plant for Tank {
             control("stop"),
             sensor("low"),
             sensor("high"),
-            measurement("level"),
+            measurement("level", 0.0, 100.0, " %"),
             output("pump"),
             output("valve"),
             drive("speed"),
@@ -85,7 +85,7 @@ impl Plant for Mixer {
             sensor("empty"),
             sensor("dose_done"),
             sensor("full"),
-            measurement("level"),
+            measurement("level", 0.0, 100.0, " %"),
             output("dose_a"),
             output("dose_b"),
             output("mix"),
@@ -147,9 +147,9 @@ impl Plant for Oven {
     fn ports(&self) -> Vec<Port> {
         vec![
             Port::new("automatic", Direction::Control, Bool(true)),
-            Port::new("manual", Direction::Control, Real(30.0)),
-            Port::new("setpoint", Direction::Control, Real(150.0)),
-            measurement("temperature"),
+            Port::new("manual", Direction::Control, Real(30.0)).ranged(0.0, 100.0, " %"),
+            Port::new("setpoint", Direction::Control, Real(150.0)).ranged(0.0, 240.0, " °C"),
+            measurement("temperature", 0.0, 300.0, " °C"),
             drive("heat"),
         ]
     }

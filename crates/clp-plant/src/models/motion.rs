@@ -379,7 +379,7 @@ impl Plant for Elevator {
             sensor("floor1"),
             sensor("floor2"),
             sensor("floor3"),
-            measurement("position"),
+            measurement("position", 1.0, 3.0, "º andar"),
             output("up"),
             output("down"),
             output("open"),

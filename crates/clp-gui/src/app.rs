@@ -844,11 +844,14 @@ impl Workbench {
                     "{} · {}",
                     event.target,
                     match event.action {
-                        clp_scenario::Action::Set => "comando do cenário",
-                        clp_scenario::Action::Force => "forçamento",
-                        clp_scenario::Action::Release => "forçamento removido",
-                        clp_scenario::Action::Clear => "falha removida",
-                        clp_scenario::Action::Fault => event.fault.map_or("falha", Fault::label),
+                        clp_scenario::Action::Set => "comando do cenário".to_owned(),
+                        clp_scenario::Action::Force => "forçamento".to_owned(),
+                        clp_scenario::Action::Release => "forçamento removido".to_owned(),
+                        clp_scenario::Action::Clear => "falha removida".to_owned(),
+                        clp_scenario::Action::Fault => event.fault.map_or_else(
+                            || "falha".to_owned(),
+                            |f| self.fault_label(&event.target, f),
+                        ),
                     }
                 ),
                 false,
