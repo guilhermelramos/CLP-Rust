@@ -145,11 +145,57 @@ impl Scene<'_> {
         }
     }
 
+    // Reuse the label geometry so the controls also work in the enlarged view.
+    fn panel_zones(&self) {
+        for part in super::equipment::parts("panel").iter().filter(|p| !p.hit) {
+            let (x, y, w, h) = part.area;
+            let port = part.port;
+            let action = match port {
+                "sel_manual" | "sel_auto" => {
+                    "Escolha Manual à esquerda, 0 no centro ou Auto à direita."
+                }
+                "estop" => "Clique para travar ou destravar.",
+                _ => "Clique para acionar.",
+            };
+            let tip = format!(
+                "{}\n{action} Clique direito para consultar a ficha.",
+                part.name
+            );
+            let r = self.zone(port, self.rect(x, y, w, h), Sense::click(), &tip);
+            if r.secondary_clicked() {
+                *self.inspected.borrow_mut() = Some(port);
+            } else if r.clicked() {
+                match port {
+                    "estop" => self.push(Touch::Set(port, Value::Bool(!self.held(port)))),
+                    "sel_manual" | "sel_auto" => {
+                        // The middle third of the dial selects 0.
+                        let center = if port == "sel_manual" {
+                            r.rect.right()
+                        } else {
+                            r.rect.left()
+                        };
+                        let neutral = r
+                            .interact_pointer_pos()
+                            .is_some_and(|p| (p.x - center).abs() < r.rect.width() / 3.0);
+                        for key in ["sel_manual", "sel_auto"] {
+                            let selected = !neutral && key == port;
+                            if self.held(key) != selected {
+                                self.push(Touch::Set(key, Value::Bool(selected)));
+                            }
+                        }
+                    }
+                    _ => self.push(Touch::Press(port)),
+                }
+            }
+        }
+    }
+
     /// Place the touch zones that belong to the current plant.
     pub(super) fn zones(&self) {
         let top: (Area, Area) = ((14.0, 8.0, 54.0, 20.0), (82.0, 8.0, 64.0, 20.0));
         let bottom: (Area, Area) = ((14.0, 222.0, 54.0, 20.0), (82.0, 222.0, 64.0, 20.0));
         match self.plant {
+            "panel" => self.panel_zones(),
             "motor" | "star_delta" => {
                 self.key("start", top.0, "Liga");
                 self.key("stop", top.1, "Desliga");
