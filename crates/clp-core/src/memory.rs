@@ -176,6 +176,25 @@ impl Memory {
         }
     }
 
+    /// Warm start after STOP: every non-retentive cell outside the input areas goes back to zero.
+    /// Inputs mirror the field and are read again on the next scan, so they are left alone, and so
+    /// are the forced values and the clock.
+    pub(crate) fn warm_start(&mut self) {
+        for area in Area::ALL {
+            if area.is_input() {
+                continue;
+            }
+            for cell in &mut self.banks[area as usize] {
+                if !cell.retain {
+                    cell.image = area.kind().zero();
+                }
+                cell.seen = cell.effective();
+                cell.changed = None;
+            }
+        }
+        self.publish(false);
+    }
+
     pub(crate) fn reset(&mut self, cold: bool) {
         for area in Area::ALL {
             for cell in &mut self.banks[area as usize] {

@@ -273,7 +273,7 @@ instruction = "RTO"
 name = "Temporizador retentivo (RTO)"
 category = "timer"
 summary = "Acumula o tempo ativo e guarda o valor quando a entrada cai."
-description = "O RTO soma o tempo em que a entrada IN permanece em 1. Se IN cair antes de completar PT, a saída Q desliga mas o tempo já acumulado fica guardado em ET. Quando IN volta a 1, a contagem continua de onde parou. Ao atingir PT, Q liga e permanece em 1 mesmo se IN cair, até que um reset ou uma nova partida zere a instância."
+description = "O RTO soma o tempo em que a entrada IN permanece em 1. Se IN cair antes de completar PT, a saída Q desliga mas o tempo já acumulado fica guardado em ET. Quando IN volta a 1, a contagem continua de onde parou. Ao atingir PT, Q liga e permanece em 1 mesmo se IN cair, até que um reset ou uma partida a frio zere a instância. Numa partida a quente (inclusive STOP para RUN) o tempo só é guardado se a instância estiver marcada como retida no cenário."
 common_errors = [
   "Usar RTO esperando que ele zere sozinho quando IN cai; o tempo fica retido até o reset.",
   "Confundir o terceiro operando do RTO com o preset; ele é o reset opcional.",
@@ -377,7 +377,7 @@ category = "timer"
 summary = "Acumula tempo ativo como o RTO, com reset explícito."
 description = "O TONR é o temporizador retentivo de partida do padrão IEC. Ele acumula o tempo em que IN fica em 1 e conserva o total em ET quando IN cai. Ao completar PT, Q liga e continua ligado até que o reset seja acionado. No clpsim, TONR e RTO compartilham o mesmo comportamento retentivo com reset opcional."
 common_errors = [
-  "Achar que o TONR zera quando IN cai; o tempo só zera com reset ou partida a frio.",
+  "Achar que o TONR zera quando IN cai; o tempo só zera com reset ou partida a frio. Na partida a quente (STOP para RUN) ele também zera, a menos que a instância esteja retida no cenário.",
   "Esquecer o terceiro operando de reset e deixar a saída ligada indefinidamente.",
   "Reutilizar a mesma instância em outro temporizador.",
 ]

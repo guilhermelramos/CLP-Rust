@@ -5,7 +5,7 @@ id = "executar"
 name = "Executar (RUN)"
 category = "Simulação"
 summary = "Coloca o CLP para rodar: ele lê as entradas, executa o programa e escreve as saídas, sem parar."
-description = "Coloca o CLP no modo RUN, em que a simulação repete o ciclo de varredura continuamente. Se o programa ainda não foi compilado ou mudou, a bancada compila antes de rodar e, havendo erro, não entra em RUN. A partir daí o tempo virtual avança, as saídas são atualizadas e a planta reage. O botão RUN fica aceso na chave de modo da barra."
+description = "Coloca o CLP no modo RUN, em que a simulação repete o ciclo de varredura continuamente. Se o programa ainda não foi compilado ou mudou, a bancada compila antes de rodar e, havendo erro, não entra em RUN. A partir daí o tempo virtual avança, as saídas são atualizadas e a planta reage. Quem vem de STOP faz uma partida a quente: o que não é retentivo começa do zero. O botão RUN fica aceso na chave de modo da barra."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Clique no botão RUN da barra, use Simulação > Modo RUN, pressione F5 ou busque Executar na paleta Ctrl+K." },
 ]
@@ -27,7 +27,7 @@ id = "parar"
 name = "Parar (STOP)"
 category = "Simulação"
 summary = "Para o programa e desliga as saídas, como tirar o CLP de serviço."
-description = "Coloca o CLP no modo STOP. O programa deixa de ser executado e as saídas são desligadas, como acontece num CLP real parado. O programa e o projeto continuam intactos e você pode editá-los ou voltar ao RUN quando quiser. A troca de modo também entra no painel Eventos."
+description = "Coloca o CLP no modo STOP. O programa deixa de ser executado e as saídas são desligadas, como acontece num CLP real parado. O programa e o projeto continuam intactos e você pode editá-los ou voltar ao RUN quando quiser. Voltar de STOP para RUN é uma partida a quente: temporizadores, contadores e memórias não retentivos começam do zero e só o que está retido no cenário continua, enquanto entradas, forças e tempo virtual não mudam. A troca de modo também entra no painel Eventos."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Clique no botão STOP da barra, use Simulação > Modo STOP, pressione F6 ou busque Parar na paleta Ctrl+K." },
 ]
@@ -40,7 +40,7 @@ parameters = [
 ]
 common_errors = [
   "Achar que STOP apaga o programa ou as tags: ele só interrompe a execução.",
-  "Confundir STOP com Pausa: a Pausa mantém o CLP em RUN e congela o estado, enquanto STOP desliga as saídas.",
+  "Confundir STOP com Pausa: a Pausa mantém o CLP em RUN e congela o estado, enquanto STOP desliga as saídas e o RUN seguinte zera o que não é retentivo.",
   "Ver uma saída continuar ligada e esquecer que ela pode estar forçada mesmo com o CLP em STOP.",
 ]
 
@@ -158,7 +158,7 @@ id = "partida_quente"
 name = "Partida a quente"
 category = "Simulação"
 summary = "Reinicia o CLP preservando os valores retidos em memória."
-description = "Reinicia a simulação como um ciclo de energia do CLP em que as memórias retentivas continuam guardadas. O cenário e o relógio voltam ao início, mas os valores marcados como retidos no cenário são preservados. A simulação fica parada em seguida e registra o evento Partida a quente. Use para testar como o programa retoma o processo depois de uma queda de energia."
+description = "Reinicia a simulação como um ciclo de energia do CLP em que as memórias retentivas continuam guardadas. O cenário e o relógio voltam ao início, mas os valores marcados como retidos no cenário são preservados. Sair de STOP para RUN também é uma partida a quente do CLP (temporizadores, contadores e memórias não retentivos zeram), só que sem voltar o relógio nem a planta. A simulação fica parada em seguida e registra o evento Partida a quente. Use para testar como o programa retoma o processo depois de uma queda de energia."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Use Simulação > Partida a quente ou busque o comando na paleta Ctrl+K." },
 ]

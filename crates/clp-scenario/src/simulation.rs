@@ -196,8 +196,16 @@ impl Simulation {
     }
 
     fn apply_initials(&mut self, cold: bool) -> Result<()> {
+        self.apply_initial_values(cold, true)
+    }
+
+    /// Write the initial values of the tags; `inputs` false leaves the input tags as they are.
+    fn apply_initial_values(&mut self, cold: bool, inputs: bool) -> Result<()> {
         for &(address, value) in &self.initials {
             if !cold && self.retained.contains(&address) {
+                continue;
+            }
+            if !inputs && address.area.is_input() {
                 continue;
             }
             if address.area.is_input() {
@@ -261,7 +269,14 @@ impl Simulation {
             self.restore_mode = mode;
             return Ok(());
         }
+        let starting = mode == Mode::Run && self.plc.mode() != Mode::Run;
         self.plc.set_mode(mode)?;
+        if starting {
+            // STOP to RUN is a warm start: what is not retentive begins again, the process goes on.
+            self.plc.warm_start();
+            self.apply_initial_values(false, false)?;
+            self.read_inputs()?;
+        }
         self.write_outputs()
     }
 
