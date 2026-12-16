@@ -29,6 +29,8 @@ mod mnemonics;
 mod plcopen;
 pub use metrics::{ProgramMetrics, program_metrics, program_metrics_with_udts};
 pub use plcopen::export_xml;
+mod rename;
+pub use rename::rename_tag;
 mod text;
 mod udts;
 mod xref;
