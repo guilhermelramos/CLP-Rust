@@ -187,6 +187,7 @@ pub struct Workbench {
     autosaved_revision: Option<u64>,
     autosaved_source: Option<String>,
     autosave_dirty_since: Option<f64>,
+    next_draft_check: f64,
     autosaved_notice: bool,
     tutorial: Option<TutorialStep>,
     tutorial_persist: bool,
@@ -304,6 +305,7 @@ impl Workbench {
             autosaved_revision: None,
             autosaved_source: None,
             autosave_dirty_since: None,
+            next_draft_check: 0.0,
             autosaved_notice: false,
             tutorial: None,
             tutorial_persist: false,
@@ -449,6 +451,7 @@ impl Workbench {
         self.autosaved_revision = None;
         self.autosaved_source = None;
         self.autosave_dirty_since = None;
+        self.next_draft_check = 0.0;
         self.autosaved_notice = false;
         if self.recovery.is_none() {
             self.remove_autosave();
@@ -489,33 +492,68 @@ impl Workbench {
         }
         let text_dirty =
             self.page == Page::Text && self.source != formatted_program(&self.editor.project);
-        let up_to_date = self.autosaved_revision == Some(self.editor.revision)
-            && self.autosaved_source.as_deref() == text_dirty.then_some(self.source.as_str());
-        self.autosaved_notice = up_to_date;
-        if up_to_date {
-            self.autosave_dirty_since = None;
-            return;
-        }
         let now = ctx.input(|i| i.time);
-        let since = *self.autosave_dirty_since.get_or_insert(now);
-        let remaining = AUTOSAVE_SECONDS - (now - since);
-        if remaining <= 0.0 {
-            if let Some((ron, pending_text)) = self.serialize_draft()
-                && self.write_autosave(&ron, self.open_path.as_deref(), pending_text.as_deref())
-            {
-                self.autosaved_revision = Some(self.editor.revision);
-                self.autosaved_source = text_dirty.then(|| self.source.clone());
+        let unchanged = self.autosaved_revision == Some(self.editor.revision)
+            && self.autosaved_source.as_deref() == text_dirty.then_some(self.source.as_str());
+        if unchanged {
+            self.autosave_dirty_since = None;
+            if self.uses_native_settings() {
                 self.autosaved_notice = true;
-                if self.last_notice.as_deref() == Some(AUTOSAVE_ERROR) {
-                    self.last_notice = None;
-                }
-            } else if self.last_notice.as_deref() != Some(AUTOSAVE_ERROR) {
+                return;
+            }
+            // Browser tabs share one draft. Check on return and periodically, even in STOP.
+            let focused = ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true)));
+            if now < self.next_draft_check && !focused {
+                ctx.request_repaint_after(Duration::from_secs_f64(self.next_draft_check - now));
+                return;
+            }
+            if let Some(stored) = self.read_autosave() {
+                // A different draft belongs to another tab. Never overwrite it just to refresh ours.
+                self.autosaved_notice = self.serialize_draft().is_some_and(|(ron, pending)| {
+                    stored.ron == ron && stored.pending_text == pending
+                });
+                self.schedule_draft_check(ctx, now);
+                return;
+            }
+            // Our draft was discarded elsewhere. Restore it without a second five-second wait.
+        } else {
+            self.autosaved_notice = false;
+            self.next_draft_check = 0.0;
+            let since = *self.autosave_dirty_since.get_or_insert(now);
+            let remaining = AUTOSAVE_SECONDS - (now - since);
+            if remaining > 0.0 {
+                ctx.request_repaint_after(Duration::from_secs_f64(remaining.max(0.05)));
+                return;
+            }
+        }
+        self.autosave_dirty_since = None;
+        if let Some((ron, pending_text)) = self.serialize_draft()
+            && self.write_autosave(&ron, self.open_path.as_deref(), pending_text.as_deref())
+        {
+            self.autosaved_revision = Some(self.editor.revision);
+            self.autosaved_source = text_dirty.then(|| self.source.clone());
+            self.autosaved_notice = true;
+            if !self.uses_native_settings() {
+                self.schedule_draft_check(ctx, now);
+            }
+            if self.last_notice.as_deref() == Some(AUTOSAVE_ERROR) {
+                self.last_notice = None;
+            }
+        } else {
+            self.autosaved_notice = false;
+            self.autosaved_revision = None;
+            self.autosaved_source = None;
+            self.autosave_dirty_since = Some(now);
+            ctx.request_repaint_after(Duration::from_secs_f64(AUTOSAVE_SECONDS));
+            if self.last_notice.as_deref() != Some(AUTOSAVE_ERROR) {
                 self.log(AUTOSAVE_ERROR, true);
             }
-            self.autosave_dirty_since = None;
-        } else {
-            ctx.request_repaint_after(Duration::from_secs_f64(remaining.max(0.05)));
         }
+    }
+
+    fn schedule_draft_check(&mut self, ctx: &egui::Context, now: f64) {
+        self.next_draft_check = now + AUTOSAVE_SECONDS;
+        ctx.request_repaint_after(Duration::from_secs_f64(AUTOSAVE_SECONDS));
     }
 
     fn set_path(&mut self, path: PathBuf) {
