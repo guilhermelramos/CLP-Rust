@@ -35,6 +35,7 @@ mod plant_zoom;
 mod process;
 #[cfg(not(target_arch = "wasm32"))]
 mod share;
+mod shortcuts;
 mod structured;
 mod toolbar;
 mod trail;

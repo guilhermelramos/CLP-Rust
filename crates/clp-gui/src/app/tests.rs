@@ -4830,3 +4830,52 @@ fn unsaved_dialog_continues_only_after_successful_save() -> TestResult {
     assert_eq!(app.active_lesson_id(), Some("motor"));
     Ok(())
 }
+
+#[test]
+fn f1_includes_every_shortcut_from_the_command_palette() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.show_shortcuts = true;
+    for _ in 0..4 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let labels = all_rendered_texts(&frame(&mut app, &ctx, vec![]));
+    for cmd in palette::all_commands()
+        .into_iter()
+        .filter(|cmd| !cmd.shortcut.is_empty())
+    {
+        assert!(
+            labels.iter().any(|text| text == cmd.shortcut),
+            "F1 missing {} ({})",
+            cmd.shortcut,
+            cmd.title
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn tab_completes_an_operand_once_then_resumes_navigation() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    frame(&mut app, &ctx, vec![key_event(Key::I, true)]);
+    frame(&mut app, &ctx, vec![key_event(Key::I, false)]);
+    frame(&mut app, &ctx, vec![egui::Event::Text("STAR".into())]);
+    frame(&mut app, &ctx, vec![]);
+    let field = ctx.memory(|m| m.focused()).ok_or("no operand focus")?;
+    let tab = |app: &mut Workbench| {
+        frame(app, &ctx, vec![key_event(Key::Tab, true)]);
+        frame(app, &ctx, vec![key_event(Key::Tab, false)]);
+    };
+    tab(&mut app);
+    assert_eq!(app.block.as_ref().map(|b| b.args.as_str()), Some("START"));
+    assert_eq!(ctx.memory(|m| m.focused()), Some(field));
+    tab(&mut app);
+    assert_ne!(ctx.memory(|m| m.focused()), Some(field));
+    Ok(())
+}
