@@ -457,11 +457,29 @@ impl Workbench {
         let Some(project) = self.record_result(result) else {
             return;
         };
-        self.wiring_edit = project.wiring.clone();
         self.editor.change(|p, _| *p = project);
+        self.refresh_profile();
+    }
+
+    pub(super) fn edit_history(&mut self, undo: bool) {
+        self.editor.history(undo);
+        self.refresh_profile();
+    }
+
+    /// The status bar, grid and watches all read the compiled profile. A profile change
+    /// (including undo/redo) needs a fresh simulation, but must not start a scan.
+    fn refresh_profile(&mut self) {
+        if self.sim.profile == self.editor.project.profile {
+            return;
+        }
+        self.wiring_edit.clone_from(&self.editor.project.wiring);
         self.sync_brand();
         self.source = formatted_program(&self.editor.project);
         self.edited();
+        if self.recompile() {
+            self.mode(Mode::Program);
+            self.capture_snapshot();
+        }
     }
 
     /// Floating editor for the wiring between plant ports and PLC addresses.

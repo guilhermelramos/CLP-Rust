@@ -1082,20 +1082,12 @@ impl Workbench {
                 self.editor.add_rung();
                 self.source = formatted_program(&self.editor.project);
             }
-            CommandAction::Undo => {
+            CommandAction::Undo | CommandAction::Redo => {
                 if !self.commit_text() {
                     return;
                 }
                 self.page = Page::Ladder;
-                self.editor.history(true);
-                self.source = formatted_program(&self.editor.project);
-            }
-            CommandAction::Redo => {
-                if !self.commit_text() {
-                    return;
-                }
-                self.page = Page::Ladder;
-                self.editor.history(false);
+                self.edit_history(action == CommandAction::Undo);
                 self.source = formatted_program(&self.editor.project);
             }
             CommandAction::Page(page) => {
