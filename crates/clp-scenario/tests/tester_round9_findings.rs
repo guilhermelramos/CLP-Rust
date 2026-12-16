@@ -10,7 +10,6 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 /// tag behind and does not free the address, despite the Remover tooltip ("libera os endereços")
 /// and Project::remove_io's promise to remove the tags that still point at the device addresses.
 #[test]
-#[ignore = "T-33: remover dispositivo depois de Renomear tag deixa a tag órfã e não libera o endereço"]
 fn removing_a_device_after_renaming_its_tag_frees_the_address_and_tag() -> Result<()> {
     let mut project = Project::free("Livre", "siemens")?;
     project.add_io(IoElement::new(

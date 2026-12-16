@@ -47,6 +47,13 @@ pub fn rename_tag(
     Ok(())
 }
 
+/// Rename `old` to `new` in one operand written outside a diagram: an assertion term, a retained
+/// address or a wiring token. A literal or an address of the profile never changes, and the
+/// index of an array element is renamed too (`DATA[IDX]`).
+pub fn rename_operand(token: &str, old: &str, new: &str, profile: &Profile) -> String {
+    rename_expression(token, old, new, &BTreeSet::new(), profile)
+}
+
 fn collect_fb_declarations(rungs: &[crate::Rung], out: &mut Vec<(String, BTreeSet<String>)>) {
     for rung in rungs {
         collect_fb_elements(&rung.elements, out);

@@ -359,25 +359,7 @@ fn rename_tag_project(
         return Err("O novo nome precisa ser diferente do nome atual.".into());
     }
     let mut next = project.clone();
-    clp_ladder::rename_tag(
-        &mut next.program,
-        &mut next.tags,
-        &project.profile,
-        old,
-        new,
-    )
-    .map_err(|e| e.to_string())?;
-    next.tag_meta = project
-        .tag_meta
-        .iter()
-        .map(|(key, meta)| {
-            (
-                renamed_tag_path(key, old, new).unwrap_or_else(|| key.clone()),
-                meta.clone(),
-            )
-        })
-        .collect();
-    rename_wiring_tag(&mut next.wiring, old, new);
+    next.rename_tag(old, new).map_err(|e| e.to_string())?;
     if let Some((address, initial, comment)) = fields {
         let address = address.trim().to_owned();
         let initial = initial.trim();

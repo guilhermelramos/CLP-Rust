@@ -192,7 +192,6 @@ fn rename_tag_via_dialog(
 /// lesson, Verificar solução fails to resolve the old name in the assertions; retain/events keep
 /// the old tag and break Simulation::new/run.
 #[test]
-#[ignore = "T-32: Renomear tag não atualiza asserções, eventos, retain nem os scans do cenário ativo"]
 fn rename_tag_keeps_scenario_assertions_events_and_retain_working() -> Result<()> {
     let mut failures = Vec::new();
 
