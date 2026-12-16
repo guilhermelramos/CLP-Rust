@@ -33,15 +33,44 @@ fn main() -> eframe::Result {
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 
+// eframe maps touchstart and touchmove to primary press and pointer motion.
+// Keep handling release in the app so a tap cannot also trigger a browser click.
+#[cfg(any(target_arch = "wasm32", test))]
+fn allow_page_pan(event: &eframe::egui::Event, overflowing: bool) -> bool {
+    use eframe::egui::{Event, PointerButton};
+    overflowing
+        && matches!(
+            event,
+            Event::PointerButton {
+                button: PointerButton::Primary,
+                pressed: true,
+                ..
+            } | Event::PointerMoved(_)
+        )
+}
+
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub async fn start(
     canvas: eframe::web_sys::HtmlCanvasElement,
 ) -> Result<(), wasm_bindgen::JsValue> {
+    let page = canvas
+        .owner_document()
+        .and_then(|doc| doc.document_element());
+    let options = eframe::WebOptions {
+        should_prevent_default: Box::new(move |event| {
+            let overflowing = page.as_ref().is_some_and(|root| {
+                root.scroll_width() > root.client_width()
+                    || root.scroll_height() > root.client_height()
+            });
+            !allow_page_pan(event, overflowing)
+        }),
+        ..Default::default()
+    };
     eframe::WebRunner::new()
         .start(
             canvas,
-            Default::default(),
+            options,
             Box::new(|cc| {
                 Workbench::configure(&cc.egui_ctx);
                 let mut app = Workbench::from_lesson("tank")?;
@@ -52,4 +81,30 @@ pub async fn start(
             }),
         )
         .await
+}
+
+#[test]
+fn web_pan_only_releases_drag_start_and_motion_on_overflowing_pages() {
+    use eframe::egui::{Event, Modifiers, PointerButton, Pos2};
+    let button = |button, pressed| Event::PointerButton {
+        pos: Pos2::ZERO,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for event in [
+        button(PointerButton::Primary, true),
+        Event::PointerMoved(Pos2::ZERO),
+    ] {
+        assert!(!allow_page_pan(&event, false));
+        assert!(allow_page_pan(&event, true));
+    }
+    for event in [
+        button(PointerButton::Primary, false),
+        button(PointerButton::Secondary, true),
+        Event::PointerGone,
+        Event::Copy,
+    ] {
+        assert!(!allow_page_pan(&event, true));
+    }
 }

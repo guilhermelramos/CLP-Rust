@@ -4,10 +4,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>clpsim · Laboratório de automação</title>
 <style>
-  body { margin: 0; background: #102b40; color: white; font: 1rem system-ui }
-  canvas { display: block; width: 100vw; height: 100vh; min-width: 920px; min-height: 620px }
+  html, body { height: 100% }
+  body {
+    margin: 0; min-width: 920px; display: flex; flex-direction: column;
+    background: #102b40; color: white; font: 1rem system-ui;
+  }
+  canvas { display: block; width: 100%; min-height: 620px; flex: 1 0 0; touch-action: manipulation }
+  #screen-note {
+    flex: none; position: sticky; left: 0;
+    box-sizing: border-box; width: min(100%, 100vw); padding: 10px 20px 10px 14px;
+    font-size: 0.9rem; line-height: 1.4; border-bottom: 2px solid #49cdb7;
+  }
+  @media (min-width: 920px) and (min-height: 620px) {
+    #screen-note { display: none }
+    canvas { touch-action: auto }
+  }
   #status { position: fixed; inset: 35% 10% auto; text-align: center }
 </style>
+<aside id="screen-note">
+  <strong>O clpsim foi feito para computador ou tablet na horizontal.</strong>
+  A bancada precisa de 920 × 620 px. Arraste para o lado ou para cima para ver o restante.
+</aside>
 <canvas id="app" aria-label="Bancada de simulação Ladder"></canvas>
 <p id="status" role="status">Carregando o laboratório…</p>
 <script type="module">
