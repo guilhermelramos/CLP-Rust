@@ -956,6 +956,38 @@ fn a_normally_closed_button_opens_when_it_is_actuated() -> TestResult {
 }
 
 #[test]
+fn held_controls_toggle_from_physical_state_and_selector_is_exclusive() -> TestResult {
+    let mut app = Workbench::from_lesson("panel")?;
+    let on = |app: &Workbench, name: &str| {
+        app.sim.plant.controls().get(name) == Some(&Value::Bool(true))
+    };
+    assert!(on(&app, "estop"));
+    app.toggle_control("estop");
+    assert!(!on(&app, "estop"));
+    app.toggle_control("estop");
+    assert!(on(&app, "estop"));
+
+    app.toggle_control("sel_auto");
+    assert!(on(&app, "sel_auto"));
+    app.toggle_control("sel_manual");
+    assert!(on(&app, "sel_manual"));
+    assert!(
+        !on(&app, "sel_auto"),
+        "Manual and Auto cannot stay on together"
+    );
+    app.toggle_control("sel_manual");
+    assert!(!on(&app, "sel_manual"));
+
+    for (lesson, name) in [("motor", "permit"), ("gate", "car"), ("oven", "automatic")] {
+        let mut other = Workbench::from_lesson(lesson)?;
+        let before = on(&other, name);
+        other.toggle_control(name);
+        assert_eq!(on(&other, name), !before, "{lesson}: {name}");
+    }
+    Ok(())
+}
+
+#[test]
 fn the_star_delta_power_circuit_is_complete_and_fits_the_panel() -> TestResult {
     for (width, height) in [(1400, 880), (1800, 1100)] {
         let mut app = Workbench::from_lesson("star_delta")?;

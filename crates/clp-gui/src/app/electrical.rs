@@ -37,7 +37,7 @@ pub(super) struct ElectricalState {
 enum Action {
     None,
     Press(String),
-    Toggle(String, bool),
+    Toggle(String),
     Rung(usize),
 }
 
@@ -220,7 +220,7 @@ impl Workbench {
         }
         match clicked {
             Some(Action::Press(port)) => self.press(&port),
-            Some(Action::Toggle(port, on)) => self.control(&port, Value::Bool(!on)),
+            Some(Action::Toggle(port)) => self.toggle_control(&port),
             Some(Action::Rung(rung)) => self.show_rung(rung),
             _ => {}
         }
@@ -238,7 +238,7 @@ impl Workbench {
         self.scroll_to_rung = Some(rung);
     }
 
-    fn device_action(&self, device: &ElectricalDevice, on: bool) -> (Action, &'static str) {
+    fn device_action(&self, device: &ElectricalDevice) -> (Action, &'static str) {
         let control = self
             .sim
             .plant
@@ -256,7 +256,7 @@ impl Workbench {
             "permit" | "automatic" | "estop" | "sel_manual" | "sel_auto" | "car"
         ) {
             (
-                Action::Toggle(device.port.to_owned(), on),
+                Action::Toggle(device.port.to_owned()),
                 "Clique para ligar ou desligar.",
             )
         } else {
@@ -368,7 +368,7 @@ impl Workbench {
                 p.ink,
             );
             self.device_caption(&painter, device, c, p);
-            let (action, hint) = self.device_action(device, on);
+            let (action, hint) = self.device_action(device);
             hits.push(Hit {
                 rect: Rect::from_center_size(c, vec2(HALF * 2.0 + 6.0, 44.0)),
                 address,
