@@ -362,7 +362,9 @@ impl Simulation {
             self.restore_mode = self.plc.mode();
             self.plc.restart(false);
         } else if !before && self.plant.powered() {
-            self.plc.set_mode(self.restore_mode)?;
+            // Power coming back is the same warm start as STOP to RUN: `mode` clears what is
+            // not retentive and reapplies the initial values of the tags.
+            self.mode(self.restore_mode)?;
         }
         self.read_inputs()?;
         self.write_outputs()
