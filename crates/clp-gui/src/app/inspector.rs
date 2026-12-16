@@ -23,12 +23,17 @@ pub(super) struct InspectorState {
     tag_address: String,
     tag_initial: String,
     tag_comment: String,
+    tag_editing: Option<String>,
     quick_tag_name: Option<String>,
     quick_tag_address: String,
     quick_tag_initial: String,
     quick_tag_comment: String,
     quick_tag_error: Option<String>,
     tag_form_error: Option<String>,
+    rename_open: bool,
+    rename_old: String,
+    rename_new: String,
+    rename_error: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -318,6 +323,88 @@ fn format_time_ms(ms: u64) -> String {
     }
 }
 
+fn renamed_tag_path(key: &str, old: &str, new: &str) -> Option<String> {
+    if key == old {
+        Some(new.to_owned())
+    } else if let Some(rest) = key.strip_prefix(old)
+        && (rest.starts_with('.') || rest.starts_with('['))
+    {
+        Some(format!("{new}{rest}"))
+    } else {
+        None
+    }
+}
+
+fn rename_wiring_tag(wiring: &mut BTreeMap<String, String>, old: &str, new: &str) {
+    for token in wiring.values_mut() {
+        if let Some(renamed) = renamed_tag_path(token.trim(), old, new) {
+            *token = renamed;
+        }
+    }
+}
+
+fn rename_tag_project(
+    project: &Project,
+    old: &str,
+    new: &str,
+    fields: Option<(&str, &str, &str)>,
+) -> Result<Project, String> {
+    if old.is_empty() {
+        return Err("Informe a tag atual.".into());
+    }
+    if new.is_empty() {
+        return Err("Informe o novo nome da tag.".into());
+    }
+    if old == new {
+        return Err("O novo nome precisa ser diferente do nome atual.".into());
+    }
+    let mut next = project.clone();
+    clp_ladder::rename_tag(
+        &mut next.program,
+        &mut next.tags,
+        &project.profile,
+        old,
+        new,
+    )
+    .map_err(|e| e.to_string())?;
+    next.tag_meta = project
+        .tag_meta
+        .iter()
+        .map(|(key, meta)| {
+            (
+                renamed_tag_path(key, old, new).unwrap_or_else(|| key.clone()),
+                meta.clone(),
+            )
+        })
+        .collect();
+    rename_wiring_tag(&mut next.wiring, old, new);
+    if let Some((address, initial, comment)) = fields {
+        let address = address.trim().to_owned();
+        let initial = initial.trim();
+        let comment = comment.trim();
+        next.tags.insert(new.to_owned(), address);
+        let meta = TagMeta {
+            initial: (!initial.is_empty()).then(|| initial.to_owned()),
+            comment: comment.to_owned(),
+        };
+        if meta.is_empty() {
+            next.tag_meta.remove(new);
+        } else {
+            next.tag_meta.insert(new.to_owned(), meta);
+        }
+        if !initial.is_empty() {
+            let addr = clp_ladder::resolve_typed(&project.profile, &next.tags, &next.udts, new)
+                .map_err(|e| e.to_string())?;
+            if addr.area == Area::System {
+                return Err("Bits de sistema não aceitam valor inicial.".into());
+            }
+            parse_initial_value(initial, addr.area.kind()).map_err(|e| e.to_string())?;
+        }
+        structured::validate_members(&next, &next.tags, &next.udts)?;
+    }
+    Ok(next)
+}
+
 impl Workbench {
     fn read_value_for_display(&self, addr: Address) -> Option<Value> {
         if let Some(snap) = self.inspected_snapshot() {
@@ -435,6 +522,199 @@ impl Workbench {
             p.tag_meta.retain(|name, _| structured::base(name) != key);
         });
         self.references = build_references(&self.editor.project);
+    }
+
+    pub(super) fn rename_dialog_open(&self) -> bool {
+        self.inspector.rename_open
+    }
+
+    pub(super) fn open_rename_tag_dialog(&mut self) {
+        if !self.commit_text() {
+            return;
+        }
+        let tags = &self.editor.project.tags;
+        let selected = self
+            .inspector
+            .tag_editing
+            .clone()
+            .filter(|name| tags.contains_key(name))
+            .or_else(|| {
+                self.inspector
+                    .selected_tag_name
+                    .clone()
+                    .filter(|name| tags.contains_key(name))
+            })
+            .or_else(|| {
+                let name = self.inspector.tag_name.trim();
+                tags.contains_key(name).then(|| name.to_owned())
+            })
+            .unwrap_or_default();
+        self.inspector.rename_old = selected;
+        self.inspector.rename_new.clear();
+        self.inspector.rename_error = None;
+        self.inspector.rename_open = true;
+    }
+
+    /// Rename a tag in the whole program and tag table. This is one undo step.
+    pub(super) fn rename_tag(&mut self, old: &str, new: &str) -> Result<(), String> {
+        self.apply_tag_rename(old, new, None)
+    }
+
+    fn apply_tag_rename(
+        &mut self,
+        old: &str,
+        new: &str,
+        fields: Option<(&str, &str, &str)>,
+    ) -> Result<(), String> {
+        // The form skips the dialog, and the text tab stays editable while it is open.
+        if !self.commit_text() {
+            return Err("Corrija o erro na aba Texto antes de renomear a tag.".into());
+        }
+        let old = old.trim();
+        let new = new.trim();
+        let project = rename_tag_project(&self.editor.project, old, new, fields)?;
+        self.editor.change(|p, _| *p = project);
+        // Preserve unrelated edits still pending in the wiring window.
+        rename_wiring_tag(&mut self.wiring_edit, old, new);
+        self.references = build_references(&self.editor.project);
+        self.source = formatted_program(&self.editor.project);
+        let meta = self
+            .editor
+            .project
+            .tag_meta
+            .get(new)
+            .cloned()
+            .unwrap_or_default();
+        let address = self
+            .editor
+            .project
+            .tags
+            .get(new)
+            .cloned()
+            .unwrap_or_default();
+        if self.inspector.tag_editing.as_deref() == Some(old)
+            || self.inspector.tag_name.trim() == old
+        {
+            self.inspector.tag_editing = Some(new.to_owned());
+            self.inspector.tag_name = new.to_owned();
+            self.inspector.tag_address = address;
+            self.inspector.tag_initial = meta.initial.clone().unwrap_or_default();
+            self.inspector.tag_comment = meta.comment.clone();
+            self.inspector.tag_form_error = None;
+        }
+        if self.inspector.selected_tag_name.as_deref() == Some(old) {
+            self.inspector.selected_tag_name = Some(new.to_owned());
+            self.inspector.selected_tag_initial = meta.initial.clone().unwrap_or_default();
+            self.inspector.selected_tag_comment = meta.comment.clone();
+            self.inspector.synced_tag_meta = meta;
+        }
+        if self.inspector.rename_old.trim() == old {
+            self.inspector.rename_old = new.to_owned();
+        }
+        self.inspector.rename_open = false;
+        self.inspector.rename_new.clear();
+        self.inspector.rename_error = None;
+        self.log(format!("Tag '{old}' renomeada para '{new}'"), false);
+        Ok(())
+    }
+
+    pub(super) fn rename_tag_window(&mut self, ctx: &egui::Context) {
+        if !self.inspector.rename_open {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.inspector.rename_open = false;
+            self.inspector.rename_error = None;
+            return;
+        }
+        let mut open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Renomear tag")
+            .id(egui::Id::NULL.with("rename-tag-window"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                let p = palette(ui);
+                self.explain(
+                    ui,
+                    "Troca o nome da tag no programa inteiro. Endereço, valor inicial, comentário e fiação que usava o nome acompanham a tag.",
+                    13.0,
+                    p.sub,
+                );
+                ui.add_space(6.0);
+                let tag_names: Vec<String> =
+                    self.editor.project.tags.keys().cloned().collect();
+                if tag_names.is_empty() {
+                    ui.label(label("Nenhuma tag definida no projeto.", 12.5, p.sub));
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label(label("Tag atual", 12.0, p.sub));
+                        let selected = if self.inspector.rename_old.trim().is_empty() {
+                            "Escolher…"
+                        } else {
+                            self.inspector.rename_old.trim()
+                        };
+                        ComboBox::from_id_salt("rename-tag-old")
+                            .selected_text(selected)
+                            .show_ui(ui, |ui| {
+                                for name in &tag_names {
+                                    ui.selectable_value(
+                                        &mut self.inspector.rename_old,
+                                        name.clone(),
+                                        name,
+                                    );
+                                }
+                            });
+                    });
+                }
+                ui.horizontal(|ui| {
+                    ui.label(label("Novo nome", 12.0, p.sub));
+                    let field = super::edit::initial_field(
+                        ui,
+                        "rename-tag-new",
+                        TextEdit::singleline(&mut self.inspector.rename_new)
+                            .desired_width(190.0)
+                            .hint_text("Ex.: PARTIDA"),
+                    )
+                    .response;
+                    if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        apply = true;
+                    }
+                });
+                if let Some(err) = &self.inspector.rename_error {
+                    ui.label(RichText::new(err).size(12.5).color(p.red));
+                }
+                ui.add_space(4.0);
+                let can_apply = self
+                    .editor
+                    .project
+                    .tags
+                    .contains_key(self.inspector.rename_old.trim());
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(can_apply, button("Renomear", BLUE))
+                        .clicked()
+                    {
+                        apply = true;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if !open || cancel {
+            self.inspector.rename_open = false;
+            self.inspector.rename_error = None;
+        }
+        if apply && self.inspector.rename_open {
+            let old = self.inspector.rename_old.trim().to_owned();
+            let new = self.inspector.rename_new.trim().to_owned();
+            if let Err(err) = self.rename_tag(&old, &new) {
+                self.inspector.rename_error = Some(err);
+            }
+        }
     }
 
     fn occupied_addresses(&self) -> BTreeSet<Address> {
@@ -596,24 +876,31 @@ impl Workbench {
                     .size(12.5)
                     .color(p.sub),
             );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .small_button(format!("+ {}", self.look.term("Nova tag")))
-                    .on_hover_text("Limpar formulário para criar nova tag")
-                    .clicked()
-                {
-                    self.inspector.tag_name.clear();
-                    self.inspector.tag_address = suggest_next_free_address(
-                        "NO",
-                        &self.editor.project.profile,
-                        &self.editor.project.tags,
-                        &self.occupied_addresses(),
-                    );
-                    self.inspector.tag_initial.clear();
-                    self.inspector.tag_comment.clear();
-                    self.inspector.tag_form_error = None;
-                }
-            });
+            if ui
+                .small_button(format!("+ {}", self.look.term("Nova tag")))
+                .on_hover_text("Limpar formulário para criar nova tag")
+                .clicked()
+            {
+                self.inspector.tag_name.clear();
+                self.inspector.tag_address = suggest_next_free_address(
+                    "NO",
+                    &self.editor.project.profile,
+                    &self.editor.project.tags,
+                    &self.occupied_addresses(),
+                );
+                self.inspector.tag_initial.clear();
+                self.inspector.tag_comment.clear();
+                self.inspector.tag_form_error = None;
+                self.inspector.tag_editing = None;
+            }
+            let has_tags = !self.editor.project.tags.is_empty();
+            if ui
+                .add_enabled(has_tags, egui::Button::new("Renomear tag…").small())
+                .on_hover_text("Troca o nome de uma tag no programa inteiro")
+                .clicked()
+            {
+                self.open_rename_tag_dialog();
+            }
         });
         ui.add(
             TextEdit::singleline(&mut self.inspector.tag_filter)
@@ -785,6 +1072,7 @@ impl Workbench {
         }
 
         if let Some((name, addr_str, meta)) = select_row {
+            self.inspector.tag_editing = Some(name.clone());
             self.inspector.tag_name = name;
             self.inspector.tag_address = addr_str;
             self.inspector.tag_initial = meta.initial.unwrap_or_default();
@@ -800,6 +1088,7 @@ impl Workbench {
                 self.inspector.tag_address.clear();
                 self.inspector.tag_initial.clear();
                 self.inspector.tag_comment.clear();
+                self.inspector.tag_editing = None;
             }
             self.remove_tag(&name);
         }
@@ -826,6 +1115,7 @@ impl Workbench {
                                         .get(name)
                                         .cloned()
                                         .unwrap_or_default();
+                                    self.inspector.tag_editing = Some(name.clone());
                                     self.inspector.tag_name.clone_from(name);
                                     self.inspector.tag_address.clone_from(&addr);
                                     self.inspector.tag_initial = meta.initial.unwrap_or_default();
@@ -851,19 +1141,26 @@ impl Workbench {
     fn tag_form(&mut self, ui: &mut Ui) {
         let p = palette(ui);
         self.udt_editor(ui);
-        let name = self.inspector.tag_name.trim();
-        let member = structured::base(name) != name;
+        let name = self.inspector.tag_name.trim().to_owned();
+        let member = structured::base(&name) != name;
         let aggregate = structured::declaration(&self.editor.project, &self.inspector.tag_address);
         ui.add_space(6.0);
         ui.separator();
-        let editing_existing = member
-            || self
-                .editor
-                .project
-                .tags
-                .contains_key(self.inspector.tag_name.trim());
+        let original = self
+            .inspector
+            .tag_editing
+            .clone()
+            .filter(|old| self.editor.project.tags.contains_key(old));
+        let editing_existing =
+            member || original.is_some() || self.editor.project.tags.contains_key(&name);
+        let renaming = !member
+            && original
+                .as_deref()
+                .is_some_and(|old| !name.is_empty() && old != name);
         ui.label(label(
-            if editing_existing {
+            if renaming {
+                "Editar nome da tag"
+            } else if editing_existing {
                 self.look.term("Editar tag")
             } else {
                 self.look.term("Adicionar tag")
@@ -871,6 +1168,16 @@ impl Workbench {
             13.5,
             p.ink,
         ));
+        if renaming {
+            ui.label(
+                RichText::new(format!(
+                    "Nome alterado de {} para {name}. Renomeie no programa todo ou crie uma nova tag separada.",
+                    original.as_deref().unwrap_or_default()
+                ))
+                .size(12.0)
+                .color(p.sub),
+            );
+        }
         if !member {
             ui.horizontal_wrapped(|ui| {
                 ui.menu_button("Escolher tipo", |ui| {
@@ -1008,15 +1315,30 @@ impl Workbench {
         if let Some(err) = &self.inspector.tag_form_error {
             ui.label(RichText::new(err).size(12.0).color(p.red));
         }
-        ui.horizontal(|ui| {
-            let btn_label = if editing_existing {
-                self.look.term("Atualizar tag")
-            } else {
-                self.look.term("Adicionar tag")
-            };
+        let mut rename = false;
+        let mut create_new = false;
+        ui.horizontal_wrapped(|ui| {
             let accent = self.look.accent(ui.visuals().dark_mode).unwrap_or(p.blue);
-            if ui.add(button(btn_label, accent)).clicked() {
-                submit = true;
+            if renaming {
+                if ui.add(button("Renomear tag", accent)).clicked() {
+                    rename = true;
+                }
+                if ui
+                    .button("Criar nova tag")
+                    .on_hover_text("Mantém a tag atual e cria outra com o nome digitado")
+                    .clicked()
+                {
+                    create_new = true;
+                }
+            } else {
+                let btn_label = if editing_existing {
+                    self.look.term("Atualizar tag")
+                } else {
+                    self.look.term("Adicionar tag")
+                };
+                if ui.add(button(btn_label, accent)).clicked() {
+                    submit = true;
+                }
             }
             if ui.button("Limpar").clicked() {
                 self.inspector.tag_name.clear();
@@ -1024,27 +1346,62 @@ impl Workbench {
                 self.inspector.tag_initial.clear();
                 self.inspector.tag_comment.clear();
                 self.inspector.tag_form_error = None;
+                self.inspector.tag_editing = None;
             }
         });
-        if submit {
-            let name = self.inspector.tag_name.clone();
+        if rename || (renaming && submit) {
+            let old = original.unwrap_or_default();
+            let name = self.inspector.tag_name.trim().to_owned();
+            let addr = self.inspector.tag_address.clone();
+            let init = self.inspector.tag_initial.clone();
+            let comm = self.inspector.tag_comment.clone();
+            match self.apply_tag_rename(&old, &name, Some((&addr, &init, &comm))) {
+                Ok(()) => self.inspector.tag_form_error = None,
+                Err(err) => self.inspector.tag_form_error = Some(err),
+            }
+        } else if create_new {
+            let name = self.inspector.tag_name.trim().to_owned();
+            if self.editor.project.tags.contains_key(&name) {
+                self.inspector.tag_form_error = Some(format!(
+                    "Já existe uma tag com o nome '{name}'; use Renomear tag ou escolha outro nome."
+                ));
+            } else {
+                let addr = self.inspector.tag_address.clone();
+                let init = self.inspector.tag_initial.clone();
+                let comm = self.inspector.tag_comment.clone();
+                match self.upsert_tag(&name, &addr, &init, &comm) {
+                    Ok(()) => {
+                        self.inspector.tag_form_error = None;
+                        self.inspector.tag_name.clear();
+                        self.inspector.tag_address.clear();
+                        self.inspector.tag_initial.clear();
+                        self.inspector.tag_comment.clear();
+                        self.inspector.tag_editing = None;
+                        self.log(format!("Tag '{name}' salva"), false);
+                    }
+                    Err(err) => self.inspector.tag_form_error = Some(err),
+                }
+            }
+        } else if submit {
+            let name = self.inspector.tag_name.trim().to_owned();
             let addr = self.inspector.tag_address.clone();
             let init = self.inspector.tag_initial.clone();
             let comm = self.inspector.tag_comment.clone();
             match self.upsert_tag(&name, &addr, &init, &comm) {
                 Ok(()) => {
                     self.inspector.tag_form_error = None;
-                    if !editing_existing {
+                    if editing_existing {
+                        self.inspector.tag_editing = Some(name.clone());
+                    } else {
                         self.inspector.tag_name.clear();
                         self.inspector.tag_address.clear();
                         self.inspector.tag_initial.clear();
                         self.inspector.tag_comment.clear();
+                        self.inspector.tag_editing = None;
                     }
-                    self.log(format!("Tag '{}' salva", name.trim()), false);
+                    self.log(format!("Tag '{name}' salva"), false);
                 }
-                Err(err) => {
-                    self.inspector.tag_form_error = Some(err);
-                }
+                Err(err) => self.inspector.tag_form_error = Some(err),
             }
         }
     }
@@ -1589,6 +1946,7 @@ impl Workbench {
                 ui.monospace(&addr_str);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.small_button("Abrir tabela").clicked() {
+                        self.inspector.tag_editing = Some(tag_name.clone());
                         self.inspector.tag_name = tag_name.clone();
                         self.inspector.tag_address = addr_str.clone();
                         self.inspector.tag_initial = self.inspector.selected_tag_initial.clone();
@@ -1680,5 +2038,21 @@ impl Workbench {
             &self.inspector.selected_tag_initial,
             &self.inspector.selected_tag_comment,
         )
+    }
+
+    #[cfg(test)]
+    pub(super) fn inspector_set_tag_form_for_test(
+        &mut self,
+        editing: Option<&str>,
+        name: &str,
+        address: &str,
+        initial: &str,
+        comment: &str,
+    ) {
+        self.inspector.tag_editing = editing.map(str::to_owned);
+        self.inspector.tag_name = name.to_owned();
+        self.inspector.tag_address = address.to_owned();
+        self.inspector.tag_initial = initial.to_owned();
+        self.inspector.tag_comment = comment.to_owned();
     }
 }

@@ -55,6 +55,7 @@ pub(super) enum CommandAction {
     SetExperience(Experience),
     Validate,
     Wiring,
+    RenameTag,
     Tutorial,
     ImportLadder,
     ExportLadder,
@@ -705,6 +706,13 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
         ),
         item(
             "Projeto",
+            "Renomear tag…",
+            "",
+            "renomear tag nome trocar simbolo variavel programa",
+            CommandAction::RenameTag,
+        ),
+        item(
+            "Projeto",
             "Carregar perfil TOML…",
             "",
             "perfil toml carregar importar clp",
@@ -1179,6 +1187,7 @@ impl Workbench {
                 self.wiring_edit = self.editor.project.wiring.clone();
                 self.wiring_open = true;
             }
+            CommandAction::RenameTag => self.open_rename_tag_dialog(),
             CommandAction::Tutorial => self.start_tutorial_persisted(),
             CommandAction::ImportLadder => {
                 self.selection = Some(platform::select(platform::Kind::Ladder, ctx));

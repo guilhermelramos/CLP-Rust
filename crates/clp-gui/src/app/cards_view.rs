@@ -2648,6 +2648,7 @@ pub(super) fn feature_for_command(action: &palette::CommandAction) -> Option<&'s
         C::SetExperience(_) => Some("modo_interface"),
         C::Validate => Some("validar_compilar"),
         C::Wiring => Some("fiacao_planta"),
+        C::RenameTag => Some("renomear_tag"),
         C::Tutorial => Some("tutorial_interativo"),
         C::ImportLadder => Some("importar_ld"),
         C::ExportLadder => Some("exportar_ld"),
