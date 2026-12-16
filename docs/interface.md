@@ -74,6 +74,10 @@ No modo Industrial, a tela acompanha o perfil do CLP escolhido: os painéis, o c
 
 Pressione **Ctrl+K**, digite **Nova tag** e tecle **Enter**. O painel **Tags** abre com o cursor em **Nome**, mesmo se estava minimizado. Digite o nome e pressione **Enter** para aceitar o endereço sugerido. Para escolher outro endereço, use **Tab**, digite o endereço e confirme com **Enter**.
 
+## Copie, recorte, cole e duplique no Ladder
+
+Selecione uma rede e use **Ctrl+C** para copiar, **Ctrl+X** para recortar, **Ctrl+V** para colar uma cópia logo abaixo da rede selecionada (com o comentário) e **Ctrl+D** para duplicar a rede. Para copiar e colar um elemento ou um ramo paralelo, use o botão direito na grade, o menu **Editar** ou a paleta **Ctrl+K** (*Copiar elemento*, *Colar elemento*, *Copiar ramo*, *Colar ramo*). A área de transferência interna funciona também no site; o texto copiado segue o formato Ladder da aba Texto. Recortar, colar e duplicar entram no histórico e podem ser desfeitos em um passo.
+
 ## Investigue uma mudança de sinal
 
 Em **Observação e força** (**Ctrl+5**), o campo **Endereço ou símbolo** aceita também os nomes internos de um bloco de função (FB) listados no monitor. Por exemplo, digite `U1.T1.ET` e tecle **Enter** para observar o tempo decorrido do temporizador `T1` na instância `U1`. O monitor indica **Só leitura** nesses valores. Apenas entradas e saídas aceitam forçamento.

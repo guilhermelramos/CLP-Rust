@@ -1,5 +1,5 @@
 use super::*;
-use crate::grid::Gesture;
+use crate::grid::{ContextAction, Gesture};
 use clp_profiles::AddressStatus;
 
 /// Focus a newly shown field once. Ask before drawing so egui checks the previous pass,
@@ -112,6 +112,7 @@ impl Workbench {
                     online,
                     zoom: self.zoom,
                     highlighted: &matches,
+                    clipboard: self.clipboard.as_ref().map(Clip::kind),
                     linked_hover: self.hovered_address,
                     scroll_to_rung: scroll_to,
                     active_phase,
@@ -190,6 +191,10 @@ impl Workbench {
                         Gesture::Branch(c) => {
                             self.editor.selected = c;
                             self.editor.branch();
+                        }
+                        Gesture::Action(c, action) => {
+                            self.editor.selected = c;
+                            self.context_action(ui.ctx(), action);
                         }
                         Gesture::Move(from, to) => self.editor.drag(from, to),
                         Gesture::Place(op, placement) => {
@@ -564,6 +569,166 @@ impl Workbench {
             replace: false,
         });
     }
+    fn store_clipboard(&mut self, ctx: &egui::Context, clip: Clip) {
+        let rung = match &clip {
+            Clip::Rung(rung) => rung.clone(),
+            Clip::Element(element) => clp_ladder::Rung {
+                elements: vec![element.clone()],
+                comment: String::new(),
+            },
+            Clip::Branch(branch) => clp_ladder::Rung {
+                elements: branch.clone(),
+                comment: String::new(),
+            },
+        };
+        let text = Diagram { rungs: vec![rung] }.format_for_profile(&self.editor.project.profile);
+        ctx.copy_text(text.trim_end_matches('\n').to_owned());
+        self.clipboard = Some(clip);
+    }
+
+    pub(super) fn copy_rung(&mut self, ctx: &egui::Context) -> bool {
+        let Some(rung) = self.editor.selected_rung().cloned() else {
+            self.log("Selecione uma rede para copiar.", true);
+            return false;
+        };
+        self.store_clipboard(ctx, Clip::Rung(rung));
+        true
+    }
+
+    pub(super) fn cut_rung(&mut self, ctx: &egui::Context) -> bool {
+        let Some(rung) = self.editor.selected_rung().cloned() else {
+            self.log("Selecione uma rede para recortar.", true);
+            return false;
+        };
+        self.store_clipboard(ctx, Clip::Rung(rung));
+        self.editor.delete_rung();
+        self.source = formatted_program(&self.editor.project);
+        true
+    }
+
+    pub(super) fn paste_rung(&mut self) -> bool {
+        let Some(Clip::Rung(rung)) = self.clipboard.clone() else {
+            self.log("Copie uma rede antes de colar (Ctrl+C).", true);
+            return false;
+        };
+        if !self.editor.paste_rungs(vec![rung]) {
+            return false;
+        }
+        self.source = formatted_program(&self.editor.project);
+        true
+    }
+
+    pub(super) fn paste_clipboard(&mut self) -> bool {
+        match self.clipboard.clone() {
+            Some(Clip::Rung(rung)) => {
+                if !self.editor.paste_rungs(vec![rung]) {
+                    return false;
+                }
+                self.source = formatted_program(&self.editor.project);
+                true
+            }
+            Some(Clip::Element(_)) => self.paste_element(),
+            Some(Clip::Branch(_)) => self.paste_branch(),
+            None => {
+                self.log("Nada para colar.", true);
+                false
+            }
+        }
+    }
+
+    pub(super) fn duplicate_rung(&mut self) -> bool {
+        if !self.editor.duplicate_rung() {
+            self.log("Selecione uma rede para duplicar.", true);
+            return false;
+        }
+        self.source = formatted_program(&self.editor.project);
+        true
+    }
+
+    pub(super) fn copy_element(&mut self, ctx: &egui::Context) -> bool {
+        let Some(element) = self
+            .editor
+            .selected
+            .element(&self.editor.project.program)
+            .cloned()
+        else {
+            self.log("Selecione um elemento para copiar.", true);
+            return false;
+        };
+        self.store_clipboard(ctx, Clip::Element(element));
+        true
+    }
+
+    pub(super) fn paste_element(&mut self) -> bool {
+        let Some(Clip::Element(element)) = self.clipboard.clone() else {
+            self.log(
+                "Copie um elemento antes de colar (Editar → Elemento → Copiar elemento).",
+                true,
+            );
+            return false;
+        };
+        if let Err(error) = self.editor.paste_element(element) {
+            self.log(error, true);
+            return false;
+        }
+        self.source = formatted_program(&self.editor.project);
+        true
+    }
+
+    pub(super) fn copy_branch(&mut self, ctx: &egui::Context) -> bool {
+        let Some(branch) = self.editor.selected_branch() else {
+            self.log("Selecione um ramo paralelo para copiar.", true);
+            return false;
+        };
+        self.store_clipboard(ctx, Clip::Branch(branch));
+        true
+    }
+
+    pub(super) fn paste_branch(&mut self) -> bool {
+        let Some(Clip::Branch(branch)) = self.clipboard.clone() else {
+            self.log(
+                "Copie um ramo antes de colar (Editar → Ramo → Copiar ramo).",
+                true,
+            );
+            return false;
+        };
+        if let Err(error) = self.editor.paste_branch(branch) {
+            self.log(error, true);
+            return false;
+        }
+        self.source = formatted_program(&self.editor.project);
+        true
+    }
+
+    pub(super) fn context_action(&mut self, ctx: &egui::Context, action: ContextAction) {
+        match action {
+            ContextAction::CopyRung => {
+                self.copy_rung(ctx);
+            }
+            ContextAction::CutRung => {
+                self.cut_rung(ctx);
+            }
+            ContextAction::PasteRung => {
+                self.paste_rung();
+            }
+            ContextAction::DuplicateRung => {
+                self.duplicate_rung();
+            }
+            ContextAction::CopyElement => {
+                self.copy_element(ctx);
+            }
+            ContextAction::PasteElement => {
+                self.paste_element();
+            }
+            ContextAction::CopyBranch => {
+                self.copy_branch(ctx);
+            }
+            ContextAction::PasteBranch => {
+                self.paste_branch();
+            }
+        }
+    }
+
     pub(super) fn edit_selected(&mut self) {
         match self.editor.selected.element(&self.editor.project.program) {
             Some(Element::Block { op, args }) => {

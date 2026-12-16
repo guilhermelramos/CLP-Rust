@@ -1006,6 +1006,9 @@ impl Workbench {
         if ctx.egui_wants_keyboard_input() || self.page != Page::Ladder {
             return;
         }
+        if self.clipboard_shortcuts(ctx) {
+            return;
+        }
         if pressed(Key::F9) {
             self.toggle_breakpoint(self.editor.selected.rung);
         }
@@ -1075,6 +1078,58 @@ impl Workbench {
                 self.new_block(op);
             }
         }
+    }
+
+    /// Desktop sends Ctrl+C/X/V as clipboard events (egui-winit or the browser); the web also
+    /// delivers the keys, so there the key path drives the app's internal clipboard.
+    fn clipboard_shortcuts(&mut self, ctx: &egui::Context) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (copy, cut, paste) = ctx.input(|i| {
+                let mut copy = false;
+                let mut cut = false;
+                let mut paste = false;
+                for event in &i.events {
+                    match event {
+                        egui::Event::Copy => copy = true,
+                        egui::Event::Cut => cut = true,
+                        egui::Event::Paste(_) => paste = true,
+                        _ => {}
+                    }
+                }
+                (copy, cut, paste)
+            });
+            if cut {
+                self.cut_rung(ctx);
+                return true;
+            }
+            if copy {
+                self.copy_rung(ctx);
+                return true;
+            }
+            if paste {
+                self.paste_clipboard();
+                return true;
+            }
+        }
+        let command = egui::Modifiers::COMMAND;
+        if ctx.input_mut(|i| i.consume_key(command, Key::X)) {
+            self.cut_rung(ctx);
+            return true;
+        }
+        if ctx.input_mut(|i| i.consume_key(command, Key::C)) {
+            self.copy_rung(ctx);
+            return true;
+        }
+        if ctx.input_mut(|i| i.consume_key(command, Key::V)) {
+            self.paste_clipboard();
+            return true;
+        }
+        if ctx.input_mut(|i| i.consume_key(command, Key::D)) {
+            self.duplicate_rung();
+            return true;
+        }
+        false
     }
 }
 

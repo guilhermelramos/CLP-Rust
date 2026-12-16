@@ -370,6 +370,8 @@ impl Workbench {
                 EditCmd::Insert,
                 EditCmd::EditElement,
                 EditCmd::Properties,
+                EditCmd::CopyElement,
+                EditCmd::PasteElement,
                 EditCmd::RemoveElement,
                 EditCmd::MoveLeft,
                 EditCmd::MoveRight,
@@ -378,29 +380,55 @@ impl Workbench {
                 self.command(ui, true, title, shortcut, CommandAction::Edit(cmd));
             }
         });
+        let selected_parallel = matches!(
+            self.editor.selected.element(&self.editor.project.program),
+            Some(Element::Parallel(_))
+        );
+        let can_paste_branch = matches!(self.clipboard, Some(Clip::Branch(_)));
         ui.menu_button("Ramo", |ui| {
             self.command(ui, true, "Novo ramo paralelo", "B", CommandAction::Branch);
             for cmd in [
                 EditCmd::SelectJunction,
                 EditCmd::BranchUp,
                 EditCmd::BranchDown,
+                EditCmd::CopyBranch,
                 EditCmd::RemoveBranch,
             ] {
                 let (_, title, shortcut, _) = cmd.info();
                 self.command(ui, in_branch, title, shortcut, CommandAction::Edit(cmd));
             }
+            let (_, title, shortcut, _) = EditCmd::PasteBranch.info();
+            self.command(
+                ui,
+                can_paste_branch && (in_branch || selected_parallel),
+                title,
+                shortcut,
+                CommandAction::Edit(EditCmd::PasteBranch),
+            );
         });
+        let can_paste_rung = matches!(self.clipboard, Some(Clip::Rung(_)));
         ui.menu_button("Rede", |ui| {
             self.command(ui, true, "Nova rede", "Ctrl+Enter", CommandAction::AddRung);
             for cmd in [
                 EditCmd::EditComment,
                 EditCmd::RungUp,
                 EditCmd::RungDown,
+                EditCmd::CopyRung,
+                EditCmd::CutRung,
+                EditCmd::DuplicateRung,
                 EditCmd::RemoveRung,
             ] {
                 let (_, title, shortcut, _) = cmd.info();
                 self.command(ui, true, title, shortcut, CommandAction::Edit(cmd));
             }
+            let (_, title, shortcut, _) = EditCmd::PasteRung.info();
+            self.command(
+                ui,
+                can_paste_rung,
+                title,
+                shortcut,
+                CommandAction::Edit(EditCmd::PasteRung),
+            );
         });
     }
 

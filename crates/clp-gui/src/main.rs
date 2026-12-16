@@ -67,6 +67,22 @@ pub async fn start(
         }),
         ..Default::default()
     };
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast as _;
+        let prevent_bookmark = wasm_bindgen::closure::Closure::<
+            dyn FnMut(eframe::web_sys::KeyboardEvent),
+        >::new(move |event: eframe::web_sys::KeyboardEvent| {
+            if (event.ctrl_key() || event.meta_key()) && event.key().eq_ignore_ascii_case("d") {
+                event.prevent_default();
+            }
+        });
+        canvas.add_event_listener_with_callback(
+            "keydown",
+            prevent_bookmark.as_ref().unchecked_ref(),
+        )?;
+        prevent_bookmark.forget();
+    }
     eframe::WebRunner::new()
         .start(
             canvas,

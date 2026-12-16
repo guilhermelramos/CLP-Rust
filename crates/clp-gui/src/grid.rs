@@ -1,4 +1,4 @@
-use crate::{Cursor, Editor, editor::Placement, style::*};
+use crate::{ClipKind, Cursor, Editor, editor::Placement, style::*};
 use clp_core::{Address, Area, Clock, Node, Operation, ProcessImage, ScanPhase, Value};
 use clp_ladder::{CrossReference, Element, literal, resolve};
 use clp_scenario::{Project, Simulation};
@@ -198,6 +198,18 @@ pub(crate) enum Drag {
     Rung(usize),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContextAction {
+    CopyRung,
+    CutRung,
+    PasteRung,
+    DuplicateRung,
+    CopyElement,
+    PasteElement,
+    CopyBranch,
+    PasteBranch,
+}
+
 pub enum Gesture {
     Place(&'static str, Placement),
     MoveRung(usize, usize),
@@ -206,6 +218,7 @@ pub enum Gesture {
     Insert(Cursor),
     Delete(Cursor),
     Branch(Cursor),
+    Action(Cursor, ContextAction),
     Move(Cursor, Cursor),
     Breakpoint(usize),
     Comment(usize),
@@ -393,6 +406,7 @@ struct Grid<'a> {
     pulses: RefCell<&'a mut PulseTracker>,
     palette: Palette,
     highlighted: &'a [Cursor],
+    clipboard: Option<ClipKind>,
     network_label: &'a dyn Fn(usize) -> String,
     accent: Option<Color32>,
 }
@@ -505,6 +519,12 @@ impl Grid<'_> {
         if response.dragged() {
             self.ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
+        let element = c.element(&self.editor.project.program);
+        let in_branch = !c.path.is_empty();
+        let on_parallel = matches!(element, Some(Element::Parallel(_)));
+        let can_paste_element = self.clipboard == Some(ClipKind::Element);
+        let can_paste_branch =
+            self.clipboard == Some(ClipKind::Branch) && (in_branch || on_parallel);
         response.context_menu(|ui| {
             if !empty && ui.button("Editar elemento").clicked() {
                 self.event = Some(Gesture::Edit(c.clone()));
@@ -520,6 +540,32 @@ impl Grid<'_> {
             }
             if !empty && ui.button("Remover elemento").clicked() {
                 self.event = Some(Gesture::Delete(c.clone()));
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .add_enabled(!empty, egui::Button::new("Copiar elemento"))
+                .clicked()
+            {
+                self.event = Some(Gesture::Action(c.clone(), ContextAction::CopyElement));
+                ui.close();
+            }
+            if ui
+                .add_enabled(can_paste_element, egui::Button::new("Colar elemento"))
+                .clicked()
+            {
+                self.event = Some(Gesture::Action(c.clone(), ContextAction::PasteElement));
+                ui.close();
+            }
+            if in_branch && ui.button("Copiar ramo").clicked() {
+                self.event = Some(Gesture::Action(c.clone(), ContextAction::CopyBranch));
+                ui.close();
+            }
+            if ui
+                .add_enabled(can_paste_branch, egui::Button::new("Colar ramo"))
+                .clicked()
+            {
+                self.event = Some(Gesture::Action(c.clone(), ContextAction::PasteBranch));
                 ui.close();
             }
         });
@@ -1613,11 +1659,37 @@ impl Grid<'_> {
                     p.ink
                 },
             );
+        let cursor = Cursor::root(number, 0);
+        let can_paste_rung = self.clipboard == Some(ClipKind::Rung);
         response.context_menu(|ui| {
             if ui.button("Editar comentário").clicked() {
                 self.event = Some(Gesture::Comment(number));
                 ui.close();
             }
+            ui.separator();
+            if ui.button("Copiar rede").clicked() {
+                self.event = Some(Gesture::Action(cursor.clone(), ContextAction::CopyRung));
+                ui.close();
+            }
+            if ui.button("Recortar rede").clicked() {
+                self.event = Some(Gesture::Action(cursor.clone(), ContextAction::CutRung));
+                ui.close();
+            }
+            if ui
+                .add_enabled(can_paste_rung, egui::Button::new("Colar rede"))
+                .clicked()
+            {
+                self.event = Some(Gesture::Action(cursor.clone(), ContextAction::PasteRung));
+                ui.close();
+            }
+            if ui.button("Duplicar rede").clicked() {
+                self.event = Some(Gesture::Action(
+                    cursor.clone(),
+                    ContextAction::DuplicateRung,
+                ));
+                ui.close();
+            }
+            ui.separator();
             if ui.button("Remover rede").clicked() {
                 self.event = Some(Gesture::RemoveRung(number));
                 ui.close();
@@ -1679,6 +1751,7 @@ pub struct View<'a> {
     pub online: bool,
     pub zoom: f32,
     pub highlighted: &'a [Cursor],
+    pub clipboard: Option<ClipKind>,
     pub linked_hover: Option<Address>,
     pub scroll_to_rung: Option<usize>,
     pub active_phase: Option<ScanPhase>,
@@ -1698,6 +1771,7 @@ pub fn show(
         online,
         zoom,
         highlighted,
+        clipboard,
         linked_hover,
         scroll_to_rung,
         active_phase,
@@ -1778,6 +1852,7 @@ pub fn show(
                 pulses: RefCell::new(pulses),
                 palette: p,
                 highlighted,
+                clipboard,
                 network_label,
                 accent,
             };
@@ -2738,6 +2813,7 @@ mod tests {
                                             online: true,
                                             zoom: 1.0,
                                             highlighted: &[],
+                                            clipboard: None,
                                             linked_hover: None,
                                             scroll_to_rung: None,
                                             active_phase: sim.plc.phase(),
@@ -2806,6 +2882,7 @@ mod tests {
                             online,
                             zoom: 1.0,
                             highlighted: &[],
+                            clipboard: None,
                             linked_hover: None,
                             scroll_to_rung: None,
                             active_phase: sim.plc.phase(),
@@ -3166,6 +3243,7 @@ mod tests {
                             online: true,
                             zoom: 1.0,
                             highlighted: &[],
+                            clipboard: None,
                             linked_hover: None,
                             scroll_to_rung: None,
                             active_phase: sim.plc.phase(),

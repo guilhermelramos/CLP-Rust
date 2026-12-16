@@ -1,4 +1,4 @@
-use crate::{Cursor, Editor, grid, platform, style::*};
+use crate::{Clip, Cursor, Editor, grid, platform, style::*};
 use clp_core::{
     Address, Area, DataType, Mode, Outcome, PhaseOutcome, ProcessImage, ScanPhase, Snapshot, Speed,
     Value,
@@ -120,6 +120,7 @@ const SLOW_PHASE_SECONDS: f32 = 0.65;
 
 pub struct Workbench {
     editor: Editor,
+    clipboard: Option<Clip>,
     sim: Simulation,
     compiled: Option<u64>,
     saved: u64,
@@ -238,6 +239,7 @@ impl Workbench {
         });
         let mut app = Self {
             editor: Editor::new(project),
+            clipboard: None,
             sim,
             compiled: ready.then_some(0),
             saved: 0,

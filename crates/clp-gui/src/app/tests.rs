@@ -5849,3 +5849,384 @@ fn refocusing_restores_missing_text_but_respects_a_different_draft() -> TestResu
     assert_eq!(app.last_notice.as_deref(), Some(AUTOSAVE_ERROR));
     Ok(())
 }
+
+fn shortcut_event(key: Key, modifiers: egui::Modifiers, pressed: bool) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    }
+}
+
+fn tap_shortcut(app: &mut Workbench, ctx: &Context, key: Key, modifiers: egui::Modifiers) {
+    frame(
+        app,
+        ctx,
+        vec![
+            egui::Event::ModifiersChanged(modifiers),
+            shortcut_event(key, modifiers, true),
+        ],
+    );
+    frame(
+        app,
+        ctx,
+        vec![
+            shortcut_event(key, modifiers, false),
+            egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+        ],
+    );
+    frame(app, ctx, vec![]);
+}
+
+fn secondary_click_at(
+    app: &mut Workbench,
+    ctx: &Context,
+    pos: egui::Pos2,
+) -> Vec<egui::epaint::ClippedShape> {
+    for pressed in [true, false] {
+        frame(
+            app,
+            ctx,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    frame(app, ctx, vec![])
+}
+
+fn clipboard_project(name: &str, program: &str) -> Result<Project, Box<dyn Error>> {
+    let mut project = Project::free(name, "siemens")?;
+    for (tag, address) in [
+        ("A", "I0.0"),
+        ("B", "I0.1"),
+        ("C", "I0.2"),
+        ("LAMP", "Q0.0"),
+        ("LAMP2", "Q0.1"),
+        ("LAMP3", "Q0.2"),
+    ] {
+        project.tags.insert(tag.into(), address.into());
+    }
+    project.program = program.parse()?;
+    Ok(project)
+}
+
+#[test]
+fn ladder_clipboard_rung_shortcuts_keep_comments_and_undo_as_one_step() -> TestResult {
+    let project = clipboard_project(
+        "Cópia",
+        "NO(A) COIL(LAMP) // Selo principal\nNO(B) COIL(LAMP2) // Segunda rede\nNO(C) COIL(LAMP3)",
+    )?;
+    let mut app = Workbench::new(project)?;
+    app.mode(Mode::Program);
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.editor.selected = Cursor::root(0, 0);
+    let original = app.editor.project.program.clone();
+
+    // Copy event (what desktop and browser send for Ctrl+C): internal clipboard and Ladder text.
+    let mut raw = viewport(1400, 880);
+    raw.events = vec![egui::Event::Copy];
+    let mut output = ctx.run_ui(raw, |ui| app.show(ui));
+    output.textures_delta.clear();
+    let system_text = output
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+            _ => None,
+        });
+    let expected = Diagram {
+        rungs: vec![original.rungs[0].clone()],
+    }
+    .format_for_profile(&app.editor.project.profile);
+    assert_eq!(system_text, Some(expected.trim_end_matches('\n')));
+    assert_eq!(app.clipboard, Some(Clip::Rung(original.rungs[0].clone())));
+    assert_eq!(app.editor.project.program, original);
+    assert!(!app.editor.can_undo());
+
+    // Paste event puts a copy with its comment immediately below the selected rung.
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Paste("outro texto qualquer".into())],
+    );
+    assert_eq!(app.editor.project.program.rungs.len(), 4);
+    assert_eq!(app.editor.project.program.rungs[1], original.rungs[0]);
+    assert_eq!(
+        app.editor.project.program.rungs[1].comment,
+        "Selo principal"
+    );
+    assert_eq!(app.editor.selected, Cursor::root(1, 0));
+    assert_eq!(app.source.lines().count(), 4);
+
+    tap_shortcut(&mut app, &ctx, Key::Z, egui::Modifiers::COMMAND);
+    assert_eq!(app.editor.project.program, original);
+    assert!(app.editor.can_redo());
+    tap_shortcut(&mut app, &ctx, Key::Y, egui::Modifiers::COMMAND);
+    assert_eq!(app.editor.project.program.rungs.len(), 4);
+
+    // Ctrl+D duplicates the selected rung and undo reverts only that step.
+    tap_shortcut(&mut app, &ctx, Key::D, egui::Modifiers::COMMAND);
+    assert_eq!(app.editor.project.program.rungs.len(), 5);
+    assert_eq!(app.editor.project.program.rungs[2], original.rungs[0]);
+    assert_eq!(app.editor.selected, Cursor::root(2, 0));
+    tap_shortcut(&mut app, &ctx, Key::Z, egui::Modifiers::COMMAND);
+    assert_eq!(app.editor.project.program.rungs.len(), 4);
+
+    // Ctrl+X cuts the second original rung and undo restores it in place.
+    app.editor.selected = Cursor::root(2, 0);
+    tap_shortcut(&mut app, &ctx, Key::X, egui::Modifiers::COMMAND);
+    assert_eq!(app.editor.project.program.rungs.len(), 3);
+    assert_eq!(app.clipboard, Some(Clip::Rung(original.rungs[1].clone())));
+    assert_eq!(
+        app.editor.project.program.rungs[2].comment,
+        original.rungs[2].comment
+    );
+    tap_shortcut(&mut app, &ctx, Key::Z, egui::Modifiers::COMMAND);
+    assert_eq!(app.editor.project.program.rungs.len(), 4);
+    assert_eq!(app.editor.project.program.rungs[2], original.rungs[1]);
+    tap_shortcut(&mut app, &ctx, Key::Y, egui::Modifiers::COMMAND);
+    assert_eq!(app.editor.project.program.rungs.len(), 3);
+
+    // Ctrl+V pastes the cut rung below the current selection.
+    tap_shortcut(&mut app, &ctx, Key::V, egui::Modifiers::COMMAND);
+    assert_eq!(app.editor.project.program.rungs.len(), 4);
+    assert_eq!(app.editor.project.program.rungs[3], original.rungs[1]);
+    assert_eq!(app.editor.selected, Cursor::root(3, 0));
+    assert_eq!(app.editor.project.program.rungs[3].comment, "Segunda rede");
+
+    // Key fallback (headless synthetic Ctrl+C) also copies the selected rung.
+    app.editor.selected = Cursor::root(0, 0);
+    tap_shortcut(&mut app, &ctx, Key::C, egui::Modifiers::COMMAND);
+    assert_eq!(app.clipboard, Some(Clip::Rung(original.rungs[0].clone())));
+    Ok(())
+}
+
+#[test]
+fn ladder_clipboard_element_and_branch_commands_paste_and_undo() -> TestResult {
+    let project = clipboard_project("Elementos", "NO(A) { NO(B) | NO(C) } COIL(LAMP)")?;
+    let mut app = Workbench::new(project)?;
+    app.mode(Mode::Program);
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let original = app.editor.project.program.clone();
+
+    // Copy the NO(A) element and paste it after NO(B) inside the first branch.
+    app.editor.selected = Cursor::root(0, 0);
+    app.execute_command(
+        &ctx,
+        palette::CommandAction::Edit(palette::EditCmd::CopyElement),
+    );
+    assert_eq!(
+        app.clipboard,
+        Some(Clip::Element(original.rungs[0].elements[0].clone()))
+    );
+    app.editor.selected = Cursor::root(0, 1).child(0);
+    app.execute_command(
+        &ctx,
+        palette::CommandAction::Edit(palette::EditCmd::PasteElement),
+    );
+    let Element::Parallel(paths) = &app.editor.project.program.rungs[0].elements[1] else {
+        return Err("missing parallel branch".into());
+    };
+    assert_eq!(paths[0].len(), 2);
+    assert_eq!(paths[0][1], original.rungs[0].elements[0]);
+    assert_eq!(paths[1].len(), 1);
+    app.execute_command(&ctx, palette::CommandAction::Undo);
+    assert_eq!(app.editor.project.program, original);
+    app.execute_command(&ctx, palette::CommandAction::Redo);
+    assert_ne!(app.editor.project.program, original);
+
+    // Copy the edited branch and paste it as a new branch at the junction.
+    app.editor.selected = Cursor::root(0, 1).child(0);
+    app.execute_command(
+        &ctx,
+        palette::CommandAction::Edit(palette::EditCmd::CopyBranch),
+    );
+    let Element::Parallel(paths) = &app.editor.project.program.rungs[0].elements[1] else {
+        return Err("missing parallel branch".into());
+    };
+    let copied_branch = paths[0].clone();
+    assert_eq!(app.clipboard, Some(Clip::Branch(copied_branch.clone())));
+    app.editor.selected = Cursor::root(0, 1);
+    app.execute_command(
+        &ctx,
+        palette::CommandAction::Edit(palette::EditCmd::PasteBranch),
+    );
+    let Element::Parallel(paths) = &app.editor.project.program.rungs[0].elements[1] else {
+        return Err("missing parallel branch".into());
+    };
+    assert_eq!(paths.len(), 3);
+    assert_eq!(paths[2], copied_branch);
+    assert_eq!(
+        app.editor.selected,
+        Cursor {
+            rung: 0,
+            path: vec![(1, 2)],
+            index: 0,
+        }
+    );
+    app.execute_command(&ctx, palette::CommandAction::Undo);
+    let Element::Parallel(paths) = &app.editor.project.program.rungs[0].elements[1] else {
+        return Err("missing parallel branch".into());
+    };
+    assert_eq!(paths.len(), 2);
+    assert_eq!(paths[0], copied_branch);
+    app.execute_command(&ctx, palette::CommandAction::Undo);
+    assert_eq!(app.editor.project.program, original);
+    Ok(())
+}
+
+#[test]
+fn ladder_clipboard_palette_and_context_menu_commands_work() -> TestResult {
+    let commands = palette::all_commands();
+    for query in [
+        "copiar rede",
+        "recortar rede",
+        "colar rede",
+        "duplicar rede",
+        "copiar elemento",
+        "colar elemento",
+        "copiar ramo",
+        "colar ramo",
+    ] {
+        assert!(
+            !palette::filter_commands(&commands, query).is_empty(),
+            "palette missing {query}"
+        );
+    }
+    for shortcut in ["Ctrl+C", "Ctrl+X", "Ctrl+V", "Ctrl+D"] {
+        assert!(
+            commands.iter().any(|item| item.shortcut == shortcut),
+            "palette missing shortcut {shortcut}"
+        );
+    }
+
+    let project = clipboard_project(
+        "Paleta e menu",
+        "NO(A) COIL(LAMP) // Linha um\nNO(B) COIL(LAMP2) // Linha dois",
+    )?;
+    let mut app = Workbench::new(project)?;
+    app.mode(Mode::Program);
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.editor.selected = Cursor::root(0, 0);
+    let original = app.editor.project.program.clone();
+
+    // Ctrl+K palette executes Duplicar rede.
+    frame(
+        &mut app,
+        &ctx,
+        vec![shortcut_event(Key::K, egui::Modifiers::COMMAND, true)],
+    );
+    frame(
+        &mut app,
+        &ctx,
+        vec![shortcut_event(Key::K, egui::Modifiers::COMMAND, false)],
+    );
+    assert!(app.command_palette);
+    frame(&mut app, &ctx, vec![]);
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::Text("duplicar rede".into()),
+            shortcut_event(Key::Enter, egui::Modifiers::NONE, true),
+            shortcut_event(Key::Enter, egui::Modifiers::NONE, false),
+        ],
+    );
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert!(!app.command_palette);
+    assert_eq!(app.editor.project.program.rungs.len(), 3);
+    assert_eq!(app.editor.project.program.rungs[1].comment, "Linha um");
+
+    // Context menu on a rung title lists clipboard commands and copies that rung.
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let pos = text_center(&shapes, "Linha dois").ok_or("missing rung title")?;
+    let open = secondary_click_at(&mut app, &ctx, pos);
+    for label in [
+        "Copiar rede",
+        "Recortar rede",
+        "Colar rede",
+        "Duplicar rede",
+    ] {
+        assert!(has_text(&open, label), "context menu missing {label}");
+    }
+    let copy = text_center(&open, "Copiar rede").ok_or("missing Copiar rede")?;
+    click_at(&mut app, &ctx, copy);
+    assert_eq!(app.clipboard, Some(Clip::Rung(original.rungs[1].clone())));
+
+    // Context menu on the same rung duplicates it.
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let pos = text_center(&shapes, "Linha dois").ok_or("missing rung title")?;
+    let open = secondary_click_at(&mut app, &ctx, pos);
+    let duplicate = text_center(&open, "Duplicar rede").ok_or("missing Duplicar rede")?;
+    click_at(&mut app, &ctx, duplicate);
+    assert_eq!(app.editor.project.program.rungs.len(), 4);
+    assert_eq!(app.editor.project.program.rungs[3], original.rungs[1]);
+    app.execute_command(&ctx, palette::CommandAction::Undo);
+    assert_eq!(app.editor.project.program.rungs.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn ladder_clipboard_element_context_menu_copies_and_pastes() -> TestResult {
+    let mut project = Project::free("Menu elemento", "siemens")?;
+    project.tags.insert("BOTAO_UNICO".into(), "I0.0".into());
+    project.tags.insert("LAMP".into(), "Q0.0".into());
+    project.program = "NO(BOTAO_UNICO) COIL(LAMP)".parse()?;
+    let mut app = Workbench::new(project)?;
+    app.mode(Mode::Program);
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let original = app.editor.project.program.clone();
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let pos = text_center(&shapes, "BOTAO_UNICO").ok_or("missing element operand")?;
+    let open = secondary_click_at(&mut app, &ctx, pos);
+    for label in ["Copiar elemento", "Colar elemento", "Colar ramo"] {
+        assert!(has_text(&open, label), "context menu missing {label}");
+    }
+    let copy = text_center(&open, "Copiar elemento").ok_or("missing Copiar elemento")?;
+    click_at(&mut app, &ctx, copy);
+    assert_eq!(
+        app.clipboard,
+        Some(Clip::Element(original.rungs[0].elements[0].clone()))
+    );
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let pos = text_center(&shapes, "BOTAO_UNICO").ok_or("missing element operand")?;
+    let open = secondary_click_at(&mut app, &ctx, pos);
+    let paste = text_center(&open, "Colar elemento").ok_or("missing Colar elemento")?;
+    click_at(&mut app, &ctx, paste);
+    assert_eq!(app.editor.project.program.rungs[0].elements.len(), 3);
+    assert_eq!(
+        app.editor.project.program.rungs[0].elements[1],
+        original.rungs[0].elements[0]
+    );
+    app.execute_command(&ctx, palette::CommandAction::Undo);
+    assert_eq!(app.editor.project.program, original);
+    Ok(())
+}
