@@ -88,7 +88,7 @@ impl Hunt {
         address: Address,
         value: Option<Value>,
     ) -> Result<()> {
-        sim.plc.memory.force(address, value)?;
+        sim.force(address, value)?;
         if value.is_some() {
             self.forcings += 1;
         }
