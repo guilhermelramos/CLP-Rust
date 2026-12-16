@@ -1166,6 +1166,7 @@ impl Workbench {
         self.tutorial_overlay(ui.ctx());
         self.experience_prompt_ui(ui.ctx());
         self.wiring_window(ui.ctx());
+        self.rename_tag_window(ui.ctx());
         self.edited();
         if self.hovered_address != self.next_hovered_address {
             self.hovered_address = self.next_hovered_address;

@@ -84,3 +84,25 @@ common_errors = [
   "Ligar um sensor BOOL a um endereço analógico e ver o erro de tipo de fiação.",
   "Usar o mesmo endereço em duas portas incompatíveis e a bancada recusar a fiação.",
 ]
+
+[[cards]]
+id = "renomear_tag"
+name = "Renomear tag"
+category = "Projeto"
+summary = "Troca o nome de uma tag no programa Ladder inteiro."
+description = "Abre a janela Renomear tag, onde você escolhe a tag atual e digita o nome novo. A troca atualiza todas as referências da tag no programa, nas instruções e nos membros de UDT ou arrays, preservando endereço, valor inicial, comentário e a fiação que usava o nome. O nome novo precisa ser um identificador livre; se não servir, a bancada explica e nada muda. Você também pode renomear pelo formulário do painel Tags ao editar o nome de uma tag existente."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Projeto > Renomear tag…, a paleta Ctrl+K ou o botão Renomear tag no formulário do painel Tags." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A tag passa a ter o nome novo no mapa e no programa, e o histórico registra a troca num passo para desfazer." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu e janela", description = "Menu Projeto, painel Tags e paleta Ctrl+K." },
+  { name = "Escopo", kind = "Comportamento", description = "Atualiza referências no programa e o mapa de tags; comentários e nomes de fluxo ficam como estão." },
+]
+common_errors = [
+  "Usar um nome que já é de outra tag ou que coincide com um pino de FB: a troca é recusada.",
+  "Digitar um nome com espaço ou começando por número: use letras, números e _, começando por letra.",
+  "Achar que renomear apaga o comentário ou o valor inicial: os metadados da tag acompanham o nome novo.",
+]

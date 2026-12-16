@@ -467,6 +467,7 @@ impl Workbench {
         ui.separator();
         self.command(ui, true, "Validar e compilar", "", CommandAction::Validate);
         self.command(ui, true, "Fiação da planta…", "", CommandAction::Wiring);
+        self.command(ui, true, "Renomear tag…", "", CommandAction::RenameTag);
         self.command(
             ui,
             true,

@@ -3460,6 +3460,170 @@ fn tags_and_properties_sidebar_edits_elements_and_creates_tags_inline() -> TestR
 }
 
 #[test]
+fn rename_tag_command_renames_program_metadata_and_undoes_in_one_step() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    app.editor.project.tag_meta.insert(
+        "START".into(),
+        clp_scenario::TagMeta {
+            initial: Some("TRUE".into()),
+            comment: "Partida".into(),
+        },
+    );
+    let before = app.editor.project.clone();
+    let revision = app.editor.revision;
+    app.inspector_set_tag_form_for_test(Some("START"), "START", "I0.0", "TRUE", "Partida");
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.execute_command(&ctx, palette::CommandAction::RenameTag);
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Renomear tag"));
+    assert!(has_text(&shapes, "Novo nome"));
+    click(&mut app, &ctx, "Ex.: PARTIDA")?;
+    frame(&mut app, &ctx, vec![egui::Event::Text("PARTIDA".into())]);
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "Renomear")?;
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(app.editor.revision, revision + 1);
+    assert!(!app.editor.project.tags.contains_key("START"));
+    assert_eq!(
+        app.editor.project.tags.get("PARTIDA").map(String::as_str),
+        Some("I0.0")
+    );
+    assert!(!app.editor.project.tag_meta.contains_key("START"));
+    let meta = app
+        .editor
+        .project
+        .tag_meta
+        .get("PARTIDA")
+        .ok_or("missing renamed tag_meta")?;
+    assert_eq!(meta.initial.as_deref(), Some("TRUE"));
+    assert_eq!(meta.comment, "Partida");
+    assert!(formatted_program(&app.editor.project).contains("NO(PARTIDA)"));
+    app.editor.history(true);
+    assert_eq!(app.editor.project, before);
+    app.editor.history(false);
+    assert_eq!(
+        app.editor.project.tags.get("PARTIDA").map(String::as_str),
+        Some("I0.0")
+    );
+    Ok(())
+}
+
+#[test]
+fn rename_tag_carries_udt_member_metadata_and_operands() -> TestResult {
+    let mut project = Project::free("Renomear", "iec")?;
+    project.udts.insert(
+        "Motor".into(),
+        clp_ladder::UdtDef {
+            fields: [("Run".into(), DataType::Bool)].into(),
+        },
+    );
+    project.tags.insert("Motor1".into(), "Motor".into());
+    project.tag_meta.insert(
+        "Motor1.Run".into(),
+        clp_scenario::TagMeta {
+            initial: Some("TRUE".into()),
+            comment: "Selo".into(),
+        },
+    );
+    project.program = "NO(Motor1.Run) COIL(Q0.0)".parse()?;
+    let mut app = Workbench::new(project)?;
+    app.rename_tag("Motor1", "Bomba")?;
+    assert!(!app.editor.project.tags.contains_key("Motor1"));
+    assert_eq!(
+        app.editor.project.tags.get("Bomba").map(String::as_str),
+        Some("Motor")
+    );
+    assert!(!app.editor.project.tag_meta.contains_key("Motor1.Run"));
+    assert_eq!(
+        app.editor
+            .project
+            .tag_meta
+            .get("Bomba.Run")
+            .map(|meta| meta.comment.as_str()),
+        Some("Selo")
+    );
+    assert!(formatted_program(&app.editor.project).contains("NO(Bomba.Run)"));
+    Ok(())
+}
+
+#[test]
+fn rename_tag_errors_leave_project_untouched() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let before = app.editor.project.clone();
+    let revision = app.editor.revision;
+    for (old, new, needle) in [
+        ("START", "STOP", "Já existe uma tag"),
+        ("START", "1BAD", "inválido"),
+        ("GHOST", "PARTIDA", "não existe"),
+        ("START", "START", "diferente"),
+    ] {
+        let err = app
+            .rename_tag(old, new)
+            .err()
+            .ok_or_else(|| format!("{old}->{new} deveria falhar"))?;
+        assert!(err.contains(needle), "{old}->{new}: {err}");
+        assert_eq!(app.editor.project, before);
+        assert_eq!(app.editor.revision, revision);
+    }
+    Ok(())
+}
+
+#[test]
+fn tags_form_makes_rename_and_new_tag_choices_clear() -> TestResult {
+    let mut project = Project::free("Renomear", "siemens")?;
+    project.tags.insert("START".into(), "I0.0".into());
+    project.program = "NO(START) COIL(Q0.0)".parse()?;
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.reveal(Pane::Tags);
+    app.inspector_set_tag_form_for_test(Some("START"), "PARTIDA", "I0.0", "", "");
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Editar nome da tag"));
+    assert!(has_text(&shapes, "Renomear tag"));
+    assert!(has_text(&shapes, "Criar nova tag"));
+    assert!(has_text(&shapes, "Nome alterado de START para PARTIDA"));
+    click(&mut app, &ctx, "Renomear tag")?;
+    frame(&mut app, &ctx, vec![]);
+    assert!(!app.editor.project.tags.contains_key("START"));
+    assert_eq!(
+        app.editor.project.tags.get("PARTIDA").map(String::as_str),
+        Some("I0.0")
+    );
+
+    app.editor.history(true);
+    app.inspector_set_tag_form_for_test(Some("START"), "PARTIDA", "I0.5", "", "");
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "Criar nova tag")?;
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(
+        app.editor.project.tags.get("START").map(String::as_str),
+        Some("I0.0")
+    );
+    assert_eq!(
+        app.editor.project.tags.get("PARTIDA").map(String::as_str),
+        Some("I0.5")
+    );
+    Ok(())
+}
+
+#[test]
 fn gui_shows_profile_mnemonics_in_editor_palette_and_properties() -> TestResult {
     let slc = Profile::builtin("slc")?;
     let mut project = Project::free("SLC", "slc")?;

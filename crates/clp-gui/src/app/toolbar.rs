@@ -921,6 +921,7 @@ impl Workbench {
             || self.block.is_some()
             || self.comment.is_some()
             || self.pending.is_some()
+            || self.rename_dialog_open()
         {
             return;
         }
