@@ -54,12 +54,15 @@ pub fn control_rests_closed(port: &str) -> bool {
     port == "estop"
 }
 
-fn input_symbol(port: &str, analog: bool, control: bool) -> Symbol {
+/// `rests_on` is the power-up value of the signal. A pushbutton rests at 0 and returns there by
+/// itself, so a command that powers up at 1 (the oven's AUTO/MANUAL switch, the lift's permit) is
+/// a maintained switch that stays where the student leaves it, unless it is the NC emergency stop.
+fn input_symbol(port: &str, analog: bool, control: bool, rests_on: bool) -> Symbol {
     match (control, analog) {
         // A setpoint or manual-output slider is an analog signal, not a pushbutton.
         (true, true) => Symbol::Analog,
         (true, false) if control_rests_closed(port) => Symbol::PushNc,
-        (true, false) if port.starts_with("sel_") || port == "permit" => Symbol::Selector,
+        (true, false) if port.starts_with("sel_") || rests_on => Symbol::Selector,
         // The car in front of the gate is a photocell that the panel lets the student simulate.
         (true, false) if port == "car" => Symbol::Sensor,
         (true, false) => Symbol::Push,
@@ -322,7 +325,12 @@ fn devices(project: &Project) -> Result<(Vec<Device>, Vec<Device>)> {
         let symbol = if port.direction == Direction::Actuator {
             output_symbol(port.name, analog)
         } else {
-            input_symbol(port.name, analog, control)
+            input_symbol(
+                port.name,
+                analog,
+                control,
+                port.initial == clp_core::Value::Bool(true),
+            )
         };
         let device = Device {
             port: port.name,

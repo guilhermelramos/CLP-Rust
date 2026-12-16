@@ -10,7 +10,6 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 /// electrical view toggles it on click. The schematic/electrical model still classifies it as
 /// `Push` (momentary pushbutton symbol), unlike `sel_*` and `permit`, which are `Selector`.
 #[test]
-#[ignore = "T-24: chave AUTO/MANUAL do forno aparece como botoeira Push no esquema elétrico e na Visão elétrica"]
 fn oven_automatic_switch_is_drawn_as_a_selector_symbol() -> Result<()> {
     let lesson = LESSONS
         .iter()
