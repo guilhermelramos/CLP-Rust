@@ -535,6 +535,14 @@ impl Workbench {
     }
 
     pub(super) fn change_profile(&mut self, profile: Profile) {
+        if self.hunt.active.is_some() && self.editor.project.profile != profile {
+            self.profile_confirm = Some(profile);
+            return;
+        }
+        self.apply_profile_change(profile);
+    }
+
+    fn apply_profile_change(&mut self, profile: Profile) {
         if !self.commit_text() {
             return;
         }
@@ -572,7 +580,7 @@ impl Workbench {
         self.sync_brand();
         self.source = formatted_program(&self.editor.project);
         self.edited();
-        if self.recompile() {
+        if self.recompile_inner(Some("o perfil do CLP foi trocado")) {
             self.mode(Mode::Program);
             self.capture_snapshot();
         }
@@ -1105,6 +1113,28 @@ impl Workbench {
                 });
             if keep {
                 self.comment = Some((i, text));
+            }
+        }
+        if let Some(profile) = self.profile_confirm.take() {
+            let mut keep = true;
+            let mut confirm = false;
+            egui::Modal::new(egui::Id::unique("profile-hunt-confirm")).show(ctx, |ui| {
+                ui.heading("Trocar o perfil do CLP");
+                ui.label("Trocar o perfil encerra o Caça-falhas em andamento. Continuar?");
+                ui.horizontal(|ui| {
+                    if ui.button("Cancelar").clicked() {
+                        keep = false;
+                    }
+                    if ui.add(button("Continuar", BLUE)).clicked() {
+                        keep = false;
+                        confirm = true;
+                    }
+                });
+            });
+            if keep {
+                self.profile_confirm = Some(profile);
+            } else if confirm {
+                self.apply_profile_change(profile);
             }
         }
         if self.pending.is_some() {

@@ -180,7 +180,7 @@ impl Workbench {
             }
             return;
         }
-        if !self.recompile() {
+        if !self.recompile_inner(None) {
             return;
         }
         let suspects = Hunt::suspects(&self.sim);
@@ -202,6 +202,7 @@ impl Workbench {
             self.reveal(Pane::Exercise);
             self.exercise_subtab = ExerciseTab::Hunt;
             self.mode(Mode::Run);
+            self.last_notice = None;
             self.log(
                 format!("Caça-falhas iniciado (seed {seed}) — encontre a falha escondida"),
                 false,

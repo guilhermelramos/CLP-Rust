@@ -2391,6 +2391,155 @@ fn lesson_trail_stars_tiered_hints_and_fault_hunt_work() -> TestResult {
 }
 
 #[test]
+fn hunt_profile_change_asks_confirmation_and_cancel_keeps_the_round() -> TestResult {
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let mut app = Workbench::from_lesson("motor")?;
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.start_fault_hunt(9);
+    assert!(app.hunt.active.is_some());
+    assert!(!app.sim.plant.faults().is_empty());
+    let iec = Profile::builtin("iec")?;
+    let original = app.editor.project.profile.clone();
+    app.change_profile(iec.clone());
+    assert_eq!(
+        app.editor.project.profile, original,
+        "profile must wait for confirmation"
+    );
+    assert!(app.hunt.active.is_some());
+    assert!(app.profile_confirm.is_some());
+    frame(&mut app, &ctx, vec![]);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(
+        shapes.iter().any(|item| matches!(
+            &item.shape,
+            egui::Shape::Text(text)
+                if text.galley.text() == "Trocar o perfil encerra o Caça-falhas em andamento. Continuar?"
+        )),
+        "confirmation question missing"
+    );
+    click(&mut app, &ctx, "Cancelar")?;
+    assert!(app.profile_confirm.is_none());
+    assert_eq!(app.editor.project.profile, original);
+    assert!(app.hunt.active.is_some());
+    assert!(!app.sim.plant.faults().is_empty());
+
+    app.change_profile(iec.clone());
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, "Continuar")?;
+    assert_eq!(app.editor.project.profile, iec);
+    assert!(app.hunt.active.is_none());
+    assert!(app.profile_confirm.is_none());
+    assert!(app.sim.plant.faults().is_empty());
+    let notice = app.last_notice.clone().unwrap_or_default();
+    assert!(notice.contains("Caça-falhas encerrado"), "{notice}");
+    assert!(notice.contains("perfil"), "{notice}");
+    assert!(
+        app.logs
+            .iter()
+            .any(|entry| entry.warning && entry.text == notice)
+    );
+    Ok(())
+}
+
+#[test]
+fn hunt_profile_confirmation_blocks_command_palette_shortcut() -> TestResult {
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let mut app = Workbench::from_lesson("motor")?;
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.start_fault_hunt(9);
+    let original = app.editor.project.profile.clone();
+    let iec = Profile::builtin("iec")?;
+    app.change_profile(iec);
+    assert!(app.profile_confirm.is_some());
+    frame(&mut app, &ctx, vec![]);
+
+    tap_shortcut(&mut app, &ctx, Key::K, egui::Modifiers::COMMAND);
+    assert!(
+        !app.command_palette,
+        "Ctrl+K must not open the command palette over the profile confirmation"
+    );
+    assert!(app.profile_confirm.is_some());
+    assert!(app.hunt.active.is_some());
+
+    // Typing a command and pressing Enter cannot run anything while the confirmation is open.
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Text("tema escuro".into())],
+    );
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            shortcut_event(Key::Enter, egui::Modifiers::NONE, true),
+            shortcut_event(Key::Enter, egui::Modifiers::NONE, false),
+        ],
+    );
+    assert!(!app.command_palette);
+    assert!(app.profile_confirm.is_some());
+    assert!(app.hunt.active.is_some());
+    assert_eq!(app.theme, egui::ThemePreference::Light);
+
+    // Esc still dismisses the modal without ending the round or changing the profile.
+    tap_shortcut(&mut app, &ctx, Key::Escape, egui::Modifiers::NONE);
+    assert!(app.profile_confirm.is_none());
+    assert!(app.hunt.active.is_some());
+    assert_eq!(app.editor.project.profile, original);
+
+    // After the modal closes, Ctrl+K opens the palette again.
+    tap_shortcut(&mut app, &ctx, Key::K, egui::Modifiers::COMMAND);
+    assert!(app.command_palette);
+    Ok(())
+}
+
+#[test]
+fn hunt_recompile_by_edit_ends_the_round_with_a_visible_notice() -> TestResult {
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let mut app = Workbench::from_lesson("motor")?;
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.start_fault_hunt(7);
+    assert!(app.hunt.active.is_some());
+    assert!(!app.sim.plant.faults().is_empty());
+    app.last_notice = None;
+    app.editor.add_rung();
+    app.mode(Mode::Run);
+    assert!(app.hunt.active.is_none());
+    assert!(app.sim.plant.faults().is_empty());
+    let notice = app.last_notice.clone().ok_or("missing hunt notice")?;
+    assert!(notice.contains("Caça-falhas encerrado"), "{notice}");
+    assert!(notice.contains("recompilado"), "{notice}");
+    assert!(
+        app.logs
+            .iter()
+            .any(|entry| entry.warning && entry.text == notice)
+    );
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(
+        shapes.iter().any(|item| matches!(
+            &item.shape,
+            egui::Shape::Text(text) if text.galley.text().contains("Caça-falhas encerrado")
+        )),
+        "hunt cancellation notice is not visible"
+    );
+
+    // A new round starts cleanly, without the previous cancellation notice.
+    app.start_fault_hunt(8);
+    assert!(app.hunt.active.is_some());
+    assert!(app.hunt.last_verdict.is_none());
+    assert!(app.last_notice.is_none());
+    Ok(())
+}
+
+#[test]
 fn autosave_reports_write_failure_and_updates_reverted_text() -> TestResult {
     let dir = tempfile::tempdir()?;
     let unavailable = dir.path().join("not-a-directory");

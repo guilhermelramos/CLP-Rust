@@ -154,7 +154,7 @@ id = "desafios"
 name = "Desafios"
 category = "Aprender"
 summary = "Abre a janela de desafios práticos para montar ou completar."
-description = "Abre a janela Desafios, com os desafios disponíveis para praticar além das aulas. Em cada desafio você parte de uma planta e de um objetivo e tenta cumprir as condições no Ladder. Ao conseguir, a bancada guarda as estrelas do desafio separadas das estrelas das aulas. A janela pode ser fechada sem mudar o projeto atual."
+description = "Abre a janela Desafios, com os desafios disponíveis para praticar além das aulas. Em cada desafio você parte de uma planta e de um objetivo e tenta cumprir as condições no Ladder. Ao conseguir, a bancada guarda as estrelas do desafio separadas das estrelas das aulas e a linha ao lado de Avaliar mostra Desafio concluído com as estrelas. A janela pode ser fechada sem mudar o projeto atual."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Use Aprender > Desafios ou busque Abrir desafios na paleta Ctrl+K." },
 ]
@@ -175,7 +175,7 @@ id = "caca_falhas"
 name = "Caça-falhas"
 category = "Aprender"
 summary = "Abre o modo de diagnóstico com uma falha escondida na planta."
-description = "Leva ao painel Exercício na aba Caça-falhas, onde você escolhe uma seed e inicia uma rodada. A bancada injeta uma falha oculta na planta e você investiga com Ladder, painéis, forçamentos e tempo virtual. Ao enviar o diagnóstico, o tempo gasto, os forçamentos e os erros reduzem a pontuação. A mesma seed repete a mesma falha, e o melhor recorde fica guardado."
+description = "Leva ao painel Exercício na aba Caça-falhas, onde você escolhe uma seed e inicia uma rodada. A bancada injeta uma falha oculta na planta e você investiga com Ladder, painéis, forçamentos e tempo virtual. Ao enviar o diagnóstico, o tempo gasto, os forçamentos e os erros reduzem a pontuação. A mesma seed repete a mesma falha, e o melhor recorde fica guardado. Trocar o perfil do CLP no meio da rodada pede confirmação; recompilar o programa encerra a rodada e mostra um aviso explicando o motivo."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Use Aprender > Caça-falhas ou Iniciar Caça-falhas na trilha, escolha a seed e comece a rodada." },
 ]
@@ -188,7 +188,7 @@ parameters = [
 common_errors = [
   "Tentar ver a falha no painel Falhas durante a rodada: ele fica bloqueado para não estragar o desafio.",
   "Enviar o diagnóstico sem conferir os sinais no Ladder e na planta e perder pontos.",
-  "Trocar a seed no meio da rodada achando que o desafio continua o mesmo.",
+  "Trocar a seed, trocar o perfil ou recompilar o programa no meio da rodada achando que a rodada continua a mesma: a troca de perfil pede confirmação e a recompilação encerra o Caça-falhas com aviso.",
 ]
 
 [[cards]]

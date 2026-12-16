@@ -298,8 +298,21 @@ impl Workbench {
                         }
                         let levels = self.challenge_hint_levels();
                         let asked = self.challenge.hints;
+                        let solved_stars = self
+                            .challenge
+                            .graded
+                            .as_ref()
+                            .filter(|_| loaded)
+                            .filter(|graded| graded.outcome.solved())
+                            .map(|graded| graded.outcome.stars);
                         if self.challenge.graded.is_none() {
                             ui.label(label("Avalie para ver as dicas", 12.0, p.sub));
+                        } else if let Some(stars) = solved_stars {
+                            ui.label(label(
+                                format!("Desafio concluído · {}", star_glyphs(stars)),
+                                12.0,
+                                p.live,
+                            ));
                         } else if levels == 0 {
                             ui.label(label("Sem dicas para o que falta", 12.0, p.sub));
                         } else if asked < levels {
@@ -601,6 +614,69 @@ mod tests {
         app.challenge.selected = index_of("semaforo")?;
         app.grade_challenge();
         assert!(app.challenge.graded.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn solved_challenge_shows_completed_line_with_stars() -> TestResult {
+        let ctx = egui::Context::default();
+        Workbench::configure(&ctx);
+        let render_texts = |app: &mut Workbench| -> Vec<String> {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1100.0, 820.0),
+                )),
+                ..Default::default()
+            };
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(raw.clone(), |ui| app.show(ui));
+                out.textures_delta.clear();
+            }
+            let mut out = ctx.run_ui(raw, |ui| app.show(ui));
+            out.textures_delta.clear();
+            out.shapes
+                .iter()
+                .filter_map(|item| match &item.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect()
+        };
+        for (use_hint, expected_stars, glyphs) in [(false, 3, "★★★"), (true, 2, "★★☆")]
+        {
+            let mut app = iec_app()?;
+            let index = index_of("partida_direta")?;
+            app.challenge.open = true;
+            app.open_challenge(index);
+            if use_hint {
+                app.grade_challenge();
+                assert!(app.challenge_hint_levels() >= 1);
+                app.request_challenge_hint();
+                assert_eq!(app.challenge.hints, 1);
+            }
+            solve(&mut app, index)?;
+            app.grade_challenge();
+            let graded = app.challenge.graded.as_ref().ok_or("sem resultado")?;
+            assert!(graded.outcome.solved(), "{}", graded.outcome.feedback);
+            assert_eq!(
+                graded.outcome.stars, expected_stars,
+                "{}",
+                graded.outcome.feedback
+            );
+            let texts = render_texts(&mut app);
+            let completed = format!("Desafio concluído · {glyphs}");
+            assert!(
+                texts.iter().any(|text| text == &completed),
+                "missing {completed:?} in {texts:?}"
+            );
+            assert!(
+                !texts
+                    .iter()
+                    .any(|text| text.contains("Sem dicas para o que falta")),
+                "solved challenge still shows missing hints: {texts:?}"
+            );
+        }
         Ok(())
     }
 
