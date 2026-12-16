@@ -21,7 +21,6 @@ fn yellow_b_without_time(program: &Diagram, profile: &clp_profiles::Profile) -> 
 /// zero-time phase (never seen) still passes 6/6 checks in the lesson and earns 3 stars in the
 /// challenge. Typical student mistake: forget the YELLOW_B rung or leave its preset at T#0ms.
 #[test]
-#[ignore = "T-42: traffic lesson and semaphore challenge accept a solution without yellow B"]
 fn semaphore_checks_reject_missing_yellow_b() -> Result<()> {
     let mut accepted = Vec::new();
 

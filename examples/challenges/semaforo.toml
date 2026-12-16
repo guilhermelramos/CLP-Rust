@@ -43,6 +43,23 @@ at_ms = 5000
 expr = "port.green_b && port.red_a && !port.green_a"
 
 [[requirements]]
+text = "Depois do verde de B, a via B passa 1 s em amarelo, com a via A ainda em vermelho."
+hints = [
+  "O verde de B também acaba depois de um tempo fixo, e o amarelo vem em seguida.",
+  "Um TON de 3 s na fase 2 avança a fase para 3, e a fase 3 acende o amarelo de B por 1 s.",
+  "EQ(PHASE, 2) TON(T4:2, T#3s) MOVE(3, PHASE) e EQ(PHASE, 3) TON(T4:3, T#1s) MOVE(4, PHASE) e EQ(PHASE, 3) COIL(YELLOW_B).",
+]
+duration_ms = 8000
+[[requirements.assertions]]
+kind = "at"
+at_ms = 7200
+expr = "port.yellow_b && port.red_a && !port.green_b"
+[[requirements.assertions]]
+kind = "at"
+at_ms = 7800
+expr = "port.yellow_b && port.red_a && !port.green_b"
+
+[[requirements]]
 text = "Sem pedido de travessia, o ciclo volta direto ao verde de A e WALK nunca liga."
 hints = [
   "Depois do amarelo de B o ciclo recomeça, se ninguém pediu para atravessar.",
