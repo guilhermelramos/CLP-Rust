@@ -14,7 +14,6 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 /// selector instead of PushNc (and drops the normally-closed mark), and a free-panel selector
 /// only has its first position at 1: positions 2 and 3 are drawn as momentary pushbuttons.
 #[test]
-#[ignore = "T-28: painel livre desenha botão NF como Selector e posições 2+ da seletora como Push"]
 fn free_panel_nc_button_and_selector_positions_use_their_device_symbols() -> Result<()> {
     let mut project = Project::free("Livre", "siemens")?;
     project.add_io(IoElement::new(
