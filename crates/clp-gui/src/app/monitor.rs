@@ -126,7 +126,7 @@ impl Workbench {
                                 base
                             };
                             plot.line(
-                                Line::new(self.sim.profile.format(*a), points)
+                                Line::new(self.sim.label(*a), points)
                                     .width(if active { 4.0 } else { 2.3 })
                                     .color(color),
                             );
@@ -346,6 +346,9 @@ impl Workbench {
     }
 
     pub(super) fn address_label(&self, addr: Address) -> String {
+        if let Some(label) = self.sim.internal_instances.label(addr) {
+            return label;
+        }
         let id = self.sim.profile.format(addr);
         if let Some((name, _)) = self.sim.tags.iter().find(|(_, v)| **v == id) {
             format!("{name}  {id}")

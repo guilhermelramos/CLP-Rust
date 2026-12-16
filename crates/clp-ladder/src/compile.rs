@@ -2,7 +2,7 @@ use crate::arrays::{ArrayDecl, Symbols, indexed_parts, parse_const_index, symbol
 use crate::diagnostics::{Diagnostic, semantic_diagnostics, sort};
 use crate::metrics::{ProgramMetrics, compute};
 use crate::udts::{UdtDecl, UdtDefs};
-use crate::{Access, CrossReference, Diagram, Element, Error, Tags};
+use crate::{Access, CrossReference, Diagram, Element, Error, InternalInstances, Tags};
 use clp_core::{
     Address, Area, ArrayAccess, ArrayIndex, DataType, Network, Node, Operand, Operation, Program,
     Registry, Value,
@@ -25,6 +25,8 @@ pub struct Compiled {
     pub arrays: BTreeMap<String, ArrayDecl>,
     /// UDT tags declared in the tag map, with resolved field addresses.
     pub udts: BTreeMap<String, UdtDecl>,
+    /// Hidden timer/counter instances owned by used function blocks, keyed by readable labels.
+    pub internal_instances: InternalInstances,
 }
 
 fn resolve_scalar_with(
@@ -225,6 +227,7 @@ fn compile_full(
         rung: 0,
         target: None,
         instances: BTreeSet::new(),
+        internal: InternalInstances::default(),
     };
     for (name, text) in tags {
         if !identifier(name) || literal(name).is_some() || profile.address(name).is_ok() {
@@ -248,6 +251,8 @@ fn compile_full(
         }
     }
     let plan = crate::control::Plan::build(diagram, profile)?;
+    let internal_instances = plan.internal.clone();
+    compiler.internal = internal_instances.clone();
     for block in &plan.unused_blocks {
         compiler.validate_unused_block(block)?;
     }
@@ -271,6 +276,7 @@ fn compile_full(
         tags,
         &compiler.references,
         &symbols,
+        &internal_instances,
     ));
     sort(&mut diagnostics);
     Ok(Compiled {
@@ -285,6 +291,7 @@ fn compile_full(
         diagnostics,
         arrays: compiler.arrays,
         udts: compiler.udts,
+        internal_instances,
     })
 }
 
@@ -307,6 +314,7 @@ struct Compiler<'a> {
     rung: usize,
     target: Option<usize>,
     instances: BTreeSet<Address>,
+    internal: InternalInstances,
 }
 
 const DEFAULT_ORDER: [Area; 7] = [
@@ -698,7 +706,14 @@ impl Compiler<'_> {
             rung: 0,
             target: None,
             instances: BTreeSet::new(),
+            internal: self.internal.clone(),
         }
+    }
+
+    fn label(&self, address: Address) -> String {
+        self.internal
+            .label(address)
+            .unwrap_or_else(|| self.profile.format(address))
     }
 
     fn check_prepared(
@@ -1094,7 +1109,7 @@ impl Compiler<'_> {
         {
             return Err(self.error(format!(
                 "Instância {} já usada em outra instrução",
-                self.profile.format(*addr)
+                self.label(*addr)
             )));
         }
         if matches!(op, "COIL" | "NOT_COIL")
@@ -1106,7 +1121,7 @@ impl Compiler<'_> {
                 if let Some(other) = self.coils.insert(addr, self.rung) {
                     let message = format!(
                         "Bobina dupla em {} (redes {other} e {}). Vale a última escrita.",
-                        self.profile.format(addr),
+                        self.label(addr),
                         self.rung
                     );
                     self.warnings.push(message.clone());
@@ -1119,6 +1134,9 @@ impl Compiler<'_> {
     }
 
     fn scalar(&self, token: &str) -> Result<Address, Error> {
+        if let Some(address) = self.internal.resolve_compiled(token) {
+            return Ok(address);
+        }
         if let Some(value) = self.tags.get(token) {
             if self.arrays.contains_key(token) {
                 return Err(self.error(format!("Array {token} precisa de um índice")));

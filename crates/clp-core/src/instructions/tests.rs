@@ -13,6 +13,7 @@ const WORD: Address = Address::new(Area::Word, 0);
 const FLOAT: Address = Address::new(Area::Real, 0);
 const TIMER: Address = Address::new(Area::TimerQ, 0);
 const COUNT: Address = Address::new(Area::CounterQ, 0);
+const PRESET: Address = Address::new(Area::Time, 0);
 
 fn memory() -> Memory {
     Memory::new(&Layout {
@@ -271,6 +272,63 @@ fn pulse_timer_with_zero_preset_never_energizes() -> Result<(), Error> {
         assert!(!block.execute(&mut ctx, true)?);
         assert_eq!(ctx.memory.read(TIMER)?, Bool(false));
     }
+    Ok(())
+}
+
+#[test]
+fn pulse_timer_after_expiry_shows_current_preset_without_reenergizing() -> Result<(), Error> {
+    let args = [Ref(TIMER), Ref(PRESET), Ref(MARK)];
+    let mut block = Registry::standard().create("TP", &args)?;
+    let mut image = memory();
+    let mut ctx = context(&mut image);
+    let et_address = Address::new(Area::TimerEt, 0);
+    ctx.memory.write(PRESET, Time(100))?;
+    for (now, input, reset, pt, want_q, want_et) in [
+        (0, true, false, 100, true, 0),
+        (50, true, false, 100, true, 50),
+        (100, true, false, 100, false, 100),
+        (110, true, false, 50, false, 50),
+        (120, true, false, 300, false, 300),
+        (130, true, false, 150, false, 150),
+        (140, true, true, 150, false, 0),
+        (150, true, false, 150, false, 0),
+        (160, true, false, 150, false, 0),
+        (170, false, false, 150, false, 0),
+        (180, true, false, 150, true, 0),
+    ] {
+        ctx.clock.now_ms = now;
+        ctx.memory.write(PRESET, Time(pt))?;
+        ctx.memory.write(MARK, Bool(reset))?;
+        assert_eq!(
+            block.execute(&mut ctx, input)?,
+            want_q,
+            "Q at {now} ms with PT {pt} ms"
+        );
+        assert_eq!(
+            ctx.memory.read(et_address)?,
+            Time(want_et),
+            "ET at {now} ms with PT {pt} ms"
+        );
+    }
+    // The held-after-expiry flag survives a PLC snapshot.
+    ctx.clock.now_ms = 190;
+    ctx.memory.write(PRESET, Time(100))?;
+    ctx.memory.write(MARK, Bool(false))?;
+    assert!(block.execute(&mut ctx, true)?);
+    ctx.clock.now_ms = 290;
+    assert!(!block.execute(&mut ctx, true)?);
+    let state = block
+        .snapshot()
+        .ok_or_else(|| Error::Invalid("TP deve guardar estado".into()))?;
+    let mut restored = Registry::standard().create("TP", &args)?;
+    restored.restore(Some(&state))?;
+    ctx.clock.now_ms = 300;
+    ctx.memory.write(PRESET, Time(40))?;
+    assert!(!restored.execute(&mut ctx, true)?);
+    assert_eq!(ctx.memory.read(et_address)?, Time(40));
+    ctx.memory.write(PRESET, Time(250))?;
+    assert!(!restored.execute(&mut ctx, true)?);
+    assert_eq!(ctx.memory.read(et_address)?, Time(250));
     Ok(())
 }
 

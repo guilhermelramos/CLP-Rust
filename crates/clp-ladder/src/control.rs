@@ -4,8 +4,112 @@ use crate::{
     Diagram, Element, Error,
     compile::{identifier, literal},
 };
+use clp_core::{Address, Area};
 use clp_profiles::Profile;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Internal timer/counter instances of used function blocks.
+///
+/// Each `USE` gets its own hidden slots beyond the profile's visible timer and
+/// counter banks, keyed by a readable label such as `U1.T1` or `U1.C0`. The
+/// compiler rewrites the FB body operands to marked internal tokens; tools,
+/// monitoring and `retain` use [`InternalInstances::resolve`] to observe or
+/// retain the same instance.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InternalInstances {
+    entries: BTreeMap<Address, String>,
+    by_label: BTreeMap<String, Address>,
+}
+
+impl InternalInstances {
+    pub(crate) fn define(&mut self, address: Address, label: String) {
+        self.by_label.insert(label.clone(), address);
+        self.entries.insert(address, label);
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Base hidden address and readable label (`U1.T1`, `U1.C0`) of each entry.
+    pub fn iter(&self) -> impl Iterator<Item = (Address, &str)> {
+        self.entries
+            .iter()
+            .map(|(address, label)| (*address, label.as_str()))
+    }
+
+    fn base(address: Address) -> Address {
+        match address.area {
+            Area::TimerIn | Area::TimerPt | Area::TimerEt => {
+                Address::new(Area::TimerQ, address.index)
+            }
+            Area::CounterCv | Area::CounterDown => Address::new(Area::CounterQ, address.index),
+            _ => address,
+        }
+    }
+
+    /// Readable base label (`U1.T1`, `U1.C0`) for a timer/counter address or field.
+    pub fn base_label(&self, address: Address) -> Option<&str> {
+        self.entries.get(&Self::base(address)).map(String::as_str)
+    }
+
+    /// Readable full label (`U1.T1`, `U1.T1.ET`, `U1.C0.CV`) for an address or field.
+    pub fn label(&self, address: Address) -> Option<String> {
+        let base = self.base_label(address)?;
+        let suffix = match address.area {
+            Area::TimerIn => ".IN",
+            Area::TimerPt => ".PT",
+            Area::TimerEt => ".ET",
+            Area::CounterCv => ".CV",
+            Area::CounterDown => ".QD",
+            _ => "",
+        };
+        Some(format!("{base}{suffix}"))
+    }
+
+    /// Resolve a readable label or field (`U1.T1`, `U1.T1.ET`, `U1.C0.CV`).
+    pub fn resolve(&self, token: &str) -> Option<Address> {
+        self.resolve_label(token)
+    }
+
+    pub(crate) fn resolve_compiled(&self, token: &str) -> Option<Address> {
+        let label = token.strip_prefix('@')?;
+        self.resolve_label(label)
+    }
+
+    fn resolve_label(&self, token: &str) -> Option<Address> {
+        for (label, &base) in &self.by_label {
+            let suffix = if token == label {
+                ""
+            } else if let Some(rest) = token.strip_prefix(label)
+                && let Some(field) = rest.strip_prefix('.')
+            {
+                field
+            } else {
+                continue;
+            };
+            let suffix = suffix.to_ascii_uppercase();
+            let area = match (base.area, suffix.as_str()) {
+                (Area::TimerQ, "") | (Area::TimerQ, "Q") => Area::TimerQ,
+                (Area::TimerQ, "IN") => Area::TimerIn,
+                (Area::TimerQ, "PT") => Area::TimerPt,
+                (Area::TimerQ, "ET") => Area::TimerEt,
+                (Area::CounterQ, "") | (Area::CounterQ, "Q") | (Area::CounterQ, "QU") => {
+                    Area::CounterQ
+                }
+                (Area::CounterQ, "CV") => Area::CounterCv,
+                (Area::CounterQ, "QD") => Area::CounterDown,
+                _ => continue,
+            };
+            return Some(Address::new(area, base.index));
+        }
+        None
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Row {
@@ -29,6 +133,78 @@ pub(super) struct Plan {
     pub rows: Vec<Row>,
     pub main_len: usize,
     pub unused_blocks: Vec<UnusedBlock>,
+    pub internal: InternalInstances,
+}
+
+const MAX_BANK: usize = 65_536;
+
+fn is_timer(op: &str) -> bool {
+    matches!(op, "TON" | "TOF" | "TP" | "RTO" | "TONR")
+}
+
+fn is_counter(op: &str) -> bool {
+    matches!(op, "CTU" | "CTD" | "CTUD")
+}
+
+fn collect_internal_bases(
+    elements: &[Element],
+    pins: &[String],
+    profile: &Profile,
+    out: &mut BTreeSet<Address>,
+) {
+    for element in elements {
+        match element {
+            Element::Parallel(paths) => {
+                for path in paths {
+                    collect_internal_bases(path, pins, profile, out);
+                }
+            }
+            Element::Block { op, args } => {
+                if !is_timer(op) && !is_counter(op) {
+                    continue;
+                }
+                let Some(first) = args.first() else {
+                    continue;
+                };
+                let base = first.split('.').next().unwrap_or(first);
+                if pins.iter().any(|pin| pin == base) {
+                    continue;
+                }
+                if let Ok(address) = profile.address(base)
+                    && matches!(address.area, Area::TimerQ | Area::CounterQ)
+                {
+                    out.insert(address);
+                }
+            }
+        }
+    }
+}
+
+fn internal_token(
+    token: &str,
+    internals: &BTreeMap<Address, String>,
+    profile: &Profile,
+) -> Option<String> {
+    let end = token.find('.').unwrap_or(token.len());
+    let base = &token[..end];
+    if base.is_empty() {
+        return None;
+    }
+    let address = profile.address(base).ok()?;
+    let replacement = internals.get(&address)?;
+    Some(format!("{replacement}{}", &token[end..]))
+}
+
+fn substitute_arg(
+    arg: &str,
+    pins: &BTreeMap<&str, &str>,
+    internals: &BTreeMap<Address, String>,
+    profile: &Profile,
+) -> String {
+    if let Some(token) = internal_token(arg, internals, profile) {
+        return token;
+    }
+    substitute_pin(arg, pins)
 }
 
 fn uses_instruction(elements: &[Element], target: &str) -> bool {
@@ -150,17 +326,22 @@ fn substitute_pin(arg: &str, pins: &BTreeMap<&str, &str>) -> String {
     bind_prefix(arg, pins)
 }
 
-fn substitute(elements: &mut [Element], pins: &BTreeMap<&str, &str>) {
+fn substitute(
+    elements: &mut [Element],
+    pins: &BTreeMap<&str, &str>,
+    internals: &BTreeMap<Address, String>,
+    profile: &Profile,
+) {
     for element in elements {
         match element {
             Element::Block { op, args } if !matches!(op.as_str(), "LABEL" | "JMP" | "CALL") => {
                 for arg in args {
-                    *arg = substitute_pin(arg, pins);
+                    *arg = substitute_arg(arg, pins, internals, profile);
                 }
             }
             Element::Parallel(paths) => {
                 for path in paths {
-                    substitute(path, pins);
+                    substitute(path, pins, internals, profile);
                 }
             }
             _ => {}
@@ -258,6 +439,9 @@ impl Plan {
 
         let mut instances = BTreeMap::new();
         let mut used_blocks = BTreeSet::new();
+        let mut internal = InternalInstances::default();
+        let mut next_timer = profile.memory.timers;
+        let mut next_counter = profile.memory.counters;
         for body in std::iter::once(&mut main).chain(routines.values_mut()) {
             for row in &mut body.rows {
                 if let Some(Element::Block { op, args }) = row.elements.last_mut()
@@ -285,12 +469,39 @@ impl Plan {
                         .map(String::as_str)
                         .zip(actuals.iter().map(String::as_str))
                         .collect();
+                    let mut bases = BTreeSet::new();
+                    for row in &def.rows {
+                        collect_internal_bases(&row.elements, &def.pins, profile, &mut bases);
+                    }
+                    let mut internals = BTreeMap::new();
+                    for address in bases {
+                        let hidden_index = if address.area == Area::TimerQ {
+                            next_timer
+                        } else {
+                            next_counter
+                        };
+                        if hidden_index >= MAX_BANK {
+                            return Err(error(
+                                row.source,
+                                format!("Limite de instâncias internas do FB {block} excedido"),
+                            ));
+                        }
+                        if address.area == Area::TimerQ {
+                            next_timer += 1;
+                        } else {
+                            next_counter += 1;
+                        }
+                        let label = format!("{instance}.{}", profile.format(address));
+                        let hidden = Address::new(address.area, hidden_index);
+                        internal.define(hidden, label.clone());
+                        internals.insert(address, format!("@{label}"));
+                    }
                     let mut rows = def.rows.clone();
                     for row in &mut rows {
                         if uses_instruction(&row.elements, "USE") {
                             return Err(error(row.source, "USE dentro de FB não é permitido"));
                         }
-                        substitute(&mut row.elements, &pins);
+                        substitute(&mut row.elements, &pins, &internals, profile);
                     }
                     let key = format!("@{instance}");
                     if instances
@@ -360,6 +571,7 @@ impl Plan {
             rows,
             main_len,
             unused_blocks,
+            internal,
         })
     }
 }

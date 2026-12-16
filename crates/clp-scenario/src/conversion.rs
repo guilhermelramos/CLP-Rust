@@ -2,15 +2,33 @@
 use crate::{Action, Error, Project, Result, Simulation, assertions::Expr};
 use clp_ladder::Element;
 use clp_profiles::{Profile, Syntax};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 struct Mapping<'a> {
     old: &'a Profile,
     new: &'a Profile,
+    internal: BTreeMap<String, String>,
 }
 
 impl Mapping<'_> {
+    fn translate_internal(&self, token: &str) -> Option<String> {
+        for (old, new) in &self.internal {
+            if token == old {
+                return Some(new.clone());
+            }
+            if let Some(rest) = token.strip_prefix(old.as_str())
+                && rest.starts_with('.')
+            {
+                return Some(format!("{new}{rest}"));
+            }
+        }
+        None
+    }
+
     fn translate(&self, token: &str) -> Result<String> {
+        if let Some(translated) = self.translate_internal(token) {
+            return Ok(translated);
+        }
         let Ok(address) = self.old.address(token) else {
             return Ok(token.to_owned());
         };
@@ -70,9 +88,27 @@ impl Project {
     /// Return a new self-contained project, leaving the original unchanged on failure.
     pub fn converted(&self, profile: Profile) -> Result<Self> {
         profile.validate()?;
+        let internal =
+            clp_ladder::compile_with_udts(&self.program, &self.profile, &self.tags, &self.udts)
+                .map(|compiled| {
+                    compiled
+                        .internal_instances
+                        .iter()
+                        .filter_map(|(_, label)| {
+                            let (instance, rest) = label.split_once('.')?;
+                            let address = self.profile.address(rest).ok()?;
+                            Some((
+                                label.to_owned(),
+                                format!("{instance}.{}", profile.format(address)),
+                            ))
+                        })
+                        .collect::<BTreeMap<_, _>>()
+                })
+                .unwrap_or_default();
         let mapping = Mapping {
             old: &self.profile,
             new: &profile,
+            internal,
         };
         let mut next = self.clone();
         let mut pins = BTreeSet::new();

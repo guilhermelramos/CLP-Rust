@@ -37,6 +37,7 @@ pub mod unique;
 mod xref;
 pub use arrays::{ArrayDecl, Symbols, arrays, symbols};
 pub use compile::*;
+pub use control::InternalInstances;
 pub use diagnostics::{Diagnostic, Severity, diagnose, diagnose_with_udts};
 pub use mnemonics::{canonical_op, op_mnemonic};
 pub use udts::{UdtDecl, UdtDef, UdtDefs, validate_udts};

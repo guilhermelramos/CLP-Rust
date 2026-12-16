@@ -1,6 +1,8 @@
 use super::{Action, Error, Event, Project, Result, parse_initial_value};
 use clp_core::{Address, Area, Mode, Outcome, Plc, ProcessImage, Value};
-use clp_ladder::{Tags, compile_with_udts, resolve_typed, resolve_typed_with_index};
+use clp_ladder::{
+    InternalInstances, Tags, compile_with_udts, resolve_typed, resolve_typed_with_index,
+};
 use clp_plant::{Direction, Engine, Fault, IoKind, IoPanel, Signals, Variation};
 use clp_profiles::Profile;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +21,8 @@ pub struct Simulation {
     pub profile: Profile,
     pub tags: Tags,
     pub udts: clp_ladder::UdtDefs,
+    /// Hidden timers and counters owned by each used FB instance (`U1.T1`, `U1.C0`).
+    pub internal_instances: InternalInstances,
     pub used: BTreeSet<Address>,
     pub warnings: Vec<String>,
     pub now_ms: u64,
@@ -79,6 +83,7 @@ impl Simulation {
         let profile = &project.profile;
         profile.validate()?;
         let compiled = compile_with_udts(&project.program, profile, &project.tags, &project.udts)?;
+        let internal_instances = compiled.internal_instances.clone();
         let mut plc = Plc::new(
             &profile.memory,
             compiled.program,
@@ -121,7 +126,11 @@ impl Simulation {
         }
         let mut retained = BTreeSet::new();
         for token in &scenario.retain {
-            let address = resolve_typed(profile, &project.tags, &project.udts, token)?;
+            let address = if let Some(address) = internal_instances.resolve(token) {
+                address
+            } else {
+                resolve_typed(profile, &project.tags, &project.udts, token)?
+            };
             plc.memory.retain(address, true)?;
             retained.insert(address);
             used.insert(address);
@@ -169,6 +178,7 @@ impl Simulation {
             profile: profile.clone(),
             tags: project.tags.clone(),
             udts: project.udts.clone(),
+            internal_instances,
             warnings: compiled.warnings,
             now_ms: 0,
             next_scan_ms: 0,
@@ -215,6 +225,9 @@ impl Simulation {
         if name == "powered" {
             return Ok(Variable::Powered);
         }
+        if let Some(address) = self.internal_instances.resolve(name) {
+            return Ok(Variable::Address(address));
+        }
         Ok(Variable::Address(resolve_typed_with_index(
             &self.profile,
             &self.tags,
@@ -222,6 +235,13 @@ impl Simulation {
             name,
             &|address| self.plc.memory.read(address),
         )?))
+    }
+
+    /// Readable label for monitoring: internal FB instances (`U1.T1`) or the profile address.
+    pub fn label(&self, address: Address) -> String {
+        self.internal_instances
+            .label(address)
+            .unwrap_or_else(|| self.profile.format(address))
     }
 
     pub fn observe(&self, var: &Variable) -> Result<Value> {
@@ -342,6 +362,8 @@ impl Simulation {
             Action::Set | Action::Force | Action::Release => {
                 let a = if let Some(a) = self.links.get(token) {
                     *a
+                } else if let Some(a) = self.internal_instances.resolve(token) {
+                    a
                 } else {
                     resolve_typed(&self.profile, &self.tags, &self.udts, token)?
                 };

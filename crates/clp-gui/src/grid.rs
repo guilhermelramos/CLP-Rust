@@ -2052,7 +2052,7 @@ fn build_tooltip(
     };
 
     if let Some(addr) = primary {
-        let canonical = sim.profile.format(addr);
+        let canonical = sim.label(addr);
         let tag_label = if !first_arg.is_empty()
             && !first_arg.eq_ignore_ascii_case(&canonical)
             && live_address(sim, first_arg).ok() == Some(addr)

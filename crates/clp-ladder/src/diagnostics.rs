@@ -3,7 +3,7 @@ use crate::arrays::{Symbols, indexed_parts, parse_const_index};
 use crate::compile::{identifier, resolve_with_symbols};
 use crate::udts::UdtDefs;
 use crate::xref::{CrossReference, instance};
-use crate::{Diagram, Element, Error, Tags, compile_with_udts, literal};
+use crate::{Diagram, Element, Error, InternalInstances, Tags, compile_with_udts, literal};
 use clp_core::{Address, Area};
 use clp_profiles::Profile;
 use serde::{Deserialize, Serialize};
@@ -140,6 +140,7 @@ pub(crate) fn semantic_diagnostics(
     tags: &Tags,
     references: &CrossReference,
     symbols: &Symbols,
+    internal: &InternalInstances,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let used_tags = tag_usage(diagram, tags);
@@ -152,7 +153,7 @@ pub(crate) fn semantic_diagnostics(
         }
     }
 
-    let labels = address_labels(profile, tags, symbols);
+    let labels = address_labels(profile, tags, symbols, internal);
     for (address, _) in references.iter() {
         let label = labels
             .get(&address)
@@ -186,8 +187,16 @@ pub(crate) fn semantic_diagnostics(
     diagnostics
 }
 
-fn address_labels(profile: &Profile, tags: &Tags, symbols: &Symbols) -> BTreeMap<Address, String> {
+fn address_labels(
+    profile: &Profile,
+    tags: &Tags,
+    symbols: &Symbols,
+    internal: &InternalInstances,
+) -> BTreeMap<Address, String> {
     let mut labels = BTreeMap::new();
+    for (address, label) in internal.iter() {
+        labels.insert(address, label.to_owned());
+    }
     for (name, token) in tags {
         if let Ok(address) = profile.address(token) {
             let key = instance(address);
