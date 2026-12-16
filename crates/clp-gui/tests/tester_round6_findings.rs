@@ -91,7 +91,6 @@ fn lesson(id: &str) -> Result<(Workbench, egui::Context)> {
 }
 
 #[test]
-#[ignore = "T-20: diálogos e a busca da Biblioteca de cartas abrem sem foco de teclado; digitar e Enter não chegam ao campo"]
 fn keyboard_dialogs_and_card_search_focus_their_fields_when_opened() -> Result<()> {
     let mut failures = Vec::new();
 
@@ -152,9 +151,15 @@ fn keyboard_dialogs_and_card_search_focus_their_fields_when_opened() -> Result<(
                 frame(&mut app, &ctx, vec![]);
             }
             let after = texts(&frame(&mut app, &ctx, vec![]));
-            if !after.iter().any(|text| text.contains("2 de 171")) {
+            let filtered = after.iter().any(|text| {
+                let Some((shown, total)) = text.strip_suffix(" cartas").and_then(|s| s.split_once(" de ")) else {
+                    return false;
+                };
+                matches!((shown.parse::<usize>(), total.parse::<usize>()), (Ok(n), Ok(all)) if n > 0 && n < all)
+            });
+            if !filtered || !after.iter().any(|text| text.starts_with("Relé térmico")) {
                 failures.push(
-                    "Biblioteca de cartas: a busca não recebeu foco; digitar 'termico' manteve 171 de 171 cartas (no app atual a busca só é alcançada após 111 Tabs)"
+                    "Biblioteca de cartas: digitar 'termico' ao abrir não filtrou as cartas pelo relé térmico"
                         .to_owned(),
                 );
             }
@@ -202,5 +207,29 @@ fn f1_shortcuts_window_lists_the_documented_shortcuts() -> Result<()> {
         "T-21: a janela F1 'Atalhos da bancada' omite atalhos ativos e documentados (docs/interface.md:24, docs/ui-inventario.md:53, cartas de Ajuda/Depurar/Arquivo): {}",
         missing.join(", ")
     );
+    Ok(())
+}
+
+#[test]
+fn text_page_accepts_typing_immediately_and_releases_focus() -> Result<()> {
+    let (mut app, ctx) = lesson("motor")?;
+    let opened = run_command(&mut app, &ctx, "Abrir aba Texto");
+    assert!(opened.iter().any(|text| text == "Aplicar texto"));
+    let field = ctx
+        .memory(|m| m.focused())
+        .ok_or("text editor is not focused")?;
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Text("FOCUS_PROBE".into())],
+    );
+    assert!(
+        texts(&frame(&mut app, &ctx, vec![]))
+            .iter()
+            .any(|text| text.contains("FOCUS_PROBE"))
+    );
+    ctx.memory_mut(|m| m.surrender_focus(field));
+    frame(&mut app, &ctx, vec![]);
+    assert_ne!(ctx.memory(|m| m.focused()), Some(field));
     Ok(())
 }
