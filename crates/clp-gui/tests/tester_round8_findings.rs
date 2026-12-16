@@ -155,7 +155,6 @@ fn lesson(id: &str) -> Result<(Workbench, egui::Context)> {
 /// tab those keyboard shortcuts never reach the commands: they are ignored by the shortcut handler
 /// because the page is not Ladder (and a focused text field consumes them as field editing).
 #[test]
-#[ignore = "T-29: Ctrl+Z/Ctrl+Y/Ctrl+Enter na aba Texto não aplicam o texto nem executam Desfazer/Refazer/Nova rede"]
 fn text_tab_applies_text_for_undo_redo_and_new_rung_shortcuts() -> Result<()> {
     let mut failures = Vec::new();
 

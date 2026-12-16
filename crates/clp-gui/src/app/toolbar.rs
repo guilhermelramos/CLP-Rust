@@ -974,6 +974,32 @@ impl Workbench {
                 self.show_shortcuts = true;
             }
         }
+        // The Text tab is not Ladder, but the edit shortcuts documented for it apply the
+        // text first and then run the same commands as the menu and palette.
+        if self.page == Page::Text {
+            let redo = ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z)
+                    || i.consume_key(egui::Modifiers::COMMAND, Key::Y)
+            });
+            let undo = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Z));
+            let new_rung = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
+            if undo || redo || new_rung {
+                if !self.commit_text() {
+                    return;
+                }
+                self.page = Page::Ladder;
+                if undo {
+                    self.edit_history(true);
+                } else if redo {
+                    self.edit_history(false);
+                } else {
+                    self.editor.add_rung();
+                }
+                self.source = formatted_program(&self.editor.project);
+                self.edited();
+                return;
+            }
+        }
         if ctx.egui_wants_keyboard_input() || self.page != Page::Ladder {
             return;
         }
