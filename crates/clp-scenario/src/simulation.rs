@@ -196,8 +196,16 @@ impl Simulation {
     }
 
     fn apply_initials(&mut self, cold: bool) -> Result<()> {
+        self.apply_initial_values(cold, true)
+    }
+
+    /// Write the initial values of the tags; `inputs` false leaves the input tags as they are.
+    fn apply_initial_values(&mut self, cold: bool, inputs: bool) -> Result<()> {
         for &(address, value) in &self.initials {
             if !cold && self.retained.contains(&address) {
+                continue;
+            }
+            if !inputs && address.area.is_input() {
                 continue;
             }
             if address.area.is_input() {
@@ -261,8 +269,19 @@ impl Simulation {
             self.restore_mode = mode;
             return Ok(());
         }
+        let starting = mode == Mode::Run && self.plc.mode() != Mode::Run;
         self.plc.set_mode(mode)?;
+        if starting {
+            self.warm_start()?;
+            self.read_inputs()?;
+        }
         self.write_outputs()
+    }
+
+    /// STOP to RUN is a warm start: what is not retentive begins again, the process goes on.
+    fn warm_start(&mut self) -> Result<()> {
+        self.plc.warm_start();
+        self.apply_initial_values(false, false)
     }
 
     /// Power-cycle the PLC and take the scenario back to its start: the virtual clock
@@ -444,6 +463,10 @@ impl Simulation {
         let result = if !self.plant.powered() {
             Ok(Outcome::Idle)
         } else if single_step {
+            // A single step from STOP also enters RUN, so it starts warm like any other STOP to RUN.
+            if self.plc.mode() == Mode::Stop && self.plc.fault().is_none() {
+                self.warm_start()?;
+            }
             self.plc.step()
         } else {
             self.plc.scan()

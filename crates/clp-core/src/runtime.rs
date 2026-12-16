@@ -322,6 +322,27 @@ impl Plc {
         }
     }
 
+    /// The state change of a STOP to RUN transition, the industrial warm start: memory that is
+    /// not retentive goes back to zero and so does the internal state of every instruction (a
+    /// running timer, the edge memory of a contact, the integral of a PID), while retentive memory
+    /// and its timers and counters stay, and so do the inputs, which mirror the field. Unlike [`Plc::restart`] it keeps the clock, the mode and
+    /// the forced values, because the machine was only stopped, not powered off.
+    pub fn warm_start(&mut self) {
+        self.suspended = false;
+        self.phase_active = false;
+        self.last_phase = None;
+        self.first = true;
+        self.stack.clear();
+        self.memory.warm_start();
+        for network in &mut self.program.networks {
+            network.powered = false;
+            network.visited = false;
+            for node in &mut network.nodes {
+                node.reset(false);
+            }
+        }
+    }
+
     pub fn scan(&mut self) -> Result<Outcome, Error> {
         if self.mode != Mode::Run || self.paused {
             return Ok(Outcome::Idle);

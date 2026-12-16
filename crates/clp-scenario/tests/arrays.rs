@@ -105,8 +105,9 @@ fn profile_conversion_translates_array_base_addresses() -> Result {
     assert_eq!(converted.tags["Out"], "D11");
     let mut sim = Simulation::new(&converted)?;
     let idx = converted.profile.address("D10")?;
-    sim.plc.memory.write(idx, Value::Int(2))?;
+    // STOP to RUN is a warm start, so the index is written once the PLC is running.
     sim.mode(Mode::Run)?;
+    sim.plc.memory.write(idx, Value::Int(2))?;
     sim.tick(false)?;
     let stored = converted.profile.address("D1")?;
     assert_eq!(sim.plc.memory.read(stored)?, Value::Int(2));
