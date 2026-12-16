@@ -36,6 +36,8 @@ pub struct Simulation {
     retained: BTreeSet<Address>,
     commands: Signals,
     restore_mode: Mode,
+    /// The PLC was in RUN but paused (Pause or Step) when the power went out.
+    restore_paused: bool,
     /// How to build the plant again at the start of the scenario (see `restart`).
     blueprint: Blueprint,
 }
@@ -183,6 +185,7 @@ impl Simulation {
             now_ms: 0,
             next_scan_ms: 0,
             restore_mode: Mode::Stop,
+            restore_paused: false,
             blueprint: Blueprint {
                 plant: scenario.plant.clone(),
                 seed: scenario.seed,
@@ -267,6 +270,7 @@ impl Simulation {
     pub fn mode(&mut self, mode: Mode) -> Result<()> {
         if !self.plant.powered() {
             self.restore_mode = mode;
+            self.restore_paused = false;
             return Ok(());
         }
         let starting = mode == Mode::Run && self.plc.mode() != Mode::Run;
@@ -302,6 +306,7 @@ impl Simulation {
         self.apply_initials(cold)?;
         self.read_inputs()?;
         self.restore_mode = Mode::Stop;
+        self.restore_paused = false;
         self.write_outputs()
     }
 
@@ -368,11 +373,17 @@ impl Simulation {
         self.plant.inject(name, fault)?;
         if before && !self.plant.powered() {
             self.restore_mode = self.plc.mode();
+            self.restore_paused = self.plc.mode() == Mode::Run && self.plc.paused();
             self.plc.restart(false);
         } else if !before && self.plant.powered() {
-            // Power coming back is the same warm start as STOP to RUN: `mode` clears what is
-            // not retentive and reapplies the initial values of the tags.
-            self.mode(self.restore_mode)?;
+            // Power coming back is a warm start in every mode, not only RUN: what is not
+            // retentive begins again with the initial values of the tags, and no scan runs.
+            // The PLC returns in the mode it had, still paused if it was paused.
+            self.plc.set_mode(self.restore_mode)?;
+            self.warm_start()?;
+            if self.restore_paused {
+                self.plc.pause();
+            }
         }
         self.read_inputs()?;
         self.write_outputs()

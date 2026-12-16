@@ -54,7 +54,6 @@ fn write(sim: &mut Simulation, name: &str, value: Value) -> Result<()> {
 /// Partida a quente (`Simulation::restart(false)`) reapplies initials and leaves the PLC stopped,
 /// and the T-43 expectation is the same for every power return.
 #[test]
-#[ignore = "T-46: power return in STOP/PROGRAM does not reapply initial tag values"]
 fn power_loss_in_stop_and_program_reapplies_initial_values() -> Result<()> {
     let project = initial_project()?;
     let mut failures = Vec::new();
@@ -96,7 +95,6 @@ fn power_loss_in_stop_and_program_reapplies_initial_values() -> Result<()> {
 /// status then shows RUN with the Pausar button while the clock stays frozen (app.playing is
 /// still false), and the paused state is lost.
 #[test]
-#[ignore = "T-47: power loss/return during Pause or Step loses the paused state"]
 fn power_loss_during_pause_or_step_keeps_plc_paused() -> Result<()> {
     let project = initial_project()?;
     let mut failures = Vec::new();
