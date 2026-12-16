@@ -4,50 +4,50 @@
 id = "rele_termico"
 name = "Relé térmico (proteção de sobrecarga)"
 category = "protecao"
-summary = "Protege o motor contra sobrecarga e abre o circuito quando esquenta demais."
-description = "O relé térmico mede a corrente do motor e esquenta uma lâmina de metal. Se a corrente fica acima do ajuste por tempo demais, a lâmina se dobra e o contato de saída muda de estado. Esse contato avisa o CLP, e o programa desliga o contator antes que o motor queime. Depois do disparo, é preciso esperar o relé esfriar e rearmar; no simulador, a planta entrega 1 na sobrecarga (contato auxiliar 97-98, NA) e o Ladder usa NC(THERMAL) para desligar o motor."
+summary = "Sinaliza uma sobrecarga para que o programa desligue o motor."
+description = "O relé térmico mede a corrente do motor e esquenta uma lâmina de metal. Se a corrente fica acima do ajuste por tempo demais, a lâmina se dobra e o contato de saída muda de estado. Esse contato avisa o CLP, e o programa desliga o contator antes que o motor queime. No simulador, o contato 97-98 é normalmente aberto (NA). Quando ele fecha, THERMAL passa de 0 para 1 e NC(THERMAL) interrompe o selo de KM."
 symbol = "F2 ou FR1; retângulo com símbolo térmico em série com o contator; contato 95-96 (NF) e 97-98 (NA)"
-industry = "Todo motor de partida direta tem relé térmico ou disjuntor-motor. Ele protege contra sobrecarga prolongada, mas não contra curto-circuito, que é função do fusível ou disjuntor."
+industry = "Na indústria também se usa o contato 95-96, normalmente fechado (NF). Ele abre no disparo, ao contrário do 97-98 usado na simulação."
 common_errors = [
   "Ajustar a corrente do relé acima da corrente nominal do motor, retirando a proteção.",
-  "Ligar o contato de proteção como NA, perdendo a falha segura quando o fio rompe.",
-  "Rearmar o relé sem investigar a causa; ele vai disparar de novo.",
+  "Usar NO(THERMAL) no selo. Essa instrução conduz quando há sobrecarga.",
+  "Rearmar o relé sem investigar a causa do disparo.",
 ]
 instructions = ["NO", "NC", "COIL"]
 plants = ["motor", "star_delta", "panel", "conveyor"]
 
 [[equipment.connection]]
-name = "Contato 95-96"
-kind = "Contato seco NF"
-description = "Fica fechado em condição normal e abre ao disparar."
+name = "Contato auxiliar 97-98"
+kind = "Contato seco NA"
+description = "Fica aberto em operação normal e fecha quando o relé dispara."
 
 [[equipment.connection]]
-name = "Entrada do CLP"
+name = "Entrada THERMAL do CLP"
 kind = "BOOL (%IX)"
-description = "Vale 1 com o motor protegido e 0 quando o relé dispara."
+description = "Vale 0 em operação normal e 1 quando o relé dispara."
 
 [equipment.example]
-program = "{ NO(Start) | NO(KM) } NO(ThermalOk) COIL(KM)"
-tags = { Start = "%IX0.0", ThermalOk = "%IX0.1", KM = "%QX0.0" }
+program = "{ NO(Start) | NO(KM) } NC(THERMAL) COIL(KM)"
+tags = { Start = "%IX0.0", THERMAL = "%IX0.2", KM = "%QX0.0" }
 
 [[equipment.timing]]
 at_ms = 0
-inputs = { Start = false, ThermalOk = true }
+inputs = { Start = false, THERMAL = false }
 outputs = { KM = false }
 
 [[equipment.timing]]
 at_ms = 100
-inputs = { Start = true, ThermalOk = true }
+inputs = { Start = true, THERMAL = false }
 outputs = { KM = true }
 
 [[equipment.timing]]
 at_ms = 200
-inputs = { Start = false, ThermalOk = true }
+inputs = { Start = false, THERMAL = false }
 outputs = { KM = true }
 
 [[equipment.timing]]
 at_ms = 300
-inputs = { Start = false, ThermalOk = false }
+inputs = { Start = false, THERMAL = true }
 outputs = { KM = false }
 
 [[equipment]]
