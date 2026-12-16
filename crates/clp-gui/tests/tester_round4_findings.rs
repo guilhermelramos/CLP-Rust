@@ -85,7 +85,6 @@ fn inconsistent_panel_and_builtin_plant_do_not_open_a_broken_workbench() -> Resu
 }
 
 #[test]
-#[ignore = "T-16: erro de endereço inválido continua na tela depois de religar com sucesso no painel livre"]
 fn free_panel_rewire_error_clears_after_success() -> Result<()> {
     let mut project = Project::free("Painel", "siemens")?;
     project.add_io(IoElement::new(
