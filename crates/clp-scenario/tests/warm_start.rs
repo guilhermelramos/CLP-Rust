@@ -123,3 +123,36 @@ fn memory_is_cleared_except_retained_and_the_clock_goes_on() -> Result {
     assert!(lamp(&sim)?, "the input kept its value across STOP and RUN");
     Ok(())
 }
+
+#[test]
+fn a_single_step_from_stop_starts_warm_too() -> Result {
+    let mut sim = simulation("NO(START) TON(T1, T#200ms) COIL(LAMP)", &[])?;
+    set_start(&mut sim, true)?;
+    ticks(&mut sim, 10)?;
+    sim.mode(Mode::Stop)?;
+    sim.tick(true)?;
+    assert_eq!(sim.plc.mode(), Mode::Run, "a step leaves STOP for RUN");
+    sim.plc.set_mode(Mode::Run)?;
+    ticks(&mut sim, 13)?;
+    assert!(
+        !lamp(&sim)?,
+        "the count began again at the step: about 140 ms"
+    );
+    ticks(&mut sim, 10)?;
+    assert!(lamp(&sim)?);
+    Ok(())
+}
+
+#[test]
+fn a_single_step_from_program_is_refused_and_changes_nothing() -> Result {
+    let mut sim = simulation("NO(START) TON(T1, T#200ms) COIL(LAMP)", &[])?;
+    set_start(&mut sim, true)?;
+    ticks(&mut sim, 10)?;
+    sim.mode(Mode::Program)?;
+    assert!(sim.tick(true).is_err(), "STEP is refused in PROGRAM");
+    assert_eq!(sim.plc.mode(), Mode::Program);
+    sim.mode(Mode::Run)?;
+    ticks(&mut sim, 15)?;
+    assert!(!lamp(&sim)?, "PROGRAM to RUN is a warm start as well");
+    Ok(())
+}
