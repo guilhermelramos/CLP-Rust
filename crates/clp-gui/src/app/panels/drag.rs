@@ -340,6 +340,13 @@ fn preview_of_group(
     let has_bar = !visible.is_empty();
     let bar_height = TAB_BAR_HEIGHT.min(group_rect.height());
     let bar_rect = Rect::from_min_size(group_rect.min, vec2(group_rect.width(), bar_height));
+    // The editor's own tab strip stays hidden while it is alone (or only has hidden mates),
+    // but dropping a panel as a tab makes that strip appear and pushes the content down.
+    let drop_reveals_bar = !has_bar
+        && tabs.children.iter().all(|&child| {
+            !tree.is_visible_in_layout(child) || tree.tiles.get_pane(&child) == Some(&Pane::Editor)
+        })
+        && tree.tiles.get_pane(&source) != Some(&Pane::Editor);
 
     if has_bar && bar_rect.contains(pointer) {
         let chosen = visible
@@ -471,7 +478,11 @@ fn preview_of_group(
         };
         (rect, fraction)
     } else {
-        (content, 0.0)
+        let mut tab_content = content;
+        if drop_reveals_bar && content.height() > bar_height + 1.0 {
+            tab_content.min.y += bar_height;
+        }
+        (tab_content, 0.0)
     };
     let index = if kind == DropKind::Tab && tree.tiles.parent_of(source) == Some(target) {
         tabs.children

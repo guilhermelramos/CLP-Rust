@@ -470,34 +470,9 @@ impl Workbench {
         let columns = ((ui.available_width() / 250.0).floor() as usize).clamp(1, 3);
         ui.spacing_mut().item_spacing.y = 4.0;
         let mut draw_port = |ui: &mut Ui, port: &clp_plant::Port, current: Option<Fault>| {
-            let name = port.name;
-            let mut next = current;
-            ui.horizontal(|ui| {
-                ui.label(caption(name));
-                let combo_width = (ui.available_width() - 4.0).clamp(104.0, 172.0);
-                ComboBox::from_id_salt(("fault", name))
-                    .selected_text(
-                        RichText::new(
-                            current.map_or_else(|| "Normal".to_owned(), |f| f.label_for(port)),
-                        )
-                        .color(if current.is_some() {
-                            p.red
-                        } else {
-                            p.sub
-                        }),
-                    )
-                    .width(combo_width)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut next, None, "Normal");
-                        for f in Fault::PORT_FAULTS {
-                            if f.allowed(port) {
-                                ui.selectable_value(&mut next, Some(f), f.label_for(port));
-                            }
-                        }
-                    });
-            });
+            let next = fault_port_row(ui, port, current, p);
             if next != current {
-                pending.push((name, next));
+                pending.push((port.name, next));
             }
         };
         if columns == 1 {
@@ -518,6 +493,61 @@ impl Workbench {
             self.clear_faults();
         }
     }
+}
+
+/// One fault row: caption plus combo, either side by side when the measured caption and a
+/// usable combo fit in the column, or stacked (caption above, combo filling up to 172 px) in
+/// narrow panels and narrow responsive columns. Never paints past the available width.
+fn fault_port_row(
+    ui: &mut Ui,
+    port: &clp_plant::Port,
+    current: Option<Fault>,
+    p: Palette,
+) -> Option<Fault> {
+    const COMBO_MIN: f32 = 104.0;
+    const COMBO_MAX: f32 = 172.0;
+    let name = port.name;
+    let caption_text = caption(name);
+    let column_width = ui.available_width().max(1.0);
+    let spacing = ui.spacing().item_spacing.x;
+    let body_font = egui::TextStyle::Body.resolve(ui.style());
+    let label_width = ui
+        .fonts_mut(|fonts| {
+            fonts.layout_no_wrap(caption_text.to_owned(), body_font, Color32::PLACEHOLDER)
+        })
+        .size()
+        .x;
+    let inline = label_width + spacing + COMBO_MIN + 2.0 <= column_width;
+    let mut next = current;
+    let draw_combo = |ui: &mut Ui, next: &mut Option<Fault>, width: f32| {
+        ComboBox::from_id_salt(("fault", name))
+            .selected_text(
+                RichText::new(current.map_or_else(|| "Normal".to_owned(), |f| f.label_for(port)))
+                    .color(if current.is_some() { p.red } else { p.sub }),
+            )
+            .width(width.max(1.0))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(next, None, "Normal");
+                for f in Fault::PORT_FAULTS {
+                    if f.allowed(port) {
+                        ui.selectable_value(next, Some(f), f.label_for(port));
+                    }
+                }
+            });
+    };
+    if inline {
+        ui.horizontal(|ui| {
+            ui.label(caption_text);
+            let width = (ui.available_width() - 1.0).clamp(1.0, COMBO_MAX);
+            draw_combo(ui, &mut next, width);
+        });
+    } else {
+        ui.vertical(|ui| {
+            ui.label(caption_text);
+            draw_combo(ui, &mut next, column_width.min(COMBO_MAX));
+        });
+    }
+    next
 }
 
 pub(super) fn caption(key: &str) -> &str {

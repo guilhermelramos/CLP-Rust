@@ -914,7 +914,12 @@ fn drop_zones_are_sticky_and_escape_cancels_without_changes() -> TestResult {
     );
     let center = app.panels.drag_preview.ok_or("missing centre preview")?;
     assert_eq!(center.kind, drag::DropKind::Tab, "{center:?}");
-    assert_eq!(center.rect, content);
+    // Dropping a tab here reveals the editor's tab strip, so the destination starts below it.
+    let expected_center = Rect::from_min_max(
+        pos2(content.left(), content.top() + drag::TAB_BAR_HEIGHT),
+        content.max,
+    );
+    assert_eq!(center.rect, expected_center);
 
     // Escape cancels the drag and leaves the tree untouched, including after releasing.
     frame_shapes(&mut app, &ctx, vec![egui::Event::PointerMoved(left_point)]);
@@ -1334,5 +1339,196 @@ fn render_panel_drag_screenshots() -> TestResult {
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.write_header()?.write_image_data(pixels)?;
+    Ok(())
+}
+
+#[test]
+fn center_tab_drop_on_editor_preview_matches_the_landed_pane() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    let editor_tile = tree.tiles.find_pane(&Pane::Editor).ok_or("editor")?;
+    let editor_group = tree.tiles.parent_of(editor_tile).ok_or("editor group")?;
+    let editor_rect = tree.tiles.rect(editor_group).ok_or("editor rect")?;
+    let events_tab = pane_tab_center(&app, Pane::Events).ok_or("events tab")?;
+    let point = editor_rect.center();
+    drag_tab_to(&mut app, &ctx, events_tab, point);
+    let preview = app.panels.drag_preview.ok_or("missing tab preview")?;
+    assert_eq!(preview.kind, drag::DropKind::Tab, "{preview:?}");
+    assert_eq!(preview.target, editor_group);
+    assert!(!preview.tab_slot);
+    let expected = Rect::from_min_max(
+        pos2(editor_rect.left(), editor_rect.top() + drag::TAB_BAR_HEIGHT),
+        editor_rect.max,
+    );
+    assert_eq!(
+        preview.rect, expected,
+        "the editor's tab strip appears on drop, so the preview must skip it"
+    );
+    release_at(&mut app, &ctx, point);
+    frame(&mut app, &ctx, vec![]);
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    let events = tree.tiles.find_pane(&Pane::Events).ok_or("events")?;
+    assert_eq!(tree.tiles.parent_of(events), Some(editor_group));
+    let landed = tree.tiles.rect(events).ok_or("landed pane rect")?;
+    for (got, want) in [
+        (landed.min.x, preview.rect.min.x),
+        (landed.min.y, preview.rect.min.y),
+        (landed.max.x, preview.rect.max.x),
+        (landed.max.y, preview.rect.max.y),
+    ] {
+        assert!(
+            (got - want).abs() < 0.6,
+            "editor centre tab drop: {landed:?} vs preview {:?}",
+            preview.rect
+        );
+    }
+    Ok(())
+}
+
+fn faults_layout_tree(tile_width: f32) -> (Tree<Pane>, TileId) {
+    let mut tiles = Tiles::default();
+    let faults = tiles.insert_pane(Pane::Faults);
+    let editor = tiles.insert_pane(Pane::Editor);
+    let root = tiles.insert_horizontal_tile(vec![faults, editor]);
+    let share = (tile_width / (1400.0 - drag::SPLIT_GAP)).clamp(0.05, 0.95);
+    set_shares(&mut tiles, root, &[(faults, share), (editor, 1.0 - share)]);
+    (
+        Tree::new(egui::Id::NULL.with("faults-layout-test"), root, tiles),
+        faults,
+    )
+}
+
+#[test]
+fn faults_panel_fits_minimum_width_and_responsive_columns_with_long_captions() -> TestResult {
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for (lesson, tile_width) in [
+        ("pumps", 230.0_f32),
+        ("star_delta", 230.0),
+        ("motor", 230.0),
+        ("parking", 230.0),
+        ("parking", 534.0),
+        ("pumps", 534.0),
+        ("panel", 534.0),
+        ("gate", 534.0),
+        ("parking", 780.0),
+        ("pumps", 780.0),
+        ("panel", 780.0),
+        ("gate", 780.0),
+    ] {
+        let mut app = Workbench::from_lesson(lesson)?;
+        let (tree, faults_tile) = faults_layout_tree(tile_width);
+        app.panels.tree = Some(tree);
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            shapes = frame_shapes(&mut app, &ctx, vec![]);
+        }
+        let ports: Vec<String> = app
+            .sim
+            .plant
+            .ports()
+            .iter()
+            .map(|port| crate::app::process::caption(port.name).to_owned())
+            .collect();
+        let tree = app.panels.tree.as_ref().ok_or("tree")?;
+        let pane_rect = tree.tiles.rect(faults_tile).ok_or("faults pane rect")?;
+        let group = tree.tiles.parent_of(faults_tile).ok_or("faults group")?;
+        let group_rect = tree.tiles.rect(group).ok_or("faults group rect")?;
+        assert!(
+            (pane_rect.width() - tile_width).abs() < 2.0,
+            "{lesson} at {tile_width}: pane width {:.1}",
+            pane_rect.width()
+        );
+        let in_pane: Vec<&egui::epaint::ClippedShape> = shapes
+            .iter()
+            .filter(|item| {
+                item.clip_rect.left() >= pane_rect.left() - 1.0
+                    && item.clip_rect.top() >= pane_rect.top() - 1.0
+                    && item.clip_rect.bottom() <= pane_rect.bottom() + 1.0
+                    && item.clip_rect.right() <= pane_rect.right() + 1.0
+            })
+            .collect();
+        assert!(
+            !in_pane.is_empty(),
+            "{lesson} at {tile_width}: no Faults shapes"
+        );
+        for item in &in_pane {
+            let rect = item.shape.visual_bounding_rect();
+            assert!(
+                rect.left() >= group_rect.left() - 0.5 && rect.right() <= group_rect.right() + 0.5,
+                "{lesson} at {tile_width}: shape {:?} outside pane {group_rect:?}",
+                item.shape
+            );
+        }
+        // Responsive columns are equal shares of the usable width (pane minus 14 px margins),
+        // with the same 7 px spacing used by `ui.columns`.
+        let content_width = pane_rect.width() - 28.0;
+        let columns = ((content_width / 250.0).floor() as usize).clamp(1, 3);
+        let column_width =
+            (content_width - 7.0 * columns.saturating_sub(1) as f32) / columns as f32;
+        let column_x =
+            |column: usize| pane_rect.left() + 14.0 + column as f32 * (column_width + 7.0);
+        // Combo boxes and captions of every port row stay inside the row's own column.
+        let text_rects: Vec<(String, Rect)> = in_pane
+            .iter()
+            .filter_map(|item| match &item.shape {
+                egui::Shape::Text(text) => {
+                    Some((text.galley.text().to_owned(), text.visual_bounding_rect()))
+                }
+                _ => None,
+            })
+            .collect();
+        let first_port_top = text_rects
+            .iter()
+            .filter(|(text, _)| ports.iter().any(|caption| caption == text))
+            .map(|(_, rect)| rect.top())
+            .reduce(f32::min)
+            .ok_or_else(|| format!("{lesson} at {tile_width}: missing fault captions"))?;
+        for item in &in_pane {
+            let rect = item.shape.visual_bounding_rect();
+            if rect.top() < first_port_top - 1.0 {
+                continue;
+            }
+            let inside_column = (0..columns).any(|column| {
+                let left = column_x(column);
+                rect.left() >= left - 0.8 && rect.right() <= left + column_width + 0.8
+            });
+            assert!(
+                inside_column,
+                "{lesson} at {tile_width} ({columns} col): {:?} {rect:?} crosses its column \
+                 (columns start at {}..{:.1})",
+                item.shape,
+                column_x(0),
+                column_x(columns - 1) + column_width
+            );
+        }
+        // Long captions in neighbouring columns must not overlap each other or any combo text.
+        for i in 0..text_rects.len() {
+            for j in i + 1..text_rects.len() {
+                let (a, ar) = &text_rects[i];
+                let (b, br) = &text_rects[j];
+                let overlap_x = (ar.right().min(br.right()) - ar.left().max(br.left())).max(0.0);
+                let overlap_y = (ar.bottom().min(br.bottom()) - ar.top().max(br.top())).max(0.0);
+                assert!(
+                    overlap_x <= 0.5 || overlap_y <= 0.5,
+                    "{lesson} at {tile_width}: text {a:?} {ar:?} overlaps {b:?} {br:?}"
+                );
+            }
+        }
+        if lesson == "parking" {
+            let columns_with_captions = (0..columns)
+                .filter(|&column| {
+                    text_rects.iter().any(|(text, rect)| {
+                        ports.iter().any(|caption| caption == text)
+                            && (rect.left() - column_x(column)).abs() < 1.0
+                    })
+                })
+                .count();
+            assert_eq!(
+                columns_with_captions, columns,
+                "parking at {tile_width}: expected {columns} populated columns"
+            );
+        }
+    }
     Ok(())
 }
