@@ -53,7 +53,8 @@ fn word(pdu: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes([*pdu.get(at)?, *pdu.get(at + 1)?]))
 }
 
-/// True when the data field of a complete request breaks the rules of the specification.
+/// True when a complete request of a supported function has the wrong PDU length or breaks the
+/// rules of the specification's data field.
 fn has_illegal_data(pdu: &[u8]) -> bool {
     let Some(&function) = pdu.first() else {
         return false;
@@ -61,14 +62,18 @@ fn has_illegal_data(pdu: &[u8]) -> bool {
     let quantity = word(pdu, 3);
     let in_range = |max: u16| quantity.is_some_and(|q| (1..=max).contains(&q));
     match function {
-        0x01 | 0x02 => pdu.len() == 5 && !in_range(2000),
-        0x03 | 0x04 => pdu.len() == 5 && !in_range(125),
-        0x05 => pdu.len() == 5 && !matches!(word(pdu, 3), Some(0x0000 | 0xFF00)),
-        0x0F | 0x10 if pdu.len() >= 6 => {
+        0x01 | 0x02 => pdu.len() != 5 || !in_range(2000),
+        0x03 | 0x04 => pdu.len() != 5 || !in_range(125),
+        0x05 => pdu.len() != 5 || !matches!(word(pdu, 3), Some(0x0000 | 0xFF00)),
+        0x06 => pdu.len() != 5,
+        0x0F | 0x10 => {
+            if pdu.len() < 6 {
+                return true;
+            }
             let (max, bytes) = match (function, quantity) {
                 (0x0F, Some(q)) => (1968, usize::from(q).div_ceil(8)),
                 (_, Some(q)) => (123, usize::from(q) * 2),
-                _ => return false,
+                _ => return true,
             };
             !in_range(max) || usize::from(pdu[5]) != bytes || pdu.len() != 6 + bytes
         }
@@ -242,6 +247,44 @@ mod tests {
     }
 
     #[test]
+    fn every_supported_function_rejects_short_or_overlong_pdus() {
+        for pdu in [
+            &[0x01, 0x00, 0x00][..],
+            &[0x01, 0, 0, 0, 1, 0],
+            &[0x02, 0x00, 0x00],
+            &[0x02],
+            &[0x03, 0x00, 0x00],
+            &[0x03, 0, 0, 0, 1, 0],
+            &[0x04, 0x00],
+            &[0x04],
+            &[0x05, 0x00, 0x00],
+            &[0x05],
+            &[0x05, 0x03, 0xE8, 0xFF, 0x00, 0],
+            &[0x06, 0x00, 0x00],
+            &[0x06],
+            &[0x06, 0x03, 0xE8, 0x00, 0x01, 0],
+            &[0x0F],
+            &[0x0F, 0, 0, 0, 1],
+            &[0x10],
+            &[0x10, 0, 0, 0, 1],
+        ] {
+            assert!(has_illegal_data(pdu), "should reject {pdu:02X?}");
+        }
+        for pdu in [
+            &[0x01, 0, 0, 0, 1][..],
+            &[0x02, 0, 0, 0x07, 0xD0],
+            &[0x03, 0, 0, 0, 125],
+            &[0x04, 0, 0, 0, 1],
+            &[0x05, 0x03, 0xE8, 0xFF, 0x00],
+            &[0x06, 0x03, 0xE8, 0x00, 0x01],
+            &[0x0F, 0, 0, 0, 1, 1, 1],
+            &[0x10, 0, 0, 0, 1, 2, 0, 1],
+        ] {
+            assert!(!has_illegal_data(pdu), "should accept {pdu:02X?}");
+        }
+    }
+
+    #[test]
     fn the_exception_echoes_transaction_unit_and_function() {
         let bytes = frame(&[0x05, 0x03, 0xE8, 0x12, 0x34]);
         assert_eq!(
@@ -339,6 +382,28 @@ mod tests {
             &[0x10, 0, 0, 0, 2, 3, 0, 1, 0],
         ] {
             assert_eq!(bridge_answer(false, pdu).await?, Some(1), "{pdu:02X?}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn short_supported_requests_answer_illegal_data_value_without_closing()
+    -> std::io::Result<()> {
+        for pdu in [
+            &[0x01, 0x00, 0x00][..],
+            &[0x02, 0x00],
+            &[0x03, 0x00, 0x00],
+            &[0x04, 0x00, 0x00],
+            &[0x05, 0x00, 0x00],
+            &[0x06, 0x00, 0x00],
+            &[0x0F, 0, 0, 0, 1],
+            &[0x10, 0, 0, 0, 1],
+        ] {
+            assert_eq!(
+                bridge_answer(true, pdu).await?,
+                Some(ILLEGAL_DATA_VALUE),
+                "{pdu:02X?}"
+            );
         }
         Ok(())
     }
