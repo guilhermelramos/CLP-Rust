@@ -211,6 +211,30 @@ fn challenge_projects_keep_working_when_converted_between_profiles() -> Result<(
 }
 
 #[test]
+fn challenge_projects_carry_their_id_across_conversion_and_ron_roundtrip() -> Result<(), Error> {
+    let c = challenge("partida_direta")?;
+    let starter = c.starter("iec")?;
+    assert_eq!(starter.challenge.as_deref(), Some("partida_direta"));
+    assert_eq!(
+        c.solution("iec")?.challenge.as_deref(),
+        Some("partida_direta")
+    );
+    let converted = starter.converted(Profile::builtin("siemens")?)?;
+    assert_eq!(converted.challenge.as_deref(), Some("partida_direta"));
+
+    let ron = starter.to_ron()?;
+    assert!(ron.contains("partida_direta"), "{ron}");
+    let reloaded = clp_scenario::Project::parse_ron(&ron)?;
+    assert_eq!(reloaded.challenge.as_deref(), Some("partida_direta"));
+
+    // Lessons and free projects stay unlinked.
+    let lesson = clp_scenario::LESSONS[0].project()?;
+    assert_eq!(lesson.challenge, None);
+    assert_eq!(clp_scenario::Project::free("Livre", "iec")?.challenge, None);
+    Ok(())
+}
+
+#[test]
 fn unknown_ids_are_not_found() {
     assert!(Challenge::find("nao_existe").is_none());
 }

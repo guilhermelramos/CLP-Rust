@@ -172,6 +172,7 @@ impl Challenge {
         scenario.description = spec.statement;
         scenario.assertions.clear();
         scenario.events.clear();
+        project.challenge = Some(self.id.to_owned());
         project.converted(profile)
     }
 
