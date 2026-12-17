@@ -998,9 +998,12 @@ impl Workbench {
         }
         let mut chosen: Option<CommandAction> = None;
         let mut close = false;
+        let screen = ctx.content_rect();
+        let palette_width = (screen.width() - 32.0).clamp(240.0, 470.0);
+        let list_height = (screen.height() - 150.0).clamp(90.0, 310.0);
         let modal = egui::Modal::new(egui::Id::unique("command-palette")).show(ctx, |ui| {
             let p = palette(ui);
-            ui.set_width(470.0);
+            ui.set_width(palette_width);
             ui.horizontal(|ui| {
                 ui.label(label("Paleta de comandos", 15.0, p.ink));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1046,7 +1049,7 @@ impl Workbench {
             } else {
                 ScrollArea::vertical()
                     .id_salt("command-palette-list")
-                    .max_height(310.0)
+                    .max_height(list_height)
                     .show(ui, |ui| {
                         for (idx, cmd) in filtered.iter().enumerate() {
                             let selected = idx == self.command_index;

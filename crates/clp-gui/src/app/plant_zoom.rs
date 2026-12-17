@@ -175,17 +175,22 @@ impl Workbench {
             Mode::Closed => {}
             Mode::Window => {
                 let mut open = true;
+                let screen = ctx.content_rect();
+                let width = (screen.width() - 40.0).clamp(300.0, 660.0);
+                let height = (screen.height() - 40.0).clamp(220.0, 480.0);
                 egui::Window::new("Planta ampliada")
                     .id(Id::unique("plant_zoom_window"))
                     .open(&mut open)
                     .fade_in(false)
                     .collapsible(false)
                     .resizable(true)
-                    .default_size(vec2(660.0, 480.0))
+                    .default_size(vec2(width, height))
                     // Right side by default, so the Ladder stays in view for the cross-highlight.
                     .default_pos(egui::pos2(
-                        (ctx.content_rect().right() - 680.0).max(20.0),
-                        90.0,
+                        (screen.right() - width - 20.0).max(screen.left() + 8.0),
+                        90.0_f32
+                            .min(screen.bottom() - height - 12.0)
+                            .max(screen.top() + 8.0),
                     ))
                     .show(ctx, |ui| self.plant_zoom_body(ui));
                 if !open {

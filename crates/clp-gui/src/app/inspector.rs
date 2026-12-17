@@ -667,6 +667,7 @@ impl Workbench {
             .id(egui::Id::NULL.with("rename-tag-window"))
             .collapsible(false)
             .resizable(false)
+            .vscroll(true)
             .open(&mut open)
             .show(ctx, |ui| {
                 let p = palette(ui);

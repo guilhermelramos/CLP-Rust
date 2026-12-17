@@ -16,34 +16,47 @@ impl Workbench {
                         .map(|s| (s.name.to_string(), s.plant.to_string()))
                     {
                         // Buttons keep their full width plus the row spacing; the title may only
-                        // use what is left, even for long plant names in wide windows.
-                        const HEADER_BUTTONS: f32 = 184.0;
+                        // use what is left, even for long plant names in wide windows. Below the
+                        // minimum window width the header switches to compact buttons and a
+                        // 14 px two-line title so the full name stays legible left of the buttons;
+                        // only if even that does not fit do the buttons move to a row below.
                         let available = ui.available_width();
+                        let gap = ui.spacing().item_spacing.x;
+                        let normal_font = egui::TextStyle::Button.resolve(ui.style());
+                        let normal_padding = ui.spacing().button_padding.x;
+                        let buttons =
+                            self.plant_header_buttons_width(ui, &normal_font, normal_padding, gap);
                         let natural_title = ui
                             .fonts_mut(|fonts| {
                                 fonts.layout_no_wrap(name.clone(), bold(16.0), p.ink)
                             })
                             .size()
                             .x;
-                        if natural_title + HEADER_BUTTONS <= available {
+                        const COMPACT_TITLE_SIZE: f32 = 14.0;
+                        const COMPACT_BUTTON_SIZE: f32 = 11.5;
+                        const COMPACT_PADDING: f32 = 3.0;
+                        const COMPACT_GAP: f32 = 4.0;
+                        let compact_font = egui::FontId::proportional(COMPACT_BUTTON_SIZE);
+                        let compact_buttons = self.plant_header_buttons_width(
+                            ui,
+                            &compact_font,
+                            COMPACT_PADDING,
+                            COMPACT_GAP,
+                        );
+                        let compact_title_width = available - gap - compact_buttons;
+                        if natural_title + gap + buttons <= available {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(label(&name, 16.0, p.ink));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    self.plant_header_buttons(ui, p);
+                                    self.plant_header_buttons(ui, p, false);
                                 });
                             });
-                        } else {
-                            // Reserve the button row's width for the title, which wraps in up to
-                            // two lines (elided with a tooltip only if even two lines do not fit)
-                            // and stays left of the buttons instead of under them, so the plant
-                            // name is never covered and the panel keeps its height close to the
-                            // single-line header.
-                            let title_width = (available - HEADER_BUTTONS).max(80.0);
+                        } else if compact_title_width >= 64.0 {
                             let mut job = egui::text::LayoutJob::simple(
                                 name.clone(),
-                                bold(16.0),
+                                bold(COMPACT_TITLE_SIZE),
                                 p.ink,
-                                title_width,
+                                compact_title_width,
                             );
                             job.wrap.max_rows = 2;
                             let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
@@ -55,9 +68,34 @@ impl Workbench {
                                     title.on_hover_text(&name);
                                 }
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    self.plant_header_buttons(ui, p);
+                                    ui.spacing_mut().button_padding.x = COMPACT_PADDING;
+                                    ui.spacing_mut().item_spacing.x = COMPACT_GAP;
+                                    self.plant_header_buttons(ui, p, true);
                                 });
                             });
+                        } else {
+                            let mut job = egui::text::LayoutJob::simple(
+                                name.clone(),
+                                bold(16.0),
+                                p.ink,
+                                available,
+                            );
+                            job.wrap.max_rows = 2;
+                            let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                            let elided = galley.elided;
+                            let title = ui.add(egui::Label::new(egui::WidgetText::Galley(galley)));
+                            if elided {
+                                title.on_hover_text(&name);
+                            }
+                            if available >= buttons {
+                                ui.horizontal(|ui| {
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        self.plant_header_buttons(ui, p, false);
+                                    });
+                                });
+                            } else {
+                                ui.horizontal_wrapped(|ui| self.plant_header_buttons(ui, p, false));
+                            }
                         }
                         // Keep the first Add button in view until there is a panel to draw.
                         if let Some(panel) = &self.editor.project.panel
@@ -130,16 +168,53 @@ impl Workbench {
             });
     }
 
-    fn plant_header_buttons(&mut self, ui: &mut Ui, p: Palette) {
+    /// Width needed by `plant_header_buttons` in the current style (including spacing and a small
+    /// safety margin for the button frames), so the title is never laid out under the buttons.
+    fn plant_header_buttons_width(
+        &self,
+        ui: &mut Ui,
+        font: &egui::FontId,
+        padding_x: f32,
+        gap: f32,
+    ) -> f32 {
+        let padding = padding_x * 2.0 + 0.5;
+        let mut width = gap;
+        for text in ["Ampliar", "Visão elétrica"] {
+            width +=
+                ui.fonts_mut(|fonts| {
+                    fonts.layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER)
+                })
+                .size()
+                .x + padding;
+        }
+        if !self.sim.plant.powered() {
+            // The warning is drawn with `label("Sem energia", 12.0, p.red)`, which uses the
+            // bold heading family; measuring it with the proportional font underestimates it
+            // and lets the title crowd or wrap the warning.
+            let width_energy = ui
+                .fonts_mut(|fonts| {
+                    fonts.layout_no_wrap("Sem energia".to_owned(), bold(12.0), Color32::PLACEHOLDER)
+                })
+                .size()
+                .x;
+            width += gap + width_energy + 4.0;
+        }
+        width
+    }
+
+    fn plant_header_buttons(&mut self, ui: &mut Ui, p: Palette, compact: bool) {
+        let size = if compact { 11.5 } else { 14.5 };
         let expand_resp = ui
-            .button("Ampliar")
+            .add(egui::Button::new(RichText::new("Ampliar").size(size)))
             .on_hover_text("Abre a planta em janela maior, com zoom e rótulos");
         self.tutorial_anchors.expand_plant = Some(expand_resp.rect);
         if expand_resp.clicked() {
             self.plant_zoom_toggle();
         }
         if ui
-            .button("Visão elétrica")
+            .add(egui::Button::new(
+                RichText::new("Visão elétrica").size(size),
+            ))
             .on_hover_text(
                 "Mostra a mesma planta como esquema de painel: botoeiras, contatores e sinaleiros",
             )
@@ -148,7 +223,9 @@ impl Workbench {
             self.reveal(Pane::Electrical);
         }
         if !self.sim.plant.powered() {
-            ui.label(label("Sem energia", 12.0, p.red));
+            // Keep the warning on one line: a wrapping label inside the compact right-to-left
+            // header breaks into two unaligned lines over the buttons when space gets tight.
+            ui.add(egui::Label::new(label("Sem energia", 12.0, p.red)).extend());
         }
     }
 

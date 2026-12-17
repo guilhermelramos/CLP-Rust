@@ -1736,8 +1736,8 @@ fn collection_window(
     dark: bool,
 ) -> Option<CardsAction> {
     let screen = ctx.content_rect();
-    let width = (screen.width() - 44.0).clamp(340.0, 1000.0);
-    let height = (screen.height() - 44.0).clamp(340.0, 760.0);
+    let width = (screen.width() - 44.0).clamp(300.0, 1000.0);
+    let height = (screen.height() - 44.0).clamp(260.0, 760.0);
     let pos = pos2(
         screen.center().x - width * 0.5,
         screen.center().y - height * 0.5,
@@ -1753,6 +1753,9 @@ fn collection_window(
         .default_size(vec2(width, height))
         .default_pos(pos)
         .show(ctx, |ui| {
+            // Keep the window at the planned width: the list ScrollArea expands to its available
+            // width and would otherwise grow the resizable window to the whole screen.
+            ui.set_width((width - 24.0).max(240.0));
             let p = palette(ui);
             let all_instructions = cards::all().map_or(0, |list| list.len());
             let all_equipment = equipment::all().map_or(0, |list| list.len());
@@ -1832,7 +1835,7 @@ fn collection_window(
                 .iter()
                 .filter_map(|reference| listing_for(reference, active_id))
                 .collect();
-            let scroll_h = (ui.available_height() - 4.0).max(160.0);
+            let scroll_h = (ui.available_height() - 4.0).max(80.0);
             ScrollArea::vertical()
                 .id_salt("cards-collection-scroll")
                 .max_height(scroll_h)
@@ -1956,8 +1959,8 @@ fn detail_window(
         return Some(CardsAction::CloseDetail);
     };
     let screen = ctx.content_rect();
-    let width = (screen.width() - 36.0).clamp(360.0, 1040.0);
-    let height = (screen.height() - 36.0).clamp(360.0, 780.0);
+    let width = (screen.width() - 36.0).clamp(320.0, 1040.0);
+    let height = (screen.height() - 36.0).clamp(260.0, 780.0);
     let pos = pos2(
         screen.center().x - width * 0.5,
         screen.center().y - height * 0.5,
@@ -1973,6 +1976,7 @@ fn detail_window(
         .default_size(vec2(width, height))
         .default_pos(pos)
         .show(ctx, |ui| {
+            ui.set_width((width - 24.0).max(240.0));
             action = detail_ui(ui, detail, &sheet, dark, now, height);
         });
     if !open {
@@ -2008,7 +2012,7 @@ fn detail_ui(
     });
     ui.add_space(4.0);
     let total_w = ui.available_width();
-    let body_h = (window_h - 112.0).max(200.0);
+    let body_h = (window_h - 112.0).max(120.0);
     let wide = total_w >= 720.0;
     let feature_id = match &sheet.symbol {
         SymbolArt::Feature(id) => Some(id.as_str()),
@@ -2023,7 +2027,7 @@ fn detail_ui(
                 Layout::top_down(Align::Min),
                 |ui| {
                     ui.set_width(left_w);
-                    let art_h = (body_h - 48.0).clamp(190.0, 400.0);
+                    let art_h = (body_h - 48.0).clamp(110.0, 400.0);
                     card_art(ui, sheet, left_w, art_h, dark);
                     ui.add_space(8.0);
                     if let Some(id) = feature_id {

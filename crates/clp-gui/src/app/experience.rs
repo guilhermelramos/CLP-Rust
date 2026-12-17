@@ -174,14 +174,16 @@ impl Workbench {
             return;
         }
         let mut chosen = None;
+        let max_width = (ctx.content_rect().width() - 24.0).clamp(220.0, 420.0);
         egui::Window::new("Como você quer começar?")
             .id(egui::Id::NULL.with("experience-prompt"))
             .collapsible(false)
             .resizable(false)
+            .vscroll(true)
             .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
-            .default_width(420.0)
+            .default_width(max_width)
             .show(ctx, |ui| {
-                ui.set_max_width(420.0);
+                ui.set_max_width(max_width);
                 for mode in Experience::ALL {
                     ui.add_space(4.0);
                     if ui

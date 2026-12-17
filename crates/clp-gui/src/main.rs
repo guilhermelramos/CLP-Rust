@@ -49,6 +49,14 @@ fn allow_page_pan(event: &eframe::egui::Event, overflowing: bool) -> bool {
         )
 }
 
+/// Browser scrolling stays available whenever the page overflows (small windows or browser
+/// zoom): touch panning on the canvas and the mouse wheel must both reach the rest of the page.
+#[cfg(any(target_arch = "wasm32", test))]
+fn allow_page_scroll(event: &eframe::egui::Event, overflowing: bool) -> bool {
+    allow_page_pan(event, overflowing)
+        || (overflowing && matches!(event, eframe::egui::Event::MouseWheel { .. }))
+}
+
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub async fn start(
@@ -63,7 +71,7 @@ pub async fn start(
                 root.scroll_width() > root.client_width()
                     || root.scroll_height() > root.client_height()
             });
-            !allow_page_pan(event, overflowing)
+            !allow_page_scroll(event, overflowing)
         }),
         ..Default::default()
     };
@@ -89,6 +97,25 @@ pub async fn start(
             options,
             Box::new(|cc| {
                 Workbench::configure(&cc.egui_ctx);
+                // Scrolling the page or resizing the browser moves the visible slice of the
+                // canvas; repaint so windows and context menus stay inside it.
+                {
+                    use wasm_bindgen::JsCast as _;
+                    let repaint_ctx = cc.egui_ctx.clone();
+                    let repaint =
+                        wasm_bindgen::closure::Closure::<dyn FnMut(eframe::web_sys::Event)>::new(
+                            move |_| repaint_ctx.request_repaint(),
+                        );
+                    if let Some(window) = eframe::web_sys::window() {
+                        for event in ["scroll", "resize"] {
+                            let _ = window.add_event_listener_with_callback(
+                                event,
+                                repaint.as_ref().unchecked_ref(),
+                            );
+                        }
+                    }
+                    repaint.forget();
+                }
                 let mut app = Workbench::from_lesson("tank")?;
                 app.enable_progress_persistence();
                 app.enable_session_persistence(&cc.egui_ctx, true);
@@ -123,4 +150,37 @@ fn web_pan_only_releases_drag_start_and_motion_on_overflowing_pages() {
     ] {
         assert!(!allow_page_pan(&event, true));
     }
+}
+
+#[test]
+fn web_wheel_scrolls_an_overflowing_page_but_stays_in_the_app_when_everything_fits() {
+    use eframe::egui::{Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, Vec2};
+    let wheel = |modifiers| Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: Vec2::new(0.0, -120.0),
+        modifiers,
+        phase: eframe::egui::TouchPhase::Move,
+        source: eframe::egui::MouseWheelSource::Unknown,
+    };
+    let scroll = wheel(Modifiers::NONE);
+    assert!(!allow_page_scroll(&scroll, false));
+    assert!(allow_page_scroll(&scroll, true));
+    // Other events keep their old behaviour.
+    let primary_press = Event::PointerButton {
+        pos: Pos2::ZERO,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    };
+    let secondary_press = Event::PointerButton {
+        pos: Pos2::ZERO,
+        button: PointerButton::Secondary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    };
+    assert!(!allow_page_scroll(&primary_press, false));
+    assert!(allow_page_scroll(&primary_press, true));
+    assert!(!allow_page_scroll(&secondary_press, true));
+    assert!(!allow_page_scroll(&Event::PointerGone, true));
+    assert!(!allow_page_scroll(&Event::Copy, true));
 }

@@ -6895,3 +6895,331 @@ fn ladder_clipboard_element_context_menu_copies_and_pastes() -> TestResult {
     assert_eq!(app.editor.project.program, original);
     Ok(())
 }
+
+#[test]
+fn render_round15_overlay_screenshots() -> TestResult {
+    let Some(folder) = std::env::var_os("CLPSIM_OVERLAY_SHOTS") else {
+        return Ok(());
+    };
+    let folder = std::path::PathBuf::from(folder);
+    fs::create_dir_all(&folder)?;
+    let mut app = Workbench::from_lesson("tank")?;
+    app.play_lesson();
+    for _ in 0..30 {
+        app.scan(false);
+    }
+    snapshot(
+        &mut app,
+        800,
+        600,
+        &folder.join("overlays-800x600-status.png"),
+    )?;
+    let mut app = Workbench::from_lesson("tank")?;
+    snapshot(
+        &mut app,
+        800,
+        600,
+        &folder.join("overlays-800x600-planta.png"),
+    )?;
+    Ok(())
+}
+
+fn frame_at(
+    app: &mut Workbench,
+    ctx: &Context,
+    width: usize,
+    height: usize,
+) -> Vec<egui::epaint::ClippedShape> {
+    let raw = viewport(width, height);
+    let mut output = ctx.run_ui(raw, |ui| app.show(ui));
+    output.textures_delta.clear();
+    output.shapes
+}
+
+/// Text shapes that belong to the status bar (their clip rect sits inside the bar rect).
+fn status_texts(
+    app: &mut Workbench,
+    ctx: &Context,
+    width: usize,
+    height: usize,
+) -> (Rect, Vec<(String, Rect)>) {
+    let shapes = frame_at(app, ctx, width, height);
+    let bar = app
+        .tutorial_anchors
+        .status_bar
+        .unwrap_or_else(|| Rect::from_min_max(pos2(0.0, 0.0), pos2(width as f32, height as f32)));
+    let texts = shapes
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text)
+                if item.clip_rect.top() >= bar.top() - 1.0
+                    && item.clip_rect.bottom() <= bar.bottom() + 1.0 =>
+            {
+                Some((text.galley.text().to_owned(), text.visual_bounding_rect()))
+            }
+            _ => None,
+        })
+        .collect();
+    (bar, texts)
+}
+
+fn texts_overlap(a: Rect, b: Rect) -> f32 {
+    let width = (a.right().min(b.right()) - a.left().max(b.left())).max(0.0);
+    let height = (a.bottom().min(b.bottom()) - a.top().max(b.top())).max(0.0);
+    width.min(height)
+}
+
+fn status_bar_errors(
+    width: usize,
+    height: usize,
+    bar: Rect,
+    texts: &[(String, Rect)],
+    must: &[&str],
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    if bar.left() < -0.5
+        || bar.right() > width as f32 + 0.5
+        || bar.top() < -0.5
+        || bar.bottom() > height as f32 + 0.5
+    {
+        errors.push(format!("bar {bar:?} outside {width}x{height}"));
+    }
+    for needle in must {
+        if !texts.iter().any(|(text, _)| text.contains(needle)) {
+            errors.push(format!(
+                "missing {needle:?} in {:?}",
+                texts
+                    .iter()
+                    .map(|(text, _)| text.as_str())
+                    .collect::<Vec<_>>()
+            ));
+        }
+    }
+    for (text, rect) in texts {
+        if rect.left() < bar.left() - 0.5
+            || rect.right() > bar.right() + 0.5
+            || rect.top() < bar.top() - 0.5
+            || rect.bottom() > height as f32 + 0.5
+        {
+            errors.push(format!("\"{text}\" {rect:?} outside status bar {bar:?}"));
+        }
+    }
+    for i in 0..texts.len() {
+        for j in i + 1..texts.len() {
+            let (a, ar) = &texts[i];
+            let (b, br) = &texts[j];
+            let overlap = texts_overlap(*ar, *br);
+            if overlap > 0.5 {
+                errors.push(format!(
+                    "'{a}' {ar:?} overlaps '{b}' {br:?} by {overlap:.1}px"
+                ));
+            }
+        }
+    }
+    errors
+}
+
+#[test]
+fn status_bar_never_overlaps_with_forces_scenario_or_notice() -> TestResult {
+    let mut failures = Vec::new();
+    for (width, height) in [
+        (800usize, 600usize),
+        (840, 600),
+        (860, 600),
+        (870, 600),
+        (880, 600),
+        (884, 600),
+        (886, 600),
+        (900, 600),
+        (920, 600),
+        (920, 620),
+        (1024, 620),
+        (1366, 768),
+        (1400, 880),
+    ] {
+        for scenario in 0..8 {
+            let mut app = Workbench::from_lesson("tank")?;
+            let ctx = Context::default();
+            Workbench::configure(&ctx);
+            for _ in 0..4 {
+                frame_at(&mut app, &ctx, width, height);
+            }
+            let mut must: Vec<&str> = vec!["Custo"];
+            match scenario {
+                0 => {}
+                1 => {
+                    let start = *app.sim.links.get("start").ok_or("missing start link")?;
+                    app.force(start, Some(Value::Bool(true)));
+                    must.push("Forçamentos ativos (1)");
+                }
+                2 => {
+                    app.play_lesson();
+                    must.push("Cenário");
+                    must.push("Encerrar");
+                }
+                3 => {
+                    app.play_lesson();
+                    let start = *app.sim.links.get("start").ok_or("missing start link")?;
+                    app.force(start, Some(Value::Bool(true)));
+                    must.push("Forçamentos ativos (1)");
+                    must.push("Cenário");
+                    must.push("Encerrar");
+                }
+                4 => {
+                    app.play_lesson();
+                    let start = *app.sim.links.get("start").ok_or("missing start link")?;
+                    app.force(start, Some(Value::Bool(true)));
+                    app.last_notice = Some(
+                        "Aviso longo de teste: falha ao salvar o projeto porque o armazenamento do navegador está cheio e precisa de espaço livre."
+                            .to_owned(),
+                    );
+                    must.push("Forçamentos ativos (1)");
+                    must.push("Encerrar");
+                    must.push("×");
+                    must.push("Aviso longo de teste");
+                }
+                5 => {
+                    app.compiled = None;
+                    must.push("Alterações pendentes");
+                }
+                6 => {
+                    app.last_notice = Some(
+                        "Aviso longo de teste: falha ao salvar o projeto porque o armazenamento do navegador está cheio e precisa de espaço livre."
+                            .to_owned(),
+                    );
+                    must.push("×");
+                    must.push("Aviso longo de teste");
+                }
+                _ => {
+                    app.last_notice = Some("Aviso curto".to_owned());
+                    must.push("×");
+                    must.push("Aviso curto");
+                }
+            }
+            // Bottom panels take one frame to settle into their new height when the contents
+            // grow to a second row. A notice or pending-changes text alone stays on one row and
+            // must already be visible in the very first frame.
+            let settle = if scenario >= 5 { 1 } else { 3 };
+            for _ in 0..settle {
+                frame_at(&mut app, &ctx, width, height);
+            }
+            let (bar, texts) = status_texts(&mut app, &ctx, width, height);
+            for error in status_bar_errors(width, height, bar, &texts, &must) {
+                failures.push(format!("{width}x{height} scenario {scenario}: {error}"));
+            }
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("T-51: {}", failures.join(" | ")).into())
+    }
+}
+
+#[test]
+fn plant_header_without_power_keeps_title_buttons_and_warning_clear() -> TestResult {
+    let mut failures = Vec::new();
+    for lesson in ["tank", "motor", "elevator", "parking"] {
+        for (width, height) in [
+            (800usize, 600usize),
+            (840, 600),
+            (880, 600),
+            (900, 600),
+            (920, 620),
+            (1024, 620),
+            (1366, 768),
+        ] {
+            let mut app = Workbench::from_lesson(lesson)?;
+            let ctx = Context::default();
+            Workbench::configure(&ctx);
+            for _ in 0..4 {
+                frame_at(&mut app, &ctx, width, height);
+            }
+            app.sim.inject("power", Some(Fault::PowerLoss))?;
+            if app.sim.plant.powered() {
+                failures.push(format!("{lesson}: power loss did not apply"));
+                continue;
+            }
+            for _ in 0..3 {
+                frame_at(&mut app, &ctx, width, height);
+            }
+            let shapes = frame_at(&mut app, &ctx, width, height);
+            let Some(pane) = app.tutorial_anchors.plant else {
+                failures.push(format!("{lesson} {width}x{height}: missing plant pane"));
+                continue;
+            };
+            let name = app.editor.project.scenario()?.name.to_string();
+            let header: Vec<(String, Rect, usize)> = shapes
+                .iter()
+                .filter_map(|item| match &item.shape {
+                    egui::Shape::Text(text)
+                        if item.clip_rect.top() >= pane.top() - 1.0
+                            && item.clip_rect.bottom() <= pane.bottom() + 1.0
+                            && item.clip_rect.left() >= pane.left() - 1.0
+                            && item.clip_rect.right() <= pane.right() + 1.0 =>
+                    {
+                        let rect = text.visual_bounding_rect();
+                        (rect.top() < pane.top() + 110.0)
+                            .then(|| (text.galley.text().to_owned(), rect, text.galley.rows.len()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let mut wanted: Vec<(&str, Rect)> = Vec::new();
+            for label in ["Ampliar", "Visão elétrica", "Sem energia"] {
+                let Some((_, rect, rows)) = header.iter().find(|(text, _, _)| text == label) else {
+                    failures.push(format!(
+                        "{lesson} {width}x{height}: missing {label:?} in plant header {header:?}"
+                    ));
+                    continue;
+                };
+                if *rows != 1 {
+                    failures.push(format!(
+                        "{lesson} {width}x{height}: {label:?} wrapped into {rows} rows at {rect:?}"
+                    ));
+                }
+                if rect.left() < pane.left() - 0.5 || rect.right() > pane.right() + 0.5 {
+                    failures.push(format!(
+                        "{lesson} {width}x{height}: {label:?} {rect:?} outside plant pane {pane:?}"
+                    ));
+                }
+                wanted.push((label, *rect));
+            }
+            match header.iter().find(|(text, _, _)| text == &name) {
+                Some((_, rect, rows)) => {
+                    if *rows > 2 {
+                        failures.push(format!(
+                            "{lesson} {width}x{height}: title {name:?} wrapped into {rows} rows"
+                        ));
+                    }
+                    if rect.left() < pane.left() - 0.5 || rect.right() > pane.right() + 0.5 {
+                        failures.push(format!(
+                            "{lesson} {width}x{height}: title {name:?} {rect:?} outside pane {pane:?}"
+                        ));
+                    }
+                    wanted.push(("title", *rect));
+                }
+                None => failures.push(format!(
+                    "{lesson} {width}x{height}: missing title {name:?} in plant header {header:?}"
+                )),
+            }
+            for i in 0..wanted.len() {
+                for j in i + 1..wanted.len() {
+                    let (a, ar) = wanted[i];
+                    let (b, br) = wanted[j];
+                    let overlap = texts_overlap(ar, br);
+                    if overlap > 0.5 {
+                        failures.push(format!(
+                            "{lesson} {width}x{height}: {a} {ar:?} overlaps {b} {br:?} by {overlap:.1}px"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("T-52: {}", failures.join(" | ")).into())
+    }
+}

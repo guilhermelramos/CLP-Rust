@@ -196,14 +196,29 @@ impl Workbench {
         }
         let mut open = true;
         let mut action = None;
+        // Size and position the window inside the visible part of the screen (on the web
+        // `content_rect` excludes the browser chrome and page overflow), keeping the historical
+        // geometry when there is room; the body scrolls when the screen is shorter.
+        let screen = ctx.content_rect();
+        let width = (screen.width() - 80.0).clamp(300.0, 580.0);
+        let height = (screen.height() - 60.0).clamp(200.0, 560.0);
+        let list_height = (screen.height() - 250.0).clamp(96.0, 170.0);
+        let pos = egui::pos2(
+            40.0_f32
+                .min(screen.right() - width - 8.0)
+                .max(screen.left() + 8.0),
+            96.0_f32
+                .min(screen.bottom() - height - 12.0)
+                .max(screen.top() + 8.0),
+        );
         egui::Window::new("Desafios")
             .open(&mut open)
             .collapsible(false)
-            .default_width(580.0)
-            .default_height(560.0)
-            .default_pos(egui::pos2(40.0, 96.0))
+            .vscroll(true)
+            .default_size(egui::vec2(width, height))
+            .default_pos(pos)
             .show(ctx, |ui| {
-                action = self.challenge_ui(ui);
+                action = self.challenge_ui(ui, list_height);
             });
         self.challenge.open = open;
         match action {
@@ -214,7 +229,7 @@ impl Workbench {
         }
     }
 
-    fn challenge_ui(&mut self, ui: &mut Ui) -> Option<Action> {
+    fn challenge_ui(&mut self, ui: &mut Ui, list_height: f32) -> Option<Action> {
         let p = palette(ui);
         let all = entries();
         self.sync_challenge_selection();
@@ -244,7 +259,7 @@ impl Workbench {
         ui.add_space(4.0);
         ScrollArea::vertical()
             .id_salt("challenge_list")
-            .max_height(170.0)
+            .max_height(list_height)
             .show(ui, |ui| {
                 for (index, entry) in all.iter().enumerate() {
                     let stars = self

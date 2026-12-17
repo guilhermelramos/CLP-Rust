@@ -1,6 +1,6 @@
-//! Findings from CLP-Tester round 15. These tests reproduce confirmed overlaps and stay
-//! `#[ignore]` until the GUI is fixed; run with `cargo test -p clp-gui --test
-//! tester_round15_findings -- --ignored`.
+//! Findings from CLP-Tester round 15 (T-51, T-52). Active regressions now that the status bar
+//! and the Plant header fit narrow windows: `cargo test -p clp-gui --test
+//! tester_round15_findings`.
 use clp_gui::Workbench;
 use eframe::egui;
 use std::error::Error;
@@ -106,7 +106,6 @@ fn overlap(a: egui::Rect, b: egui::Rect) -> (f32, f32) {
 /// controls and the execution-cost label at fixed positions, so "Encerrar" is painted over
 /// "Custo 22 µs / limite 50000 µs" and neither is readable.
 #[test]
-#[ignore = "T-51: status bar overlap at narrow window widths"]
 fn status_bar_controls_do_not_overlap_at_narrow_widths() -> Result {
     let ctx = egui::Context::default();
     Workbench::configure(&ctx);
@@ -138,7 +137,6 @@ fn status_bar_controls_do_not_overlap_at_narrow_widths() -> Result {
 /// T-52: T-49 fixed the Plant header for widths >= 920px, but at smaller native windows the
 /// wrapped name "Tanque liga-desliga" still slips under the "Visão elétrica" button.
 #[test]
-#[ignore = "T-52: plant header overlap below the minimum window width"]
 fn plant_header_stays_clear_of_buttons_at_narrow_widths() -> Result {
     let ctx = egui::Context::default();
     Workbench::configure(&ctx);

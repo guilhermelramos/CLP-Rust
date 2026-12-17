@@ -1,6 +1,6 @@
-//! Findings from CLP-Tester round 16. These tests reproduce confirmed usability defects and stay
-//! `#[ignore]` until the GUI is fixed; run with `cargo test -p clp-gui --test
-//! tester_round16_findings -- --ignored`.
+//! Findings from CLP-Tester round 16 (D-43). Active regression now that the fault-hunt answer
+//! controls stay visible in the Exercise pane: `cargo test -p clp-gui --test
+//! tester_round16_findings`.
 use clp_gui::Workbench;
 use eframe::egui;
 use std::error::Error;
@@ -100,7 +100,6 @@ fn click_text(app: &mut Workbench, ctx: &egui::Context, label: &str, w: f32, h: 
 /// selected values should stay inside the visible pane, above the status bar, so a student can
 /// read what they are choosing.
 #[test]
-#[ignore = "D-43: fault-hunt answer controls fall below the visible pane"]
 fn fault_hunt_answer_controls_are_visible() -> Result {
     let ctx = egui::Context::default();
     Workbench::configure(&ctx);
