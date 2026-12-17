@@ -327,18 +327,76 @@ fn source_is_only_visible_tab(
             .any(|&child| child != source && tree.is_visible_in_layout(child))
 }
 
+/// Where `target` will be laid out once `source` leaves its group. Moving the only tab out of
+/// its group removes that (empty) tab container, which can in turn collapse a linear parent
+/// with a single remaining child: dropping the Paleta (the only tab above the editor) into the
+/// editor makes the editor take over the whole vertical workspace. Returns the predicted final
+/// rect so the preview matches the landed pane instead of the pre-drop layout.
+fn target_rect_after_removal(tree: &Tree<Pane>, source: TileId, target: TileId) -> Option<Rect> {
+    let source_group = tree.tiles.parent_of(source)?;
+    let target_rect = tree.tiles.rect(target)?;
+    if source_group == target {
+        return Some(target_rect);
+    }
+    let source_group_empties = match tree.tiles.get(source_group) {
+        Some(Tile::Container(Container::Tabs(tabs))) => {
+            tabs.children.len() == 1 && tabs.children[0] == source
+        }
+        _ => false,
+    };
+    if !source_group_empties {
+        return Some(target_rect);
+    }
+    let Some(parent) = tree.tiles.parent_of(source_group) else {
+        return Some(target_rect);
+    };
+    let Some(Tile::Container(Container::Linear(linear))) = tree.tiles.get(parent) else {
+        return Some(target_rect);
+    };
+    let remaining: Vec<TileId> = linear
+        .children
+        .iter()
+        .copied()
+        .filter(|&child| child != source_group)
+        .collect();
+    match remaining.as_slice() {
+        // The linear parent keeps a single child, the target itself: egui_tiles replaces
+        // the parent by that child, which inherits the parent's whole rect.
+        [only] if *only == target => tree.tiles.rect(parent),
+        // A remaining branch that merely contains the target is re-laid out internally;
+        // keep the current rect for it rather than guessing its child shares.
+        _ => Some(target_rect),
+    }
+}
+
+/// The current and predicted post-drop rects of a tab group.
+#[derive(Clone, Copy)]
+struct GroupRects {
+    /// Current layout: hit testing and sticky zones.
+    hit: Rect,
+    /// After the source leaves: painted destination and split fraction.
+    paint: Rect,
+}
+
 fn preview_of_group(
     tree: &Tree<Pane>,
     target: TileId,
-    group_rect: Rect,
+    rects: GroupRects,
     tabs: &egui_tiles::Tabs,
     tab_rects: &HashMap<TileId, Rect>,
     source: TileId,
     pointer: Pos2,
 ) -> Option<DropPreview> {
+    let GroupRects {
+        hit: group_rect,
+        paint: paint_rect,
+    } = rects;
     let visible = visible_tabs(tree, tabs, tab_rects);
     let has_bar = !visible.is_empty();
+    // `group_rect` is the current layout (hit testing and sticky zones); `paint_rect` is where
+    // the group will be after the source leaves (painted destination and split fraction).
     let bar_height = TAB_BAR_HEIGHT.min(group_rect.height());
+    let paint_bar_height = TAB_BAR_HEIGHT.min(paint_rect.height());
     let bar_rect = Rect::from_min_size(group_rect.min, vec2(group_rect.width(), bar_height));
     // The editor's own tab strip stays hidden while it is alone (or only has hidden mates),
     // but dropping a panel as a tab makes that strip appear and pushes the content down.
@@ -381,11 +439,11 @@ fn preview_of_group(
             .map(|rect| rect.width())
             .or_else(|| visible.get(chosen).map(|(_, _, rect)| rect.width()))
             .unwrap_or(72.0)
-            .clamp(24.0, group_rect.width().max(24.0));
-        let max_x = (group_rect.right() - source_width).max(group_rect.left());
+            .clamp(24.0, paint_rect.width().max(24.0));
+        let max_x = (paint_rect.right() - source_width).max(paint_rect.left());
         let slot = Rect::from_min_size(
-            pos2(boundary_x.clamp(group_rect.left(), max_x), bar_rect.top()),
-            vec2(source_width, bar_rect.height()),
+            pos2(boundary_x.clamp(paint_rect.left(), max_x), paint_rect.top()),
+            vec2(source_width, paint_bar_height),
         );
         return Some(DropPreview {
             kind: DropKind::Tab,
@@ -409,6 +467,14 @@ fn preview_of_group(
     if content.width() <= 0.0 || content.height() <= 0.0 || !content.contains(pointer) {
         return None;
     }
+    let paint_content = if has_bar {
+        Rect::from_min_max(
+            pos2(paint_rect.left(), paint_rect.top() + paint_bar_height),
+            paint_rect.max,
+        )
+    } else {
+        paint_rect
+    };
     let width = content.width();
     let height = content.height();
     let left_cut = content.left() + width * EDGE_FRACTION;
@@ -443,10 +509,12 @@ fn preview_of_group(
     };
     let horizontal = matches!(kind, DropKind::Left | DropKind::Right);
     let (rect, fraction) = if kind.is_split() {
+        // The split wrapper replaces the target inside its parent (which may itself have
+        // collapsed to the target's new rect), so the final shares are relative to paint_rect.
         let extent = if horizontal {
-            group_rect.width()
+            paint_rect.width()
         } else {
-            group_rect.height()
+            paint_rect.height()
         };
         let usable = (extent - SPLIT_GAP).max(1.0);
         let source_min = min_extent(tree, source, horizontal);
@@ -461,26 +529,26 @@ fn preview_of_group(
         let source_extent = usable * fraction;
         let rect = match kind {
             DropKind::Left => {
-                Rect::from_min_size(group_rect.min, vec2(source_extent, group_rect.height()))
+                Rect::from_min_size(paint_rect.min, vec2(source_extent, paint_rect.height()))
             }
             DropKind::Right => Rect::from_min_max(
-                pos2(group_rect.right() - source_extent, group_rect.min.y),
-                group_rect.max,
+                pos2(paint_rect.right() - source_extent, paint_rect.min.y),
+                paint_rect.max,
             ),
             DropKind::Up => {
-                Rect::from_min_size(group_rect.min, vec2(group_rect.width(), source_extent))
+                Rect::from_min_size(paint_rect.min, vec2(paint_rect.width(), source_extent))
             }
             DropKind::Down => Rect::from_min_max(
-                pos2(group_rect.min.x, group_rect.bottom() - source_extent),
-                group_rect.max,
+                pos2(paint_rect.min.x, paint_rect.bottom() - source_extent),
+                paint_rect.max,
             ),
             DropKind::Tab => unreachable!(),
         };
         (rect, fraction)
     } else {
-        let mut tab_content = content;
-        if drop_reveals_bar && content.height() > bar_height + 1.0 {
-            tab_content.min.y += bar_height;
+        let mut tab_content = paint_content;
+        if drop_reveals_bar && tab_content.height() > paint_bar_height + 1.0 {
+            tab_content.min.y += paint_bar_height;
         }
         (tab_content, 0.0)
     };
@@ -563,7 +631,12 @@ pub(super) fn preview_for(
     if source_is_only_visible_tab(tree, tabs, source, target) {
         return None;
     }
-    preview_of_group(tree, target, group_rect, tabs, tab_rects, source, pointer)
+    let paint_rect = target_rect_after_removal(tree, source, target).unwrap_or(group_rect);
+    let rects = GroupRects {
+        hit: group_rect,
+        paint: paint_rect,
+    };
+    preview_of_group(tree, target, rects, tabs, tab_rects, source, pointer)
 }
 
 /// Detaches `tile` from its parent container without removing it from the tile arena.

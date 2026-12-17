@@ -519,21 +519,38 @@ fn fault_port_row(
         .x;
     let inline = label_width + spacing + COMBO_MIN + 2.0 <= column_width;
     let mut next = current;
+    let full_label = current.map_or_else(|| "Normal".to_owned(), |f| f.label_for(port));
     let draw_combo = |ui: &mut Ui, next: &mut Option<Fault>, width: f32| {
-        ComboBox::from_id_salt(("fault", name))
-            .selected_text(
-                RichText::new(current.map_or_else(|| "Normal".to_owned(), |f| f.label_for(port)))
-                    .color(if current.is_some() { p.red } else { p.sub }),
-            )
-            .width(width.max(1.0))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(next, None, "Normal");
-                for f in Fault::PORT_FAULTS {
-                    if f.allowed(port) {
-                        ui.selectable_value(next, Some(f), f.label_for(port));
-                    }
-                }
-            });
+        let width = width.max(1.0);
+        // `ComboBox::width` is a minimum, not a maximum: an active fault with a long label
+        // ("Congelado no valor atual", "Travado no máximo (3º andar)") used to grow the button
+        // past the column and the pane. Give the combo its own slot of exactly `width` and
+        // truncate the selected text to that slot; the popup and the tooltip keep the full label.
+        ui.allocate_ui_with_layout(
+            vec2(width, ui.spacing().interact_size.y),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                let response = ComboBox::from_id_salt(("fault", name))
+                    .selected_text(
+                        RichText::new(full_label.clone()).color(if current.is_some() {
+                            p.red
+                        } else {
+                            p.sub
+                        }),
+                    )
+                    .width(width)
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(next, None, "Normal");
+                        for f in Fault::PORT_FAULTS {
+                            if f.allowed(port) {
+                                ui.selectable_value(next, Some(f), f.label_for(port));
+                            }
+                        }
+                    });
+                response.response.on_hover_text(full_label.clone());
+            },
+        );
     };
     if inline {
         ui.horizontal(|ui| {

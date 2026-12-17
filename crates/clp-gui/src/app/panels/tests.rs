@@ -1400,6 +1400,15 @@ fn faults_layout_tree(tile_width: f32) -> (Tree<Pane>, TileId) {
 
 #[test]
 fn faults_panel_fits_minimum_width_and_responsive_columns_with_long_captions() -> TestResult {
+    faults_panel_layout_cases(false)
+}
+
+#[test]
+fn faults_panel_fits_minimum_width_and_responsive_columns_with_active_long_faults() -> TestResult {
+    faults_panel_layout_cases(true)
+}
+
+fn faults_panel_layout_cases(active_faults: bool) -> TestResult {
     let ctx = Context::default();
     Workbench::configure(&ctx);
     for (lesson, tile_width) in [
@@ -1411,6 +1420,10 @@ fn faults_panel_fits_minimum_width_and_responsive_columns_with_long_captions() -
         ("pumps", 534.0),
         ("panel", 534.0),
         ("gate", 534.0),
+        ("elevator", 230.0),
+        ("elevator", 534.0),
+        ("elevator", 550.0),
+        ("elevator", 780.0),
         ("parking", 780.0),
         ("pumps", 780.0),
         ("panel", 780.0),
@@ -1419,6 +1432,23 @@ fn faults_panel_fits_minimum_width_and_responsive_columns_with_long_captions() -
         let mut app = Workbench::from_lesson(lesson)?;
         let (tree, faults_tile) = faults_layout_tree(tile_width);
         app.panels.tree = Some(tree);
+        if active_faults {
+            // Give every port the longest label allowed for it: the selected text used to
+            // grow the combo button beyond the pane and column boundaries.
+            let mut injected = 0;
+            for port in app.sim.plant.ports().to_vec() {
+                let longest = clp_plant::Fault::PORT_FAULTS
+                    .iter()
+                    .copied()
+                    .filter(|f| f.allowed(&port))
+                    .max_by_key(|f| f.label_for(&port).chars().count());
+                if let Some(fault) = longest {
+                    app.sim.inject(port.name, Some(fault))?;
+                    injected += 1;
+                }
+            }
+            assert!(injected > 0, "{lesson}: no allowed fault to inject");
+        }
         let mut shapes = Vec::new();
         for _ in 0..3 {
             shapes = frame_shapes(&mut app, &ctx, vec![]);
@@ -1529,6 +1559,59 @@ fn faults_panel_fits_minimum_width_and_responsive_columns_with_long_captions() -
                 "parking at {tile_width}: expected {columns} populated columns"
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn palette_tab_drop_on_editor_preview_matches_the_landed_pane() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    let editor_tile = tree.tiles.find_pane(&Pane::Editor).ok_or("editor")?;
+    let editor_group = tree.tiles.parent_of(editor_tile).ok_or("editor group")?;
+    let editor_rect = tree.tiles.rect(editor_group).ok_or("editor rect")?;
+    let workspace = tree.tiles.parent_of(editor_group).ok_or("workspace")?;
+    let workspace_rect = tree.tiles.rect(workspace).ok_or("workspace rect")?;
+    assert!(
+        workspace_rect.top() < editor_rect.top(),
+        "the Palette tab block must sit above the editor group: {workspace_rect:?} {editor_rect:?}"
+    );
+    let palette_tab = pane_tab_center(&app, Pane::Instructions).ok_or("palette tab")?;
+    let point = editor_rect.center();
+    drag_tab_to(&mut app, &ctx, palette_tab, point);
+    let preview = app.panels.drag_preview.ok_or("missing tab preview")?;
+    assert_eq!(preview.kind, drag::DropKind::Tab, "{preview:?}");
+    assert_eq!(preview.target, editor_group);
+    assert!(!preview.tab_slot);
+    let expected = Rect::from_min_max(
+        pos2(
+            workspace_rect.left(),
+            workspace_rect.top() + drag::TAB_BAR_HEIGHT,
+        ),
+        workspace_rect.max,
+    );
+    assert_eq!(
+        preview.rect, expected,
+        "the Palette is the only tab above the editor: dropping it into the editor collapses the \
+         vertical block, so the preview must already cover the editor's final (taller) area"
+    );
+    release_at(&mut app, &ctx, point);
+    frame(&mut app, &ctx, vec![]);
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    let palette = tree.tiles.find_pane(&Pane::Instructions).ok_or("palette")?;
+    assert_eq!(tree.tiles.parent_of(palette), Some(editor_group));
+    let landed = tree.tiles.rect(palette).ok_or("landed pane rect")?;
+    for (got, want) in [
+        (landed.min.x, preview.rect.min.x),
+        (landed.min.y, preview.rect.min.y),
+        (landed.max.x, preview.rect.max.x),
+        (landed.max.y, preview.rect.max.y),
+    ] {
+        assert!(
+            (got - want).abs() < 0.6,
+            "palette centre tab drop: {landed:?} vs preview {:?}",
+            preview.rect
+        );
     }
     Ok(())
 }
