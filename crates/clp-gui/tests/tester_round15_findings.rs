@@ -93,6 +93,15 @@ fn rect_starting_with(shapes: &[egui::epaint::ClippedShape], prefix: &str) -> Op
     })
 }
 
+/// Both axes matter: a fix may move one label to a different line while the x ranges still
+/// cross, which is not an overlap.
+fn overlap(a: egui::Rect, b: egui::Rect) -> (f32, f32) {
+    (
+        (a.right().min(b.right()) - a.left().max(b.left())).max(0.0),
+        (a.bottom().min(b.bottom()) - a.top().max(b.top())).max(0.0),
+    )
+}
+
 /// T-51: below the documented 920x620 minimum, the status bar keeps the "Cenário / Encerrar"
 /// controls and the execution-cost label at fixed positions, so "Encerrar" is painted over
 /// "Custo 22 µs / limite 50000 µs" and neither is readable.
@@ -113,10 +122,10 @@ fn status_bar_controls_do_not_overlap_at_narrow_widths() -> Result {
             failures.push(format!("{width:.0}: missing status-bar labels"));
             continue;
         };
-        let overlap = end.right() - cost.left();
-        if overlap > 0.5 {
+        let (overlap_x, overlap_y) = overlap(end, cost);
+        if overlap_x > 0.5 && overlap_y > 0.5 {
             failures.push(format!(
-                "{width:.0}px: 'Encerrar' {end:?} overlaps the cost label {cost:?} by {overlap:.0}px"
+                "{width:.0}px: 'Encerrar' {end:?} overlaps the cost label {cost:?} by {overlap_x:.0}x{overlap_y:.0}px"
             ));
         }
     }
@@ -144,10 +153,10 @@ fn plant_header_stays_clear_of_buttons_at_narrow_widths() -> Result {
             failures.push(format!("{width:.0}: missing plant header labels"));
             continue;
         };
-        let overlap = title.right() - button.left();
-        if overlap > 0.5 {
+        let (overlap_x, overlap_y) = overlap(title, button);
+        if overlap_x > 0.5 && overlap_y > 0.5 {
             failures.push(format!(
-                "{width:.0}px: plant title {title:?} overlaps 'Visão elétrica' {button:?} by {overlap:.0}px"
+                "{width:.0}px: plant title {title:?} overlaps 'Visão elétrica' {button:?} by {overlap_x:.0}x{overlap_y:.0}px"
             ));
         }
     }
