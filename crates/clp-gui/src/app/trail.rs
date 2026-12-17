@@ -597,12 +597,22 @@ impl Workbench {
         }
         let mut active_tab = self.guided.trail_tab;
         let mut selected_plant = self.guided.selected_plant.clone();
+        let screen = ctx.content_rect();
+        let width = (screen.width() - 40.0).clamp(320.0, 640.0);
+        let height = (screen.height() - 36.0).clamp(200.0, 490.0);
+        // Keep the list/detail scroll areas inside the window instead of nesting fixed 320..380
+        // px heights inside a shorter window.
+        let body_height = (height - 56.0).max(80.0);
+        let lessons_height = (body_height - 130.0).clamp(80.0, 320.0);
+        let tours_height = (body_height - 130.0).clamp(80.0, 350.0);
+        let plants_height = (body_height - 70.0).clamp(80.0, 380.0);
+        let mini_height = (body_height - 105.0).clamp(80.0, 330.0);
 
         egui::Window::new("Trilha de aulas")
             .open(&mut open)
             .collapsible(false)
-            .default_width(640.0)
-            .default_height(490.0)
+            .vscroll(true)
+            .default_size(egui::vec2(width, height))
             .show(ctx, |ui| {
                 let p = palette(ui);
                 ui.horizontal(|ui| {
@@ -656,7 +666,7 @@ impl Workbench {
                         ui.add_space(6.0);
                         ScrollArea::vertical()
                             .id_salt("trail-lessons-list")
-                            .max_height(320.0)
+                            .max_height(lessons_height)
                             .show(ui, |ui| {
                                 for (idx, lesson) in LESSONS.iter().enumerate() {
                                     let parsed = clp_scenario::Scenario::parse(lesson.scenario).ok();
@@ -745,7 +755,7 @@ impl Workbench {
                         ui.add_space(6.0);
                         ScrollArea::vertical()
                             .id_salt("trail-tours-list")
-                            .max_height(350.0)
+                            .max_height(tours_height)
                             .show(ui, |ui| {
                                 for tour in Self::bundled_tours() {
                                     Frame::NONE
@@ -814,7 +824,7 @@ impl Workbench {
                             cols[0].add_space(4.0);
                             ScrollArea::vertical()
                                 .id_salt("mini-lesson-plants")
-                                .max_height(380.0)
+                                .max_height(plants_height)
                                 .show(&mut cols[0], |ui| {
                                     for item in items {
                                         let is_sel = selected_plant == item.plant;
@@ -843,7 +853,7 @@ impl Workbench {
                                 col.add_space(4.0);
                                 ScrollArea::vertical()
                                     .id_salt("mini-lesson-detail")
-                                    .max_height(330.0)
+                                    .max_height(mini_height)
                                     .show(col, |ui| {
                                         ui.label(label("O que é a máquina", 12.5, p.ink));
                                         ui.label(

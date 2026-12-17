@@ -749,142 +749,163 @@ impl Workbench {
     }
     pub(super) fn status(&mut self, ui: &mut Ui) {
         let p = palette(ui);
+        // Wide status bars keep the cost right-aligned; narrow ones (small native windows or
+        // browser zoom) wrap the trailing cost/notice to a second line instead of letting the
+        // right-to-left group paint over the readouts on the left.
+        if ui.available_width() < 860.0 {
+            ui.horizontal_wrapped(|ui| self.status_readouts(ui, p));
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    self.status_cost(ui, p);
+                    self.status_issue(ui, p);
+                });
+            });
+        } else {
+            ui.horizontal(|ui| {
+                self.status_readouts(ui, p);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    self.status_cost(ui, p);
+                    self.status_issue(ui, p);
+                });
+            });
+        }
+    }
+
+    fn status_readouts(&mut self, ui: &mut Ui, p: Palette) {
         #[cfg(not(target_arch = "wasm32"))]
         let share = self.share_progress();
-        ui.horizontal(|ui| {
-            let mode = self.sim.plc.mode();
-            let (name, color) = if self.inspected_snapshot().is_some() {
-                ("Inspeção", p.amber)
-            } else if !self.sim.plant.powered() {
-                ("Sem energia", p.red)
-            } else if self.sim.plc.fault().is_some() {
-                ("Falha", p.red)
-            } else if mode == Mode::Run && self.sim.plc.paused() {
-                ("Pausa", p.amber)
-            } else {
-                (
-                    mode_name(mode),
-                    if mode == Mode::Run { p.live } else { p.sub },
-                )
-            };
-            led(ui, true, color);
-            ui.label(label(name, 12.0, color));
-            ui.separator();
-            let profile = self.sim.profile.name.clone();
-            let brand_name = self.look.brand().name();
-            ui.menu_button(RichText::new(profile).color(p.sub).size(13.0), |ui| {
-                self.profile_menu(ui);
-            })
-            .response
-            .on_hover_text(format!("Perfil do CLP · {brand_name}. Clique para trocar"));
-            ui.separator();
-            ui.label(
-                RichText::new(format!(
-                    "Scan {}   /   {} ms",
-                    self.sim.plc.clock.scans, self.sim.plc.timing.period_ms
-                ))
-                .color(p.sub)
-                .size(13.0),
-            );
-            ui.separator();
-            let forced = self.forced_count();
-            if forced > 0 {
-                let text = format!("Forçamentos ativos ({forced})");
-                let response = Frame::NONE
-                    .fill(p.amber.gamma_multiply(0.2))
-                    .stroke(Stroke::new(1.0, p.amber))
-                    .corner_radius(4)
-                    .inner_margin(Margin::symmetric(8, 1))
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(label(text, 12.0, p.amber))
-                                .sense(Sense::click()),
-                        )
-                    })
-                    .inner
-                    .on_hover_text(
-                        "Há entradas ou saídas presas por forçamento. Clique para ver e liberar em Observação e força",
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                if response.clicked() {
-                    self.reveal(Pane::Watch);
-                }
-                ui.separator();
-            }
-            let (errors, warnings) = self.diagnostic_counts();
-            let count_color = if errors > 0 {
-                p.red
-            } else if warnings > 0 {
-                p.amber
-            } else {
-                p.live
-            };
-            let count_text = format!(
-                "{} {errors} · {} {warnings}",
-                self.look.term("Erros"),
-                self.look.term("Avisos")
-            );
-            if ui
-                .selectable_label(
-                    self.diagnostics_open(),
-                    label(count_text, 12.0, count_color),
-                )
-                .on_hover_text(match (errors, warnings) {
-                    (0, 0) => "Nenhum erro ou aviso. Abrir diagnósticos".to_owned(),
-                    _ => format!(
-                        "{errors} erro(s) e {warnings} aviso(s). Abrir ou fechar diagnósticos"
-                    ),
+        let mode = self.sim.plc.mode();
+        let (name, color) = if self.inspected_snapshot().is_some() {
+            ("Inspeção", p.amber)
+        } else if !self.sim.plant.powered() {
+            ("Sem energia", p.red)
+        } else if self.sim.plc.fault().is_some() {
+            ("Falha", p.red)
+        } else if mode == Mode::Run && self.sim.plc.paused() {
+            ("Pausa", p.amber)
+        } else {
+            (
+                mode_name(mode),
+                if mode == Mode::Run { p.live } else { p.sub },
+            )
+        };
+        led(ui, true, color);
+        ui.label(label(name, 12.0, color));
+        ui.separator();
+        let profile = self.sim.profile.name.clone();
+        let brand_name = self.look.brand().name();
+        ui.menu_button(RichText::new(profile).color(p.sub).size(13.0), |ui| {
+            self.profile_menu(ui);
+        })
+        .response
+        .on_hover_text(format!("Perfil do CLP · {brand_name}. Clique para trocar"));
+        ui.separator();
+        ui.label(
+            RichText::new(format!(
+                "Scan {}   /   {} ms",
+                self.sim.plc.clock.scans, self.sim.plc.timing.period_ms
+            ))
+            .color(p.sub)
+            .size(13.0),
+        );
+        ui.separator();
+        let forced = self.forced_count();
+        if forced > 0 {
+            let text = format!("Forçamentos ativos ({forced})");
+            let response = Frame::NONE
+                .fill(p.amber.gamma_multiply(0.2))
+                .stroke(Stroke::new(1.0, p.amber))
+                .corner_radius(4)
+                .inner_margin(Margin::symmetric(8, 1))
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(label(text, 12.0, p.amber)).sense(Sense::click()))
                 })
+                .inner
+                .on_hover_text(
+                    "Há entradas ou saídas presas por forçamento. Clique para ver e liberar em Observação e força",
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if response.clicked() {
+                self.reveal(Pane::Watch);
+            }
+            ui.separator();
+        }
+        let (errors, warnings) = self.diagnostic_counts();
+        let count_color = if errors > 0 {
+            p.red
+        } else if warnings > 0 {
+            p.amber
+        } else {
+            p.live
+        };
+        let count_text = format!(
+            "{} {errors} · {} {warnings}",
+            self.look.term("Erros"),
+            self.look.term("Avisos")
+        );
+        if ui
+            .selectable_label(
+                self.diagnostics_open(),
+                label(count_text, 12.0, count_color),
+            )
+            .on_hover_text(match (errors, warnings) {
+                (0, 0) => "Nenhum erro ou aviso. Abrir diagnósticos".to_owned(),
+                _ => {
+                    format!("{errors} erro(s) e {warnings} aviso(s). Abrir ou fechar diagnósticos")
+                }
+            })
+            .clicked()
+        {
+            self.toggle_diagnostics();
+        }
+        if self.demonstration.is_some() {
+            ui.label(label("Cenário", 12.0, p.blue));
+            if ui
+                .small_button("Encerrar")
+                .on_hover_text("Para a reprodução do cenário e devolve o controle a você")
                 .clicked()
             {
-                self.toggle_diagnostics();
+                self.demonstration = None;
+                self.pause();
             }
-            if self.demonstration.is_some() {
-                ui.label(label("Cenário", 12.0, p.blue));
-                if ui
-                    .small_button("Encerrar")
-                    .on_hover_text("Para a reprodução do cenário e devolve o controle a você")
-                    .clicked()
-                {
-                    self.demonstration = None;
-                    self.pause();
-                }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((done, total)) = share {
+            ui.label(label(format!("GIF {done}/{total}"), 12.0, p.amber));
+        }
+        if self.autosaved_notice && self.dirty() {
+            ui.label(label("Rascunho salvo", 12.0, p.sub));
+        }
+    }
+
+    fn status_cost(&self, ui: &mut Ui, p: Palette) {
+        ui.label(
+            RichText::new(format!(
+                "Custo {} µs   /   limite {} µs",
+                self.sim.plc.last_cost_us, self.sim.plc.timing.watchdog_us
+            ))
+            .color(p.sub)
+            .size(13.0),
+        );
+    }
+
+    fn status_issue(&mut self, ui: &mut Ui, p: Palette) {
+        if let Some(notice) = self.last_notice.clone() {
+            ui.add(egui::Label::new(RichText::new(&notice).color(p.red)).truncate())
+                .on_hover_text(notice);
+            if ui.small_button("×").clicked() {
+                self.last_notice = None;
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some((done, total)) = share {
-                ui.label(label(format!("GIF {done}/{total}"), 12.0, p.amber));
-            }
-            if self.autosaved_notice && self.dirty() {
-                ui.label(label("Rascunho salvo", 12.0, p.sub));
-            }
-            // Cost stays on the right; a notice takes the room that is left.
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "Custo {} µs   /   limite {} µs",
-                        self.sim.plc.last_cost_us, self.sim.plc.timing.watchdog_us
-                    ))
-                    .color(p.sub)
-                    .size(13.0),
-                );
-                if let Some(notice) = self.last_notice.clone() {
-                    ui.add(egui::Label::new(RichText::new(&notice).color(p.red)).truncate())
-                        .on_hover_text(notice);
-                    if ui.small_button("×").clicked() {
-                        self.last_notice = None;
-                    }
-                } else if self.compiled != Some(self.editor.revision) {
-                    ui.add(
-                        egui::Label::new(label(
-                            "Alterações pendentes. Coloque em RUN para compilar.",
-                            12.0,
-                            p.amber,
-                        ))
-                        .truncate(),
-                    );
-                }
-            });
-        });
+        } else if self.compiled != Some(self.editor.revision) {
+            ui.add(
+                egui::Label::new(label(
+                    "Alterações pendentes. Coloque em RUN para compilar.",
+                    12.0,
+                    p.amber,
+                ))
+                .truncate(),
+            );
+        }
     }
 
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {

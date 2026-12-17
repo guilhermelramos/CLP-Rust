@@ -6895,3 +6895,31 @@ fn ladder_clipboard_element_context_menu_copies_and_pastes() -> TestResult {
     assert_eq!(app.editor.project.program, original);
     Ok(())
 }
+
+#[test]
+fn render_round15_overlay_screenshots() -> TestResult {
+    let Some(folder) = std::env::var_os("CLPSIM_OVERLAY_SHOTS") else {
+        return Ok(());
+    };
+    let folder = std::path::PathBuf::from(folder);
+    fs::create_dir_all(&folder)?;
+    let mut app = Workbench::from_lesson("tank")?;
+    app.play_lesson();
+    for _ in 0..30 {
+        app.scan(false);
+    }
+    snapshot(
+        &mut app,
+        800,
+        600,
+        &folder.join("overlays-800x600-status.png"),
+    )?;
+    let mut app = Workbench::from_lesson("tank")?;
+    snapshot(
+        &mut app,
+        800,
+        600,
+        &folder.join("overlays-800x600-planta.png"),
+    )?;
+    Ok(())
+}

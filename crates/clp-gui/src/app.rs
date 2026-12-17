@@ -1280,6 +1280,12 @@ impl eframe::App for Workbench {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.advance(ctx);
     }
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, _raw_input: &mut egui::RawInput) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(insets) = crate::viewport::current_safe_insets(_raw_input) {
+            _raw_input.safe_area_insets = Some(insets);
+        }
+    }
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let previous = self.theme;
         self.show(ui);

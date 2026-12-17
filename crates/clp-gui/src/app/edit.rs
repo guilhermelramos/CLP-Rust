@@ -592,10 +592,14 @@ impl Workbench {
             return;
         }
         let mut open = true;
+        let screen = ctx.content_rect();
+        let width = (screen.width() - 32.0).clamp(240.0, 380.0);
+        let rows_height = (screen.height() - 170.0).clamp(90.0, 360.0);
         egui::Window::new("Fiação da planta")
             .id(egui::Id::NULL.with("wiring-window"))
             .collapsible(false)
-            .default_width(380.0)
+            .vscroll(true)
+            .default_width(width)
             .open(&mut open)
             .show(ctx, |ui| {
                 let p = palette(ui);
@@ -607,7 +611,7 @@ impl Workbench {
                 );
                 ScrollArea::vertical()
                     .id_salt("wiring-scroll")
-                    .max_height(360.0)
+                    .max_height(rows_height)
                     .show(ui, |ui| {
                         egui::Grid::new("wire-edit")
                             .striped(true)
@@ -925,6 +929,9 @@ impl Workbench {
             let mut keep = true;
             let mut apply = false;
             let mut open_card: Option<String> = None;
+            let screen = ctx.content_rect();
+            let window_width = (screen.width() - 24.0)
+                .clamp(240.0, if self.look.industrial() { 470.0 } else { 400.0 });
             egui::Window::new(if block.replace {
                 "Editar elemento"
             } else {
@@ -932,7 +939,8 @@ impl Workbench {
             })
             .collapsible(false)
             .resizable(false)
-            .default_width(if self.look.industrial() { 470.0 } else { 400.0 })
+            .vscroll(true)
+            .default_width(window_width)
             .show(ctx, |ui| {
                 let p = palette(ui);
                 let profile = &self.editor.project.profile;
@@ -990,8 +998,9 @@ impl Workbench {
                     block.args = replace_last_operand(&block.args, insert);
                     completed = true;
                 }
+                let field_width = ui.available_width().clamp(140.0, 370.0);
                 let mut edit = TextEdit::singleline(&mut block.args)
-                    .desired_width(370.0)
+                    .desired_width(field_width)
                     .hint_text("Separe os operandos por vírgula");
                 if assist.invalid.is_some() {
                     edit = edit.text_color(p.red);
@@ -1088,13 +1097,15 @@ impl Workbench {
         }
         if let Some((i, mut text)) = self.comment.take() {
             let mut keep = true;
+            let comment_width = (ctx.content_rect().width() - 80.0).clamp(160.0, 360.0);
             egui::Window::new("Comentário da rede")
                 .collapsible(false)
+                .vscroll(true)
                 .show(ctx, |ui| {
                     let field = initial_field(
                         ui,
                         "rung_comment",
-                        TextEdit::singleline(&mut text).desired_width(360.0),
+                        TextEdit::singleline(&mut text).desired_width(comment_width),
                     )
                     .response;
                     if ui.button("Aplicar").clicked()

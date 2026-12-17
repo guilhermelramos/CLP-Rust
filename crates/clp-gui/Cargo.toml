@@ -22,6 +22,7 @@ egui_plot = "0.38.0"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3.103", features = ["VisualViewport"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }

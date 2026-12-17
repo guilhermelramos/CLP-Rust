@@ -10,3 +10,5 @@ mod platform;
 mod style;
 pub use app::Workbench;
 mod plant_view;
+#[cfg(any(target_arch = "wasm32", test))]
+mod viewport;

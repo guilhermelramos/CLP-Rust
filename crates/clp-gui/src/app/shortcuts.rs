@@ -117,16 +117,17 @@ impl Workbench {
         }
         let screen = ctx.content_rect();
         let size = vec2(
-            (screen.width() - 50.0).clamp(260.0, 840.0),
-            (screen.height() - 28.0).clamp(220.0, 780.0),
+            (screen.width() - 50.0).clamp(240.0, 840.0),
+            (screen.height() - 28.0).clamp(150.0, 780.0),
         );
         let mut tutorial = false;
         egui::Window::new("Atalhos da bancada")
             .open(&mut self.show_shortcuts)
+            .vscroll(true)
             .default_rect(Rect::from_center_size(screen.center(), size))
             .show(ctx, |ui| {
                 ScrollArea::vertical()
-                    .max_height((screen.height() - 120.0).max(130.0))
+                    .max_height((screen.height() - 120.0).max(90.0))
                     .show(ui, |ui| {
                         let count = if ui.available_width() >= 720.0 { 2 } else { 1 };
                         ui.columns(count, |cols| {
