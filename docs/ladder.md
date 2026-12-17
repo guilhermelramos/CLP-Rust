@@ -48,6 +48,7 @@ Os tipos devem coincidir. `MOVE(1, MR0)` falha porque 1 é INT. Escreva `MOVE(1.
 | `SHL(x,n,d)`, `SHR`, `ROL`, `ROR` | Deslocamento lógico ou rotação. `n` é INT |
 | `NORM_X(min,x,max,d)` | Escreve a fração REAL `(x-min)/(max-min)` |
 | `SCALE_X(min,f,max,d)` | Escreve `min+f*(max-min)` no tipo dos limites |
+| `PID(sp,pv,kp,ki,kd,auto,manual,d [,min,max])` | `auto` é BOOL. Demais operandos são REAL. A saída padrão vai de 0 a 100 |
 
 Em `NORM_X` e `SCALE_X`, `min >= max` é faixa inválida: o destino recebe zero e o bloco devolve ENO falso; em `NORM_X` com `min = max`, `$DIV0` também é ligado.
 
