@@ -16,6 +16,7 @@ pub(super) enum CommandAction {
     StartTour(String),
     StartCurrentMiniLesson,
     OpenFaultHunt,
+    OpenScenarioEditor,
     InsertOp(&'static str),
     Branch,
     AddRung,
@@ -327,6 +328,13 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
             "",
             "caca falhas diagnostico desafio",
             CommandAction::OpenFaultHunt,
+        ),
+        item(
+            "Simulação",
+            "Cenário: eventos e verificações",
+            "",
+            "cenario editor eventos assercoes verificacoes roteiro",
+            CommandAction::OpenScenarioEditor,
         ),
         item(
             "Edição",
@@ -1137,6 +1145,10 @@ impl Workbench {
             CommandAction::OpenFaultHunt => {
                 self.reveal(Pane::Exercise);
                 self.exercise_subtab = ExerciseTab::Hunt;
+            }
+            CommandAction::OpenScenarioEditor => {
+                self.reveal(Pane::Exercise);
+                self.exercise_subtab = ExerciseTab::Scenario;
             }
             CommandAction::InsertOp(op) => {
                 if !self.commit_text() {

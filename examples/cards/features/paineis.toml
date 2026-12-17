@@ -204,16 +204,16 @@ common_errors = [
 id = "painel_exercicio"
 name = "Painel Exercício"
 category = "Exibir"
-summary = "Verifica a solução da aula e abre o Caça-falhas com dicas e pontuação."
-description = "O painel Exercício reúne as abas Verificar e dicas e Caça-falhas. Em Verificar, a bancada roda as asserções da aula e mostra o que passou ou falhou, com dicas em níveis e estrelas. Em Caça-falhas, você escolhe uma seed, investiga a falha escondida e envia o diagnóstico para pontuar. Nas aulas também há o botão Mini-aula, que apresenta a planta e um desafio de um passo."
+summary = "Verifica a solução, abre o Caça-falhas e edita eventos e verificações do cenário."
+description = "O painel Exercício reúne as abas Verificar e dicas, Caça-falhas e Cenário. Em Verificar, a bancada roda as asserções da aula e mostra o que passou ou falhou, com dicas em níveis e estrelas. Em Caça-falhas, você escolhe uma seed, investiga a falha escondida e envia o diagnóstico para pontuar. Em Cenário, você monta os eventos e as verificações do cenário ativo sem editar TOML ou RON: escolhe duração, seed, ação, alvo, valor ou falha e expressão, e depois usa Verificar ou Reproduzir cenário. Nas aulas também há o botão Mini-aula, que apresenta a planta e um desafio de um passo."
 inputs = [
-  { name = "Acionar", kind = "Ação", description = "Abra a aba Exercício, escolha Verificar e dicas ou Caça-falhas e clique no botão da ação desejada." },
+  { name = "Acionar", kind = "Ação", description = "Abra a aba Exercício, escolha Verificar e dicas, Caça-falhas ou Cenário e clique no botão da ação desejada." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "O resultado da verificação ou o andamento do Caça-falhas aparece no painel e o progresso é guardado." },
 ]
 parameters = [
-  { name = "Onde fica", kind = "Monitor acoplável", description = "Aba Exercício, menu Exibir > Painéis, menu Aprender e paleta Ctrl+K." },
+  { name = "Onde fica", kind = "Monitor acoplável", description = "Aba Exercício, menu Exibir > Painéis, menu Simulação > Cenário (eventos e verificações), menu Aprender e paleta Ctrl+K." },
 ]
 common_errors = [
   "Pedir a verificação com o programa em edição inválida e não entender por que a nota não sai.",

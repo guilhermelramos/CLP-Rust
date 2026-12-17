@@ -343,19 +343,26 @@ impl Engine {
         Ok(())
     }
 
-    pub fn inject(&mut self, name: &str, fault: Option<Fault>) -> Result<(), Error> {
+    /// Checks whether `fault` can be injected at `name`, without touching the plant.
+    pub fn validate_injection(&self, name: &str, fault: Option<Fault>) -> Result<(), Error> {
         if name != "power" {
             self.port(name)?;
         }
+        if let Some(f) = fault
+            && ((name == "power" && f != Fault::PowerLoss)
+                || (name != "power" && !f.allowed(self.port(name)?)))
+        {
+            return Err(Error::Port(format!(
+                "Falha '{}' incompatível com '{name}'",
+                f.label()
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn inject(&mut self, name: &str, fault: Option<Fault>) -> Result<(), Error> {
+        self.validate_injection(name, fault)?;
         if let Some(f) = fault {
-            if (name == "power" && f != Fault::PowerLoss)
-                || (name != "power" && !f.allowed(self.port(name)?))
-            {
-                return Err(Error::Port(format!(
-                    "Falha '{}' incompatível com '{name}'",
-                    f.label()
-                )));
-            }
             self.frozen.remove(name);
             let held = match f {
                 Fault::ValveStuck => self.applied.get(name),

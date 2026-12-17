@@ -31,7 +31,7 @@ O editor mostra o fluxo de energia em tempo real. Ao lado, a planta responde aos
 
 | Programe | Experimente | Investigue |
 | --- | --- | --- |
-| Editor Ladder com ramos aninhados, comentários, símbolos e ícones desenhados | Quinze plantas com animação 2D, comandos clicáveis e temas claro/escuro | Sensor travado, fio rompido, sobrecarga e queda de energia |
+| Editor Ladder com ramos aninhados, comentários, símbolos e ícones desenhados | Quinze plantas com animação 2D, comandos clicáveis e temas claro/escuro | Sensor travado, fio rompido, valor congelado, sobrecarga e queda de energia |
 | Contatos, bobinas, timers, contadores e operações numéricas | Tempo virtual, pausa, passo e pontos de parada por rede | Valores de imagem e campo, watch e forçamento de E/S |
 | PID, escala analógica, sub-rotinas e blocos de função | Cenários reproduzíveis com seed e eventos programados | Tendências, diagrama de bits, CSV e asserções explicadas |
 

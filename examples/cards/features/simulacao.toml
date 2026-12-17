@@ -201,8 +201,8 @@ common_errors = [
 id = "reproduzir_cenario"
 name = "Reproduzir cenário"
 category = "Simulação"
-summary = "Roda os eventos programados do cenário da aula desde o início."
-description = "Coloca o CLP em RUN e dispara os eventos do cenário da aula nos instantes definidos no projeto. Assim você assiste à sequência de partidas, paradas e falhas sem precisar clicar na planta. Durante a reprodução, o painel de monitores mostra o botão Encerrar reprodução. O comando fica disponível nas aulas e desafios, não em projetos livres."
+summary = "Roda os eventos programados do cenário desde o início."
+description = "Coloca o CLP em RUN e dispara os eventos do cenário nos instantes definidos no projeto. Assim você assiste à sequência de partidas, paradas e falhas sem precisar clicar na planta. Durante a reprodução, o painel de monitores mostra o botão Encerrar reprodução. O comando fica disponível nas aulas, nos desafios e nos projetos que têm eventos; num projeto livre, adicione eventos em Exercício → Cenário."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Numa aula, use Simulação > Reproduzir cenário ou o botão Reproduzir cenário no monitor." },
 ]
@@ -213,7 +213,7 @@ parameters = [
   { name = "Onde fica", kind = "Menu e monitor", description = "Menu Simulação, cabeçalho do monitor e paleta Ctrl+K." },
 ]
 common_errors = [
-  "Procurar o comando num projeto livre: ele só existe quando o projeto tem um cenário de aula.",
+  "Procurar o comando num projeto livre sem eventos: adicione eventos na aba Cenário do painel Exercício.",
   "Editar o programa e reproduzir sem recompilar antes, vendo o comportamento antigo.",
   "Confundir Reproduzir cenário com o Modo exercício, que deixa o programa em branco para você montar.",
 ]

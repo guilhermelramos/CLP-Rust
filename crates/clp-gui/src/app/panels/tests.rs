@@ -319,6 +319,129 @@ fn split_events_beside_monitors(app: &mut Workbench) -> Option<()> {
     Some(())
 }
 
+/// Puts Exercise beside the other monitor tabs with a chosen share of the bottom row.
+fn split_exercise_beside_monitors(app: &mut Workbench, share: f32) -> Option<()> {
+    let tree = app.panels.tree.as_mut()?;
+    let root = tree.root()?;
+    let exercise = tree.tiles.find_pane(&Pane::Exercise)?;
+    let tabs = tree.tiles.parent_of(exercise)?;
+    let row = tree.tiles.insert_horizontal_tile(Vec::new());
+    tree.move_tile_to_container(tabs, row, 0, false);
+    tree.move_tile_to_container(exercise, row, 1, false);
+    tree.move_tile_to_container(row, root, 1, false);
+    set_shares(
+        &mut tree.tiles,
+        row,
+        &[(tabs, 1.0 - share), (exercise, share)],
+    );
+    Some(())
+}
+
+#[test]
+fn narrow_saved_exercise_panel_wraps_inner_tabs_without_overlap() -> TestResult {
+    for (label_ctx, width, share) in [
+        ("310px", 920, 0.34),
+        ("300px", 920, 0.30),
+        ("220px", 920, 0.22),
+        ("180px", 920, 0.18),
+    ] {
+        let mut source = Workbench::from_lesson("tank")?;
+        source.reveal(Pane::Exercise);
+        split_exercise_beside_monitors(&mut source, share).ok_or("split failed")?;
+        let mut storage = MemoryStorage::default();
+        source.save_layout(&mut storage);
+        let mut restored = Workbench::from_lesson("tank")?;
+        restored.restore_layout(Some(&storage));
+        restored.reveal(Pane::Exercise);
+        restored.exercise_subtab = ExerciseTab::Scenario;
+        let ctx = Context::default();
+        Workbench::configure(&ctx);
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                pos2(0.0, 0.0),
+                vec2(width as f32, 620.0),
+            )),
+            ..Default::default()
+        };
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(raw.clone(), |ui| restored.show(ui));
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        let texts: Vec<(String, Rect)> = shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                egui::Shape::Text(text) => {
+                    let value = text.galley.text().to_owned();
+                    matches!(
+                        value.as_str(),
+                        "Verificar e dicas" | "Caça-falhas" | "Cenário" | "Mini-aula"
+                    )
+                    .then(|| (value, text.visual_bounding_rect()))
+                }
+                _ => None,
+            })
+            .collect();
+        for needle in ["Verificar e dicas", "Caça-falhas", "Cenário", "Mini-aula"] {
+            assert!(
+                texts.iter().any(|(text, _)| text == needle),
+                "{label_ctx}: missing {needle}: {texts:?}"
+            );
+        }
+        for (i, (a, ra)) in texts.iter().enumerate() {
+            assert!(
+                ra.left() >= 0.0 && ra.right() <= width as f32 + 1.0,
+                "{label_ctx}: '{a}' clips viewport: {ra:?}"
+            );
+            for (b, rb) in &texts[i + 1..] {
+                assert!(
+                    !ra.intersects(*rb),
+                    "{label_ctx}: '{a}' {ra:?} overlaps '{b}' {rb:?}"
+                );
+            }
+        }
+    }
+
+    // A wide Exercise panel keeps the Mini-aula button on the same row as the tabs.
+    let mut wide = Workbench::from_lesson("tank")?;
+    wide.reveal(Pane::Exercise);
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 880.0))),
+        ..Default::default()
+    };
+    let mut shapes = Vec::new();
+    for _ in 0..3 {
+        let mut output = ctx.run_ui(raw.clone(), |ui| wide.show(ui));
+        output.textures_delta.clear();
+        shapes = output.shapes;
+    }
+    let find = |needle: &str| -> Option<Rect> {
+        shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                egui::Shape::Text(text) if text.galley.text() == needle => {
+                    Some(text.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.top().total_cmp(&b.top()))
+    };
+    let cenario = find("Cenário").ok_or("missing Cenário tab")?;
+    let mini = find("Mini-aula").ok_or("missing Mini-aula")?;
+    assert!(
+        (cenario.center().y - mini.center().y).abs() < 4.0,
+        "wide header should keep Mini-aula on the tabs row: tab={cenario:?}, mini={mini:?}"
+    );
+    assert!(
+        mini.left() > cenario.right(),
+        "Mini-aula should sit after the tabs: tab={cenario:?}, mini={mini:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn panels_can_be_split_side_by_side() -> TestResult {
     let mut app = app()?;

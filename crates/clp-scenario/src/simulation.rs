@@ -395,18 +395,65 @@ impl Simulation {
         self.event(e)
     }
 
+    fn event_address(&self, token: &str) -> Result<Address> {
+        if let Some(a) = self.links.get(token) {
+            Ok(*a)
+        } else if let Some(a) = self.internal_instances.resolve(token) {
+            Ok(a)
+        } else {
+            Ok(resolve_typed(&self.profile, &self.tags, &self.udts, token)?)
+        }
+    }
+
+    /// Checks that the event can be applied to this simulation, without changing it.
+    pub fn validate_event(&self, event: &Event) -> Result<()> {
+        let token = &event.target;
+        match event.action {
+            Action::Fault | Action::Clear => {
+                self.plant.validate_injection(token, event.fault)?;
+                Ok(())
+            }
+            Action::Set | Action::Force | Action::Release => {
+                let a = self.event_address(token)?;
+                let value = event.value.map(|v| v.value(a.area.kind())).transpose()?;
+                match event.action {
+                    Action::Set => {
+                        let _ = value.ok_or_else(|| Error::Invalid("SET sem valor".into()))?;
+                        if let Some((name, _)) = self.inputs.iter().find(|(_, addr)| *addr == a) {
+                            if !self.plant.controls().contains_key(name.as_str()) {
+                                return Err(clp_plant::Error::Port(format!(
+                                    "'{name}' não é um comando da planta"
+                                ))
+                                .into());
+                            }
+                            Ok(())
+                        } else if a.area.is_input() || (a.area.writable() && !a.area.is_output()) {
+                            Ok(())
+                        } else {
+                            Err(Error::Invalid(format!(
+                                "Use force para E/S de saída. SET inválido em {token}"
+                            )))
+                        }
+                    }
+                    Action::Force | Action::Release => {
+                        if a.area.is_input() || a.area.is_output() {
+                            Ok(())
+                        } else {
+                            Err(Error::Invalid("Somente E/S permitem forçamento".into()))
+                        }
+                    }
+                    Action::Fault | Action::Clear => unreachable!(),
+                }
+            }
+        }
+    }
+
     pub fn event(&mut self, e: &Event) -> Result<()> {
         let token = &e.target;
         match e.action {
             Action::Fault | Action::Clear => self.inject(token, e.fault),
             Action::Set | Action::Force | Action::Release => {
-                let a = if let Some(a) = self.links.get(token) {
-                    *a
-                } else if let Some(a) = self.internal_instances.resolve(token) {
-                    a
-                } else {
-                    resolve_typed(&self.profile, &self.tags, &self.udts, token)?
-                };
+                let a = self.event_address(token)?;
                 let value = e.value.map(|v| v.value(a.area.kind())).transpose()?;
                 match e.action {
                     Action::Set => {
