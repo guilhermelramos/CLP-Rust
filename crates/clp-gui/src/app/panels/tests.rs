@@ -25,7 +25,11 @@ fn app() -> Result<Workbench, Box<dyn Error>> {
     Ok(Workbench::from_lesson("tank")?)
 }
 
-fn frame(app: &mut Workbench, ctx: &Context, events: Vec<egui::Event>) -> usize {
+fn frame_shapes(
+    app: &mut Workbench,
+    ctx: &Context,
+    events: Vec<egui::Event>,
+) -> Vec<egui::epaint::ClippedShape> {
     let mut raw = RawInput {
         screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 880.0))),
         ..Default::default()
@@ -33,7 +37,45 @@ fn frame(app: &mut Workbench, ctx: &Context, events: Vec<egui::Event>) -> usize 
     raw.events = events;
     let mut output = ctx.run_ui(raw, |ui| app.show(ui));
     output.textures_delta.clear();
-    output.shapes.len()
+    output.shapes
+}
+
+fn frame(app: &mut Workbench, ctx: &Context, events: Vec<egui::Event>) -> usize {
+    frame_shapes(app, ctx, events).len()
+}
+
+fn pointer(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// Starts a tab drag from `from` and leaves the pointer (still pressed) at `at`.
+fn drag_tab_to(
+    app: &mut Workbench,
+    ctx: &Context,
+    from: egui::Pos2,
+    at: egui::Pos2,
+) -> Vec<egui::epaint::ClippedShape> {
+    frame_shapes(
+        app,
+        ctx,
+        vec![egui::Event::PointerMoved(from), pointer(from, true)],
+    );
+    let first = from + vec2(12.0, 0.0);
+    frame_shapes(app, ctx, vec![egui::Event::PointerMoved(first)]);
+    // Move in a couple of steps like a real pointer so the preview follows every frame.
+    let mid = first.lerp(at, 0.5);
+    frame_shapes(app, ctx, vec![egui::Event::PointerMoved(mid)]);
+    frame_shapes(app, ctx, vec![egui::Event::PointerMoved(at)])
+}
+
+fn release_at(app: &mut Workbench, ctx: &Context, at: egui::Pos2) {
+    frame_shapes(app, ctx, vec![pointer(at, false)]);
+    frame_shapes(app, ctx, vec![]);
 }
 
 fn ctrl(key: Key) -> Vec<egui::Event> {
@@ -616,5 +658,681 @@ fn older_tabbed_layout_keeps_its_active_panel_when_new_tools_are_added() -> Test
         let id = tree.tiles.find_pane(&pane).ok_or("missing panel")?;
         assert!(!tree.is_visible(id));
     }
+    Ok(())
+}
+
+fn prepared() -> Result<(Workbench, Context), Box<dyn Error>> {
+    let mut app = app()?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    Ok((app, ctx))
+}
+
+fn pane_tab_center(app: &Workbench, pane: Pane) -> Option<egui::Pos2> {
+    let tree = app.panels.tree.as_ref()?;
+    let tile = tree.tiles.find_pane(&pane)?;
+    app.panels.tab_rects.get(&tile).map(|rect| rect.center())
+}
+
+fn pane_group_rect(app: &Workbench, pane: Pane) -> Option<Rect> {
+    let tree = app.panels.tree.as_ref()?;
+    let tile = tree.tiles.find_pane(&pane)?;
+    let parent = tree.tiles.parent_of(tile)?;
+    tree.tiles.rect(parent)
+}
+
+#[test]
+fn drag_ghost_follows_pointer_and_split_preview_matches_drop() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    let editor_tile = tree.tiles.find_pane(&Pane::Editor).ok_or("editor")?;
+    let editor_group = tree.tiles.parent_of(editor_tile).ok_or("editor group")?;
+    let editor_rect = tree.tiles.rect(editor_group).ok_or("editor rect")?;
+    let events_tab = pane_tab_center(&app, Pane::Events).ok_or("events tab")?;
+
+    let drop_point = pos2(
+        editor_rect.left() + editor_rect.width() * 0.12,
+        editor_rect.center().y,
+    );
+    drag_tab_to(&mut app, &ctx, events_tab, drop_point);
+    assert_eq!(
+        app.panels.drag_source,
+        app.panels
+            .tree
+            .as_ref()
+            .and_then(|t| t.tiles.find_pane(&Pane::Events))
+    );
+    let preview = app.panels.drag_preview.ok_or("missing split preview")?;
+    assert_eq!(preview.kind, drag::DropKind::Left, "{preview:?}");
+    assert_eq!(preview.target, editor_group);
+    assert!(
+        preview.zone.width() > 40.0 && preview.zone.height() > 40.0,
+        "comfortable zone: {:?}",
+        preview.zone
+    );
+
+    // Ghost follows the pointer without lag: the ghost label moves by the pointer delta.
+    let moved = drop_point + vec2(37.0, -19.0);
+    let center_a = frame_shapes(&mut app, &ctx, vec![egui::Event::PointerMoved(drop_point)]);
+    let center_b = frame_shapes(&mut app, &ctx, vec![egui::Event::PointerMoved(moved)]);
+    let text_a = center_a
+        .iter()
+        .find_map(|item| match &item.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Eventos" => {
+                Some(text.visual_bounding_rect())
+            }
+            _ => None,
+        })
+        .ok_or("ghost title missing at first point")?;
+    let text_b = center_b
+        .iter()
+        .find_map(|item| match &item.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Eventos" => {
+                Some(text.visual_bounding_rect())
+            }
+            _ => None,
+        })
+        .ok_or("ghost title missing after moving")?;
+    assert!((text_b.left() - text_a.left() - (moved.x - drop_point.x)).abs() < 0.6);
+    assert!((text_b.top() - text_a.top() - (moved.y - drop_point.y)).abs() < 0.6);
+
+    // Back to the left zone, then release: the panel must land exactly on the highlighted area.
+    let preview_shapes = frame_shapes(&mut app, &ctx, vec![egui::Event::PointerMoved(drop_point)]);
+    let preview = app
+        .panels
+        .drag_preview
+        .ok_or("missing preview before drop")?;
+    let preview_box = preview_shapes.iter().find_map(|item| match &item.shape {
+        egui::Shape::Rect(rect)
+            if (rect.rect.min.x - preview.rect.min.x).abs() < 0.5
+                && (rect.rect.min.y - preview.rect.min.y).abs() < 0.5
+                && (rect.rect.max.x - preview.rect.max.x).abs() < 0.5
+                && (rect.rect.max.y - preview.rect.max.y).abs() < 0.5 =>
+        {
+            Some(rect.rect)
+        }
+        _ => None,
+    });
+    assert!(preview_box.is_some(), "preview rectangle not painted");
+    release_at(&mut app, &ctx, drop_point);
+
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    assert_eq!(panes_of(&app).len(), Pane::OPTIONAL.len() + 1);
+    let events = tree.tiles.find_pane(&Pane::Events).ok_or("events")?;
+    let wrapper = tree.tiles.parent_of(events).ok_or("events wrapper")?;
+    let dropped_rect = tree.tiles.rect(wrapper).ok_or("dropped rect")?;
+    assert!(
+        (dropped_rect.min.x - preview.rect.min.x).abs() < 0.6,
+        "{dropped_rect:?} vs {:?}",
+        preview.rect
+    );
+    assert!(
+        (dropped_rect.min.y - preview.rect.min.y).abs() < 0.6,
+        "{dropped_rect:?} vs {:?}",
+        preview.rect
+    );
+    assert!(
+        (dropped_rect.max.x - preview.rect.max.x).abs() < 0.6,
+        "{dropped_rect:?} vs {:?}",
+        preview.rect
+    );
+    assert!(
+        (dropped_rect.max.y - preview.rect.max.y).abs() < 0.6,
+        "{dropped_rect:?} vs {:?}",
+        preview.rect
+    );
+    assert_eq!(app.panels.drag_source, None);
+    assert!(app.panels.drag_preview.is_none());
+    Ok(())
+}
+
+#[test]
+fn drop_as_tab_and_tab_reorder_follow_preview() -> TestResult {
+    // Centre drop: Events joins the side tab group and its new content rect equals the preview.
+    let (mut app, ctx) = prepared()?;
+    let side_group = {
+        let tree = app.panels.tree.as_ref().ok_or("tree")?;
+        let plant = tree.tiles.find_pane(&Pane::Plant).ok_or("plant")?;
+        tree.tiles.parent_of(plant).ok_or("side group")?
+    };
+    let side_rect = pane_group_rect(&app, Pane::Plant).ok_or("side rect")?;
+    let content = Rect::from_min_max(
+        pos2(side_rect.left(), side_rect.top() + drag::TAB_BAR_HEIGHT),
+        side_rect.max,
+    );
+    let point = content.center();
+    let events_tab = pane_tab_center(&app, Pane::Events).ok_or("events tab")?;
+    drag_tab_to(&mut app, &ctx, events_tab, point);
+    let preview = app.panels.drag_preview.ok_or("missing tab preview")?;
+    assert_eq!(preview.kind, drag::DropKind::Tab, "{preview:?}");
+    assert_eq!(preview.target, side_group);
+    assert!(!preview.tab_slot);
+    assert_eq!(
+        preview.rect, content,
+        "centre tab preview is the group content area"
+    );
+    release_at(&mut app, &ctx, point);
+    frame(&mut app, &ctx, vec![]);
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    let events = tree.tiles.find_pane(&Pane::Events).ok_or("events")?;
+    assert_eq!(tree.tiles.parent_of(events), Some(side_group));
+    assert!(app.is_pane_active(Pane::Events));
+    let dropped = tree.tiles.rect(events).ok_or("events rect")?;
+    assert!(
+        (dropped.min.x - preview.rect.min.x).abs() < 0.6,
+        "{dropped:?} {:?}",
+        preview.rect
+    );
+    assert!(
+        (dropped.min.y - preview.rect.min.y).abs() < 0.6,
+        "{dropped:?} {:?}",
+        preview.rect
+    );
+    assert!(
+        (dropped.max.x - preview.rect.max.x).abs() < 0.6,
+        "{dropped:?} {:?}",
+        preview.rect
+    );
+    assert!(
+        (dropped.max.y - preview.rect.max.y).abs() < 0.6,
+        "{dropped:?} {:?}",
+        preview.rect
+    );
+
+    // Tab-bar drop: Events moves before Bits inside the bottom tab group.
+    let (mut app, ctx) = prepared()?;
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    let events = tree.tiles.find_pane(&Pane::Events).ok_or("events")?;
+    let bits = tree.tiles.find_pane(&Pane::Bits).ok_or("bits")?;
+    let bottom_group = tree.tiles.parent_of(events).ok_or("bottom group")?;
+    let bits_tab = *app.panels.tab_rects.get(&bits).ok_or("bits tab")?;
+    let events_tab = pane_tab_center(&app, Pane::Events).ok_or("events tab")?;
+    let point = pos2(bits_tab.left() + 2.0, bits_tab.center().y);
+    drag_tab_to(&mut app, &ctx, events_tab, point);
+    let preview = app.panels.drag_preview.ok_or("missing tab slot preview")?;
+    assert_eq!(preview.kind, drag::DropKind::Tab, "{preview:?}");
+    assert!(preview.tab_slot);
+    assert_eq!(preview.target, bottom_group);
+    assert_eq!(preview.index, 2, "insert before Bits (child index 2)");
+    release_at(&mut app, &ctx, point);
+    frame(&mut app, &ctx, vec![]);
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    assert_eq!(tree.tiles.parent_of(events), Some(bottom_group));
+    let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) =
+        tree.tiles.get(bottom_group)
+    else {
+        return Err("bottom group is not tabs".into());
+    };
+    let events_index = tabs
+        .children
+        .iter()
+        .position(|&id| id == events)
+        .ok_or("events")?;
+    let bits_index = tabs
+        .children
+        .iter()
+        .position(|&id| id == bits)
+        .ok_or("bits")?;
+    assert!(events_index < bits_index, "{:?}", tabs.children);
+    assert_eq!(tabs.active, Some(events));
+    Ok(())
+}
+
+#[test]
+fn drop_zones_are_sticky_and_escape_cancels_without_changes() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    let original_tree = app.panels.tree.clone().ok_or("tree")?;
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    let editor_tile = tree.tiles.find_pane(&Pane::Editor).ok_or("editor")?;
+    let editor_group = tree.tiles.parent_of(editor_tile).ok_or("editor group")?;
+    let editor_rect = tree.tiles.rect(editor_group).ok_or("editor rect")?;
+    let events_tab = pane_tab_center(&app, Pane::Events).ok_or("events tab")?;
+    let content = editor_rect;
+    let left_cut = content.left() + content.width() * drag::EDGE_FRACTION;
+    let y = content.center().y;
+    let left_point = pos2(content.left() + content.width() * 0.12, y);
+    drag_tab_to(&mut app, &ctx, events_tab, left_point);
+    let preview = app.panels.drag_preview.ok_or("missing left preview")?;
+    assert_eq!(preview.kind, drag::DropKind::Left, "{preview:?}");
+    assert!(preview.zone.width() > 40.0 && preview.zone.height() > 40.0);
+
+    // A 3 px jitter across the zone boundary keeps the same preview (hysteresis).
+    let jitter = pos2(left_cut + 3.0, y);
+    frame_shapes(&mut app, &ctx, vec![egui::Event::PointerMoved(jitter)]);
+    let sticky = app.panels.drag_preview.ok_or("missing sticky preview")?;
+    assert_eq!(sticky.kind, drag::DropKind::Left, "{sticky:?}");
+    assert_eq!(sticky.target, editor_group);
+
+    // Moving clearly into the centre switches to the tab zone with a visible zone.
+    frame_shapes(
+        &mut app,
+        &ctx,
+        vec![egui::Event::PointerMoved(content.center())],
+    );
+    let center = app.panels.drag_preview.ok_or("missing centre preview")?;
+    assert_eq!(center.kind, drag::DropKind::Tab, "{center:?}");
+    assert_eq!(center.rect, content);
+
+    // Escape cancels the drag and leaves the tree untouched, including after releasing.
+    frame_shapes(&mut app, &ctx, vec![egui::Event::PointerMoved(left_point)]);
+    frame_shapes(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(app.panels.drag_source, None);
+    assert!(app.panels.drag_preview.is_none());
+    frame_shapes(&mut app, &ctx, vec![pointer(left_point, false)]);
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.panels.tree, Some(original_tree));
+    Ok(())
+}
+
+fn drag_splitter(app: &mut Workbench, ctx: &Context, from: egui::Pos2, to: egui::Pos2) {
+    frame_shapes(
+        app,
+        ctx,
+        vec![egui::Event::PointerMoved(from), pointer(from, true)],
+    );
+    let mid = from.lerp(to, 0.2);
+    frame_shapes(app, ctx, vec![egui::Event::PointerMoved(mid)]);
+    let near = from.lerp(to, 0.7);
+    frame_shapes(app, ctx, vec![egui::Event::PointerMoved(near)]);
+    frame_shapes(app, ctx, vec![egui::Event::PointerMoved(to)]);
+    frame_shapes(app, ctx, vec![pointer(to, false)]);
+    frame(app, ctx, vec![]);
+}
+
+#[test]
+fn splitters_resize_precisely_and_respect_panel_minimums() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    let editor_before = pane_group_rect(&app, Pane::Editor).ok_or("editor rect")?;
+    let side_before = pane_group_rect(&app, Pane::Plant).ok_or("side rect")?;
+    let boundary_x = (editor_before.right() + side_before.left()) * 0.5;
+    let y = editor_before.center().y;
+    let from = pos2(boundary_x, y);
+    drag_splitter(&mut app, &ctx, from, from + vec2(40.0, 0.0));
+    let editor_after = pane_group_rect(&app, Pane::Editor).ok_or("editor rect")?;
+    let moved = editor_after.right() - editor_before.right();
+    assert!(
+        (moved - 40.0).abs() < 1.5,
+        "splitter should follow the pointer by 40 px; moved {moved}"
+    );
+
+    // Drag far to the left: the editor/instructions column keeps its 300 px minimum width.
+    let now_editor = pane_group_rect(&app, Pane::Editor).ok_or("editor rect")?;
+    let now_side = pane_group_rect(&app, Pane::Plant).ok_or("side rect")?;
+    let from = pos2((now_editor.right() + now_side.left()) * 0.5, y);
+    drag_splitter(&mut app, &ctx, from, pos2(4.0, y));
+    let editor_min = pane_group_rect(&app, Pane::Editor).ok_or("editor rect")?;
+    let side_max = pane_group_rect(&app, Pane::Plant).ok_or("side rect")?;
+    assert!(
+        editor_min.width() >= 298.0,
+        "editor column collapsed to {:.1}",
+        editor_min.width()
+    );
+    assert!(side_max.width() > 0.0);
+    assert!(editor_min.width() + side_max.width() > 600.0);
+
+    // Drag far to the right: the side tab group keeps Falhas's 230 px minimum width.
+    let from = pos2((editor_min.right() + side_max.left()) * 0.5, y);
+    drag_splitter(&mut app, &ctx, from, pos2(1396.0, y));
+    let editor_min = pane_group_rect(&app, Pane::Editor).ok_or("editor rect")?;
+    let side_min = pane_group_rect(&app, Pane::Plant).ok_or("side rect")?;
+    assert!(
+        side_min.width() >= 228.0,
+        "side group collapsed to {:.1}",
+        side_min.width()
+    );
+    assert!(editor_min.width() > 300.0);
+
+    // Vertical splitter between the top area and the bottom monitor has its own minimums.
+    let top = pane_group_rect(&app, Pane::Editor).ok_or("editor rect")?;
+    let bottom = pane_group_rect(&app, Pane::Events).ok_or("events rect")?;
+    let boundary_y = (top.bottom() + bottom.top()) * 0.5;
+    let x = top.center().x;
+    let from = pos2(x, boundary_y);
+    drag_splitter(&mut app, &ctx, from, pos2(x, 878.0));
+    let top_after = pane_group_rect(&app, Pane::Editor).ok_or("editor rect")?;
+    let bottom_after = pane_group_rect(&app, Pane::Events).ok_or("events rect")?;
+    assert!(
+        bottom_after.height() >= 168.0,
+        "bottom monitor collapsed to {:.1}",
+        bottom_after.height()
+    );
+    assert!(top_after.height() > 262.0);
+    let from = pos2(x, (top_after.bottom() + bottom_after.top()) * 0.5);
+    drag_splitter(&mut app, &ctx, from, pos2(x, 2.0));
+    let editor_after = pane_group_rect(&app, Pane::Editor).ok_or("editor rect")?;
+    let palette_after = pane_group_rect(&app, Pane::Instructions).ok_or("palette rect")?;
+    let bottom_after = pane_group_rect(&app, Pane::Events).ok_or("events rect")?;
+    assert!(
+        editor_after.height() >= 178.0,
+        "editor collapsed to {:.1}",
+        editor_after.height()
+    );
+    assert!(
+        palette_after.height() >= 78.0,
+        "palette collapsed to {:.1}",
+        palette_after.height()
+    );
+    assert!(bottom_after.height() > 170.0);
+    Ok(())
+}
+
+#[test]
+fn dragging_faults_above_editor_keeps_content_visible() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    let editor_tile = tree.tiles.find_pane(&Pane::Editor).ok_or("editor")?;
+    let editor_group = tree.tiles.parent_of(editor_tile).ok_or("editor group")?;
+    let editor_rect = tree.tiles.rect(editor_group).ok_or("editor rect")?;
+    let falhas_tab = pane_tab_center(&app, Pane::Faults).ok_or("falhas tab")?;
+    let target = pos2(
+        editor_rect.center().x,
+        editor_rect.top() + editor_rect.height() * 0.15,
+    );
+    drag_tab_to(&mut app, &ctx, falhas_tab, target);
+    let preview = app.panels.drag_preview.ok_or("missing up preview")?;
+    assert_eq!(preview.kind, drag::DropKind::Up, "{preview:?}");
+    assert_eq!(preview.target, editor_group);
+    assert!(
+        preview.rect.height() >= drag::pane_min_tile_size(Pane::Faults).y - 0.5,
+        "preview smaller than Falhas minimum: {:.1}",
+        preview.rect.height()
+    );
+    release_at(&mut app, &ctx, target);
+    frame(&mut app, &ctx, vec![]);
+    let wrapper = {
+        let tree = app.panels.tree.as_ref().ok_or("tree")?;
+        let falhas = tree.tiles.find_pane(&Pane::Faults).ok_or("falhas")?;
+        let wrapper = tree.tiles.parent_of(falhas).ok_or("wrapper")?;
+        let rect = tree.tiles.rect(wrapper).ok_or("wrapper rect")?;
+        assert!(
+            (rect.min.y - preview.rect.min.y).abs() < 0.6
+                && (rect.max.y - preview.rect.max.y).abs() < 0.6,
+            "{rect:?} vs {:?}",
+            preview.rect
+        );
+        rect
+    };
+    let shapes = frame_shapes(&mut app, &ctx, vec![]);
+    for wanted in [
+        "Injeção de falhas",
+        "Queda de energia",
+        "Partida",
+        "Parada",
+        "Nível baixo",
+        "Nível alto",
+        "Nível (%)",
+        "Bomba",
+        "Válvula",
+        "Velocidade (%)",
+        "Retirar todas as falhas",
+    ] {
+        let found = shapes.iter().find_map(|item| match &item.shape {
+            egui::Shape::Text(text) if text.galley.text() == wanted => {
+                Some((text.visual_bounding_rect(), item.clip_rect))
+            }
+            _ => None,
+        });
+        let Some((rect, clip)) = found else {
+            return Err(format!("Falhas control {wanted:?} missing after split").into());
+        };
+        assert!(
+            clip.contains_rect(rect) && rect.bottom() <= wrapper.bottom() + 0.5,
+            "{wanted:?} clipped: {rect:?} vs clip {clip:?} in {wrapper:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn all_split_directions_land_on_the_preview_rect() -> TestResult {
+    for (kind, x_fraction, y_fraction) in [
+        (drag::DropKind::Left, 0.12, 0.5),
+        (drag::DropKind::Right, 0.88, 0.5),
+        (drag::DropKind::Up, 0.5, 0.12),
+        (drag::DropKind::Down, 0.5, 0.88),
+    ] {
+        let (mut app, ctx) = prepared()?;
+        let tree = app.panels.tree.as_ref().ok_or("tree")?;
+        let editor_tile = tree.tiles.find_pane(&Pane::Editor).ok_or("editor")?;
+        let editor_group = tree.tiles.parent_of(editor_tile).ok_or("editor group")?;
+        let editor_rect = tree.tiles.rect(editor_group).ok_or("editor rect")?;
+        let events_tab = pane_tab_center(&app, Pane::Events).ok_or("events tab")?;
+        let point = pos2(
+            editor_rect.left() + editor_rect.width() * x_fraction,
+            editor_rect.top() + editor_rect.height() * y_fraction,
+        );
+        drag_tab_to(&mut app, &ctx, events_tab, point);
+        let preview = app.panels.drag_preview.ok_or("missing split preview")?;
+        assert_eq!(preview.kind, kind, "{preview:?}");
+        assert_eq!(preview.target, editor_group);
+        assert!(preview.rect.width() > 100.0 && preview.rect.height() > 100.0);
+        release_at(&mut app, &ctx, point);
+        frame(&mut app, &ctx, vec![]);
+        let tree = app.panels.tree.as_ref().ok_or("tree")?;
+        let events = tree.tiles.find_pane(&Pane::Events).ok_or("events")?;
+        let wrapper = tree.tiles.parent_of(events).ok_or("wrapper")?;
+        let landed = tree.tiles.rect(wrapper).ok_or("landed rect")?;
+        for (got, want) in [
+            (landed.min.x, preview.rect.min.x),
+            (landed.min.y, preview.rect.min.y),
+            (landed.max.x, preview.rect.max.x),
+            (landed.max.y, preview.rect.max.y),
+        ] {
+            assert!(
+                (got - want).abs() < 0.6,
+                "{kind:?}: {landed:?} vs {:?}",
+                preview.rect
+            );
+        }
+        assert_eq!(panes_of(&app).len(), Pane::OPTIONAL.len() + 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_release_frame_never_drops_somewhere_other_than_the_painted_preview() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    let editor_tile = tree.tiles.find_pane(&Pane::Editor).ok_or("editor")?;
+    let editor_group = tree.tiles.parent_of(editor_tile).ok_or("editor group")?;
+    let editor_rect = tree.tiles.rect(editor_group).ok_or("editor rect")?;
+    let events_tab = pane_tab_center(&app, Pane::Events).ok_or("events tab")?;
+    let left = pos2(
+        editor_rect.left() + editor_rect.width() * 0.12,
+        editor_rect.center().y,
+    );
+    drag_tab_to(&mut app, &ctx, events_tab, left);
+    let painted = app.panels.drag_preview.ok_or("missing left preview")?;
+    assert_eq!(painted.kind, drag::DropKind::Left);
+    // Move far into the centre and release in the same frame: the new centre target was never
+    // painted, so the drop must still honour the last painted left preview.
+    frame_shapes(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::PointerMoved(editor_rect.center()),
+            pointer(editor_rect.center(), false),
+        ],
+    );
+    frame(&mut app, &ctx, vec![]);
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    let events = tree.tiles.find_pane(&Pane::Events).ok_or("events")?;
+    let wrapper = tree.tiles.parent_of(events).ok_or("wrapper")?;
+    let landed = tree.tiles.rect(wrapper).ok_or("landed")?;
+    assert!(
+        (landed.min.x - painted.rect.min.x).abs() < 0.6,
+        "{landed:?} vs {:?}",
+        painted.rect
+    );
+    assert!(
+        (landed.max.y - painted.rect.max.y).abs() < 0.6,
+        "{landed:?} vs {:?}",
+        painted.rect
+    );
+    Ok(())
+}
+
+#[test]
+fn custom_drag_layout_saves_restores_and_resets() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    let editor_tile = tree.tiles.find_pane(&Pane::Editor).ok_or("editor")?;
+    let editor_group = tree.tiles.parent_of(editor_tile).ok_or("editor group")?;
+    let editor_rect = tree.tiles.rect(editor_group).ok_or("editor rect")?;
+    let events_tab = pane_tab_center(&app, Pane::Events).ok_or("events tab")?;
+    let point = pos2(
+        editor_rect.left() + editor_rect.width() * 0.12,
+        editor_rect.center().y,
+    );
+    drag_tab_to(&mut app, &ctx, events_tab, point);
+    release_at(&mut app, &ctx, point);
+    frame(&mut app, &ctx, vec![]);
+
+    let mut storage = MemoryStorage::default();
+    app.save_layout(&mut storage);
+    let mut next = self::app()?;
+    next.restore_layout(Some(&storage));
+    assert_eq!(next.panels.tree, app.panels.tree);
+    assert_eq!(next.panels.minimized, app.panels.minimized);
+    next.restore_default_layout();
+    for _ in 0..3 {
+        frame(&mut next, &ctx, vec![]);
+    }
+    let (mut fresh, fresh_ctx) = prepared()?;
+    for _ in 0..3 {
+        frame(&mut fresh, &fresh_ctx, vec![]);
+    }
+    assert_eq!(next.panels.tree, fresh.panels.tree);
+    Ok(())
+}
+
+#[test]
+fn drop_outside_the_tree_cancels_without_losing_the_panel() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    let original = app.panels.tree.clone().ok_or("tree")?;
+    let events_tab = pane_tab_center(&app, Pane::Events).ok_or("events tab")?;
+    let outside = pos2(400.0, 12.0);
+    drag_tab_to(&mut app, &ctx, events_tab, outside);
+    assert!(app.panels.drag_preview.is_none());
+    assert_eq!(
+        app.panels.drag_source,
+        app.panels
+            .tree
+            .as_ref()
+            .and_then(|t| t.tiles.find_pane(&Pane::Events))
+    );
+    release_at(&mut app, &ctx, outside);
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.panels.tree, Some(original));
+    assert_eq!(panes_of(&app).len(), Pane::OPTIONAL.len() + 1);
+    Ok(())
+}
+
+#[test]
+fn clicking_the_tab_close_button_still_hides_the_panel() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    let tile = app
+        .panels
+        .tree
+        .as_ref()
+        .and_then(|tree| tree.tiles.find_pane(&Pane::Tags))
+        .ok_or("tags")?;
+    let tab = *app.panels.tab_rects.get(&tile).ok_or("tags tab")?;
+    // Close button sits at the right edge of the tab, inside the title spacing margin.
+    let close = pos2(tab.right() - 10.0, tab.center().y);
+    frame_shapes(&mut app, &ctx, vec![egui::Event::PointerMoved(close)]);
+    for pressed in [true, false] {
+        frame_shapes(&mut app, &ctx, vec![pointer(close, pressed)]);
+    }
+    frame(&mut app, &ctx, vec![]);
+    assert!(!app.is_pane_visible(Pane::Tags));
+    assert_eq!(panes_of(&app).len(), Pane::OPTIONAL.len() + 1);
+    Ok(())
+}
+
+#[test]
+fn render_panel_drag_screenshots() -> TestResult {
+    let Some(folder) = std::env::var_os("CLPSIM_DRAG_SHOTS") else {
+        return Ok(());
+    };
+    let folder = std::path::PathBuf::from(folder);
+    std::fs::create_dir_all(&folder)?;
+    for (name, dark) in [
+        ("paineis-arraste-previa-claro", false),
+        ("paineis-arraste-previa-escuro", true),
+    ] {
+        let mut app = app()?;
+        app.play_lesson();
+        if dark {
+            app.theme = egui::ThemePreference::Dark;
+        }
+        let mut renderer = crate::capture::Renderer::new(1400, 880, dark)?;
+        for _ in 0..2 {
+            renderer.render(&mut app, 2)?;
+        }
+        let tree = app.panels.tree.as_ref().ok_or("tree")?;
+        let editor_tile = tree.tiles.find_pane(&Pane::Editor).ok_or("editor")?;
+        let editor_group = tree.tiles.parent_of(editor_tile).ok_or("editor group")?;
+        let editor_rect = tree.tiles.rect(editor_group).ok_or("editor rect")?;
+        let source = tree.tiles.find_pane(&Pane::Faults).ok_or("faults")?;
+        let target = pos2(
+            editor_rect.center().x,
+            editor_rect.top() + editor_rect.height() * 0.15,
+        );
+        app.panels.drag_source = Some(source);
+        app.panels.drag_released = false;
+        app.panels.drag_preview = None;
+        renderer.hover(target);
+        let pixels = renderer.render(&mut app, 4)?;
+        let mut encoder = png::Encoder::new(
+            std::io::BufWriter::new(std::fs::File::create(folder.join(format!("{name}.png")))?),
+            1400,
+            880,
+        );
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header()?.write_image_data(pixels)?;
+    }
+
+    let (mut app, ctx) = prepared()?;
+    let tree = app.panels.tree.as_ref().ok_or("tree")?;
+    let editor_tile = tree.tiles.find_pane(&Pane::Editor).ok_or("editor")?;
+    let editor_group = tree.tiles.parent_of(editor_tile).ok_or("editor group")?;
+    let editor_rect = tree.tiles.rect(editor_group).ok_or("editor rect")?;
+    let falhas_tab = pane_tab_center(&app, Pane::Faults).ok_or("falhas tab")?;
+    let target = pos2(
+        editor_rect.center().x,
+        editor_rect.top() + editor_rect.height() * 0.15,
+    );
+    drag_tab_to(&mut app, &ctx, falhas_tab, target);
+    release_at(&mut app, &ctx, target);
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let mut renderer = crate::capture::Renderer::new(1400, 880, false)?;
+    let pixels = renderer.render(&mut app, 4)?;
+    let mut encoder = png::Encoder::new(
+        std::io::BufWriter::new(std::fs::File::create(
+            folder.join("paineis-falhas-solto-editor.png"),
+        )?),
+        1400,
+        880,
+    );
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header()?.write_image_data(pixels)?;
     Ok(())
 }

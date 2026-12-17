@@ -11,6 +11,8 @@ use egui_tiles::{
 };
 use serde::{Deserialize, Serialize};
 
+mod drag;
+
 /// Key under which the layout is stored in the eframe storage.
 const LAYOUT_KEY: &str = "clpsim.panels.v1";
 const LAYOUT_VERSION: u32 = 1;
@@ -136,6 +138,14 @@ pub(super) struct PanelLayout {
     /// `(pane, visible, active)` taken just before the tree is lent to the host, so the
     /// editor can still ask which panels are on screen while it draws.
     frame_state: Vec<(Pane, bool, bool)>,
+    /// Pane tile being dragged by its tab, if any.
+    drag_source: Option<TileId>,
+    /// Pointer was released this frame; the drag is committed after the tree is drawn.
+    drag_released: bool,
+    /// Current destination of the active drag, kept between frames for hysteresis.
+    drag_preview: Option<drag::DropPreview>,
+    /// Visible tab rectangles from the last drawn frame (used by the drop map and tests).
+    tab_rects: std::collections::HashMap<TileId, Rect>,
 }
 
 impl Default for PanelLayout {
@@ -146,6 +156,10 @@ impl Default for PanelLayout {
             pending: Vec::new(),
             frame_state: Vec::new(),
             hovered_tab: None,
+            drag_source: None,
+            drag_released: false,
+            drag_preview: None,
+            tab_rects: std::collections::HashMap::new(),
         }
     }
 }
@@ -465,6 +479,10 @@ impl Workbench {
             pending: Vec::new(),
             frame_state: Vec::new(),
             hovered_tab: None,
+            drag_source: None,
+            drag_released: false,
+            drag_preview: None,
+            tab_rects: std::collections::HashMap::new(),
         };
     }
 
@@ -583,9 +601,14 @@ impl Workbench {
             editor_tile,
             hidden,
             requests: Vec::new(),
+            tab_rects: std::collections::HashMap::new(),
         };
         tree.ui(&mut host, ui);
+        host.handle_splitters(ui, &mut tree);
+        host.process_panel_drag(ui, &mut tree);
         let requests = host.requests;
+        let tab_rects = std::mem::take(&mut host.tab_rects);
+        self.panels.tab_rects = tab_rects;
         self.panels.tree = Some(tree);
         self.panels.drain();
         for request in requests {
@@ -716,12 +739,25 @@ struct Host<'a> {
     /// Panels the user hid or minimized; their tabs do not count when sizing a group.
     hidden: std::collections::HashSet<TileId>,
     requests: Vec<Request>,
+    /// Visible tab rectangles collected while drawing, used by the drop-zone map.
+    tab_rects: std::collections::HashMap<TileId, Rect>,
 }
 
 impl Behavior<Pane> for Host<'_> {
     fn pane_ui(&mut self, ui: &mut Ui, _tile_id: TileId, pane: &mut Pane) -> UiResponse {
         self.app.pane_content(ui, *pane);
         UiResponse::None
+    }
+
+    fn tab_ui(
+        &mut self,
+        tiles: &mut Tiles<Pane>,
+        ui: &mut Ui,
+        id: egui::Id,
+        tile_id: TileId,
+        state: &egui_tiles::TabState,
+    ) -> egui::Response {
+        drag::tab_ui(self, tiles, ui, id, tile_id, state)
     }
 
     fn tab_title_for_pane(&mut self, pane: &Pane) -> WidgetText {
@@ -746,8 +782,16 @@ impl Behavior<Pane> for Host<'_> {
         false
     }
 
-    fn is_tile_draggable(&self, tiles: &Tiles<Pane>, tile_id: TileId) -> bool {
-        tiles.get_pane(&tile_id) != Some(&Pane::Editor)
+    /// Disables the built-in `egui_tiles` drag/drop; `drag.rs` owns tab dragging and uses a
+    /// private interaction id so the library never paints or commits its own preview.
+    fn is_tile_draggable(&self, _tiles: &Tiles<Pane>, _tile_id: TileId) -> bool {
+        false
+    }
+
+    /// Disables the built-in splitters; `drag::handle_splitters` implements them with per-panel
+    /// minimum sizes and a wider grab area.
+    fn is_container_resizable(&self, _tiles: &Tiles<Pane>, _tile_id: TileId) -> bool {
+        false
     }
 
     fn is_tab_bar_visible(&self, _tile_id: TileId, tabs: &egui_tiles::Tabs) -> bool {
@@ -778,11 +822,11 @@ impl Behavior<Pane> for Host<'_> {
     }
 
     fn tab_bar_height(&self, _style: &egui::Style) -> f32 {
-        28.0
+        drag::TAB_BAR_HEIGHT
     }
 
     fn gap_width(&self, _style: &egui::Style) -> f32 {
-        2.0
+        drag::SPLIT_GAP
     }
 
     fn tab_bar_color(&self, visuals: &egui::Visuals) -> egui::Color32 {

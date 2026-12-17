@@ -452,21 +452,33 @@ impl Workbench {
         }
         ui.label(label("Injeção de falhas", 16.0, p.ink));
         ui.label("Escolha o componente e observe a resposta do programa.");
+        let mut pending: Vec<(&'static str, Option<Fault>)> = Vec::new();
         let mut power = !self.sim.plant.powered();
         if ui.checkbox(&mut power, "Queda de energia").changed() {
-            self.fault("power", power.then_some(Fault::PowerLoss));
+            pending.push(("power", power.then_some(Fault::PowerLoss)));
         }
         ui.separator();
-        for port in self.sim.plant.ports().to_vec() {
+        // Wide-and-short panels (for example Falhas split above the editor) put the fault
+        // controls in columns so every combo stays visible without scrolling or clipping.
+        let rows: Vec<(clp_plant::Port, Option<Fault>)> = self
+            .sim
+            .plant
+            .ports()
+            .iter()
+            .map(|port| (*port, self.sim.plant.faults().get(port.name).copied()))
+            .collect();
+        let columns = ((ui.available_width() / 250.0).floor() as usize).clamp(1, 3);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let mut draw_port = |ui: &mut Ui, port: &clp_plant::Port, current: Option<Fault>| {
             let name = port.name;
-            let current = self.sim.plant.faults().get(name).copied();
             let mut next = current;
-            ui.horizontal_wrapped(|ui| {
+            ui.horizontal(|ui| {
                 ui.label(caption(name));
+                let combo_width = (ui.available_width() - 4.0).clamp(104.0, 172.0);
                 ComboBox::from_id_salt(("fault", name))
                     .selected_text(
                         RichText::new(
-                            current.map_or_else(|| "Normal".to_owned(), |f| f.label_for(&port)),
+                            current.map_or_else(|| "Normal".to_owned(), |f| f.label_for(port)),
                         )
                         .color(if current.is_some() {
                             p.red
@@ -474,19 +486,33 @@ impl Workbench {
                             p.sub
                         }),
                     )
-                    .width(172.0)
+                    .width(combo_width)
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut next, None, "Normal");
                         for f in Fault::PORT_FAULTS {
-                            if f.allowed(&port) {
-                                ui.selectable_value(&mut next, Some(f), f.label_for(&port));
+                            if f.allowed(port) {
+                                ui.selectable_value(&mut next, Some(f), f.label_for(port));
                             }
                         }
                     });
             });
             if next != current {
-                self.fault(name, next);
+                pending.push((name, next));
             }
+        };
+        if columns == 1 {
+            for (port, current) in &rows {
+                draw_port(ui, port, *current);
+            }
+        } else {
+            ui.columns(columns, |cols| {
+                for (index, (port, current)) in rows.iter().enumerate() {
+                    draw_port(&mut cols[index % columns], port, *current);
+                }
+            });
+        }
+        for (name, next) in pending {
+            self.fault(name, next);
         }
         if ui.button("Retirar todas as falhas").clicked() {
             self.clear_faults();
