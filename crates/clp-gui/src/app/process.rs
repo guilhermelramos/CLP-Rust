@@ -529,46 +529,119 @@ impl Workbench {
         }
         ui.label(label("Injeção de falhas", 16.0, p.ink));
         ui.label("Escolha o componente e observe a resposta do programa.");
+        let mut pending: Vec<(&'static str, Option<Fault>)> = Vec::new();
         let mut power = !self.sim.plant.powered();
         if ui.checkbox(&mut power, "Queda de energia").changed() {
-            self.fault("power", power.then_some(Fault::PowerLoss));
+            pending.push(("power", power.then_some(Fault::PowerLoss)));
         }
         ui.separator();
-        for port in self.sim.plant.ports().to_vec() {
-            let name = port.name;
-            let current = self.sim.plant.faults().get(name).copied();
-            let mut next = current;
-            ui.horizontal_wrapped(|ui| {
-                ui.label(caption(name));
-                ComboBox::from_id_salt(("fault", name))
-                    .selected_text(
-                        RichText::new(
-                            current.map_or_else(|| "Normal".to_owned(), |f| f.label_for(&port)),
-                        )
-                        .color(if current.is_some() {
-                            p.red
-                        } else {
-                            p.sub
-                        }),
-                    )
-                    .width(172.0)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut next, None, "Normal");
-                        for f in Fault::PORT_FAULTS {
-                            if f.allowed(&port) {
-                                ui.selectable_value(&mut next, Some(f), f.label_for(&port));
-                            }
-                        }
-                    });
-            });
+        // Wide-and-short panels (for example Falhas split above the editor) put the fault
+        // controls in columns so every combo stays visible without scrolling or clipping.
+        let rows: Vec<(clp_plant::Port, Option<Fault>)> = self
+            .sim
+            .plant
+            .ports()
+            .iter()
+            .map(|port| (*port, self.sim.plant.faults().get(port.name).copied()))
+            .collect();
+        let columns = ((ui.available_width() / 250.0).floor() as usize).clamp(1, 3);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let mut draw_port = |ui: &mut Ui, port: &clp_plant::Port, current: Option<Fault>| {
+            let next = fault_port_row(ui, port, current, p);
             if next != current {
-                self.fault(name, next);
+                pending.push((port.name, next));
             }
+        };
+        if columns == 1 {
+            for (port, current) in &rows {
+                draw_port(ui, port, *current);
+            }
+        } else {
+            ui.columns(columns, |cols| {
+                for (index, (port, current)) in rows.iter().enumerate() {
+                    draw_port(&mut cols[index % columns], port, *current);
+                }
+            });
+        }
+        for (name, next) in pending {
+            self.fault(name, next);
         }
         if ui.button("Retirar todas as falhas").clicked() {
             self.clear_faults();
         }
     }
+}
+
+/// One fault row: caption plus combo, either side by side when the measured caption and a
+/// usable combo fit in the column, or stacked (caption above, combo filling up to 172 px) in
+/// narrow panels and narrow responsive columns. Never paints past the available width.
+fn fault_port_row(
+    ui: &mut Ui,
+    port: &clp_plant::Port,
+    current: Option<Fault>,
+    p: Palette,
+) -> Option<Fault> {
+    const COMBO_MIN: f32 = 104.0;
+    const COMBO_MAX: f32 = 172.0;
+    let name = port.name;
+    let caption_text = caption(name);
+    let column_width = ui.available_width().max(1.0);
+    let spacing = ui.spacing().item_spacing.x;
+    let body_font = egui::TextStyle::Body.resolve(ui.style());
+    let label_width = ui
+        .fonts_mut(|fonts| {
+            fonts.layout_no_wrap(caption_text.to_owned(), body_font, Color32::PLACEHOLDER)
+        })
+        .size()
+        .x;
+    let inline = label_width + spacing + COMBO_MIN + 2.0 <= column_width;
+    let mut next = current;
+    let full_label = current.map_or_else(|| "Normal".to_owned(), |f| f.label_for(port));
+    let draw_combo = |ui: &mut Ui, next: &mut Option<Fault>, width: f32| {
+        let width = width.max(1.0);
+        // `ComboBox::width` is a minimum, not a maximum: an active fault with a long label
+        // ("Congelado no valor atual", "Travado no máximo (3º andar)") used to grow the button
+        // past the column and the pane. Give the combo its own slot of exactly `width` and
+        // truncate the selected text to that slot; the popup and the tooltip keep the full label.
+        ui.allocate_ui_with_layout(
+            vec2(width, ui.spacing().interact_size.y),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                let response = ComboBox::from_id_salt(("fault", name))
+                    .selected_text(
+                        RichText::new(full_label.clone()).color(if current.is_some() {
+                            p.red
+                        } else {
+                            p.sub
+                        }),
+                    )
+                    .width(width)
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(next, None, "Normal");
+                        for f in Fault::PORT_FAULTS {
+                            if f.allowed(port) {
+                                ui.selectable_value(next, Some(f), f.label_for(port));
+                            }
+                        }
+                    });
+                response.response.on_hover_text(full_label.clone());
+            },
+        );
+    };
+    if inline {
+        ui.horizontal(|ui| {
+            ui.label(caption_text);
+            let width = (ui.available_width() - 1.0).clamp(1.0, COMBO_MAX);
+            draw_combo(ui, &mut next, width);
+        });
+    } else {
+        ui.vertical(|ui| {
+            ui.label(caption_text);
+            draw_combo(ui, &mut next, column_width.min(COMBO_MAX));
+        });
+    }
+    next
 }
 
 pub(super) fn caption(key: &str) -> &str {
