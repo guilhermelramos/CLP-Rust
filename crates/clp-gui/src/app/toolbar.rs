@@ -749,10 +749,28 @@ impl Workbench {
     }
     pub(super) fn status(&mut self, ui: &mut Ui) {
         let p = palette(ui);
-        // Wide status bars keep the cost right-aligned; narrow ones (small native windows or
-        // browser zoom) wrap the trailing cost/notice to a second line instead of letting the
-        // right-to-left group paint over the readouts on the left.
-        if ui.available_width() < 860.0 {
+        // Wide status bars keep the cost right-aligned on one line while they only show the base
+        // readouts. Narrow windows and any extra readout (active forces, scenario controls, a
+        // share job or an autosave label) use two rows, so the right-hand cost/notice can never
+        // paint over the readouts on the left. A notice or pending-changes text alone stays on
+        // the right of the single row, truncated before the cost, so it appears in the same
+        // frame (the bottom panel only learns a taller height for the next frame).
+        let has_share = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.share_progress().is_some()
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                false
+            }
+        };
+        let stacked = ui.available_width() < 860.0
+            || self.forced_count() > 0
+            || self.demonstration.is_some()
+            || (self.autosaved_notice && self.dirty())
+            || has_share;
+        if stacked {
             ui.horizontal_wrapped(|ui| self.status_readouts(ui, p));
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -891,11 +909,14 @@ impl Workbench {
 
     fn status_issue(&mut self, ui: &mut Ui, p: Palette) {
         if let Some(notice) = self.last_notice.clone() {
-            ui.add(egui::Label::new(RichText::new(&notice).color(p.red)).truncate())
-                .on_hover_text(notice);
-            if ui.small_button("×").clicked() {
+            // The trailing row is laid out right-to-left: the first widget goes rightmost.
+            // Reserve the close button before the truncated notice so a long text can never
+            // push it off screen (or over the readouts).
+            if ui.small_button("×").on_hover_text("Fechar aviso").clicked() {
                 self.last_notice = None;
             }
+            ui.add(egui::Label::new(RichText::new(&notice).color(p.red)).truncate())
+                .on_hover_text(notice);
         } else if self.compiled != Some(self.editor.revision) {
             ui.add(
                 egui::Label::new(label(

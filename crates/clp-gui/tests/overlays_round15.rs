@@ -969,3 +969,104 @@ fn open_window_follows_the_page_scroll_and_stays_visible() -> TestResult {
         Err(format!("D-41 scroll: {}", failures.join("; ")).into())
     }
 }
+
+fn click_visible_text(
+    app: &mut Workbench,
+    ctx: &egui::Context,
+    width: f32,
+    height: f32,
+    label: &str,
+) -> bool {
+    let shapes = frame(app, ctx, width, height, None, vec![]);
+    let Some(pos) = shapes.iter().find_map(|item| match &item.shape {
+        egui::Shape::Text(t) if t.galley.text() == label => {
+            let rect = t.visual_bounding_rect();
+            item.clip_rect
+                .contains(rect.center())
+                .then(|| rect.center())
+        }
+        _ => None,
+    }) else {
+        return false;
+    };
+    for pressed in [true, false] {
+        frame(
+            app,
+            ctx,
+            width,
+            height,
+            None,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    frame(app, ctx, width, height, None, vec![]);
+    true
+}
+
+/// D-43: the fault-hunt answer controls must stay visible (not clipped by the short Exercise
+/// panel) from 800×600 up, without the student having to discover a hidden scroll.
+#[test]
+fn fault_hunt_answer_controls_stay_visible_in_short_panels() -> TestResult {
+    let ctx = egui::Context::default();
+    Workbench::configure(&ctx);
+    let mut failures = Vec::new();
+    for (width, height) in [
+        (800.0_f32, 600.0_f32),
+        (920.0, 600.0),
+        (920.0, 620.0),
+        (1366.0, 768.0),
+    ] {
+        let mut app = Workbench::from_lesson("tank")?;
+        palette_command(&mut app, &ctx, width, height, None, "caca falhas");
+        if !click_visible_text(&mut app, &ctx, width, height, "Iniciar caça-falhas") {
+            failures.push(format!("{width}x{height}: missing Iniciar caça-falhas"));
+            continue;
+        }
+        let shapes = frame(&mut app, &ctx, width, height, None, vec![]);
+        for label in [
+            "Partida",
+            "Travado em 0",
+            "Enviar diagnóstico",
+            "Revelar gabarito",
+        ] {
+            let found = shapes.iter().find_map(|item| match &item.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some((t.visual_bounding_rect(), item.clip_rect))
+                }
+                _ => None,
+            });
+            let Some((rect, clip)) = found else {
+                failures.push(format!("{width}x{height}: missing {label:?}"));
+                continue;
+            };
+            if rect.left() < clip.left() - 0.5
+                || rect.right() > clip.right() + 0.5
+                || rect.top() < clip.top() - 0.5
+                || rect.bottom() > clip.bottom() + 0.5
+            {
+                failures.push(format!(
+                    "{width}x{height}: {label:?} {rect:?} is clipped by {clip:?}"
+                ));
+            }
+            if rect.bottom() > height - 24.0 {
+                failures.push(format!(
+                    "{width}x{height}: {label:?} {rect:?} falls under the status bar at {:.0}",
+                    height - 24.0
+                ));
+            }
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("D-43: {}", failures.join("; ")).into())
+    }
+}

@@ -438,43 +438,15 @@ impl Workbench {
             .id_salt("hunt")
             .auto_shrink([false; 2])
             .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(label("Seed:", 12.5, p.sub));
-                ui.add(egui::DragValue::new(&mut self.hunt.seed).range(1..=9999));
-                if ui
-                    .add(button(
-                        if self.hunt.active.is_some() {
-                            "Nova rodada"
-                        } else {
-                            "Iniciar caça-falhas"
-                        },
-                        p.blue,
-                    ))
-                    .clicked()
-                {
-                    let seed = self.hunt.seed;
-                    self.start_fault_hunt(seed);
-                }
-                if self.progress.hunt_best > 0 {
-                    ui.label(label(
-                        format!("Melhor pontuação: {} pts", self.progress.hunt_best),
-                        12.0,
-                        p.amber,
-                    ));
-                }
-            });
-
-            if let Some(hunt) = &self.hunt.active {
+            if self.hunt.active.is_some() {
+                // The answer controls are the first row so they stay visible even in a short
+                // bottom strip (920×620 or 1366×768); seed, time and verdict can scroll.
                 let elapsed_s = self.sim.now_ms.saturating_sub(self.hunt.started_ms) as f64 / 1000.0;
-                let forcings = hunt.forcings();
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(label(
-                        format!("Tempo virtual: {elapsed_s:.1} s   ·   Forçamentos: {forcings}"),
-                        12.5,
-                        p.sub,
-                    ));
-                });
+                let forcings = self
+                    .hunt
+                    .active
+                    .as_ref()
+                    .map_or(0, |hunt| hunt.forcings());
                 let suspects = Hunt::suspects(&self.sim);
                 let mut ports: Vec<&'static str> = Vec::new();
                 for (port, _) in &suspects {
@@ -530,7 +502,43 @@ impl Workbench {
                         self.reveal_hunt_answer();
                     }
                 });
+                ui.add_space(2.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(label("Seed:", 12.5, p.sub));
+                    ui.add(egui::DragValue::new(&mut self.hunt.seed).range(1..=9999));
+                    if ui.add(button("Nova rodada", p.blue)).clicked() {
+                        let seed = self.hunt.seed;
+                        self.start_fault_hunt(seed);
+                    }
+                    ui.label(label(
+                        format!("Tempo virtual: {elapsed_s:.1} s   ·   Forçamentos: {forcings}"),
+                        12.5,
+                        p.sub,
+                    ));
+                    if self.progress.hunt_best > 0 {
+                        ui.label(label(
+                            format!("Melhor pontuação: {} pts", self.progress.hunt_best),
+                            12.0,
+                            p.amber,
+                        ));
+                    }
+                });
             } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(label("Seed:", 12.5, p.sub));
+                    ui.add(egui::DragValue::new(&mut self.hunt.seed).range(1..=9999));
+                    if ui.add(button("Iniciar caça-falhas", p.blue)).clicked() {
+                        let seed = self.hunt.seed;
+                        self.start_fault_hunt(seed);
+                    }
+                    if self.progress.hunt_best > 0 {
+                        ui.label(label(
+                            format!("Melhor pontuação: {} pts", self.progress.hunt_best),
+                            12.0,
+                            p.amber,
+                        ));
+                    }
+                });
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(

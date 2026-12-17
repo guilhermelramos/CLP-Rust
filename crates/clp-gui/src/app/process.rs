@@ -188,13 +188,12 @@ impl Workbench {
                 .x + padding;
         }
         if !self.sim.plant.powered() {
+            // The warning is drawn with `label("Sem energia", 12.0, p.red)`, which uses the
+            // bold heading family; measuring it with the proportional font underestimates it
+            // and lets the title crowd or wrap the warning.
             let width_energy = ui
                 .fonts_mut(|fonts| {
-                    fonts.layout_no_wrap(
-                        "Sem energia".to_owned(),
-                        egui::FontId::proportional(12.0),
-                        Color32::PLACEHOLDER,
-                    )
+                    fonts.layout_no_wrap("Sem energia".to_owned(), bold(12.0), Color32::PLACEHOLDER)
                 })
                 .size()
                 .x;
@@ -224,7 +223,9 @@ impl Workbench {
             self.reveal(Pane::Electrical);
         }
         if !self.sim.plant.powered() {
-            ui.label(label("Sem energia", 12.0, p.red));
+            // Keep the warning on one line: a wrapping label inside the compact right-to-left
+            // header breaks into two unaligned lines over the buttons when space gets tight.
+            ui.add(egui::Label::new(label("Sem energia", 12.0, p.red)).extend());
         }
     }
 
