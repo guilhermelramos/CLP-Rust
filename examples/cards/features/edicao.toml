@@ -4,22 +4,22 @@
 id = "desfazer"
 name = "Desfazer"
 category = "Edição"
-summary = "Volta a última alteração feita no programa Ladder."
-description = "Desfaz a alteração mais recente no programa Ladder, como inserir, mover ou remover um elemento. O histórico cobre edições do programa, não comandos da planta nem forçamentos. Se você estiver na aba Texto, a bancada aplica o texto antes de desfazer. O botão fica desabilitado quando não há nada para desfazer. O histórico guarda até 1000 alterações; além disso, as mais antigas saem da pilha."
+summary = "Desfaz a última edição do programa ou mudança nos painéis."
+description = "Se você editar uma rede e depois arrastar um painel, o primeiro Ctrl+Z devolve o painel ao lugar anterior. O segundo desfaz a edição da rede. Um arraste de aba ou divisória conta uma vez. O histórico guarda até 1000 edições do programa e 64 mudanças de layout no projeto aberto. Mover painéis mantém a simulação em andamento."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Clique em Desfazer na barra ou use Editar > Desfazer (Ctrl+Z)." },
 ]
 outputs = [
-  { name = "Resultado", kind = "Efeito", description = "O programa volta ao estado anterior à última edição e a rede alterada aparece no Ladder." },
+  { name = "Resultado", kind = "Efeito", description = "O painel volta ao lugar anterior ou a rede alterada reaparece no Ladder." },
 ]
 parameters = [
   { name = "Atalho", kind = "Teclado", description = "Ctrl+Z." },
   { name = "Onde fica", kind = "Barra e menu", description = "Barra de ferramentas, menu Editar e paleta Ctrl+K." },
 ]
 common_errors = [
-  "Tentar desfazer um forçamento ou um comando na planta: o histórico cobre só o programa Ladder.",
+  "Tentar desfazer um forçamento ou um comando da planta com Ctrl+Z.",
   "Contar com Desfazer para recuperar um projeto fechado sem salvar.",
-  "Apertar Ctrl+Z na aba Texto com um texto inválido e achar que nada aconteceu.",
+  "Tentar aplicar uma edição inválida na aba Texto. Corrija a linha indicada antes de desfazer a edição do programa.",
 ]
 
 [[cards]]
@@ -27,21 +27,21 @@ id = "refazer"
 name = "Refazer"
 category = "Edição"
 summary = "Refaz a alteração que você acabou de desfazer."
-description = "Volta uma alteração que tinha sido desfeita com Desfazer, na ordem inversa. Uma nova edição no programa limpa a pilha de refazer. O botão fica desabilitado quando não há alteração desfeita para recuperar. O histórico de refazer também guarda até 1000 alterações."
+description = "Recupera as mudanças que você desfez, uma por vez e na ordem em que as fez. Uma nova edição do programa cancela o que ainda podia ser refeito. Um novo arraste substitui os movimentos de painel desfeitos e preserva as edições do programa que você ainda pode refazer."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Clique em Refazer na barra ou use Editar > Refazer (Ctrl+Y)." },
 ]
 outputs = [
-  { name = "Resultado", kind = "Efeito", description = "A alteração desfeita volta ao programa Ladder." },
+  { name = "Resultado", kind = "Efeito", description = "A bancada recupera a mudança de layout ou a edição desfeita no Ladder." },
 ]
 parameters = [
-  { name = "Atalho", kind = "Teclado", description = "Ctrl+Y." },
+  { name = "Atalho", kind = "Teclado", description = "Ctrl+Y ou Ctrl+Shift+Z." },
   { name = "Onde fica", kind = "Barra e menu", description = "Barra de ferramentas, menu Editar e paleta Ctrl+K." },
 ]
 common_errors = [
   "Tentar refazer depois de ter feito uma edição nova, quando a pilha de refazer já foi limpa.",
   "Confundir Refazer com Recuperar sessão, que reabre um rascunho não salvo ao iniciar.",
-  "Procurar Refazer na aba Texto fora do Ladder: o comando volta para o editor Ladder.",
+  "Tentar refazer um movimento cancelado com Esc antes de soltar o painel.",
 ]
 
 [[cards]]

@@ -1178,11 +1178,16 @@ impl Workbench {
                 self.source = formatted_program(&self.editor.project);
             }
             CommandAction::Undo | CommandAction::Redo => {
+                let undo = action == CommandAction::Undo;
+                if self.step_layout_history(undo) {
+                    ctx.request_repaint();
+                    return;
+                }
                 if !self.commit_text() {
                     return;
                 }
                 self.page = Page::Ladder;
-                self.edit_history(action == CommandAction::Undo);
+                self.edit_history(undo);
                 self.source = formatted_program(&self.editor.project);
             }
             CommandAction::Page(page) => {
@@ -1191,7 +1196,7 @@ impl Workbench {
                     self.source = formatted_program(&self.editor.project);
                 }
             }
-            CommandAction::Panel(pane) => self.reveal(pane),
+            CommandAction::Panel(pane) => self.show_panel(pane),
             CommandAction::TogglePlant => self.toggle_panel(Pane::Plant),
             CommandAction::RestoreLayout => self.restore_default_layout(),
             CommandAction::ToggleTheme => {

@@ -684,6 +684,273 @@ fn pane_group_rect(app: &Workbench, pane: Pane) -> Option<Rect> {
     tree.tiles.rect(parent)
 }
 
+fn move_events_to_editor(app: &mut Workbench, ctx: &Context) -> TestResult {
+    let editor = pane_group_rect(app, Pane::Editor).ok_or("editor")?;
+    let tab = pane_tab_center(app, Pane::Events).ok_or("events")?;
+    let left = pos2(editor.left() + editor.width() * 0.12, editor.center().y);
+    drag_tab_to(app, ctx, tab, left);
+    assert_eq!(
+        app.panels.drag_preview.map(|p| p.kind),
+        Some(drag::DropKind::Left)
+    );
+    release_at(app, ctx, left);
+    Ok(())
+}
+
+#[test]
+fn layout_history_interleaves_with_ladder_in_both_directions() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    let original = app.panels.tree.clone();
+    let rungs = app.editor.project.program.rungs.len();
+    frame(&mut app, &ctx, ctrl(Key::Enter));
+    let revision = app.editor.revision;
+    let selection = app.editor.selected.clone();
+    move_events_to_editor(&mut app, &ctx)?;
+    let moved = app.panels.tree.clone();
+    assert_ne!(moved, original);
+    frame(&mut app, &ctx, ctrl(Key::Enter));
+    assert_eq!(app.editor.project.program.rungs.len(), rungs + 2);
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert_eq!(app.editor.revision, revision);
+    assert_eq!(app.panels.tree, moved);
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert_eq!(app.panels.tree, original);
+    assert_eq!(app.editor.revision, revision);
+    assert_eq!(app.editor.selected, selection);
+    assert!(app.editor.can_redo());
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert_eq!(app.editor.project.program.rungs.len(), rungs);
+    assert!(!app.dirty());
+    frame(&mut app, &ctx, ctrl(Key::Y));
+    assert_eq!(app.editor.revision, revision);
+    assert_eq!(app.panels.tree, original);
+    let mut shift_z = ctrl(Key::Z);
+    for event in &mut shift_z {
+        if let egui::Event::Key { modifiers, .. } = event {
+            modifiers.shift = true;
+        }
+    }
+    frame(&mut app, &ctx, shift_z);
+    assert_eq!(app.panels.tree, moved);
+    assert_eq!(app.editor.revision, revision);
+    frame(&mut app, &ctx, ctrl(Key::Y));
+    assert_eq!(app.editor.project.program.rungs.len(), rungs + 2);
+    Ok(())
+}
+
+#[test]
+fn layout_history_keeps_the_project_clean_running_and_saves_only_the_current_layout() -> TestResult
+{
+    let (mut app, ctx) = prepared()?;
+    let original = app.panels.tree.clone();
+    let program = app.editor.project.clone();
+    assert!(app.playing);
+    move_events_to_editor(&mut app, &ctx)?;
+    let moved = app.panels.tree.clone();
+    assert_ne!(moved, original);
+    app.execute_command(&ctx, palette::CommandAction::Undo);
+    assert_eq!(app.panels.tree, original);
+    let mut storage = MemoryStorage::default();
+    app.save_layout(&mut storage);
+    let mut restored = self::app()?;
+    restored.restore_layout(Some(&storage));
+    restored.execute_command(&ctx, palette::CommandAction::Redo);
+    assert_eq!(restored.panels.tree, original);
+    app.execute_command(&ctx, palette::CommandAction::Redo);
+    assert_eq!(app.panels.tree, moved);
+    assert_eq!(app.editor.project, program);
+    assert_eq!(app.editor.revision, 0);
+    assert!(!app.editor.can_undo() && !app.editor.can_redo());
+    assert!(!app.dirty() && app.playing);
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    Ok(())
+}
+
+#[test]
+fn layout_history_coalesces_a_live_splitter_drag() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    let original = app.panels.tree.clone();
+    let editor = pane_group_rect(&app, Pane::Editor).ok_or("editor")?;
+    let side = pane_group_rect(&app, Pane::Plant).ok_or("side")?;
+    let from = pos2((editor.right() + side.left()) * 0.5, editor.center().y);
+    drag_splitter(&mut app, &ctx, from, from + vec2(47.0, 0.0));
+    let resized = app.panels.tree.clone();
+    assert_ne!(original, resized);
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert_eq!(app.panels.tree, original);
+    frame(&mut app, &ctx, ctrl(Key::Y));
+    assert_eq!(app.panels.tree, resized);
+    Ok(())
+}
+
+#[test]
+fn layout_history_ignores_navigation_and_tracks_minimize_reopen_and_reset() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    app.restore_default_layout();
+    frame(&mut app, &ctx, vec![]);
+    app.focus(Pane::Io);
+    app.show_panel(Pane::Plant);
+    assert_eq!(app.history_availability(), (false, false));
+    app.minimize_panel(Pane::Tags);
+    app.show_panel(Pane::Tags);
+    assert!(app.is_pane_active(Pane::Tags));
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert!(app.has_minimized_panels());
+    assert!(!app.is_pane_visible(Pane::Tags));
+    move_events_to_editor(&mut app, &ctx)?;
+    let custom = app.panels.tree.clone();
+    assert_eq!(app.history_availability(), (true, false));
+    app.restore_default_layout();
+    frame(&mut app, &ctx, vec![]);
+    assert!(!app.has_minimized_panels());
+    assert!(app.is_pane_visible(Pane::Tags));
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert_eq!(app.panels.tree, custom);
+    assert!(app.has_minimized_panels());
+    frame(&mut app, &ctx, ctrl(Key::Y));
+    assert!(!app.has_minimized_panels());
+    assert_eq!(app.history_availability(), (true, false));
+    Ok(())
+}
+
+#[test]
+fn layout_history_keeps_program_redo_but_forgets_stale_layout_redo() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    frame(&mut app, &ctx, ctrl(Key::Enter));
+    let first_edit = app.editor.revision;
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    move_events_to_editor(&mut app, &ctx)?;
+    frame(&mut app, &ctx, ctrl(Key::Y));
+    assert_eq!(app.editor.revision, first_edit);
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    let original = app.panels.tree.clone();
+    frame(&mut app, &ctx, ctrl(Key::Enter));
+    let next_edit = app.editor.revision;
+    assert_ne!(first_edit, next_edit);
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    frame(&mut app, &ctx, ctrl(Key::Y));
+    assert_eq!(app.editor.revision, next_edit);
+    assert_eq!(app.panels.tree, original);
+    assert_eq!(app.history_availability(), (true, false));
+    Ok(())
+}
+
+#[test]
+fn layout_history_preserves_a_text_draft_and_stops_at_project_boundaries() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    app.execute_command(&ctx, palette::CommandAction::Page(Page::Text));
+    frame(&mut app, &ctx, vec![]);
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Text("rascunho ainda inválido".into())],
+    );
+    let draft = app.source.clone();
+    assert!(draft.contains("rascunho ainda inválido"));
+    let original = app.panels.tree.clone();
+    move_events_to_editor(&mut app, &ctx)?;
+    let moved = app.panels.tree.clone();
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert_eq!(app.panels.tree, original);
+    frame(&mut app, &ctx, ctrl(Key::Y));
+    assert_eq!(app.panels.tree, moved);
+    assert!(app.page == Page::Text);
+    assert_eq!(app.source, draft);
+    assert_eq!(app.editor.revision, 0);
+    let location = pane_group_rect(&app, Pane::Events).ok_or("events")?;
+    assert!(app.load(app.editor.project.clone(), None));
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.history_availability(), (false, false));
+    assert_eq!(pane_group_rect(&app, Pane::Events), Some(location));
+    Ok(())
+}
+
+#[test]
+fn layout_history_leaves_a_focused_source_edit_ahead_of_the_last_move() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    move_events_to_editor(&mut app, &ctx)?;
+    let moved = app.panels.tree.clone();
+    app.execute_command(&ctx, palette::CommandAction::Page(Page::Text));
+    frame(&mut app, &ctx, vec![]);
+    let field = app.source_id.ok_or("text editor")?;
+    ctx.memory_mut(|memory| memory.request_focus(field));
+    let program = app.editor.project.program.clone();
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Text("\nNO(START) COIL(RUNNING)\n".into())],
+    );
+    assert!(app.source.contains("RUNNING"));
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert!(app.page == Page::Ladder);
+    assert_eq!(app.editor.project.program, program);
+    assert!(app.editor.can_redo());
+    assert_eq!(app.panels.tree, moved);
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert_ne!(app.panels.tree, moved);
+    Ok(())
+}
+
+#[test]
+fn layout_history_ignores_a_drop_in_the_same_slot() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    frame(&mut app, &ctx, ctrl(Key::Enter));
+    let tree = app.panels.tree.clone().ok_or("tree")?;
+    let events = tree.tiles.find_pane(&Pane::Events).ok_or("events")?;
+    let tab = app.panels.tab_rects.get(&events).ok_or("events tab")?;
+    let from = tab.center();
+    let at = pos2(tab.left() + 3.0, from.y);
+    drag_tab_to(&mut app, &ctx, from, at);
+    assert!(app.panels.drag_preview.is_some_and(|p| p.tab_slot));
+    release_at(&mut app, &ctx, at);
+    assert_eq!(app.panels.tree, Some(tree));
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert_eq!(app.editor.revision, 0);
+    Ok(())
+}
+
+#[test]
+fn layout_history_ignores_uncommitted_drags_and_escape_rolls_back_live_resize() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    frame(&mut app, &ctx, ctrl(Key::Enter));
+    let revision = app.editor.revision;
+    let original = app.panels.tree.clone();
+    let editor = pane_group_rect(&app, Pane::Editor).ok_or("editor")?;
+    let side = pane_group_rect(&app, Pane::Plant).ok_or("side")?;
+    let from = pos2((editor.right() + side.left()) * 0.5, editor.center().y);
+    let to = from + vec2(47.0, 0.0);
+    drag_tab_to(&mut app, &ctx, from, to);
+    assert_ne!(app.panels.tree, original);
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert_eq!(app.editor.revision, revision);
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    release_at(&mut app, &ctx, to);
+    assert_eq!(app.panels.tree, original);
+    let tab = pane_tab_center(&app, Pane::Events).ok_or("events")?;
+    let outside = pos2(900.0, 10.0);
+    drag_tab_to(&mut app, &ctx, tab, outside);
+    assert!(app.panels.drag_preview.is_none());
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert_eq!(app.editor.revision, revision);
+    release_at(&mut app, &ctx, outside);
+    assert_eq!(app.panels.tree, original);
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert_eq!(app.editor.revision, 0);
+    assert_eq!(app.history_availability(), (false, true));
+    Ok(())
+}
+
 #[test]
 fn drag_ghost_follows_pointer_and_split_preview_matches_drop() -> TestResult {
     let (mut app, ctx) = prepared()?;
@@ -844,6 +1111,7 @@ fn drop_as_tab_and_tab_reorder_follow_preview() -> TestResult {
 
     // Tab-bar drop: Events moves before Bits inside the bottom tab group.
     let (mut app, ctx) = prepared()?;
+    let original = app.panels.tree.clone();
     let tree = app.panels.tree.as_ref().ok_or("tree")?;
     let events = tree.tiles.find_pane(&Pane::Events).ok_or("events")?;
     let bits = tree.tiles.find_pane(&Pane::Bits).ok_or("bits")?;
@@ -878,6 +1146,11 @@ fn drop_as_tab_and_tab_reorder_follow_preview() -> TestResult {
         .ok_or("bits")?;
     assert!(events_index < bits_index, "{:?}", tabs.children);
     assert_eq!(tabs.active, Some(events));
+    let reordered = app.panels.tree.clone();
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert_eq!(app.panels.tree, original);
+    frame(&mut app, &ctx, ctrl(Key::Y));
+    assert_eq!(app.panels.tree, reordered);
     Ok(())
 }
 
@@ -939,6 +1212,7 @@ fn drop_zones_are_sticky_and_escape_cancels_without_changes() -> TestResult {
     frame_shapes(&mut app, &ctx, vec![pointer(left_point, false)]);
     frame(&mut app, &ctx, vec![]);
     assert_eq!(app.panels.tree, Some(original_tree));
+    assert_eq!(app.history_availability(), (false, false));
     Ok(())
 }
 
@@ -1265,6 +1539,10 @@ fn clicking_the_tab_close_button_still_hides_the_panel() -> TestResult {
     frame(&mut app, &ctx, vec![]);
     assert!(!app.is_pane_visible(Pane::Tags));
     assert_eq!(panes_of(&app).len(), Pane::OPTIONAL.len() + 1);
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert!(app.is_pane_visible(Pane::Tags));
+    frame(&mut app, &ctx, ctrl(Key::Y));
+    assert!(!app.is_pane_visible(Pane::Tags));
     Ok(())
 }
 

@@ -103,7 +103,7 @@ impl Workbench {
         }
         group_gap(ui);
         // Edit.
-        let (can_undo, can_redo) = (self.editor.can_undo(), self.editor.can_redo());
+        let (can_undo, can_redo) = self.history_availability();
         if self.tool_button(
             ui,
             compact,
@@ -1035,35 +1035,37 @@ impl Workbench {
                 self.show_shortcuts = true;
             }
         }
-        // Only the program editor routes its editing keys to the project history.
-        // Leave them in egui's input queue for filters, address fields and other editors.
-        if self.page == Page::Text {
-            if !self
+        // Filters, addresses and other text fields keep their own undo/redo events.
+        let source_focused = self.page == Page::Text
+            && self
                 .source_id
-                .is_some_and(|id| ctx.memory(|m| m.has_focus(id)))
+                .is_some_and(|id| ctx.memory(|m| m.has_focus(id)));
+        if ctx.egui_wants_keyboard_input() && !source_focused {
+            return;
+        }
+        let history = ctx.input_mut(|i| {
+            if i.consume_key(command | egui::Modifiers::SHIFT, Key::Z)
+                || i.consume_key(command, Key::Y)
             {
-                return;
+                Some(CommandAction::Redo)
+            } else if i.consume_key(command, Key::Z) {
+                Some(CommandAction::Undo)
+            } else {
+                None
             }
-            let command = egui::Modifiers::COMMAND;
-            let action = ctx.input_mut(|i| {
-                if i.consume_key(command | egui::Modifiers::SHIFT, Key::Z)
-                    || i.consume_key(command, Key::Y)
-                {
-                    Some(CommandAction::Redo)
-                } else if i.consume_key(command, Key::Z) {
-                    Some(CommandAction::Undo)
-                } else if i.consume_key(command, Key::Enter) {
-                    Some(CommandAction::AddRung)
-                } else {
-                    None
-                }
-            });
-            if let Some(action) = action {
+        });
+        if let Some(action) = history {
+            if self.page == Page::Text && !source_focused {
+                self.step_layout_history(action == CommandAction::Undo);
+            } else {
                 self.execute_command(ctx, action);
             }
             return;
         }
-        if ctx.egui_wants_keyboard_input() || self.page != Page::Ladder {
+        if self.page == Page::Text {
+            if source_focused && ctx.input_mut(|i| i.consume_key(command, Key::Enter)) {
+                self.execute_command(ctx, CommandAction::AddRung);
+            }
             return;
         }
         if self.clipboard_shortcuts(ctx) {
@@ -1078,18 +1080,6 @@ impl Workbench {
             } else {
                 self.mode(Mode::Run);
             }
-        }
-        if ctx.input_mut(|i| i.consume_key(command | egui::Modifiers::SHIFT, Key::Z)) {
-            self.edit_history(false);
-            return;
-        }
-        if ctx.input_mut(|i| i.consume_key(command, Key::Y)) {
-            self.edit_history(false);
-            return;
-        }
-        if ctx.input_mut(|i| i.consume_key(command, Key::Z)) {
-            self.edit_history(true);
-            return;
         }
         if ctx.input_mut(|i| i.consume_key(command, Key::Enter)) {
             self.editor.add_rung();

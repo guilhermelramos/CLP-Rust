@@ -97,7 +97,7 @@ impl Tool {
             Self::Undo => (
                 "Desfazer",
                 "Desfazer",
-                "Volta a última alteração feita no programa Ladder.",
+                "Desfaz a última mudança no programa ou no layout dos painéis.",
                 "Ctrl+Z",
                 "historico",
             ),
@@ -358,7 +358,7 @@ impl Workbench {
     }
 
     fn edit_menu(&mut self, ui: &mut Ui) {
-        let (can_undo, can_redo) = (self.editor.can_undo(), self.editor.can_redo());
+        let (can_undo, can_redo) = self.history_availability();
         self.command(ui, can_undo, "Desfazer", "Ctrl+Z", CommandAction::Undo);
         self.command(ui, can_redo, "Refazer", "Ctrl+Y", CommandAction::Redo);
         ui.separator();

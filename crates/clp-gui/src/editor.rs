@@ -167,6 +167,11 @@ impl Editor {
         self.revision = self.next_revision;
         self.next_revision += 1;
     }
+    /// Changes only on a new edit, never on an undo/redo round trip.
+    pub(crate) fn edit_generation(&self) -> u64 {
+        self.next_revision
+    }
+
     /// Inspect the target of the next history step without cloning the project.
     pub(crate) fn history_target(&self, undo: bool) -> Option<&Project> {
         let stack = if undo { &self.undo } else { &self.redo };
