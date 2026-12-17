@@ -4,36 +4,59 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>clpsim · Laboratório de automação</title>
 <style>
-  html, body { height: 100% }
+  html { height: 100% }
   body {
-    margin: 0; min-width: 920px; display: flex; flex-direction: column;
+    margin: 0; min-width: 0; min-height: 100%; display: flex; flex-direction: column;
     background: #102b40; color: white; font: 1rem system-ui;
   }
-  canvas { display: block; width: 100%; min-height: 620px; flex: 1 0 0; touch-action: manipulation }
   #screen-note {
-    flex: none; position: sticky; left: 0;
-    box-sizing: border-box; width: min(100%, 100vw); padding: 10px 20px 10px 14px;
+    flex: none;
+    box-sizing: border-box; width: 100%; padding: 10px 20px 10px 14px;
     font-size: 0.9rem; line-height: 1.4; border-bottom: 2px solid #49cdb7;
   }
+  #stage {
+    flex: 1 0 auto; display: flex; width: 100%; min-width: 0;
+    overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
+  }
+  canvas {
+    display: block; flex: 1 0 auto; width: 100%; min-width: 920px; min-height: 620px;
+    touch-action: manipulation;
+  }
   @media (min-width: 920px) and (min-height: 620px) {
+    html, body { height: 100% }
     #screen-note { display: none }
-    canvas { touch-action: auto }
+    #stage { flex: 1 1 0; min-height: 0; overflow: visible }
+    canvas { min-width: 0; min-height: 0; touch-action: auto }
   }
   #status { position: fixed; inset: 35% 10% auto; text-align: center }
 </style>
 <aside id="screen-note">
   <strong>O clpsim foi feito para computador ou tablet na horizontal.</strong>
-  A bancada precisa de 920 × 620 px. Arraste para o lado ou para cima para ver o restante.
+  A bancada precisa de 920 × 620 px. Arraste para o lado<span id="scroll-hint"> ou para cima</span> para ver o restante.
 </aside>
-<canvas id="app" aria-label="Bancada de simulação Ladder"></canvas>
+<div id="stage">
+  <canvas id="app" aria-label="Bancada de simulação Ladder"></canvas>
+</div>
 <p id="status" role="status">Carregando o laboratório…</p>
 <script type="module">
   const status = document.querySelector("#status");
+  const root = document.documentElement;
+  const scrollHint = document.querySelector("#scroll-hint");
+  // The note is outside the bench scroller and spans only the real viewport. Tell the student
+  // to drag upwards only when the page really overflows vertically; on a tall phone the whole
+  // bench already fits in height.
+  const syncScrollHint = () => {
+    if (scrollHint) scrollHint.hidden = root.scrollHeight <= root.clientHeight + 1;
+  };
+  syncScrollHint();
+  window.addEventListener("resize", syncScrollHint);
+  window.addEventListener("orientationchange", syncScrollHint);
   try {
     const { default: init, start } = await import("./clpsim.js");
     await init();
     await start(document.querySelector("#app"));
     status.remove();
+    syncScrollHint();
     window.addEventListener("keydown", event => {
       if (event.key === "F5" && !event.ctrlKey && !event.shiftKey) event.preventDefault();
     });

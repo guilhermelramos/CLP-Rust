@@ -57,20 +57,30 @@ fn allow_page_scroll(event: &eframe::egui::Event, overflowing: bool) -> bool {
         || (overflowing && matches!(event, eframe::egui::Event::MouseWheel { .. }))
 }
 
+/// On narrow phones the bench lives in `#stage`, which scrolls horizontally on its own so the
+/// page layout viewport stays at the real device width. Scrolling must be released when either
+/// the page or that bench scroller overflows; otherwise the bench could not be panned to its
+/// right-hand panels.
+#[cfg(target_arch = "wasm32")]
+fn page_overflows(document: &eframe::web_sys::Document) -> bool {
+    let root_overflows = document.document_element().is_some_and(|root| {
+        root.scroll_width() > root.client_width() || root.scroll_height() > root.client_height()
+    });
+    let bench_overflows = document
+        .get_element_by_id("stage")
+        .is_some_and(|stage| stage.scroll_width() > stage.client_width());
+    root_overflows || bench_overflows
+}
+
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub async fn start(
     canvas: eframe::web_sys::HtmlCanvasElement,
 ) -> Result<(), wasm_bindgen::JsValue> {
-    let page = canvas
-        .owner_document()
-        .and_then(|doc| doc.document_element());
+    let overflow_document = canvas.owner_document();
     let options = eframe::WebOptions {
         should_prevent_default: Box::new(move |event| {
-            let overflowing = page.as_ref().is_some_and(|root| {
-                root.scroll_width() > root.client_width()
-                    || root.scroll_height() > root.client_height()
-            });
+            let overflowing = overflow_document.as_ref().is_some_and(page_overflows);
             !allow_page_scroll(event, overflowing)
         }),
         ..Default::default()
@@ -113,6 +123,17 @@ pub async fn start(
                                 repaint.as_ref().unchecked_ref(),
                             );
                         }
+                    }
+                    // Element scroll events do not reach the window: listen to the bench scroller
+                    // itself so overlays follow the visible slice when the bench is panned.
+                    let stage = eframe::web_sys::window()
+                        .and_then(|window| window.document())
+                        .and_then(|document| document.get_element_by_id("stage"));
+                    if let Some(stage) = stage {
+                        let _ = stage.add_event_listener_with_callback(
+                            "scroll",
+                            repaint.as_ref().unchecked_ref(),
+                        );
                     }
                     repaint.forget();
                 }
