@@ -1893,3 +1893,42 @@ fn palette_tab_drop_on_editor_preview_matches_the_landed_pane() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "T-55: Desfazer aparece habilitado, mas Ctrl+Z não faz nada com rascunho de texto novo e inválido"]
+fn undo_advertised_with_newer_draft_is_a_noop() -> TestResult {
+    // Um rascunho de texto ainda inválido (não commitado) é editado de propósito.
+    let (mut app, ctx) = prepared()?;
+    app.execute_command(&ctx, palette::CommandAction::Page(Page::Text));
+    frame(&mut app, &ctx, vec![]);
+    let field = app.source_id.ok_or("editor de texto")?;
+    ctx.memory_mut(|memory| memory.request_focus(field));
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Text("rascunho invalido A".into())],
+    );
+
+    // Depois do rascunho, muda o layout de propósito: esconde o painel Eventos.
+    let before = app.panels.tree.clone();
+    app.hide_panel(Pane::Events);
+    frame(&mut app, &ctx, vec![]);
+    let moved = app.panels.tree.clone();
+    assert_ne!(moved, before);
+
+    // Edita o rascunho de novo: agora o texto é mais recente que o passo de layout.
+    let field = app.source_id.ok_or("editor de texto")?;
+    ctx.memory_mut(|memory| memory.request_focus(field));
+    frame(&mut app, &ctx, vec![egui::Event::Text(" mais".into())]);
+    let draft = app.source.clone();
+    let revision = app.editor.revision;
+    let (can_undo, _) = app.history_availability();
+
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    let noop = app.panels.tree == moved && app.source == draft && app.editor.revision == revision;
+    assert!(
+        !(can_undo && noop),
+        "T-55: Desfazer aparece habilitado (can_undo={can_undo}), mas Ctrl+Z não alterou layout, rascunho nem programa"
+    );
+    Ok(())
+}
