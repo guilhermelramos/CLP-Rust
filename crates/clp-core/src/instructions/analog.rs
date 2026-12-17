@@ -55,16 +55,21 @@ impl Instruction for Scale {
             numeric(ctx, self.high)?,
             numeric(ctx, self.input)?,
         );
-        let y = if !self.normalize {
-            low + x * (high - low)
-        } else if low != high {
-            (x - low) / (high - low)
-        } else {
-            ctx.memory.write(DIV_ZERO, Value::Bool(true))?;
-            0.0
-        };
         let output = self.output.resolve_address(ctx)?;
         let kind = output.area.kind();
+        if low >= high {
+            // Invalid range: ENO off and zero output, never a value from an inverted range.
+            if self.normalize && low == high {
+                ctx.memory.write(DIV_ZERO, Value::Bool(true))?;
+            }
+            ctx.memory.write(output, kind.zero())?;
+            return Ok(false);
+        }
+        let y = if !self.normalize {
+            low + x * (high - low)
+        } else {
+            (x - low) / (high - low)
+        };
         let (min, max) = match kind {
             DataType::Int => (i16::MIN as f64, i16::MAX as f64),
             DataType::DInt => (i32::MIN as f64, i32::MAX as f64),
