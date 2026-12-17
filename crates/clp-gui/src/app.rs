@@ -52,7 +52,7 @@ enum Page {
     Ladder,
     Text,
 }
-#[derive(PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 enum ExerciseTab {
     Verify,
     Hunt,
@@ -185,6 +185,7 @@ pub struct Workbench {
     star_award: Option<StarAward>,
     verified_revision: Option<u64>,
     exercise_subtab: ExerciseTab,
+    scenario_check: Option<(u64, scenario_editor::ScenarioCheck)>,
     hunt: HuntSession,
     storage: Storage,
     recent_files: Vec<PathBuf>,
@@ -305,6 +306,7 @@ impl Workbench {
             star_award: None,
             verified_revision: None,
             exercise_subtab: ExerciseTab::Verify,
+            scenario_check: None,
             hunt: HuntSession::default(),
             storage: Storage::Disabled,
             recent_files: Vec::new(),

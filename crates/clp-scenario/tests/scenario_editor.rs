@@ -1,6 +1,6 @@
 use clp_plant::Fault;
 use clp_scenario::{
-    Action, Assertion, AssertionKind, Event, LESSONS, Project, Result, Scalar, Scenario,
+    Action, Assertion, AssertionKind, Event, LESSONS, Project, Result, Scalar, Scenario, Simulation,
 };
 
 #[test]
@@ -158,6 +158,145 @@ fn expressions_validate_without_running_the_scenario()
         return Err("unknown variable should fail".into());
     };
     let error = error.to_string();
+    assert!(error.contains("NAO_EXISTE"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn events_and_assertions_validate_against_the_simulation()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let project = Project::load(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/scenarios/motor.toml"),
+    )?;
+    let sim = Simulation::new(&project)?;
+    let set_start = Event {
+        at_ms: 100,
+        action: Action::Set,
+        target: "start".into(),
+        value: Some(Scalar::Boolean(true)),
+        fault: None,
+    };
+    sim.validate_event(&set_start)?;
+    let force_main = Event {
+        action: Action::Force,
+        target: "main".into(),
+        ..set_start.clone()
+    };
+    sim.validate_event(&force_main)?;
+    let release_main = Event {
+        action: Action::Release,
+        target: "main".into(),
+        value: None,
+        fault: None,
+        ..set_start.clone()
+    };
+    sim.validate_event(&release_main)?;
+    let set_main = Event {
+        action: Action::Set,
+        target: "main".into(),
+        ..set_start.clone()
+    };
+    let Err(error) = sim.validate_event(&set_main) else {
+        return Err("SET on an output actuator must be rejected".into());
+    };
+    assert!(
+        error.to_string().contains("SET inválido em main"),
+        "{error}"
+    );
+    let set_sensor = Event {
+        target: "running".into(),
+        ..set_start.clone()
+    };
+    let Err(error) = sim.validate_event(&set_sensor) else {
+        return Err("SET on a sensor port must be rejected".into());
+    };
+    assert!(
+        error.to_string().contains("não é um comando da planta"),
+        "{error}"
+    );
+    let unknown = Event {
+        target: "NAO_EXISTE".into(),
+        ..set_start.clone()
+    };
+    assert!(sim.validate_event(&unknown).is_err());
+    let wrong_type = Event {
+        value: Some(Scalar::Integer(1)),
+        ..set_start.clone()
+    };
+    assert!(sim.validate_event(&wrong_type).is_err());
+
+    let fault_thermal = Event {
+        at_ms: 300,
+        action: Action::Fault,
+        target: "thermal".into(),
+        value: None,
+        fault: Some(Fault::Overload),
+    };
+    sim.validate_event(&fault_thermal)?;
+    let clear_thermal = Event {
+        action: Action::Clear,
+        fault: None,
+        ..fault_thermal.clone()
+    };
+    sim.validate_event(&clear_thermal)?;
+    let bad_power_fault = Event {
+        target: "power".into(),
+        fault: Some(Fault::Overload),
+        ..fault_thermal.clone()
+    };
+    assert!(sim.validate_event(&bad_power_fault).is_err());
+    let power_loss = Event {
+        target: "power".into(),
+        fault: Some(Fault::PowerLoss),
+        ..fault_thermal.clone()
+    };
+    sim.validate_event(&power_loss)?;
+
+    // Internal writable memory accepts SET, but forcing it fails at runtime.
+    let mut with_marker = project.clone();
+    with_marker.tags.insert("AUX".into(), "M0.0".into());
+    with_marker.scenarios[0]
+        .tags
+        .insert("AUX".into(), "M0.0".into());
+    let sim = Simulation::new(&with_marker)?;
+    let set_aux = Event {
+        target: "AUX".into(),
+        value: Some(Scalar::Boolean(true)),
+        ..set_start.clone()
+    };
+    sim.validate_event(&set_aux)?;
+    let force_aux = Event {
+        action: Action::Force,
+        ..set_aux.clone()
+    };
+    let Err(error) = sim.validate_event(&force_aux) else {
+        return Err("forcing internal memory must be rejected".into());
+    };
+    assert!(error.to_string().contains("Somente E/S"), "{error}");
+
+    let ok = Assertion {
+        kind: AssertionKind::At,
+        at_ms: Some(100),
+        expr: "KM == true".into(),
+        message: String::new(),
+        hints: vec![],
+    };
+    ok.validate_expression(&sim)?;
+    let bad_syntax = Assertion {
+        expr: "KM &&".into(),
+        ..ok.clone()
+    };
+    assert!(bad_syntax.validate_expression(&sim).is_err());
+    let bad_name = Assertion {
+        expr: "NAO_EXISTE == true".into(),
+        ..ok
+    };
+    let error = bad_name
+        .validate_expression(&sim)
+        .err()
+        .ok_or("unknown variable must be rejected")?
+        .to_string();
     assert!(error.contains("NAO_EXISTE"), "{error}");
     Ok(())
 }

@@ -166,6 +166,11 @@ impl Assertion {
         Ok(())
     }
 
+    /// Checks the expression syntax and names against a prepared simulation.
+    pub fn validate_expression(&self, sim: &Simulation) -> Result<()> {
+        assertions::Expr::parse(&self.expr, sim).map(|_| ())
+    }
+
     /// How many hint tiers exist. A plain `message` counts as a single tier.
     pub fn hint_levels(&self) -> usize {
         if self.hints.is_empty() {
@@ -255,7 +260,7 @@ impl Scenario {
         scenario.validate()?;
         let sim = Simulation::new(project)?;
         for assertion in &scenario.assertions {
-            assertions::Expr::parse(&assertion.expr, &sim)?;
+            assertion.validate_expression(&sim)?;
         }
         Ok(())
     }

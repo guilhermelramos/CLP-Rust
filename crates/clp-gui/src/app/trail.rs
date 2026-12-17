@@ -2,6 +2,14 @@ use super::*;
 use clp_ladder::{ProgramMetrics, program_metrics_with_udts};
 use clp_scenario::hunt::{Hunt, Verdict};
 
+fn small_button_width(ui: &Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, ui.visuals().text_color());
+    galley.size().x + 2.0 * ui.spacing().button_padding.x + 8.0
+}
+
 /// Evaluation summary for a passing exercise submission using N6 metrics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct StarAward {
@@ -141,12 +149,15 @@ impl Workbench {
 
     pub(super) fn verify_exercise(&mut self) {
         self.reveal(Pane::Exercise);
-        self.exercise_subtab = ExerciseTab::Verify;
         self.clear_verification();
         if !self.commit_text() {
             return;
         }
         let result = clp_scenario::verify(&self.editor.project);
+        // Keep the scenario editor open when verification fails so its inline errors stay visible.
+        if !(result.is_err() && self.exercise_subtab == ExerciseTab::Scenario) {
+            self.exercise_subtab = ExerciseTab::Verify;
+        }
         self.report = self.record_result(result);
         self.verified_revision = Some(self.editor.revision);
         self.advance_tutorial(TutorialStep::Verify);
@@ -257,7 +268,7 @@ impl Workbench {
 
     pub(super) fn exercise_and_hunt_ui(&mut self, ui: &mut Ui) {
         let p = palette(ui);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if tab(
                 ui,
                 self.exercise_subtab == ExerciseTab::Verify,
@@ -276,16 +287,21 @@ impl Workbench {
             if tab(ui, self.exercise_subtab == ExerciseTab::Scenario, "Cenário") {
                 self.exercise_subtab = ExerciseTab::Scenario;
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if !self.is_free_project()
-                    && ui
-                        .small_button("Mini-aula")
-                        .on_hover_text("Explicação rápida desta planta e desafio de 1 passo")
-                        .clicked()
+            if !self.is_free_project() {
+                let mini_width = small_button_width(ui, "Mini-aula");
+                let spacing = ui.spacing().item_spacing.x;
+                let remaining = ui.available_size_before_wrap().x;
+                if remaining > mini_width + spacing {
+                    ui.add_space(remaining - mini_width - spacing);
+                }
+                if ui
+                    .small_button("Mini-aula")
+                    .on_hover_text("Explicação rápida desta planta e desafio de 1 passo")
+                    .clicked()
                 {
                     self.start_current_plant_mini_lesson();
                 }
-            });
+            }
         });
         ui.separator();
         match self.exercise_subtab {

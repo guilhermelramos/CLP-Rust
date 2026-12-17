@@ -98,21 +98,75 @@ fn fault_options(target: &str, ports: &[Port]) -> Vec<(Fault, String)> {
         .collect()
 }
 
+fn target_allowed(action: Action, project: &Project, ports: &[Port], target: &str) -> bool {
+    if target.is_empty() {
+        return false;
+    }
+    match action {
+        Action::Fault | Action::Clear => {
+            target == "power" || ports.iter().any(|port| port.name == target)
+        }
+        Action::Set | Action::Force | Action::Release => {
+            if let Some(port) = ports.iter().find(|port| port.name == target) {
+                return match action {
+                    Action::Set => port.direction == Direction::Control,
+                    _ => true,
+                };
+            }
+            let Ok(address) =
+                clp_ladder::resolve_typed(&project.profile, &project.tags, &project.udts, target)
+            else {
+                return false;
+            };
+            // `Simulation::event` resolves a port by its address too; SET routes wired inputs
+            // through the plant command table, so sensors and actuators are not settable.
+            for port in ports {
+                let wired = project.wiring.get(port.name).and_then(|token| {
+                    clp_ladder::resolve_typed(&project.profile, &project.tags, &project.udts, token)
+                        .ok()
+                });
+                if wired == Some(address) {
+                    return match action {
+                        Action::Set => port.direction == Direction::Control,
+                        _ => true,
+                    };
+                }
+            }
+            match action {
+                Action::Set => {
+                    address.area.is_input()
+                        || (address.area.writable() && !address.area.is_output())
+                }
+                _ => address.area.is_input() || address.area.is_output(),
+            }
+        }
+    }
+}
+
 fn event_targets(action: Action, project: &Project, ports: &[Port]) -> Vec<String> {
     let mut targets: Vec<String> = Vec::new();
     let mut push = |name: &str| {
-        if !name.is_empty() && !targets.iter().any(|t| t == name) {
+        if !name.is_empty() && !targets.iter().any(|target| target == name) {
             targets.push(name.to_owned());
         }
     };
-    for port in ports {
-        push(port.name);
-    }
     match action {
-        Action::Fault | Action::Clear => push("power"),
+        Action::Fault | Action::Clear => {
+            for port in ports {
+                push(port.name);
+            }
+            push("power");
+        }
         Action::Set | Action::Force | Action::Release => {
+            for port in ports {
+                if target_allowed(action, project, ports, port.name) {
+                    push(port.name);
+                }
+            }
             for tag in project.tags.keys() {
-                push(tag);
+                if target_allowed(action, project, ports, tag) {
+                    push(tag);
+                }
             }
         }
     }
@@ -128,19 +182,41 @@ fn new_event(scenario: &Scenario, ports: &[Port], project: &Project) -> Event {
         .map_or(100.min(scenario.duration_ms), |last| {
             last.saturating_add(500).min(scenario.duration_ms)
         });
-    let target = ports
+    if let Some(port) = ports
         .iter()
         .find(|port| port.direction == Direction::Control)
-        .or_else(|| ports.first());
-    let name = target.map_or_else(String::new, |port| port.name.to_owned());
-    let value = target
-        .map(|port| default_value(port.kind()))
-        .or_else(|| target_kind(project, ports, &name).map(default_value));
+    {
+        return Event {
+            at_ms,
+            action: Action::Set,
+            target: port.name.to_owned(),
+            value: Some(default_value(port.kind())),
+            fault: None,
+        };
+    }
+    if let Some(target) = event_targets(Action::Set, project, ports)
+        .into_iter()
+        .next()
+    {
+        let kind = target_kind(project, ports, &target).unwrap_or(DataType::Bool);
+        return Event {
+            at_ms,
+            action: Action::Set,
+            target,
+            value: Some(default_value(kind)),
+            fault: None,
+        };
+    }
+    let target = event_targets(Action::Force, project, ports)
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    let kind = target_kind(project, ports, &target).unwrap_or(DataType::Bool);
     Event {
         at_ms,
-        action: Action::Set,
-        target: name,
-        value: Some(value.unwrap_or(Scalar::Boolean(false))),
+        action: Action::Force,
+        target,
+        value: Some(default_value(kind)),
         fault: None,
     }
 }
@@ -155,8 +231,119 @@ fn new_assertion(scenario: &Scenario) -> Assertion {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct ScenarioCheck {
+    event_errors: Vec<Option<String>>,
+    assertion_errors: Vec<Option<String>>,
+    summary: Option<String>,
+    structural_ok: bool,
+}
+
+impl ScenarioCheck {
+    fn events_ok(&self) -> bool {
+        self.event_errors.iter().all(Option::is_none)
+    }
+}
+
+fn validation_simulation(project: &Project) -> clp_scenario::Result<Simulation> {
+    let mut base = project.clone();
+    let active = base.active;
+    if let Some(scenario) = base.scenarios.get_mut(active) {
+        scenario.events.clear();
+        scenario.assertions.clear();
+    }
+    Simulation::new(&base)
+}
+
+fn check_scenario(project: &Project) -> ScenarioCheck {
+    let scenario = match project.scenario() {
+        Ok(scenario) => scenario,
+        Err(error) => {
+            return ScenarioCheck {
+                event_errors: Vec::new(),
+                assertion_errors: Vec::new(),
+                summary: Some(error.to_string()),
+                structural_ok: false,
+            };
+        }
+    };
+    let structural = scenario.validate();
+    let structural_ok = structural.is_ok();
+    let mut summary = structural.err().map(|error| error.to_string());
+    let mut event_errors: Vec<Option<String>> = scenario
+        .events
+        .iter()
+        .map(|event| {
+            event
+                .validate(scenario.duration_ms)
+                .err()
+                .map(|error| error.to_string())
+        })
+        .collect();
+    let mut assertion_errors: Vec<Option<String>> = scenario
+        .assertions
+        .iter()
+        .map(|assertion| {
+            assertion
+                .validate(scenario.duration_ms)
+                .err()
+                .map(|error| error.to_string())
+        })
+        .collect();
+    match validation_simulation(project) {
+        Ok(sim) => {
+            for (index, event) in scenario.events.iter().enumerate() {
+                if event_errors[index].is_none()
+                    && let Err(error) = sim.validate_event(event)
+                {
+                    event_errors[index] = Some(error.to_string());
+                }
+            }
+            for (index, assertion) in scenario.assertions.iter().enumerate() {
+                if assertion_errors[index].is_none()
+                    && let Err(error) = assertion.validate_expression(&sim)
+                {
+                    assertion_errors[index] = Some(error.to_string());
+                }
+            }
+        }
+        Err(error) => {
+            if summary.is_none() {
+                summary = Some(error.to_string());
+            }
+        }
+    }
+    if summary.is_none() {
+        summary = event_errors
+            .iter()
+            .flatten()
+            .next()
+            .cloned()
+            .or_else(|| assertion_errors.iter().flatten().next().cloned());
+    }
+    ScenarioCheck {
+        event_errors,
+        assertion_errors,
+        summary,
+        structural_ok,
+    }
+}
+
 impl Workbench {
+    fn scenario_check(&mut self) -> ScenarioCheck {
+        let revision = self.editor.revision;
+        if let Some((cached, check)) = &self.scenario_check
+            && *cached == revision
+        {
+            return check.clone();
+        }
+        let check = check_scenario(&self.editor.project);
+        self.scenario_check = Some((revision, check.clone()));
+        check
+    }
+
     pub(super) fn scenario_tab_ui(&mut self, ui: &mut Ui, p: Palette) {
+        let check = self.scenario_check();
         let mut project = self.editor.project.clone();
         let active = project.active;
         if active >= project.scenarios.len() {
@@ -224,30 +411,37 @@ impl Workbench {
                 });
                 ui.add_space(2.0);
                 ui.horizontal_wrapped(|ui| {
-                    let can_verify = !scenario.assertions.is_empty();
+                    let can_verify =
+                        !scenario.assertions.is_empty() && check.summary.is_none();
                     let verify = ui
                         .add_enabled(can_verify, button("Verificar", LIVE))
                         .on_hover_text(if can_verify {
                             "Roda o cenário e mostra o resultado das verificações"
-                        } else {
+                        } else if scenario.assertions.is_empty() {
                             "Adicione ao menos uma verificação para usar Verificar"
+                        } else {
+                            "Corrija os erros do cenário para verificar"
                         });
                     if verify.clicked() {
                         request = ScenarioRequest::Verify;
                     }
-                    let can_play = !scenario.events.is_empty();
+                    let can_play = !scenario.events.is_empty()
+                        && check.structural_ok
+                        && check.events_ok();
                     let play = ui
                         .add_enabled(can_play, button("Reproduzir cenário", p.blue))
                         .on_hover_text(if can_play {
                             "Reinicia a simulação e aplica os eventos nos tempos definidos"
-                        } else {
+                        } else if scenario.events.is_empty() {
                             "Adicione ao menos um evento para reproduzir o cenário"
+                        } else {
+                            "Corrija os erros do cenário para reproduzir"
                         });
                     if play.clicked() {
                         request = ScenarioRequest::Play;
                     }
                 });
-                if let Err(error) = scenario.validate() {
+                if let Some(error) = &check.summary {
                     ui.colored_label(p.red, format!("Cenário incompleto: {error}"));
                 }
                 ui.separator();
@@ -507,8 +701,10 @@ impl Workbench {
                                         remove_event = Some(index);
                                     }
                                 });
-                                if let Err(error) = event.validate(duration) {
-                                    ui.colored_label(p.red, error.to_string());
+                                if let Some(error) =
+                                    check.event_errors.get(index).and_then(Option::as_deref)
+                                {
+                                    ui.colored_label(p.red, error);
                                 }
                             });
                     });
@@ -612,8 +808,12 @@ impl Workbench {
                                             .hint_text("Ex.: O motor deveria permanecer ligado."),
                                     );
                                 });
-                                if let Err(error) = assertion.validate(duration) {
-                                    ui.colored_label(p.red, error.to_string());
+                                if let Some(error) = check
+                                    .assertion_errors
+                                    .get(index)
+                                    .and_then(Option::as_deref)
+                                {
+                                    ui.colored_label(p.red, error);
                                 }
                             });
                     });
@@ -836,7 +1036,145 @@ mod tests {
         assert!(targets.contains(&"power".to_owned()));
         let set_targets = event_targets(Action::Set, project, &ports);
         assert!(set_targets.contains(&"start".to_owned()));
-        assert!(set_targets.contains(&"PUMP".to_owned()));
+        assert!(set_targets.contains(&"AUTO".to_owned()));
+        assert!(!set_targets.contains(&"PUMP".to_owned()));
+        assert!(!set_targets.contains(&"VALVE".to_owned()));
+        assert!(!set_targets.contains(&"LEVEL".to_owned()));
+        let force_targets = event_targets(Action::Force, project, &ports);
+        assert!(force_targets.contains(&"pump".to_owned()));
+        assert!(force_targets.contains(&"PUMP".to_owned()));
+        assert!(force_targets.contains(&"level".to_owned()));
+        assert!(!force_targets.contains(&"AUTO".to_owned()));
+        assert!(target_allowed(Action::Set, project, &ports, "start"));
+        assert!(!target_allowed(Action::Set, project, &ports, "pump"));
+        assert!(!target_allowed(Action::Set, project, &ports, "PUMP"));
+        assert!(target_allowed(Action::Force, project, &ports, "pump"));
+        Ok(())
+    }
+
+    fn texts(shapes: &[ClippedShape]) -> Vec<String> {
+        shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn has_text(shapes: &[ClippedShape], needle: &str) -> bool {
+        texts(shapes).iter().any(|text| text.contains(needle))
+    }
+
+    #[test]
+    fn invalid_expression_and_set_on_actuator_show_errors_inline() -> TestResult {
+        let project = new_project::template("siemens", "motor")?;
+        let mut app = Workbench::new(project)?;
+        app.reveal(Pane::Exercise);
+        app.exercise_subtab = ExerciseTab::Scenario;
+        let ctx = Context::default();
+        Workbench::configure(&ctx);
+        let assertion = Assertion {
+            kind: AssertionKind::At,
+            at_ms: Some(100),
+            expr: "MAIN &&".into(),
+            message: String::new(),
+            hints: vec![],
+        };
+        app.editor.change(|project, _| {
+            project.scenarios[0].assertions.push(assertion);
+            project.scenarios[0].events.push(Event {
+                at_ms: 100,
+                action: Action::Set,
+                target: "main".into(),
+                value: Some(Scalar::Boolean(true)),
+                fault: None,
+            });
+        });
+        let mut raw = tall_viewport();
+        for _ in 0..2 {
+            raw = tall_viewport();
+            let shapes = frame_shapes(&mut app, &ctx, raw.clone());
+            assert!(
+                has_text(&shapes, "Cenário incompleto"),
+                "{:?}",
+                texts(&shapes)
+            );
+            assert!(
+                has_text(&shapes, "Operando ausente"),
+                "{:?}",
+                texts(&shapes)
+            );
+            assert!(
+                has_text(&shapes, "SET inválido em main"),
+                "{:?}",
+                texts(&shapes)
+            );
+        }
+        app.editor.change(|project, _| {
+            project.scenarios[0].assertions[0].expr = "NAO_EXISTE == true".into();
+            project.scenarios[0].events[0].action = Action::Force;
+        });
+        let shapes = frame_shapes(&mut app, &ctx, raw.clone());
+        assert!(has_text(&shapes, "NAO_EXISTE"), "{:?}", texts(&shapes));
+        assert!(
+            !has_text(&shapes, "SET inválido em main"),
+            "{:?}",
+            texts(&shapes)
+        );
+        assert!(
+            has_text(&shapes, "Cenário incompleto"),
+            "{:?}",
+            texts(&shapes)
+        );
+
+        // Clicking Verificar through the workspace keeps the editor open on an invalid scenario.
+        app.verify_exercise();
+        assert_eq!(app.exercise_subtab, ExerciseTab::Scenario);
+        assert!(app.report.is_none());
+        app.editor.change(|project, _| {
+            project.scenarios[0].assertions[0].expr = "MAIN == false".into();
+        });
+        let shapes = frame_shapes(&mut app, &ctx, raw);
+        assert!(
+            !has_text(&shapes, "Cenário incompleto"),
+            "{:?}",
+            texts(&shapes)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn new_event_avoids_set_on_a_free_panel_actuator() -> TestResult {
+        let mut project = Project::free("Lâmpada", "siemens")?;
+        project.add_io(clp_plant::IoElement::new("lamp", clp_plant::IoKind::Lamp))?;
+        let mut app = Workbench::new(project)?;
+        let ports = app.sim.plant.ports().to_vec();
+        let scenario = app.editor.project.scenario()?.clone();
+        let event = new_event(&scenario, &ports, &app.editor.project);
+        assert_eq!(event.action, Action::Force);
+        assert_eq!(event.target, "lamp");
+        assert_eq!(event.value, Some(Scalar::Boolean(false)));
+        app.sim.validate_event(&event)?;
+        event.validate(scenario.duration_ms)?;
+        let targets = event_targets(Action::Set, &app.editor.project, &ports);
+        assert!(!targets.contains(&"lamp".to_owned()));
+        assert!(!targets.contains(&"LAMP".to_owned()));
+        let force_targets = event_targets(Action::Force, &app.editor.project, &ports);
+        assert!(force_targets.contains(&"lamp".to_owned()));
+        app.editor.change(|project, _| {
+            project.scenarios[0].events.push(event);
+        });
+        app.reveal(Pane::Exercise);
+        app.exercise_subtab = ExerciseTab::Scenario;
+        let ctx = Context::default();
+        Workbench::configure(&ctx);
+        let shapes = frame_shapes(&mut app, &ctx, tall_viewport());
+        assert!(
+            !has_text(&shapes, "Cenário incompleto"),
+            "{:?}",
+            texts(&shapes)
+        );
         Ok(())
     }
 }
