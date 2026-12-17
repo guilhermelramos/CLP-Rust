@@ -530,17 +530,31 @@ fn ladder_context_menu_fits_small_viewport() -> TestResult {
     for _ in 0..4 {
         frame(&mut app, &ctx, width, height, Some(insets), vec![]);
     }
+    // The bottom panel's minimum height can leave the second title under its splitter.
+    // Scroll 48 points so the menu would fit below the click on the full canvas,
+    // but has to move to stay inside the visible 800×518 slice.
+    wheel_at(
+        &mut app,
+        &ctx,
+        (width, height, Some(insets)),
+        content.center(),
+        -6.0,
+        8,
+    );
     let shapes = frame(&mut app, &ctx, width, height, Some(insets), vec![]);
-    // Right-click the second rung title/comment, near the bottom of the visible slice.
     let target = shapes
         .iter()
         .find_map(|item| match &item.shape {
             egui::Shape::Text(text) if text.galley.text().starts_with("Enche até") => {
-                Some(text.visual_bounding_rect().center())
+                let rect = text.visual_bounding_rect();
+                item.clip_rect
+                    .intersect(content)
+                    .contains_rect(rect)
+                    .then(|| rect.center())
             }
             _ => None,
         })
-        .ok_or("missing second rung comment")?;
+        .ok_or("second rung comment missing or clipped")?;
     assert!(
         target.y > content.center().y,
         "test precondition: click near the bottom of the visible area, got {target:?}"
@@ -1031,6 +1045,17 @@ fn fault_hunt_answer_controls_stay_visible_in_short_panels() -> TestResult {
             continue;
         }
         let shapes = frame(&mut app, &ctx, width, height, None, vec![]);
+        // The Plant pane also draws "Partida", sometimes outside its scroll area.
+        // Check the controls in the same scroll area as the unique answer button.
+        let Some(clip) = shapes.iter().find_map(|item| match &item.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Enviar diagnóstico" => {
+                Some(item.clip_rect)
+            }
+            _ => None,
+        }) else {
+            failures.push(format!("{width}x{height}: missing Enviar diagnóstico"));
+            continue;
+        };
         for label in [
             "Partida",
             "Travado em 0",
@@ -1038,20 +1063,16 @@ fn fault_hunt_answer_controls_stay_visible_in_short_panels() -> TestResult {
             "Revelar gabarito",
         ] {
             let found = shapes.iter().find_map(|item| match &item.shape {
-                egui::Shape::Text(t) if t.galley.text() == label => {
-                    Some((t.visual_bounding_rect(), item.clip_rect))
+                egui::Shape::Text(t) if item.clip_rect == clip && t.galley.text() == label => {
+                    Some(t.visual_bounding_rect())
                 }
                 _ => None,
             });
-            let Some((rect, clip)) = found else {
+            let Some(rect) = found else {
                 failures.push(format!("{width}x{height}: missing {label:?}"));
                 continue;
             };
-            if rect.left() < clip.left() - 0.5
-                || rect.right() > clip.right() + 0.5
-                || rect.top() < clip.top() - 0.5
-                || rect.bottom() > clip.bottom() + 0.5
-            {
+            if !clip.expand(0.5).contains_rect(rect) {
                 failures.push(format!(
                     "{width}x{height}: {label:?} {rect:?} is clipped by {clip:?}"
                 ));
