@@ -273,6 +273,9 @@ impl Workbench {
             if tab(ui, self.exercise_subtab == ExerciseTab::Hunt, hunt_title) {
                 self.exercise_subtab = ExerciseTab::Hunt;
             }
+            if tab(ui, self.exercise_subtab == ExerciseTab::Scenario, "Cenário") {
+                self.exercise_subtab = ExerciseTab::Scenario;
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if !self.is_free_project()
                     && ui
@@ -288,12 +291,18 @@ impl Workbench {
         match self.exercise_subtab {
             ExerciseTab::Verify => self.verify_tab_ui(ui, p),
             ExerciseTab::Hunt => self.hunt_tab_ui(ui, p),
+            ExerciseTab::Scenario => self.scenario_tab_ui(ui, p),
         }
     }
 
     fn verify_tab_ui(&mut self, ui: &mut Ui, p: Palette) {
-        if self.is_free_project() {
-            ui.label("Este projeto é livre. Abra Aprender → Trilha de aulas para praticar com exercícios e dicas.");
+        let has_assertions = self
+            .editor
+            .project
+            .scenario()
+            .is_ok_and(|scenario| !scenario.assertions.is_empty());
+        if !has_assertions {
+            ui.label("Este cenário ainda não tem verificações. Abra a aba Cenário para adicionar eventos e verificações ao seu projeto.");
             return;
         }
         ScrollArea::vertical()

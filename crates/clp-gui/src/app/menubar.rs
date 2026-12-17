@@ -696,6 +696,14 @@ impl Workbench {
             );
             ui.separator();
         }
+        self.command(
+            ui,
+            true,
+            "Cenário (eventos e verificações)",
+            "",
+            CommandAction::OpenScenarioEditor,
+        );
+        ui.separator();
         self.command(ui, true, "Desafios", "", CommandAction::Challenges);
         self.command(ui, true, "Caça-falhas", "", CommandAction::OpenFaultHunt);
         ui.separator();

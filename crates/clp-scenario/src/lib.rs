@@ -112,6 +112,23 @@ pub struct Event {
     pub fault: Option<Fault>,
 }
 
+impl Event {
+    /// Checks the time and the fields required by the action against the scenario duration.
+    pub fn validate(&self, duration_ms: u64) -> Result<()> {
+        if self.at_ms > duration_ms
+            || self.target.trim().is_empty()
+            || matches!(self.action, Action::Set | Action::Force) != self.value.is_some()
+            || (self.action == Action::Fault) != self.fault.is_some()
+        {
+            return Err(Error::Invalid(format!(
+                "Evento inválido em {} ms para '{}'",
+                self.at_ms, self.target
+            )));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssertionKind {
@@ -135,6 +152,20 @@ pub struct Assertion {
 }
 
 impl Assertion {
+    /// Checks the kind, the time and the expression against the scenario duration.
+    pub fn validate(&self, duration_ms: u64) -> Result<()> {
+        if self.at_ms.is_none() != (self.kind == AssertionKind::Always)
+            || self.at_ms.is_some_and(|t| t > duration_ms)
+            || self.expr.trim().is_empty()
+        {
+            return Err(Error::Invalid(format!(
+                "Tempo ou expressão inválida para '{}'",
+                self.expr
+            )));
+        }
+        Ok(())
+    }
+
     /// How many hint tiers exist. A plain `message` counts as a single tier.
     pub fn hint_levels(&self) -> usize {
         if self.hints.is_empty() {
@@ -205,27 +236,26 @@ impl Scenario {
             ));
         }
         for e in &self.events {
-            if e.at_ms > self.duration_ms
-                || e.target.trim().is_empty()
-                || matches!(e.action, Action::Set | Action::Force) != e.value.is_some()
-                || (e.action == Action::Fault) != e.fault.is_some()
-            {
-                return Err(Error::Invalid(format!(
-                    "Evento inválido em {} ms para '{}'",
-                    e.at_ms, e.target
-                )));
-            }
+            e.validate(self.duration_ms)?;
         }
         for a in &self.assertions {
-            if a.at_ms.is_none() != (a.kind == AssertionKind::Always)
-                || a.at_ms.is_some_and(|t| t > self.duration_ms)
-                || a.expr.trim().is_empty()
-            {
-                return Err(Error::Invalid(format!(
-                    "Tempo ou expressão inválida para '{}'",
-                    a.expr
-                )));
-            }
+            a.validate(self.duration_ms)?;
+        }
+        Ok(())
+    }
+
+    /// Serializes the scenario as a TOML file that [`Scenario::parse`] reads back.
+    pub fn to_toml(&self) -> Result<String> {
+        toml::to_string_pretty(self).map_err(|e| Error::Invalid(e.to_string()))
+    }
+
+    /// Checks the assertions' expressions against the project without running the whole scenario.
+    pub fn validate_expressions(project: &Project) -> Result<()> {
+        let scenario = project.scenario()?;
+        scenario.validate()?;
+        let sim = Simulation::new(project)?;
+        for assertion in &scenario.assertions {
+            assertions::Expr::parse(&assertion.expr, &sim)?;
         }
         Ok(())
     }

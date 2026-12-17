@@ -73,7 +73,9 @@ END()
 
 ## Criar um cenário
 
-Copie [motor.toml](../examples/scenarios/motor.toml) ao lado do original e mantenha o programa indicado ou crie outro arquivo `.ld`. Os caminhos do programa e de um perfil TOML personalizado são relativos à pasta do cenário. Para testar um programa com tags, rode `cargo run -p clp-cli -- run examples/scenarios/motor.toml --no-trace` com o nome da cópia.
+Na bancada, abra o painel **Exercício** e a aba **Cenário** para montar o roteiro sem editar arquivos: ali você escolhe a duração, a seed, os eventos (`set`, `force`, `release`, `fault`, `clear`) e as verificações (`at`, `always`, `by`) do cenário ativo, com listas para ação, alvo, falha e valor conforme o tipo da porta. O conteúdo fica no projeto salvo em `.ron`, e os botões **Reproduzir cenário** e **Verificar** rodam o que está na tela.
+
+Para criar um cenário em arquivo TOML, copie [motor.toml](../examples/scenarios/motor.toml) ao lado do original e mantenha o programa indicado ou crie outro arquivo `.ld`. Os caminhos do programa e de um perfil TOML personalizado são relativos à pasta do cenário. Para testar um programa com tags, rode `cargo run -p clp-cli -- run examples/scenarios/motor.toml --no-trace` com o nome da cópia.
 
 | Campo | Uso |
 | --- | --- |

@@ -2615,6 +2615,7 @@ pub(super) fn feature_for_command(action: &palette::CommandAction) -> Option<&'s
         C::StartTour(_) => Some("tours_guiados"),
         C::StartCurrentMiniLesson => Some("mini_aula_planta"),
         C::OpenFaultHunt => Some("caca_falhas"),
+        C::OpenScenarioEditor => Some("painel_exercicio"),
         C::InsertOp(_) => None,
         C::Branch => Some("ramo_paralelo"),
         C::AddRung => Some("nova_rede"),

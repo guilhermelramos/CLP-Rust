@@ -33,6 +33,7 @@ mod palette;
 mod panels;
 mod plant_zoom;
 mod process;
+mod scenario_editor;
 #[cfg(not(target_arch = "wasm32"))]
 mod share;
 mod shortcuts;
@@ -55,6 +56,7 @@ enum Page {
 enum ExerciseTab {
     Verify,
     Hunt,
+    Scenario,
 }
 
 struct BlockDialog {
