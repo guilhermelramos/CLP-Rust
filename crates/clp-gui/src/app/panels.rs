@@ -12,6 +12,8 @@ use egui_tiles::{
 use serde::{Deserialize, Serialize};
 
 mod drag;
+mod history;
+pub(super) use history::LayoutHistory;
 
 /// Key under which the layout is stored in the eframe storage.
 const LAYOUT_KEY: &str = "clpsim.panels.v1";
@@ -209,7 +211,20 @@ fn default_tree() -> Tree<Pane> {
     let root = tiles.insert_vertical_tile(vec![top, bottom]);
     set_shares(&mut tiles, top, &[(workspace, 0.68), (side, 0.32)]);
     set_shares(&mut tiles, root, &[(top, 0.74), (bottom, 0.26)]);
-    Tree::new(egui::Id::NULL.with("clpsim_panels"), root, tiles)
+    // Build the same tab containers the first frame would add. Restoring an already
+    // standard layout must not register as an edit just because the wrappers differ.
+    let mut tree = Tree::new(egui::Id::NULL.with("clpsim_panels"), root, tiles);
+    tree.simplify(&layout_options());
+    tree
+}
+
+fn layout_options() -> SimplificationOptions {
+    SimplificationOptions {
+        // Even a pane split out on its own keeps its title, close, minimize and drag handle.
+        prune_single_child_tabs: false,
+        all_panes_must_have_tabs: true,
+        ..SimplificationOptions::default()
+    }
 }
 
 fn set_shares(tiles: &mut Tiles<Pane>, container: TileId, shares: &[(TileId, f32)]) {
@@ -406,12 +421,21 @@ impl Workbench {
     }
 
     pub(super) fn hide_panel(&mut self, pane: Pane) {
-        self.panels.apply(Request::Hide(pane));
+        self.change_layout(Request::Hide(pane));
     }
 
     #[cfg(test)]
     pub(super) fn minimize_panel(&mut self, pane: Pane) {
-        self.panels.apply(Request::Minimize(pane));
+        self.change_layout(Request::Minimize(pane));
+    }
+
+    /// Opening a closed panel changes the layout, selecting a visible tab is navigation.
+    pub(super) fn show_panel(&mut self, pane: Pane) {
+        if self.panels.is_visible(pane) {
+            self.reveal(pane);
+        } else {
+            self.change_layout(Request::Reveal(pane));
+        }
     }
 
     /// Hides the panel when it is on screen, shows it otherwise.
@@ -419,12 +443,12 @@ impl Workbench {
         if self.panels.is_active(pane) {
             self.hide_panel(pane);
         } else {
-            self.reveal(pane);
+            self.show_panel(pane);
         }
     }
 
     pub(super) fn restore_default_layout(&mut self) {
-        self.panels.apply(Request::Restore);
+        self.change_layout(Request::Restore);
     }
 
     #[cfg(test)]
@@ -473,6 +497,7 @@ impl Workbench {
                         .is_some_and(|id| !saved.tree.is_visible(id))
             })
             .collect();
+        self.panel_history = LayoutHistory::default();
         self.panels = PanelLayout {
             tree: Some(saved.tree),
             minimized,
@@ -544,7 +569,7 @@ impl Workbench {
             };
             if ui.checkbox(&mut checked, title).changed() {
                 if checked {
-                    self.reveal(pane);
+                    self.show_panel(pane);
                 } else {
                     self.hide_panel(pane);
                 }
@@ -573,7 +598,7 @@ impl Workbench {
                     .on_hover_text("Clique para restaurar o painel")
                     .clicked()
                 {
-                    self.reveal(pane);
+                    self.show_panel(pane);
                 }
             }
         });
@@ -612,7 +637,7 @@ impl Workbench {
         self.panels.tree = Some(tree);
         self.panels.drain();
         for request in requests {
-            self.panels.apply(request);
+            self.change_layout(request);
         }
     }
 
@@ -807,14 +832,7 @@ impl Behavior<Pane> for Host<'_> {
     }
 
     fn simplification_options(&self) -> SimplificationOptions {
-        SimplificationOptions {
-            // A panel alone in its group keeps its title strip and its hide/minimize buttons.
-            prune_single_child_tabs: false,
-            // A panel split beside another one still gets a tab with its title, close,
-            // minimize and drag handle.
-            all_panes_must_have_tabs: true,
-            ..SimplificationOptions::default()
-        }
+        layout_options()
     }
 
     fn min_size(&self) -> f32 {

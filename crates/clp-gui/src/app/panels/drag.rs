@@ -7,6 +7,7 @@
 //! insertion map, hysteresis around zone edges, a panel ghost pinned to the pointer, and a preview
 //! rectangle that is exactly the destination rectangle for split drops. Escape cancels without
 //! touching the tree.
+use super::history::LayoutStep;
 use super::*;
 use eframe::egui::{
     Align2, Color32, CursorIcon, FontFamily, FontId, Id, Key, LayerId, Order, PointerButton, Pos2,
@@ -765,6 +766,16 @@ pub(super) fn apply_drop(tree: &mut Tree<Pane>, source: TileId, preview: DropPre
     match preview.kind {
         DropKind::Tab => {
             let index = preview.index.min(tabs.children.len());
+            // egui_tiles activates the source even on a drop into its original slot.
+            // Avoid changing the active tab and adding a phantom undo step in that case.
+            if tabs
+                .children
+                .iter()
+                .position(|&id| id == source)
+                .is_some_and(|from| index == from || index == from + 1)
+            {
+                return false;
+            }
             tree.move_tile_to_container(source, preview.target, index, false);
             true
         }
@@ -1170,6 +1181,21 @@ impl Host<'_> {
     /// Custom splitters: a 10 px grab area, live at the pointer, and per-panel minimum extents
     /// so dragging never collapses a pane to zero width or height.
     pub(super) fn handle_splitters(&mut self, ui: &mut Ui, tree: &mut Tree<Pane>) {
+        // Capture once on the first real motion. All intermediate frames are one edit.
+        let cancelled = ui.input(|i| i.key_pressed(Key::Escape));
+        if (cancelled || !ui.input(|i| i.pointer.primary_down()))
+            && let Some(mut before) = self.app.panel_history.resizing.take()
+        {
+            if cancelled {
+                before.restore(tree, &mut self.app.panels.minimized);
+                ui.ctx().stop_dragging();
+                ui.ctx().request_repaint();
+                return;
+            }
+            self.app
+                .panel_history
+                .record(before, tree, &self.app.panels.minimized);
+        }
         normalize_min_sizes(tree);
         if self.app.panels.drag_source.is_some() {
             return;
@@ -1189,6 +1215,9 @@ impl Host<'_> {
                 && let Some(pointer) =
                     ui.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.latest_pos()))
             {
+                if self.app.panel_history.resizing.is_none() {
+                    self.app.panel_history.resizing = Some(LayoutStep::capture(self.app, tree));
+                }
                 let pos = match splitter.dir {
                     egui_tiles::LinearDir::Horizontal => pointer.x,
                     egui_tiles::LinearDir::Vertical => pointer.y,
@@ -1249,11 +1278,18 @@ impl Host<'_> {
                 .panels
                 .drag_preview
                 .filter(|preview| preview_still_valid(tree, &self.tab_rects, source, *preview));
-            if let Some(preview) = preview
-                && apply_drop(tree, source, preview)
-            {
-                tree.simplify(&self.simplification_options());
-                tree.gc(self);
+            if let Some(preview) = preview {
+                let mut before = LayoutStep::capture(self.app, tree);
+                if apply_drop(tree, source, preview) {
+                    tree.simplify(&self.simplification_options());
+                    tree.gc(self);
+                    self.app
+                        .panel_history
+                        .record(before, tree, &self.app.panels.minimized);
+                } else {
+                    // A split may have detached the source before discovering an invalid parent.
+                    before.restore(tree, &mut self.app.panels.minimized);
+                }
             }
             self.app.panels.drag_source = None;
             self.app.panels.drag_released = false;

@@ -327,6 +327,7 @@ impl Workbench {
                         ui.ctx().request_repaint();
                     }
                     if output.response.changed() {
+                        self.panel_history.source_edited();
                         if self.playing || self.sim.plc.mode() != Mode::Program {
                             self.mode(Mode::Program);
                         }

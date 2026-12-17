@@ -247,7 +247,7 @@ id = "restaurar_layout"
 name = "Restaurar layout padrão"
 category = "Exibir"
 summary = "Volta todos os painéis ao arranjo original da bancada."
-description = "Desfaz a arrumação personalizada dos painéis e recria o layout padrão, com o editor à esquerda, a planta e as abas à direita e os monitores embaixo. Todos os painéis voltam ao lugar original, a faixa Minimizados é limpa e a Referência cruzada volta a ficar oculta. O programa e o projeto não são alterados. O comando fica em Exibir > Painéis e na paleta Ctrl+K."
+description = "Desfaz a arrumação personalizada dos painéis e recria o layout padrão, com o editor à esquerda, a planta e as abas à direita e os monitores embaixo. Todos os painéis voltam ao lugar original, a faixa Minimizados é limpa e a Referência cruzada volta a ficar oculta. O programa continua intacto. Se quiser recuperar a disposição anterior, pressione Ctrl+Z logo depois de restaurar o layout. Para desfazer apenas o último arraste, use Ctrl+Z diretamente."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Use Exibir > Painéis > Restaurar layout padrão ou procure o comando em Ctrl+K." },
 ]

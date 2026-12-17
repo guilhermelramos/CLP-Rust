@@ -89,14 +89,20 @@ fn overview(ui: &mut Ui, look: Look) {
 fn editing(ui: &mut Ui) {
     group(
         ui,
-        "Edição do Ladder",
+        "Edição do Ladder e dos painéis",
         [
             ("← ↑ ↓ →", "Mover a seleção"),
             ("Tab", "Completar o operando sugerido"),
         ]
         .into_iter()
         .chain(commands(&["Edição"]))
-        .chain([("Ctrl+Shift+Z", "Refazer alteração")]),
+        .chain([
+            ("Ctrl+Shift+Z", "Refazer alteração"),
+            (
+                "Após arrastar",
+                "Ctrl+Z desfaz e Ctrl+Y refaz o movimento do painel",
+            ),
+        ]),
     );
     group(
         ui,
