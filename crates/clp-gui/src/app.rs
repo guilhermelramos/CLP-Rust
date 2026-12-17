@@ -218,6 +218,7 @@ pub struct Workbench {
 
 impl Workbench {
     pub fn new(project: Project) -> clp_scenario::Result<Self> {
+        let project = challenge::adopt_legacy(project);
         let (mut sim, problem) = match Simulation::new(&project) {
             Ok(sim) => (sim, None),
             // A saved draft can contain a branch awaiting its second contact.

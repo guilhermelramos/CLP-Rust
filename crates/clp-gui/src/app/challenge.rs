@@ -24,13 +24,33 @@ pub(super) fn entries() -> &'static [Entry] {
     })
 }
 
-/// Which bundled challenge `project` was started from, if any. The starter project carries the
-/// challenge title and statement in its scenario, so a saved file is recognised too.
+/// Which bundled challenge `project` was started from, if any. The link lives in the project
+/// metadata (`challenge`) so editing the scenario name or statement keeps it; files saved before
+/// that field existed fall back to matching the original title and statement.
 pub(super) fn identify(project: &Project) -> Option<usize> {
+    if let Some(id) = project.challenge.as_deref()
+        && let Some(index) = entries().iter().position(|e| e.challenge.id == id)
+    {
+        return Some(index);
+    }
     let scenario = project.scenario().ok()?;
     entries()
         .iter()
         .position(|e| e.spec.title == scenario.name && e.spec.statement == scenario.description)
+}
+
+/// Stamps the challenge id on a project saved before the metadata field existed, so later edits
+/// to the scenario text do not unlink it either.
+pub(super) fn adopt_legacy(mut project: Project) -> Project {
+    if project.challenge.is_none()
+        && let Some(scenario) = project.scenario().ok()
+        && let Some(entry) = entries()
+            .iter()
+            .find(|e| e.spec.title == scenario.name && e.spec.statement == scenario.description)
+    {
+        project.challenge = Some(entry.challenge.id.to_owned());
+    }
+    project
 }
 
 /// Highest hint tier among the requirements that are still failing.
@@ -784,6 +804,50 @@ mod tests {
         app.select_challenge(other);
         app.sync_challenge_selection();
         assert_eq!(app.challenge.selected, other);
+        Ok(())
+    }
+
+    #[test]
+    fn editing_scenario_name_and_statement_keeps_the_challenge_linked_and_gradable() -> TestResult {
+        let mut app = iec_app()?;
+        let index = index_of("reversao")?;
+        app.open_challenge(index);
+        solve(&mut app, index)?;
+        app.editor.change(|project, _| {
+            project.scenarios[0].name = "Meu cenário".into();
+            project.scenarios[0].description = "Enunciado personalizado".into();
+        });
+        assert_eq!(app.active_challenge(), Some(index));
+        app.grade_challenge();
+        let graded = app.challenge.graded.as_ref().ok_or("sem resultado")?;
+        assert!(graded.outcome.solved(), "{}", graded.outcome.feedback);
+
+        // The link is saved with the project, even after the scenario text changed.
+        let saved = Project::parse_ron(&app.editor.project.to_ron()?)?;
+        assert_eq!(saved.scenarios[0].name, "Meu cenário");
+        assert_eq!(saved.challenge.as_deref(), Some("reversao"));
+        assert_eq!(identify(&saved), Some(index));
+        Ok(())
+    }
+
+    #[test]
+    fn a_legacy_saved_challenge_is_adopted_and_survives_text_edits() -> TestResult {
+        let index = index_of("partida_direta")?;
+        let mut starter = entries()[index].challenge.starter("iec")?;
+        starter.challenge = None;
+        let legacy_ron = starter.to_ron()?;
+        assert!(!legacy_ron.contains("challenge"), "{legacy_ron}");
+        let mut app = Workbench::new(Project::parse_ron(&legacy_ron)?)?;
+        assert_eq!(app.active_challenge(), Some(index));
+        assert_eq!(
+            app.editor.project.challenge.as_deref(),
+            Some("partida_direta")
+        );
+        app.editor.change(|project, _| {
+            project.scenarios[0].name = "Outro nome".into();
+            project.scenarios[0].description = "Outro enunciado".into();
+        });
+        assert_eq!(app.active_challenge(), Some(index));
         Ok(())
     }
 

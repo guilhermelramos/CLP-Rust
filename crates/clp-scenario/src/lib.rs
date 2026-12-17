@@ -362,6 +362,10 @@ pub struct Project {
     /// Field devices of a free project (`plant = "free"`); lessons have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel: Option<IoPanel>,
+    /// Bundled challenge this project was started from, if any. Kept out of the scenario text so
+    /// renaming the scenario does not unlink the challenge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub challenge: Option<String>,
 }
 
 impl Project {
@@ -376,6 +380,7 @@ impl Project {
             scenarios: vec![scenario],
             active: 0,
             panel: None,
+            challenge: None,
         }
     }
 
