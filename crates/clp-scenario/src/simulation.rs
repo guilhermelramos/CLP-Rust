@@ -3,7 +3,9 @@ use clp_core::{Address, Area, Mode, Outcome, Plc, ProcessImage, Value};
 use clp_ladder::{
     InternalInstances, Tags, compile_with_udts, resolve_typed, resolve_typed_with_index,
 };
-use clp_plant::{Direction, Engine, Fault, IoKind, IoPanel, Signals, Variation};
+use clp_plant::{
+    Direction, Engine, Fault, Interlock, IoKind, IoPanel, Signals, TerminalFault, Variation,
+};
 use clp_profiles::Profile;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,28 +51,23 @@ struct Blueprint {
     seed: u64,
     step_ms: u64,
     variation: Variation,
+    interlocks: Vec<Interlock>,
 }
 
 impl Blueprint {
     fn build(&self, panel: Option<&IoPanel>) -> Result<Engine> {
-        if self.plant == super::FREE {
+        let mut engine = if self.plant == super::FREE {
             let panel = panel.ok_or_else(|| {
                 Error::Invalid("O projeto livre precisa de um painel de E/S".into())
             })?;
-            Ok(Engine::free(
-                panel,
-                self.seed,
-                self.step_ms,
-                self.variation,
-            )?)
+            Engine::free(panel, self.seed, self.step_ms, self.variation)?
         } else {
-            Ok(Engine::builtin(
-                &self.plant,
-                self.seed,
-                self.step_ms,
-                self.variation,
-            )?)
+            Engine::builtin(&self.plant, self.seed, self.step_ms, self.variation)?
+        };
+        for rule in &self.interlocks {
+            engine.add_interlock(&rule.coil, &rule.series_nc)?;
         }
+        Ok(engine)
     }
 }
 
@@ -79,9 +76,12 @@ impl Simulation {
         Self::with_plant(project, project.engine()?)
     }
 
-    pub fn with_plant(project: &Project, plant: Engine) -> Result<Self> {
+    pub fn with_plant(project: &Project, mut plant: Engine) -> Result<Self> {
         let scenario = project.scenario()?;
         scenario.validate()?;
+        for rule in &scenario.interlocks {
+            plant.add_interlock(&rule.coil, &rule.series_nc)?;
+        }
         let profile = &project.profile;
         profile.validate()?;
         let compiled = compile_with_udts(&project.program, profile, &project.tags, &project.udts)?;
@@ -191,6 +191,7 @@ impl Simulation {
                 seed: scenario.seed,
                 step_ms: scenario.step_ms,
                 variation: scenario.variation,
+                interlocks: scenario.interlocks.clone(),
             },
         };
         sim.apply_initials(true)?;
@@ -455,6 +456,10 @@ impl Simulation {
         }
         self.read_inputs()?;
         self.write_outputs()
+    }
+
+    pub fn inject_terminal(&mut self, name: &str, fault: TerminalFault) -> Result<()> {
+        self.inject(name, fault.to_fault())
     }
 
     /// Advance intervening plant ticks before injecting a scripted event.
