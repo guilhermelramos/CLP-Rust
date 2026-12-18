@@ -5,10 +5,10 @@ instruction = "NORM_X"
 name = "Normalização (NORM_X)"
 category = "analog"
 summary = "Transforma um valor da faixa em uma fração de 0,0 a 1,0."
-description = "NORM_X recebe mínimo, valor, máximo e destino. Ela calcula quanto o valor está dentro da faixa e grava o resultado REAL no destino, onde o mínimo vira 0,0 e o máximo vira 1,0. Os limites e a entrada precisam ter o mesmo tipo numérico, como INT ou REAL. Se mínimo e máximo forem iguais, evita a divisão por zero gravando 0,0 e ligando $DIV0. A instrução não limita o resultado a 0,0 e 1,0 se o valor estiver fora dos extremos."
+description = "NORM_X recebe mínimo, valor, máximo e destino. Ela calcula quanto o valor está dentro da faixa e grava o resultado REAL no destino, onde o mínimo vira 0,0 e o máximo vira 1,0. Os limites e a entrada precisam ter o mesmo tipo numérico, como INT ou REAL. Se o mínimo for maior ou igual ao máximo, a faixa é inválida: o destino recebe 0,0 e o ENO é desligado; com mínimo e máximo iguais, $DIV0 também é ligado. A instrução não limita o resultado a 0,0 e 1,0 se o valor estiver fora dos extremos."
 common_errors = [
   "Passar entrada REAL com limites INT; os três precisam combinar.",
-  "Inverter mínimo e máximo e obter uma fração negativa.",
+  "Inverter mínimo e máximo esperando uma fração negativa: o bloco grava 0,0 e desliga o ENO.",
   "Esperar que valores fora da faixa sejam cortados automaticamente.",
 ]
 
@@ -82,11 +82,11 @@ instruction = "SCALE_X"
 name = "Escala (SCALE_X)"
 category = "analog"
 summary = "Transforma uma fração de 0,0 a 1,0 em um valor de faixa."
-description = "SCALE_X recebe mínimo, fração, máximo e destino. Ela multiplica a fração REAL pela largura da faixa e soma o mínimo, gravando o valor no destino com o mesmo tipo dos limites. A entrada precisa ser REAL, enquanto limites e destino podem ser INT, DINT ou REAL. O resultado é arredondado quando o destino é inteiro, e só depois disso é verificado se cabe: a fração pode sair de 0,0 a 1,0 e o valor bruto passar da faixa sem ligar $OVERFLOW se o arredondamento couber no destino."
+description = "SCALE_X recebe mínimo, fração, máximo e destino. Ela multiplica a fração REAL pela largura da faixa e soma o mínimo, gravando o valor no destino com o mesmo tipo dos limites. A entrada precisa ser REAL, enquanto limites e destino podem ser INT, DINT ou REAL. Se o mínimo for maior ou igual ao máximo, a faixa é inválida: o destino recebe zero e o ENO é desligado. O resultado é arredondado quando o destino é inteiro, e só depois disso é verificado se cabe: a fração pode sair de 0,0 a 1,0 e o valor bruto passar da faixa sem ligar $OVERFLOW se o arredondamento couber no destino."
 common_errors = [
   "Passar entrada INT; a fração do SCALE_X precisa ser REAL.",
   "Usar limites de tipos diferentes.",
-  "Inverter mínimo e máximo esperando limitar a saída.",
+  "Inverter ou igualar mínimo e máximo esperando uma faixa ao contrário: o bloco grava zero e desliga o ENO.",
 ]
 
 [[cards.inputs]]

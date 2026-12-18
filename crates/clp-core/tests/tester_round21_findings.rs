@@ -2,11 +2,8 @@
 //!
 //! A Siemens documenta ENO = 0 quando MIN >= MAX em SCALE_X e NORM_X. No simulador, o valor
 //! lógico devolvido por `Instruction::execute` é o ENO (é o que `LIMIT` já faz: com limites
-//! invertidos devolve `false`). Aqui os dois blocos devolvem `true` e ainda escrevem um valor
-//! calculado a partir de uma faixa inválida.
-//!
-//! Fica `#[ignore]` até a correção entrar; rode com:
-//! `cargo test -p clp-core --test tester_round21_findings -- --ignored`.
+//! invertidos devolve `false`). Corrigido em T-54: com MIN >= MAX os dois blocos devolvem
+//! `false` e gravam zero no destino, sem valor calculado a partir de uma faixa inválida.
 use clp_core::{
     Address, Area, Clock, Context, Error, Flow, Layout, Memory, Operand, Registry, Value,
 };
@@ -45,7 +42,6 @@ fn eno(name: &str, args: &[Operand]) -> Result<bool, Error> {
 
 /// T-54: MIN >= MAX é erro de parâmetro em SCALE_X/NORM_X (ENO = 0), não uma faixa ao contrário.
 #[test]
-#[ignore = "T-54: SCALE_X/NORM_X devolvem ENO=1 com MIN>=MAX, contradizendo a norma e a Siemens"]
 fn inverted_or_equal_limits_must_clear_eno() -> Result<(), Error> {
     let word = Address::new(Area::Word, 0);
     let real = Address::new(Area::Real, 0);
@@ -77,6 +73,16 @@ fn inverted_or_equal_limits_must_clear_eno() -> Result<(), Error> {
                 Operand::Literal(Value::Int(10)),
                 Operand::Literal(Value::Int(5)),
                 Operand::Literal(Value::Int(0)),
+                Operand::Ref(real),
+            ][..],
+        ),
+        (
+            "NORM_X igual",
+            "NORM_X",
+            &[
+                Operand::Literal(Value::Int(5)),
+                Operand::Literal(Value::Int(7)),
+                Operand::Literal(Value::Int(5)),
                 Operand::Ref(real),
             ][..],
         ),

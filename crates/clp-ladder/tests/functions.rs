@@ -111,6 +111,51 @@ fn limit_min_max_and_select() -> Result {
 }
 
 #[test]
+fn scale_and_normalize_reject_min_not_below_max() -> Result {
+    // Inverted or equal limits clear ENO, zero the destination and compute no invalid value.
+    let mut rig = Rig::new(
+        "SCALE_X(10,0.5,0,MW0) COIL(Q0.0)\n\
+         SCALE_X(5,0.5,5,MW1) COIL(Q0.1)\n\
+         SCALE_X(DINT#10,0.5,DINT#0,MD0) COIL(Q0.2)\n\
+         SCALE_X(10.0,0.5,5.0,MR0) COIL(Q0.3)\n\
+         NORM_X(10,5,0,MR1) COIL(Q0.4)\n\
+         SCALE_X(0,0.5,100,MW2) COIL(Q0.5)",
+    )?;
+    rig.write("MW0", Value::Int(123))?;
+    rig.write("MW1", Value::Int(123))?;
+    rig.write("MD0", Value::DInt(123))?;
+    rig.write("MR0", Value::Real(1.5))?;
+    rig.write("MR1", Value::Real(1.5))?;
+    rig.tick(&[])?;
+    assert_eq!(rig.read("MW0")?, Value::Int(0));
+    assert_eq!(rig.read("MW1")?, Value::Int(0));
+    assert_eq!(rig.read("MD0")?, Value::DInt(0));
+    assert_eq!(rig.read("MR0")?, Value::Real(0.0));
+    assert_eq!(rig.read("MR1")?, Value::Real(0.0));
+    for bit in 0..5 {
+        assert_eq!(
+            rig.read(&format!("Q0.{bit}"))?,
+            Value::Bool(false),
+            "Q0.{bit}"
+        );
+    }
+    assert_eq!(rig.read("Q0.5")?, Value::Bool(true));
+    assert_eq!(rig.read("MW2")?, Value::Int(50));
+    assert_eq!(rig.read("$DIV0")?, Value::Bool(false));
+    assert_eq!(rig.read("$OVERFLOW")?, Value::Bool(false));
+
+    // NORM_X with MIN == MAX also turns ENO off and zeroes OUT, and flags $DIV0.
+    let mut rig = Rig::new("NORM_X(5,7,5,MR1) COIL(Q0.4)")?;
+    rig.write("MR1", Value::Real(1.5))?;
+    rig.tick(&[])?;
+    assert_eq!(rig.read("MR1")?, Value::Real(0.0));
+    assert_eq!(rig.read("Q0.4")?, Value::Bool(false));
+    assert_eq!(rig.read("$DIV0")?, Value::Bool(true));
+    assert_eq!(rig.read("$OVERFLOW")?, Value::Bool(false));
+    Ok(())
+}
+
+#[test]
 fn square_root_and_power() -> Result {
     check(&[
         ("SQRT(16.0,MR0)", "MR0", Value::Real(4.0), false),

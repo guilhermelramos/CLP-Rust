@@ -50,6 +50,8 @@ Os tipos devem coincidir. `MOVE(1, MR0)` falha porque 1 é INT. Escreva `MOVE(1.
 | `SCALE_X(min,f,max,d)` | Escreve `min+f*(max-min)` no tipo dos limites |
 | `PID(sp,pv,kp,ki,kd,auto,manual,d [,min,max])` | `auto` é BOOL. Demais operandos são REAL. A saída padrão vai de 0 a 100 |
 
+Em `NORM_X` e `SCALE_X`, `min >= max` é faixa inválida: o destino recebe zero e o bloco devolve ENO falso; em `NORM_X` com `min = max`, `$DIV0` também é ligado.
+
 A continuidade anterior alimenta IN dos timers e a entrada de contagem dos contadores. Os blocos devolvem Q. Leia `T0.IN`, `T0.PT`, `T0.Q`, `T0.ET`, `C0.Q`, `C0.QU`, `C0.QD` e `C0.CV`. Use só uma instrução de contagem ou temporização por instância. PT é TIME e PV é INT. Use `T0` ou `C0` para ler Q.
 
 ### Fluxo de execução
