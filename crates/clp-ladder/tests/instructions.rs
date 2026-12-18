@@ -335,7 +335,14 @@ fn stop_run_preserves_forces_and_power_loss_keeps_only_retained_cells() -> Resul
     rig.tick(&[false])?;
     assert_eq!(rig.read("I0.0")?, Value::Bool(true));
     assert_eq!(rig.plc.memory.field(q)?, Value::Bool(false));
-    assert_eq!(rig.read("Q0.1")?, Value::Bool(false));
+    // The output force applies after the IR: NO(Q0.0) still sees the logic
+    // image written by the first rung, while the field of Q0.0 is forced off.
+    assert_eq!(rig.plc.memory.image(q)?, Value::Bool(true));
+    assert_eq!(rig.read("Q0.1")?, Value::Bool(true));
+    assert_eq!(
+        rig.plc.memory.field(rig.profile.address("Q0.1")?)?,
+        Value::Bool(true)
+    );
     rig.plc.set_mode(Mode::Stop)?;
     rig.plc.set_mode(Mode::Run)?;
     rig.tick(&[false])?;

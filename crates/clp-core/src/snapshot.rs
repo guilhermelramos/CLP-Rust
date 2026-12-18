@@ -172,8 +172,20 @@ impl Snapshot {
         self.memory.read(address)
     }
 
+    pub fn physical(&self, address: Address) -> Result<Value, Error> {
+        self.memory.physical(address)
+    }
+
+    pub fn effective(&self, address: Address) -> Result<Value, Error> {
+        self.memory.effective(address)
+    }
+
     pub fn forced(&self, address: Address) -> Option<Value> {
         self.memory.forced(address)
+    }
+
+    pub fn active_forces(&self) -> Vec<(Address, Value)> {
+        self.memory.active_forces()
     }
 }
 

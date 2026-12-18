@@ -204,6 +204,12 @@ impl Plc {
     pub fn mode(&self) -> Mode {
         self.mode
     }
+    pub fn active_forces(&self) -> Vec<(Address, Value)> {
+        self.memory.active_forces()
+    }
+    pub fn clear_forces(&mut self) {
+        self.memory.clear_forces();
+    }
     pub fn fault(&self) -> Option<&str> {
         self.fault.as_deref()
     }
@@ -482,8 +488,9 @@ impl Plc {
         self.suspended = false;
         // One microsecond per dispatch (including a network header).
         self.cost = self.cost.saturating_add(1);
+        let mut image = ProgramImage(&mut self.memory);
         let mut ctx = Context {
-            memory: &mut self.memory,
+            memory: &mut image,
             clock: self.clock,
             flow: Flow::Next,
             period_ms: self.timing.period_ms,
@@ -529,6 +536,17 @@ impl Plc {
         }
         self.finish_scan();
         Ok(Outcome::Complete)
+    }
+}
+
+struct ProgramImage<'a>(&'a mut Memory);
+
+impl ProcessImage for ProgramImage<'_> {
+    fn read(&self, a: Address) -> Result<Value, Error> {
+        self.0.logic_read(a)
+    }
+    fn write(&mut self, a: Address, value: Value) -> Result<(), Error> {
+        ProcessImage::write(self.0, a, value)
     }
 }
 
