@@ -2,11 +2,13 @@
 mod force;
 mod instructions;
 mod memory;
+mod metrics;
 mod runtime;
 mod snapshot;
 pub use force::*;
 pub use instructions::*;
 pub use memory::Memory;
+pub use metrics::*;
 pub use runtime::*;
 pub use snapshot::{Snapshot, SnapshotHistory};
 mod types;
