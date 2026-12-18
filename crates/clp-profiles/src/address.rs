@@ -32,6 +32,21 @@ enum Numbering {
 }
 
 impl Numbering {
+    fn matches_shape(self, text: &str) -> bool {
+        fn digits(text: &str) -> bool {
+            !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+        }
+        fn pair(text: &str, separator: char) -> bool {
+            text.split_once(separator)
+                .is_some_and(|(left, right)| digits(left) && digits(right))
+        }
+        match self {
+            Self::Decimal | Self::OneBased | Self::Octal => digits(text),
+            Self::Byte => pair(text, '.'),
+            Self::Slot => pair(text, '/'),
+        }
+    }
+
     fn parse(self, digits: &str) -> Option<usize> {
         fn unsigned(s: &str, base: u32) -> Option<usize> {
             if !s.bytes().all(|b| b.is_ascii_digit()) {
@@ -83,6 +98,19 @@ const BASES: [Area; 11] = [
     CounterQ,
 ];
 
+fn field_area(base: Area, suffix: &str) -> Option<Area> {
+    match (base, suffix) {
+        (TimerQ, "Q") => Some(TimerQ),
+        (TimerQ, "IN") => Some(TimerIn),
+        (TimerQ, "ET") => Some(TimerEt),
+        (TimerQ, "PT") => Some(TimerPt),
+        (CounterQ, "Q" | "QU") => Some(CounterQ),
+        (CounterQ, "CV") => Some(CounterCv),
+        (CounterQ, "QD") => Some(CounterDown),
+        _ => None,
+    }
+}
+
 impl Syntax {
     fn prefix(self, area: Area) -> Option<(&'static str, Numbering)> {
         use Numbering::*;
@@ -127,15 +155,8 @@ impl Profile {
                     let Some((digits, suffix)) = digits.split_once('.') else {
                         continue;
                     };
-                    let area = match (base, suffix) {
-                        (TimerQ, "Q") => TimerQ,
-                        (TimerQ, "IN") => TimerIn,
-                        (TimerQ, "ET") => TimerEt,
-                        (TimerQ, "PT") => TimerPt,
-                        (CounterQ, "Q" | "QU") => CounterQ,
-                        (CounterQ, "CV") => CounterCv,
-                        (CounterQ, "QD") => CounterDown,
-                        _ => continue,
+                    let Some(area) = field_area(base, suffix) else {
+                        continue;
                     };
                     (area, digits)
                 }
@@ -160,21 +181,38 @@ impl Profile {
         })
     }
 
-    /// True when `text` looks like an address attempt in this profile's syntax,
-    /// including addresses out of the configured memory range or with an invalid
-    /// index, so it is not mistaken for an undeclared symbolic tag.
+    fn matches_address_shape(&self, token: &str) -> bool {
+        BASES.iter().any(|&base| {
+            let Some((prefix, numbering)) = self.syntax.prefix(base) else {
+                return false;
+            };
+            let Some(rest) = token.strip_prefix(prefix) else {
+                return false;
+            };
+            if numbering.matches_shape(rest) {
+                return true;
+            }
+            if matches!(base, TimerQ | CounterQ)
+                && let Some((digits, suffix)) = rest.split_once('.')
+            {
+                return field_area(base, suffix).is_some() && numbering.matches_shape(digits);
+            }
+            false
+        })
+    }
+
+    /// True when `text` has the complete address shape of this profile: prefix,
+    /// numeric grammar with the profile's separators and, for timer/counter
+    /// addresses, an optional valid field suffix. Addresses outside the configured
+    /// memory range or with rejected index values (such as octal `X8`) are still
+    /// address-like, while trailing letters (`T1Done`, `M1Start`) are not, so they
+    /// can be reported as undeclared symbolic tags.
     pub fn is_address_like(&self, text: &str) -> bool {
         if self.parse_address_token(text).is_some() {
             return true;
         }
         let token = text.trim().to_ascii_uppercase();
-        BASES.iter().any(|&base| {
-            self.syntax.prefix(base).is_some_and(|(prefix, _)| {
-                token
-                    .strip_prefix(prefix)
-                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
-            })
-        })
+        self.matches_address_shape(&token)
     }
 
     pub fn format(&self, address: Address) -> String {

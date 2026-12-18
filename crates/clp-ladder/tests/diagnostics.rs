@@ -217,6 +217,71 @@ fn undeclared_tag_names_the_tag_and_rung_while_addresses_keep_range_errors() -> 
 }
 
 #[test]
+fn trailing_letter_tag_names_are_undeclared_in_every_profile() -> Result {
+    let cases: &[(&str, &[&str], &[&str])] = &[
+        (
+            "iec",
+            &["T1Done", "C5Count", "M1Start", "I0Ok"],
+            &["%QX99.0", "%MX0.8", "T9999", "C99.QU"],
+        ),
+        (
+            "siemens",
+            &["T1Done", "M1Start", "I0Ok", "C5Count"],
+            &["I99.0", "I0.8", "Q0.9", "T64.ET", "MW9999"],
+        ),
+        (
+            "slc",
+            &["T1Done", "C5Count", "M1Start", "I0Ok"],
+            &["I:0/99", "B3:0/16", "I:1.99", "T4:99.ET", "C5:0.QUX"],
+        ),
+        (
+            "mitsubishi",
+            &["X1Start", "M1Start", "T1Done", "C5Count", "D10Done"],
+            &["X8", "Y9", "X40", "D128", "T99.Q"],
+        ),
+        (
+            "clic",
+            &["I0Ok", "T1Done", "M1Start", "C5Count"],
+            &["I0", "Q5", "I99", "T0.ET", "C99"],
+        ),
+    ];
+    for &(id, names, addresses) in cases {
+        let p = Profile::builtin(id)?;
+        for name in names {
+            let diagram: clp_ladder::Diagram = format!("NO({name})").parse()?;
+            let issues = diagnose(&diagram, &p, &Tags::new());
+            let e = errors(&issues);
+            assert_eq!(e.len(), 1, "{id}: {name}: {issues:#?}");
+            assert!(
+                e[0].message.contains(name) && e[0].message.contains("não declarada"),
+                "{id}: {name}: {issues:#?}"
+            );
+            let error = compile(&diagram, &p, &Tags::new())
+                .err()
+                .ok_or_else(|| format!("{id}: compile accepted {name}"))?;
+            let message = error.to_string();
+            assert!(
+                message.starts_with("Rede 1:")
+                    && message.contains(name)
+                    && message.contains("não declarada"),
+                "{id}: {name}: {message}"
+            );
+        }
+        for address in addresses {
+            let diagram: clp_ladder::Diagram = format!("NO({address})").parse()?;
+            let issues = diagnose(&diagram, &p, &Tags::new());
+            let e = errors(&issues);
+            assert_eq!(e.len(), 1, "{id}: {address}: {issues:#?}");
+            assert!(
+                e[0].message.contains(address) && e[0].message.contains("Endereço"),
+                "{id}: {address}: {issues:#?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn jumps_without_labels_are_errors_and_labels_are_scoped() -> Result {
     let d = run("siemens", "NO(I0.0) JMP(Nowhere)\nCOIL(Q0.0)", &[])?;
     let e = errors(&d);

@@ -184,6 +184,119 @@ fn system_bits_complete_like_other_operands() -> Result {
 }
 
 #[test]
+fn every_valid_address_is_address_like_in_every_profile() -> Result {
+    for &(id, _) in clp_profiles::BUILTINS {
+        let p = Profile::builtin(id)?;
+        for address in p.memory.addresses() {
+            let text = p.format(address);
+            assert!(p.is_address_like(&text), "{id}: {text}");
+            assert!(
+                p.is_address_like(&text.to_ascii_lowercase()),
+                "{id}: lowercase {text}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn address_like_requires_the_exact_grammar_without_trailing_letters() -> Result {
+    let cases: &[(&str, &[&str], &[&str])] = &[
+        (
+            "iec",
+            &[
+                "%IX0.0", "%QX99.0", "%MX0.8", "%IW0", "%MW999", "T0", "T0.Q", "T0.ET", "C0.QU",
+                "C0.CV", "$FIRST",
+            ],
+            &[
+                "T1Done",
+                "C5Count",
+                "I0Ok",
+                "M1Start",
+                "X1Start",
+                "%IX0.0Done",
+                "%IW0Done",
+                "T0.QDone",
+                "T0.Done",
+                "%IX0",
+                "%IX0/0",
+            ],
+        ),
+        (
+            "siemens",
+            &[
+                "I0.0", "I99.0", "I0.8", "Q0.9", "M0.0", "AI0", "AQ0", "MW0", "MD0", "MR0", "MT0",
+                "T0", "C0", "T0.IN", "T0.Q", "C0.CV", "C0.QD", "C0.QU", "$ON",
+            ],
+            &[
+                "T1Done", "M1Start", "I0Ok", "C5Count", "X1Start", "MW10Done", "M0Done",
+                "T0.QDone", "T0.Done", "T1.Done", "I0", "I0/0",
+            ],
+        ),
+        (
+            "slc",
+            &[
+                "I:0/0", "I:0/99", "O:0/15", "B3:0/16", "I:1.0", "I:1.99", "O:1.0", "N7:0", "L9:0",
+                "F8:0", "ST10:0", "T4:0", "C5:0", "T4:0.Q", "T4:0.ET", "C5:0.QU", "C5:0.QD",
+                "$CLK10",
+            ],
+            &[
+                "C5Count",
+                "I0Ok",
+                "T1Done",
+                "M1Start",
+                "X1Start",
+                "B3:0/1Done",
+                "T4:0Done",
+                "T4:0.QDone",
+                "I:1.0Done",
+                "I:1.Done",
+                "I:0",
+                "C5:0.QUX",
+            ],
+        ),
+        (
+            "mitsubishi",
+            &[
+                "X0", "X10", "X8", "Y9", "X40", "M0", "AI0", "AO0", "D0", "DD0", "R0", "TM0", "T0",
+                "C0", "T0.ET", "C0.QD", "D128", "$DIV0",
+            ],
+            &[
+                "X1Start", "M1Start", "T1Done", "C5Count", "D10Done", "DD10Done", "I0Ok", "X10.0",
+                "X1.0Done", "T0.QDone", "T0.Done", "T0.QU",
+            ],
+        ),
+        (
+            "clic",
+            &[
+                "I1", "I0", "I9", "Q4", "Q5", "M1", "AI1", "AQ1", "W1", "D1", "R1", "TM1", "T1",
+                "C1", "T0", "T1.Q", "C1.QU", "$CLK2",
+            ],
+            &[
+                "I0Ok", "T1Done", "M1Start", "C5Count", "D1Done", "X1Start", "T1.QDone", "T1.Done",
+                "C1.QX",
+            ],
+        ),
+    ];
+    for &(id, addresses, names) in cases {
+        let p = Profile::builtin(id)?;
+        for text in addresses {
+            assert!(
+                p.is_address_like(text),
+                "{id}: {text} should be address-like"
+            );
+        }
+        for text in names {
+            assert!(
+                !p.is_address_like(text),
+                "{id}: {text} should not be address-like"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn every_prefix_of_a_valid_address_is_incomplete_or_valid() -> Result {
     for &(id, _) in clp_profiles::BUILTINS {
         let p = Profile::builtin(id)?;
