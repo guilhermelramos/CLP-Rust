@@ -110,10 +110,10 @@ impl Syntax {
 }
 
 impl Profile {
-    pub fn address(&self, text: &str) -> Result<Address, Error> {
+    fn parse_address_token(&self, text: &str) -> Option<(Area, usize)> {
         let token = text.to_ascii_uppercase();
         if let Some(index) = SYSTEM_BITS.iter().position(|&name| name == token) {
-            return Ok(Address::new(System, index));
+            return Some((System, index));
         }
         for base in BASES {
             let Some((prefix, numbering)) = self.syntax.prefix(base) else {
@@ -141,15 +141,39 @@ impl Profile {
                 }
                 _ => (base, digits),
             };
-            if let Some(index) = numbering.parse(digits)
-                && index < self.memory.count(area)
-            {
-                return Ok(Address::new(area, index));
+            if let Some(index) = numbering.parse(digits) {
+                return Some((area, index));
             }
+        }
+        None
+    }
+
+    pub fn address(&self, text: &str) -> Result<Address, Error> {
+        if let Some((area, index)) = self.parse_address_token(text)
+            && index < self.memory.count(area)
+        {
+            return Ok(Address::new(area, index));
         }
         Err(Error::Address {
             address: text.into(),
             profile: self.name.clone(),
+        })
+    }
+
+    /// True when `text` looks like an address attempt in this profile's syntax,
+    /// including addresses out of the configured memory range or with an invalid
+    /// index, so it is not mistaken for an undeclared symbolic tag.
+    pub fn is_address_like(&self, text: &str) -> bool {
+        if self.parse_address_token(text).is_some() {
+            return true;
+        }
+        let token = text.trim().to_ascii_uppercase();
+        BASES.iter().any(|&base| {
+            self.syntax.prefix(base).is_some_and(|(prefix, _)| {
+                token
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+            })
         })
     }
 
