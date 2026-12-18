@@ -103,7 +103,7 @@ Na seção de tipos personalizados da aba **Tags**, crie estruturas reutilizáve
 
 A barra de status exibe continuamente o indicador clicável **`Erros N · Avisos N`**. Clicar nele ou pressionar **Ctrl+8** alterna o painel acoplável **Diagnósticos**, que analisa o programa em segundo plano sem travar a digitação:
 
-- **Erros** (bloqueiam a compilação): sintaxe Ladder, endereço inválido ou fora do perfil, tag/campo/tipo desconhecido, instrução indisponível no perfil, `JMP` sem rótulo no mesmo corpo e `CALL` para sub-rotina inexistente.
+- **Erros** (bloqueiam a compilação): sintaxe Ladder, endereço inválido ou fora do perfil, tag não declarada (a mensagem nomeia a tag, aponta a rede e sugere declará-la), tag/campo/tipo desconhecido, instrução indisponível no perfil, `JMP` sem rótulo no mesmo corpo e `CALL` para sub-rotina inexistente.
 - **Avisos** (não bloqueiam, mas apontam riscos comuns): **bobina duplicada** no mesmo endereço, **tag declarada sem uso**, endereço **lido e nunca escrito** e endereço **escrito e nunca lido** (respeitando entradas somente leitura, saídas físicas e instâncias de timer/contador).
 
 Clicar em um item associado a uma rede ou linha leva diretamente à rede correspondente na aba **Ladder** ou posiciona o cursor na linha exata da aba **Texto**; avisos globais sem rede ou linha definida (como uma tag sem uso) apenas ficam destacados no painel.

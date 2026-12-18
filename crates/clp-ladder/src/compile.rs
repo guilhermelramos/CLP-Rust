@@ -29,6 +29,17 @@ pub struct Compiled {
     pub internal_instances: InternalInstances,
 }
 
+fn undeclared_tag_message(tag: &str) -> String {
+    format!("Tag '{tag}' não declarada: operando inválido. Declare a tag na tabela de tags.")
+}
+
+fn undeclared_tag_name<'a>(profile: &Profile, token: &'a str) -> Option<&'a str> {
+    if profile.is_address_like(token) || !token.split('.').all(identifier) {
+        return None;
+    }
+    token.split('.').next()
+}
+
 fn resolve_scalar_with(
     profile: &Profile,
     tags: &Tags,
@@ -60,6 +71,9 @@ fn resolve_scalar_with(
         if let Some(base) = tags.get(tag) {
             return Ok(profile.address(&format!("{base}.{field}"))?);
         }
+    }
+    if let Some(tag) = undeclared_tag_name(profile, token) {
+        return Err(Error::Invalid(undeclared_tag_message(tag)));
     }
     Ok(profile.address(token)?)
 }
@@ -1166,6 +1180,9 @@ impl Compiler<'_> {
                     .address(&format!("{base}.{field}"))
                     .map_err(|e| self.error(format!("{tag}.{field}: {e}")));
             }
+        }
+        if let Some(tag) = undeclared_tag_name(self.profile, token) {
+            return Err(self.error(undeclared_tag_message(tag)));
         }
         self.profile.address(token).map_err(|e| self.error(e))
     }

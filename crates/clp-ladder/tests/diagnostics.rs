@@ -177,6 +177,46 @@ fn invalid_tag_definition_is_a_single_error() -> Result {
 }
 
 #[test]
+fn undeclared_tag_names_the_tag_and_rung_while_addresses_keep_range_errors() -> Result {
+    let p = Profile::builtin("siemens")?;
+    let diagram = "NO(I0.0) COIL(Q0.0)\nNO(START) COIL(Q0.1)".parse()?;
+    let error = compile(&diagram, &p, &Tags::new())
+        .err()
+        .ok_or("compile accepted undeclared tag")?;
+    let message = error.to_string();
+    assert!(message.starts_with("Rede 2:"), "{message}");
+    assert!(
+        message.contains("'START'") && message.contains("não declarada"),
+        "{message}"
+    );
+    assert!(message.contains("Declare a tag"), "{message}");
+
+    let out_of_range = run("siemens", "NO(I99.0) COIL(Q0.0)", &[])?;
+    let e = errors(&out_of_range);
+    assert_eq!(e.len(), 1, "{out_of_range:#?}");
+    assert!(
+        e[0].message.contains("I99.0") && e[0].message.contains("fora da faixa"),
+        "{out_of_range:#?}"
+    );
+
+    // A malformed address is still reported as an address, not as a tag.
+    let malformed = run("mitsubishi", "NO(X8) COIL(Y0)", &[])?;
+    let e = errors(&malformed);
+    assert_eq!(e.len(), 1, "{malformed:#?}");
+    assert!(e[0].message.contains("Endereço 'X8'"), "{malformed:#?}");
+
+    // An undeclared qualified name blames the tag base, not the field.
+    let qualified = run("siemens", "NO(Motor.Run) COIL(Q0.0)", &[])?;
+    let e = errors(&qualified);
+    assert_eq!(e.len(), 1, "{qualified:#?}");
+    assert!(
+        e[0].message.contains("'Motor'") && e[0].message.contains("não declarada"),
+        "{qualified:#?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn jumps_without_labels_are_errors_and_labels_are_scoped() -> Result {
     let d = run("siemens", "NO(I0.0) JMP(Nowhere)\nCOIL(Q0.0)", &[])?;
     let e = errors(&d);
