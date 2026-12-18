@@ -310,6 +310,53 @@ impl Simulation {
         self.write_outputs()
     }
 
+    /// Replaces the compiled program between two scans in RUN, keeping the
+    /// plant, wiring, process image, forces, clock and retained values. Only
+    /// the program (and symbol declarations used by it) may differ; a changed
+    /// profile, plant or wiring is refused so the live process stays the same.
+    pub fn hot_swap(&mut self, project: &Project) -> Result<()> {
+        if project.profile != self.profile {
+            return Err(Error::Invalid(
+                "Hot-swap exige o mesmo perfil do CLP".into(),
+            ));
+        }
+        if project.scenario()?.plant != self.blueprint.plant
+            || project.wiring.len() != self.links.len()
+        {
+            return Err(Error::Invalid(
+                "Hot-swap não altera a planta nem a fiação".into(),
+            ));
+        }
+        for (name, &address) in &self.links {
+            let token = project
+                .wiring
+                .get(name)
+                .ok_or_else(|| Error::Invalid(format!("Falta ligar a porta '{name}'")))?;
+            if resolve_typed(&self.profile, &project.tags, &project.udts, token)? != address {
+                return Err(Error::Invalid(format!(
+                    "Hot-swap não altera a fiação da porta '{name}'"
+                )));
+            }
+        }
+        let compiled = compile_with_udts(
+            &project.program,
+            &self.profile,
+            &project.tags,
+            &project.udts,
+        )?;
+        self.plc.hot_swap(compiled.program)?;
+        self.internal_instances = compiled.internal_instances;
+        self.warnings = compiled.warnings;
+        self.tags = project.tags.clone();
+        self.udts = project.udts.clone();
+        let mut used = compiled.addresses;
+        used.extend(self.links.values().copied());
+        used.extend(self.retained.iter().copied());
+        used.extend(self.initials.iter().map(|(address, _)| *address));
+        self.used = used;
+        Ok(())
+    }
+
     /// Every position of the selector switch that `port` belongs to, `port` included; empty when
     /// the port is not a selector position. This is the one place that knows which ports are
     /// sibling positions: the Manual/Auto switch of the control panel lesson and each selector

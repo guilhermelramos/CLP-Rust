@@ -118,6 +118,16 @@ impl Memory {
         &self.forces
     }
 
+    /// Number of cells currently allocated for `area`.
+    pub(crate) fn capacity(&self, area: Area) -> usize {
+        self.banks[area as usize].len()
+    }
+
+    /// Whether `a` points inside an allocated cell bank.
+    pub(crate) fn contains(&self, a: Address) -> bool {
+        a.index < self.capacity(a.area)
+    }
+
     pub fn set_input(&mut self, a: Address, value: Value) -> Result<(), Error> {
         if !a.area.is_input() {
             return Err(Error::Invalid(
