@@ -311,7 +311,7 @@ impl Workbench {
     }
 }
 
-fn source_hash(source: &str) -> u64 {
+pub(super) fn source_hash(source: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     source.hash(&mut hasher);
     hasher.finish()

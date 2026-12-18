@@ -208,12 +208,23 @@ impl Tool {
 }
 
 /// A menu entry that closes the menu when clicked.
-fn menu_item(ui: &mut Ui, enabled: bool, title: &str, shortcut: &str) -> bool {
+fn menu_item(
+    ui: &mut Ui,
+    enabled: bool,
+    title: &str,
+    shortcut: &str,
+    hint: Option<&'static str>,
+) -> bool {
     let mut button = egui::Button::new(title);
     if !shortcut.is_empty() {
         button = button.shortcut_text(shortcut);
     }
-    let clicked = ui.add_enabled(enabled, button).clicked();
+    let response = ui.add_enabled(enabled, button);
+    let response = match (enabled, hint) {
+        (false, Some(hint)) => response.on_disabled_hover_text(hint),
+        _ => response,
+    };
+    let clicked = response.clicked();
     if clicked {
         ui.close();
     }
@@ -244,7 +255,20 @@ impl Workbench {
         shortcut: &str,
         action: CommandAction,
     ) {
-        if menu_item(ui, enabled, title, shortcut) {
+        self.command_with_hint(ui, enabled, title, shortcut, None, action);
+    }
+
+    /// Like `command`, showing why a disabled entry cannot run right now.
+    fn command_with_hint(
+        &mut self,
+        ui: &mut Ui,
+        enabled: bool,
+        title: &str,
+        shortcut: &str,
+        hint: Option<&'static str>,
+        action: CommandAction,
+    ) {
+        if menu_item(ui, enabled, title, shortcut, hint) {
             self.execute_command(&ui.ctx().clone(), action);
         }
     }
@@ -359,8 +383,28 @@ impl Workbench {
 
     fn edit_menu(&mut self, ui: &mut Ui) {
         let (can_undo, can_redo) = self.history_availability();
-        self.command(ui, can_undo, "Desfazer", "Ctrl+Z", CommandAction::Undo);
-        self.command(ui, can_redo, "Refazer", "Ctrl+Y", CommandAction::Redo);
+        let undo_hint = (!can_undo)
+            .then(|| self.history_block_reason(true))
+            .flatten();
+        let redo_hint = (!can_redo)
+            .then(|| self.history_block_reason(false))
+            .flatten();
+        self.command_with_hint(
+            ui,
+            can_undo,
+            "Desfazer",
+            "Ctrl+Z",
+            undo_hint,
+            CommandAction::Undo,
+        );
+        self.command_with_hint(
+            ui,
+            can_redo,
+            "Refazer",
+            "Ctrl+Y",
+            redo_hint,
+            CommandAction::Redo,
+        );
         ui.separator();
         self.command(ui, true, "Buscar…", "Ctrl+F", CommandAction::Search);
         ui.separator();
@@ -712,7 +756,7 @@ impl Workbench {
     }
 
     fn help_menu(&mut self, ui: &mut Ui) {
-        if menu_item(ui, true, "Paleta de comandos…", "Ctrl+K") {
+        if menu_item(ui, true, "Paleta de comandos…", "Ctrl+K", None) {
             self.open_command_palette();
         }
         self.command(

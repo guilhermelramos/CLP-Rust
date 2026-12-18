@@ -5,7 +5,7 @@ id = "desfazer"
 name = "Desfazer"
 category = "Edição"
 summary = "Desfaz a última edição do programa ou mudança nos painéis."
-description = "Se você editar uma rede e depois arrastar um painel, o primeiro Ctrl+Z devolve o painel ao lugar anterior. O segundo desfaz a edição da rede. Um arraste de aba ou divisória conta uma vez. O histórico guarda até 1000 edições do programa e 64 mudanças de layout no projeto aberto. Mover painéis mantém a simulação em andamento."
+description = "Se você editar uma rede e depois arrastar um painel, o primeiro Ctrl+Z devolve o painel ao lugar anterior. O segundo desfaz a edição da rede. Um arraste de aba ou divisória conta uma vez; o histórico guarda até 1000 edições do programa e 64 mudanças de layout no projeto aberto. Mover painéis mantém a simulação em andamento. Se a aba Texto tiver um rascunho inválido editado depois do último movimento de painel, Desfazer fica desabilitado e a dica explica que é preciso corrigir ou reverter o texto; o movimento continua guardado."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Clique em Desfazer na barra ou use Editar > Desfazer (Ctrl+Z)." },
 ]
@@ -19,7 +19,7 @@ parameters = [
 common_errors = [
   "Tentar desfazer um forçamento ou um comando da planta com Ctrl+Z.",
   "Contar com Desfazer para recuperar um projeto fechado sem salvar.",
-  "Tentar aplicar uma edição inválida na aba Texto. Corrija a linha indicada antes de desfazer a edição do programa.",
+  "Contar com Desfazer enquanto a aba Texto tem um rascunho inválido mais novo que o movimento de painel: o botão fica desabilitado com a dica do motivo até você corrigir ou reverter o texto.",
 ]
 
 [[cards]]
@@ -27,7 +27,7 @@ id = "refazer"
 name = "Refazer"
 category = "Edição"
 summary = "Refaz a alteração que você acabou de desfazer."
-description = "Recupera as mudanças que você desfez, uma por vez e na ordem em que as fez. Uma nova edição do programa cancela o que ainda podia ser refeito. Um novo arraste substitui os movimentos de painel desfeitos e preserva as edições do programa que você ainda pode refazer."
+description = "Recupera as mudanças que você desfez, uma por vez e na ordem em que as fez. Uma nova edição do programa cancela o que ainda podia ser refeito. Um novo arraste substitui os movimentos de painel desfeitos e preserva as edições do programa que você ainda pode refazer. Com um rascunho inválido na aba Texto mais novo que o último movimento de painel, Refazer também fica desabilitado e a dica mostra o motivo."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Clique em Refazer na barra ou use Editar > Refazer (Ctrl+Y)." },
 ]

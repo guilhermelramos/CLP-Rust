@@ -20,6 +20,7 @@ struct Btn {
     enabled: bool,
     selected: bool,
     badge: bool,
+    disabled_reason: Option<&'static str>,
 }
 
 impl Btn {
@@ -30,10 +31,15 @@ impl Btn {
             enabled: true,
             selected: false,
             badge: false,
+            disabled_reason: None,
         }
     }
     fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+    fn disabled_reason(mut self, reason: Option<&'static str>) -> Self {
+        self.disabled_reason = reason;
         self
     }
     fn selected(mut self, selected: bool) -> Self {
@@ -104,17 +110,27 @@ impl Workbench {
         group_gap(ui);
         // Edit.
         let (can_undo, can_redo) = self.history_availability();
+        let undo_reason = (!can_undo)
+            .then(|| self.history_block_reason(true))
+            .flatten();
+        let redo_reason = (!can_redo)
+            .then(|| self.history_block_reason(false))
+            .flatten();
         if self.tool_button(
             ui,
             compact,
-            Btn::new(Tool::Undo, Icon::Undo).enabled(can_undo),
+            Btn::new(Tool::Undo, Icon::Undo)
+                .enabled(can_undo)
+                .disabled_reason(undo_reason),
         ) {
             self.execute_command(&ctx, CommandAction::Undo);
         }
         if self.tool_button(
             ui,
             compact,
-            Btn::new(Tool::Redo, Icon::Redo).enabled(can_redo),
+            Btn::new(Tool::Redo, Icon::Redo)
+                .enabled(can_redo)
+                .disabled_reason(redo_reason),
         ) {
             self.execute_command(&ctx, CommandAction::Redo);
         }
@@ -144,7 +160,7 @@ impl Workbench {
             super::cards_view::feature_for_tool(Tool::Speed).to_owned(),
             combo.response.rect,
         );
-        self.tool_tip(combo.response, Tool::Speed);
+        self.tool_tip(combo.response, Tool::Speed, None);
         self.set_speed(selected);
         let time = format!(
             "{:02}:{:05.2}",
@@ -160,7 +176,7 @@ impl Workbench {
             super::cards_view::feature_for_tool(Tool::Clock).to_owned(),
             clock.rect,
         );
-        self.tool_tip(clock, Tool::Clock);
+        self.tool_tip(clock, Tool::Clock, None);
         group_gap(ui);
         // Debug.
         let (step_resp, step_clicked) =
@@ -207,7 +223,12 @@ impl Workbench {
     }
 
     /// Tooltip of a toolbar widget, plus the F1 and right-click path to its help card.
-    fn tool_tip(&mut self, response: Response, tool: Tool) -> Response {
+    fn tool_tip(
+        &mut self,
+        response: Response,
+        tool: Tool,
+        reason: Option<&'static str>,
+    ) -> Response {
         let help = tool.help();
         if response.hovered() {
             self.hover_tool = Some(tool);
@@ -219,6 +240,9 @@ impl Workbench {
             ui.label(label(help.name, 13.5, p.ink));
             if long {
                 ui.label(RichText::new(help.what).size(13.0).color(p.ink));
+            }
+            if let Some(reason) = reason {
+                ui.label(RichText::new(reason).size(12.5).color(p.amber));
             }
             ui.label(
                 RichText::new(help.shortcut_line())
@@ -317,7 +341,7 @@ impl Workbench {
             super::cards_view::feature_for_tool(btn.tool).to_owned(),
             rect,
         );
-        let response = self.tool_tip(response, btn.tool);
+        let response = self.tool_tip(response, btn.tool, btn.disabled_reason);
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         let clicked = btn.enabled && response.clicked();
         (response, clicked)
@@ -387,7 +411,7 @@ impl Workbench {
             if mode == Mode::Run {
                 self.tutorial_anchors.run = Some(rect);
             }
-            let response = self.tool_tip(response, tool);
+            let response = self.tool_tip(response, tool, None);
             if response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
