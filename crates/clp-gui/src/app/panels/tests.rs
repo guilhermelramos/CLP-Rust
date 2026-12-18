@@ -851,8 +851,10 @@ fn layout_history_preserves_a_text_draft_and_stops_at_project_boundaries() -> Te
     let original = app.panels.tree.clone();
     move_events_to_editor(&mut app, &ctx)?;
     let moved = app.panels.tree.clone();
+    assert_eq!(app.history_availability(), (true, false));
     frame(&mut app, &ctx, ctrl(Key::Z));
     assert_eq!(app.panels.tree, original);
+    assert_eq!(app.history_availability(), (false, true));
     frame(&mut app, &ctx, ctrl(Key::Y));
     assert_eq!(app.panels.tree, moved);
     assert!(app.page == Page::Text);
@@ -1895,7 +1897,6 @@ fn palette_tab_drop_on_editor_preview_matches_the_landed_pane() -> TestResult {
 }
 
 #[test]
-#[ignore = "T-55: Desfazer aparece habilitado, mas Ctrl+Z não faz nada com rascunho de texto novo e inválido"]
 fn undo_advertised_with_newer_draft_is_a_noop() -> TestResult {
     // Um rascunho de texto ainda inválido (não commitado) é editado de propósito.
     let (mut app, ctx) = prepared()?;
@@ -1930,5 +1931,40 @@ fn undo_advertised_with_newer_draft_is_a_noop() -> TestResult {
         !(can_undo && noop),
         "T-55: Desfazer aparece habilitado (can_undo={can_undo}), mas Ctrl+Z não alterou layout, rascunho nem programa"
     );
+    Ok(())
+}
+
+#[test]
+fn undo_disabled_reason_clears_after_reverting_the_invalid_draft() -> TestResult {
+    let (mut app, ctx) = prepared()?;
+    app.execute_command(&ctx, palette::CommandAction::Page(Page::Text));
+    frame(&mut app, &ctx, vec![]);
+    let field = app.source_id.ok_or("editor de texto")?;
+    ctx.memory_mut(|memory| memory.request_focus(field));
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Text("rascunho invalido A".into())],
+    );
+    let before = app.panels.tree.clone();
+    app.hide_panel(Pane::Events);
+    frame(&mut app, &ctx, vec![]);
+    let moved = app.panels.tree.clone();
+    assert_ne!(moved, before);
+    let field = app.source_id.ok_or("editor de texto")?;
+    ctx.memory_mut(|memory| memory.request_focus(field));
+    frame(&mut app, &ctx, vec![egui::Event::Text(" mais".into())]);
+
+    assert_eq!(app.history_availability(), (false, false));
+    let reason = app.history_block_reason(true).unwrap_or("");
+    assert!(reason.contains("rascunho inválido"), "{reason}");
+    assert!(reason.contains("aba Texto"), "{reason}");
+    assert_eq!(app.history_block_reason(false), None);
+
+    app.source = formatted_program(&app.editor.project);
+    assert_eq!(app.history_availability(), (true, false));
+    assert_eq!(app.history_block_reason(true), None);
+    frame(&mut app, &ctx, ctrl(Key::Z));
+    assert_eq!(app.panels.tree, before);
     Ok(())
 }
