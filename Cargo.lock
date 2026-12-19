@@ -546,6 +546,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "clp-st"
+version = "0.1.0"
+dependencies = [
+ "clp-core",
+ "clp-ladder",
+ "clp-profiles",
+]
+
+[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

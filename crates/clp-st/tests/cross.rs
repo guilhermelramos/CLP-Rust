@@ -1,0 +1,562 @@
+//! Cross tests: Ladder x ST in all five profiles, Siemens x SLC IR equality,
+//! function blocks, flags and runtime equivalence.
+
+use clp_core::{Address, Area, Mode, Outcome, Plc, ProcessImage, Value};
+use clp_ladder::Tags;
+use clp_profiles::Profile;
+use clp_st::Compiled;
+use std::error::Error;
+
+type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
+
+const PROFILES: [&str; 5] = ["iec", "siemens", "slc", "mitsubishi", "clic"];
+
+fn tag_map(pairs: &[(&str, &str)]) -> Tags {
+    pairs
+        .iter()
+        .map(|(name, address)| ((*name).to_string(), (*address).to_string()))
+        .collect()
+}
+
+fn compile_stripped(src: &str, profile: &Profile, tags: &Tags) -> Result<Compiled> {
+    clp_st::compile(src, profile, tags).map_err(|errors| {
+        errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" | ")
+            .into()
+    })
+}
+
+/// Tag addresses for the seal + TON program in each profile syntax.
+fn seal_tags(profile: &str) -> Result<Tags> {
+    let pairs: &[(&str, &str)] = match profile {
+        "iec" => &[
+            ("Start", "%IX0.0"),
+            ("Stop", "%IX0.1"),
+            ("Motor", "%QX0.0"),
+            ("Done", "%QX0.1"),
+            ("Timer", "T0"),
+        ],
+        "siemens" => &[
+            ("Start", "I0.0"),
+            ("Stop", "I0.1"),
+            ("Motor", "Q0.0"),
+            ("Done", "Q0.1"),
+            ("Timer", "T0"),
+        ],
+        "slc" => &[
+            ("Start", "I:0/0"),
+            ("Stop", "I:0/1"),
+            ("Motor", "O:0/0"),
+            ("Done", "O:0/1"),
+            ("Timer", "T4:0"),
+        ],
+        "mitsubishi" => &[
+            ("Start", "X0"),
+            ("Stop", "X1"),
+            ("Motor", "Y0"),
+            ("Done", "Y1"),
+            ("Timer", "T0"),
+        ],
+        "clic" => &[
+            ("Start", "I1"),
+            ("Stop", "I2"),
+            ("Motor", "Q1"),
+            ("Done", "Q2"),
+            ("Timer", "T1"),
+        ],
+        other => return Err(format!("perfil desconhecido: {other}").into()),
+    };
+    Ok(tag_map(pairs))
+}
+
+/// Start/Stop seal keeping Motor, plus a TON fed by Motor and Done from T.
+const LADDER_SEAL: &str = "\
+{ NO(Start) | NO(Motor) } NC(Stop) COIL(Motor)
+NO(Motor) TON(Timer, T#100ms)
+NO(Timer) COIL(Done)
+";
+
+/// The same seal + TON written in Structured Text; Timer is bound by the
+/// project tags map, so the same source works in every profile.
+const ST_SEAL: &str = "\
+VAR
+  Timer : TON;
+END_VAR
+Motor := (Start OR Motor) AND NOT Stop;
+Timer(IN := Motor, PT := T#100ms);
+Done := Timer.Q;
+";
+
+fn plc_from(profile: &Profile, program: clp_core::Program) -> Result<Plc> {
+    let mut plc = Plc::new(&profile.memory, program, profile.timing(10))?;
+    plc.set_mode(Mode::Run)?;
+    Ok(plc)
+}
+
+fn set_inputs(plc: &mut Plc, start: bool, stop: bool) -> Result<()> {
+    plc.memory
+        .set_input(Address::new(Area::Input, 0), Value::Bool(start))?;
+    plc.memory
+        .set_input(Address::new(Area::Input, 1), Value::Bool(stop))?;
+    Ok(())
+}
+
+fn observed(plc: &Plc) -> Result<Vec<Value>> {
+    let addresses = [
+        Address::new(Area::Output, 0),
+        Address::new(Area::Output, 1),
+        Address::new(Area::TimerQ, 0),
+        Address::new(Area::TimerEt, 0),
+        Address::new(Area::TimerPt, 0),
+        Address::new(Area::TimerIn, 0),
+    ];
+    addresses
+        .iter()
+        .map(|address| Ok(plc.memory.read(*address)?))
+        .collect()
+}
+
+#[test]
+fn ladder_and_st_seal_ton_match_scan_by_scan_in_all_profiles() -> Result {
+    for id in PROFILES {
+        let profile = Profile::builtin(id)?;
+        let tags = seal_tags(id)?;
+        let diagram = LADDER_SEAL.parse()?;
+        let ladder = clp_ladder::compile(&diagram, &profile, &tags)?;
+        let st = compile_stripped(ST_SEAL, &profile, &tags)?;
+        let mut ladder_plc = plc_from(&profile, ladder.program)?;
+        let mut st_plc = plc_from(&profile, st.program)?;
+        assert_eq!(ladder_plc.memory, st_plc.memory, "{id} memória inicial");
+        for scan in 0..70usize {
+            let start = (2..5).contains(&scan) || (50..53).contains(&scan);
+            let stop = (35..37).contains(&scan);
+            set_inputs(&mut ladder_plc, start, stop)?;
+            set_inputs(&mut st_plc, start, stop)?;
+            assert_eq!(ladder_plc.scan()?, Outcome::Complete, "{id} Ladder {scan}");
+            assert_eq!(st_plc.scan()?, Outcome::Complete, "{id} ST {scan}");
+            let expected = observed(&ladder_plc)?;
+            let actual = observed(&st_plc)?;
+            assert_eq!(actual, expected, "{id} scan {scan}");
+            if scan == 2 {
+                assert_eq!(expected[0], Value::Bool(true), "{id} selo liga");
+                assert_eq!(expected[1], Value::Bool(false), "{id} TON ainda não");
+            }
+            // Motor closes at scan 2 (now = 20 ms); PT = T#100ms expires at
+            // scan 12 (now = 120 ms). The Clic profile rounds the clock down
+            // to its 100 ms resolution and expires earlier, but is also done
+            // with ET = 100 by scan 12.
+            if scan == 12 {
+                assert_eq!(expected[1], Value::Bool(true), "{id} TON venceu");
+                assert_eq!(expected[3], Value::Time(100), "{id} ET limitado");
+            }
+            if scan == 35 {
+                assert_eq!(expected[0], Value::Bool(false), "{id} parada");
+                assert_eq!(expected[1], Value::Bool(false), "{id} TON zerou");
+            }
+            if scan == 55 {
+                assert_eq!(expected[0], Value::Bool(true), "{id} religou");
+            }
+        }
+    }
+    Ok(())
+}
+
+const SIEMENS_ST: &str = "\
+VAR_INPUT
+  Start AT I0.0 : BOOL;
+  Stop AT I0.1 : BOOL;
+END_VAR
+VAR_OUTPUT
+  Motor AT Q0.0 : BOOL;
+  Done AT Q0.1 : BOOL;
+  Timing AT Q0.2 : BOOL;
+  Enabled AT Q0.3 : BOOL;
+END_VAR
+VAR
+  Timer : TON;
+END_VAR
+Motor := (Start OR Motor) AND NOT Stop;
+Timer(IN := Motor, PT := T#50ms);
+Done := Timer.Q;
+Timing := Timer.IN AND NOT Timer.Q;
+Enabled := Timer.IN;
+";
+
+const SLC_ST: &str = "\
+VAR_INPUT
+  Start AT I:0/0 : BOOL;
+  Stop AT I:0/1 : BOOL;
+END_VAR
+VAR_OUTPUT
+  Motor AT O:0/0 : BOOL;
+  Done AT O:0/1 : BOOL;
+  Timing AT O:0/2 : BOOL;
+  Enabled AT O:0/3 : BOOL;
+END_VAR
+VAR
+  Timer AT T4:0 : TON;
+END_VAR
+Motor := (Start OR Motor) AND NOT Stop;
+Timer(IN := Motor, PT := T#50ms);
+Done := T4:0/DN;
+Timing := T4:0/TT;
+Enabled := T4:0/EN;
+";
+
+#[test]
+fn siemens_and_slc_st_compile_to_the_same_ir() -> Result {
+    let siemens = Profile::builtin("siemens")?;
+    let slc = Profile::builtin("slc")?;
+    let empty = Tags::new();
+    let a = compile_stripped(SIEMENS_ST, &siemens, &empty)?;
+    let b = compile_stripped(SLC_ST, &slc, &empty)?;
+    assert_eq!(
+        a.ir_signature(),
+        b.ir_signature(),
+        "Siemens:\n{}\nSLC:\n{}",
+        a.ir_signature(),
+        b.ir_signature()
+    );
+    // The matrix wraps the Siemens timer field as Timer.In; both sides use
+    // the same core addresses.
+    assert_eq!(a.bindings["Timer"], Address::new(Area::TimerQ, 0));
+    assert_eq!(b.bindings["Timer"], Address::new(Area::TimerQ, 0));
+    assert_eq!(a.bindings["Motor"], Address::new(Area::Output, 0));
+    assert_eq!(b.bindings["Motor"], Address::new(Area::Output, 0));
+
+    let mut plc_a = plc_from(&siemens, a.program)?;
+    let mut plc_b = plc_from(&slc, b.program)?;
+    for scan in 0..30usize {
+        let start = (3..6).contains(&scan);
+        let stop = (20..22).contains(&scan);
+        for plc in [&mut plc_a, &mut plc_b] {
+            plc.memory
+                .set_input(Address::new(Area::Input, 0), Value::Bool(start))?;
+            plc.memory
+                .set_input(Address::new(Area::Input, 1), Value::Bool(stop))?;
+            plc.scan()?;
+        }
+        for index in 0..4 {
+            let address = Address::new(Area::Output, index);
+            assert_eq!(
+                plc_a.memory.read(address)?,
+                plc_b.memory.read(address)?,
+                "saída {index}, scan {scan}"
+            );
+        }
+        for area in [Area::TimerQ, Area::TimerEt, Area::TimerPt, Area::TimerIn] {
+            let address = Address::new(area, 0);
+            assert_eq!(
+                plc_a.memory.read(address)?,
+                plc_b.memory.read(address)?,
+                "{area:?}, scan {scan}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn r_trig_and_f_trig_pulse_on_the_right_edges() -> Result {
+    let profile = Profile::builtin("siemens")?;
+    let tags = tag_map(&[("In", "I0.0"), ("Rise", "Q0.0"), ("Fall", "Q0.1")]);
+    let compiled = compile_stripped(
+        "\
+        VAR R : R_TRIG; F : F_TRIG; END_VAR
+        R(CLK := In);
+        F(CLK := In);
+        Rise := R.Q;
+        Fall := F.Q;
+        ",
+        &profile,
+        &tags,
+    )?;
+    let mut plc = plc_from(&profile, compiled.program)?;
+    let sequence = [false, false, true, true, false, false, true, true, false];
+    let expected = [
+        (false, false),
+        (false, false),
+        (true, false),
+        (false, false),
+        (false, true),
+        (false, false),
+        (true, false),
+        (false, false),
+        (false, true),
+    ];
+    for (step, (&input, &(rise, fall))) in sequence.iter().zip(&expected).enumerate() {
+        plc.memory
+            .set_input(Address::new(Area::Input, 0), Value::Bool(input))?;
+        plc.scan()?;
+        assert_eq!(
+            plc.memory.read(Address::new(Area::Output, 0))?,
+            Value::Bool(rise),
+            "R_TRIG passo {step}"
+        );
+        assert_eq!(
+            plc.memory.read(Address::new(Area::Output, 1))?,
+            Value::Bool(fall),
+            "F_TRIG passo {step}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn counters_count_edges_reset_and_load() -> Result {
+    let profile = Profile::builtin("siemens")?;
+    let tags = tag_map(&[
+        ("In", "I0.0"),
+        ("Reset", "I0.1"),
+        ("Done", "Q0.0"),
+        ("DownDone", "Q0.1"),
+        ("Down", "I0.2"),
+    ]);
+    let compiled = compile_stripped(
+        "\
+        VAR Up AT C0 : CTU; DownC AT C1 : CTD; END_VAR
+        Up(CU := In, PV := 3, R := Reset);
+        DownC(CD := Down, PV := 2);
+        Done := Up.Q;
+        DownDone := DownC.Q;
+        ",
+        &profile,
+        &tags,
+    )?;
+    let mut plc = plc_from(&profile, compiled.program)?;
+    let cv =
+        |plc: &Plc| -> Result<Value> { Ok(plc.memory.read(Address::new(Area::CounterCv, 0))?) };
+    let down_cv =
+        |plc: &Plc| -> Result<Value> { Ok(plc.memory.read(Address::new(Area::CounterCv, 1))?) };
+    // Three rising edges on CU.
+    for step in 0..6 {
+        let on = step % 2 == 0;
+        plc.memory
+            .set_input(Address::new(Area::Input, 0), Value::Bool(on))?;
+        plc.scan()?;
+        if step == 0 {
+            assert_eq!(cv(&plc)?, Value::Int(1));
+        }
+        if step == 4 {
+            assert_eq!(cv(&plc)?, Value::Int(3));
+            assert_eq!(
+                plc.memory.read(Address::new(Area::Output, 0))?,
+                Value::Bool(true)
+            );
+        }
+    }
+    // Reset clears CV and Q.
+    plc.memory
+        .set_input(Address::new(Area::Input, 1), Value::Bool(true))?;
+    plc.scan()?;
+    assert_eq!(cv(&plc)?, Value::Int(0));
+    assert_eq!(
+        plc.memory.read(Address::new(Area::Output, 0))?,
+        Value::Bool(false)
+    );
+    plc.memory
+        .set_input(Address::new(Area::Input, 1), Value::Bool(false))?;
+    // CTD starts at 0 and counts down to <= 0 (Q true).
+    for step in 0..4 {
+        plc.memory
+            .set_input(Address::new(Area::Input, 2), Value::Bool(step % 2 == 0))?;
+        plc.scan()?;
+    }
+    assert_eq!(down_cv(&plc)?, Value::Int(-2));
+    assert_eq!(
+        plc.memory.read(Address::new(Area::Output, 1))?,
+        Value::Bool(true)
+    );
+    Ok(())
+}
+
+#[test]
+fn arithmetic_errors_set_runtime_flags_instead_of_faulting() -> Result {
+    let profile = Profile::builtin("siemens")?;
+    let compiled = compile_stripped(
+        "\
+        VAR W : INT; Z : INT; R : REAL; F : BOOL; G : BOOL; END_VAR
+        W := 32767 + 1;
+        Z := 10 / 0;
+        R := 1.0 / 0.0;
+        F := $OVERFLOW;
+        G := $DIV0;
+        ",
+        &profile,
+        &Tags::new(),
+    )?;
+    let mut plc = plc_from(&profile, compiled.program)?;
+    assert_eq!(plc.scan()?, Outcome::Complete);
+    assert_eq!(plc.fault(), None);
+    assert_eq!(plc.mode(), Mode::Run);
+    assert_eq!(
+        plc.memory.read(Address::new(Area::Word, 0))?,
+        Value::Int(32767)
+    );
+    assert_eq!(plc.memory.read(Address::new(Area::Word, 1))?, Value::Int(0));
+    assert_eq!(
+        plc.memory.read(Address::new(Area::Real, 0))?,
+        Value::Real(0.0)
+    );
+    assert_eq!(
+        plc.memory.read(Address::new(Area::Marker, 0))?,
+        Value::Bool(true)
+    );
+    assert_eq!(
+        plc.memory.read(Address::new(Area::Marker, 1))?,
+        Value::Bool(true)
+    );
+    Ok(())
+}
+
+#[test]
+fn timer_reset_and_variable_preset_in_st() -> Result {
+    let profile = Profile::builtin("siemens")?;
+    let tags = tag_map(&[
+        ("Run", "I0.0"),
+        ("Reset", "I0.1"),
+        ("Preset", "MT0"),
+        ("Done", "Q0.0"),
+    ]);
+    let compiled = compile_stripped(
+        "\
+        VAR T AT T0 : TON; END_VAR
+        T(IN := Run, PT := Preset, R := Reset);
+        Done := T.Q;
+        ",
+        &profile,
+        &tags,
+    )?;
+    let mut plc = plc_from(&profile, compiled.program)?;
+    let set = |plc: &mut Plc, run: bool, reset: bool, pt: u64| -> Result<()> {
+        plc.memory
+            .set_input(Address::new(Area::Input, 0), Value::Bool(run))?;
+        plc.memory
+            .set_input(Address::new(Area::Input, 1), Value::Bool(reset))?;
+        plc.memory
+            .write(Address::new(Area::Time, 0), Value::Time(pt))?;
+        Ok(())
+    };
+    set(&mut plc, true, false, 30)?;
+    for _ in 0..4 {
+        plc.scan()?;
+    }
+    assert_eq!(
+        plc.memory.read(Address::new(Area::Output, 0))?,
+        Value::Bool(true)
+    );
+    set(&mut plc, true, true, 30)?;
+    plc.scan()?;
+    assert_eq!(
+        plc.memory.read(Address::new(Area::Output, 0))?,
+        Value::Bool(false)
+    );
+    assert_eq!(
+        plc.memory.read(Address::new(Area::TimerEt, 0))?,
+        Value::Time(0)
+    );
+    set(&mut plc, true, false, 30)?;
+    for _ in 0..4 {
+        plc.scan()?;
+    }
+    assert_eq!(
+        plc.memory.read(Address::new(Area::Output, 0))?,
+        Value::Bool(true)
+    );
+    Ok(())
+}
+
+#[test]
+fn tof_and_tp_calls_use_the_core_blocks() -> Result {
+    let profile = Profile::builtin("siemens")?;
+    let tags = tag_map(&[("In", "I0.0"), ("Off", "Q0.0"), ("Pulse", "Q0.1")]);
+    let compiled = compile_stripped(
+        "\
+        VAR A AT T0 : TOF; B AT T1 : TP; END_VAR
+        A(IN := In, PT := T#20ms);
+        B(IN := In, PT := T#20ms);
+        Off := A.Q;
+        Pulse := B.Q;
+        ",
+        &profile,
+        &tags,
+    )?;
+    let mut plc = plc_from(&profile, compiled.program)?;
+    // Input high scans 0..3, low afterwards.
+    let mut off = Vec::new();
+    let mut pulse = Vec::new();
+    for scan in 0..8 {
+        let input = scan < 3;
+        plc.memory
+            .set_input(Address::new(Area::Input, 0), Value::Bool(input))?;
+        plc.scan()?;
+        off.push(plc.memory.read(Address::new(Area::Output, 0))? == Value::Bool(true));
+        pulse.push(plc.memory.read(Address::new(Area::Output, 1))? == Value::Bool(true));
+    }
+    assert_eq!(
+        off,
+        vec![true, true, true, true, true, false, false, false],
+        "TOF"
+    );
+    assert_eq!(
+        pulse,
+        vec![true, true, false, false, false, false, false, false],
+        "TP"
+    );
+    Ok(())
+}
+
+#[test]
+fn ladder_slc_tt_matches_st_scan_by_scan() -> Result {
+    let profile = Profile::builtin("slc")?;
+    let diagram = "\
+NO(I:0/0) TON(T4:0, T#30ms)
+NO(T4:0/TT) COIL(O:0/0)
+NC(T4:0/TT) COIL(O:0/1)
+NO(T4:0/DN) COIL(O:0/2)
+"
+    .parse()?;
+    let ladder = clp_ladder::compile(&diagram, &profile, &Tags::new())?;
+    let st = compile_stripped(
+        "\
+        VAR_INPUT Run AT I:0/0 : BOOL; END_VAR
+        VAR_OUTPUT Timing AT O:0/0 : BOOL;
+                      NotTiming AT O:0/1 : BOOL;
+                      Done AT O:0/2 : BOOL; END_VAR
+        VAR Timer AT T4:0 : TON; END_VAR
+        Timer(IN := Run, PT := T#30ms);
+        Timing := T4:0/TT;
+        NotTiming := NOT T4:0/TT;
+        Done := T4:0/DN;
+        ",
+        &profile,
+        &Tags::new(),
+    )?;
+    let mut ladder_plc = plc_from(&profile, ladder.program)?;
+    let mut st_plc = plc_from(&profile, st.program)?;
+    for scan in 0..8usize {
+        let input = scan < 5;
+        for plc in [&mut ladder_plc, &mut st_plc] {
+            plc.memory
+                .set_input(Address::new(Area::Input, 0), Value::Bool(input))?;
+            assert_eq!(plc.scan()?, Outcome::Complete, "scan {scan}");
+        }
+        for index in 0..3 {
+            let address = Address::new(Area::Output, index);
+            assert_eq!(
+                ladder_plc.memory.read(address)?,
+                st_plc.memory.read(address)?,
+                "saída {index}, scan {scan}"
+            );
+        }
+        assert_eq!(
+            ladder_plc.memory.read(Address::new(Area::Output, 0))?,
+            Value::Bool(scan < 3),
+            "TT scan {scan}"
+        );
+    }
+    Ok(())
+}

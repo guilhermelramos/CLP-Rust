@@ -1,0 +1,13 @@
+[package]
+name = "clp-st"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+clp-core.workspace = true
+clp-ladder.workspace = true
+clp-profiles.workspace = true
