@@ -2628,6 +2628,7 @@ pub(super) fn feature_for_command(action: &palette::CommandAction) -> Option<&'s
         C::Redo => Some("refazer"),
         C::Page(Page::Ladder) => Some("editor_ladder"),
         C::Page(Page::Text) => Some("editor_texto"),
+        C::Page(Page::St) => Some("editor_texto_estruturado"),
         C::Panel(pane) => feature_for_pane(*pane),
         C::RestoreLayout => Some("restaurar_layout"),
         C::TogglePlant => Some("painel_planta"),

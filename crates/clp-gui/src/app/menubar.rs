@@ -491,6 +491,13 @@ impl Workbench {
             "",
             CommandAction::Page(Page::Text),
         );
+        self.command(
+            ui,
+            true,
+            "Editor Texto Estruturado (ST)",
+            "",
+            CommandAction::Page(Page::St),
+        );
         ui.separator();
         let mut map = self.show_minimap;
         if ui.checkbox(&mut map, "Minimapa").changed() {

@@ -415,6 +415,13 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
         ),
         item(
             "Visão",
+            "Abrir aba Texto Estruturado (ST)",
+            "",
+            "st texto estruturado iec",
+            CommandAction::Page(Page::St),
+        ),
+        item(
+            "Visão",
             "Mostrar ou ocultar painel da planta",
             "",
             "planta processo lateral",
@@ -1193,15 +1200,17 @@ impl Workbench {
                 if !self.commit_text() {
                     return;
                 }
-                self.page = Page::Ladder;
+                let stay_st = self.page == Page::St;
+                if !stay_st {
+                    self.page = Page::Ladder;
+                }
                 self.edit_history(undo);
-                self.source = formatted_program(&self.editor.project);
-            }
-            CommandAction::Page(page) => {
-                if self.page != page && self.commit_text() {
-                    self.page = page;
+                if !stay_st {
                     self.source = formatted_program(&self.editor.project);
                 }
+            }
+            CommandAction::Page(page) => {
+                self.switch_page(page);
             }
             CommandAction::Panel(pane) => self.show_panel(pane),
             CommandAction::TogglePlant => self.toggle_panel(Pane::Plant),
