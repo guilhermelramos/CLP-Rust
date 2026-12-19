@@ -435,6 +435,24 @@ impl Workbench {
             return;
         }
         let p = palette(ui);
+        // A short panel would spend all its height on the search row and leave no room for the
+        // table; rolling search and table together keeps the table reachable instead of gone.
+        const COMPACT_HEIGHT: f32 = 80.0;
+        if ui.available_height() < COMPACT_HEIGHT {
+            ScrollArea::both().id_salt("watch").show(ui, |ui| {
+                let observed = self.watch_search(ui, p);
+                self.watch_grid(ui, observed);
+            });
+            return;
+        }
+        let observed = self.watch_search(ui, p);
+        ScrollArea::both().id_salt("watch").show(ui, |ui| {
+            self.watch_grid(ui, observed);
+        });
+    }
+
+    /// Search row of the watch table; returns a newly observed address, if any.
+    fn watch_search(&mut self, ui: &mut Ui, p: Palette) -> Option<Address> {
         let token = self.watch_input.trim();
         let watch_assist = if token.is_empty() || self.watch_target(token).is_ok() {
             edit::OperandAssist::default()
@@ -509,136 +527,139 @@ impl Workbench {
                 });
             }
         }
-        ScrollArea::both().id_salt("watch").show(ui, |ui| {
-            egui::Grid::new("watch-grid")
-                .num_columns(7)
-                .min_col_width(90.0)
-                .striped(true)
-                .show(ui, |ui| {
-                    let p = palette(ui);
-                    for (title, tip) in [
-                        (
-                            "Símbolo",
-                            "Sinal observado. Clique para ir à rede no Ladder",
-                        ),
-                        ("Endereço", "Endereço no perfil atual"),
-                        ("Tipo", "Tipo de dado do sinal"),
-                        ("Físico", "Valor físico no campo, sem força"),
-                        (
-                            "Efetivo",
-                            "Valor efetivo visto pelo programa, com força aplicada",
-                        ),
-                        ("Force", "Valor forçado ativo, ou — quando não há força"),
-                        ("Gráfico", "Marque para desenhar o sinal em Tendências"),
-                    ] {
-                        ui.label(label(title, 12.0, p.sub)).on_hover_text(tip);
+        observed
+    }
+
+    /// Table of the watch panel: one row per observed signal (drawn inside the caller's scroll).
+    fn watch_grid(&mut self, ui: &mut Ui, observed: Option<Address>) {
+        egui::Grid::new("watch-grid")
+            .num_columns(7)
+            .min_col_width(90.0)
+            .striped(true)
+            .show(ui, |ui| {
+                let p = palette(ui);
+                for (title, tip) in [
+                    (
+                        "Símbolo",
+                        "Sinal observado. Clique para ir à rede no Ladder",
+                    ),
+                    ("Endereço", "Endereço no perfil atual"),
+                    ("Tipo", "Tipo de dado do sinal"),
+                    ("Físico", "Valor físico no campo, sem força"),
+                    (
+                        "Efetivo",
+                        "Valor efetivo visto pelo programa, com força aplicada",
+                    ),
+                    ("Force", "Valor forçado ativo, ou — quando não há força"),
+                    ("Gráfico", "Marque para desenhar o sinal em Tendências"),
+                ] {
+                    ui.label(label(title, 12.0, p.sub)).on_hover_text(tip);
+                }
+                ui.end_row();
+                let mut list = Vec::new();
+                let mut grouped = BTreeSet::new();
+                let scalars: BTreeSet<_> = self
+                    .sim
+                    .tags
+                    .values()
+                    .filter_map(|v| self.sim.profile.address(v).ok())
+                    .collect();
+                for (name, items) in &self.structured.watch {
+                    grouped.extend(items.iter().map(|(_, a)| *a));
+                    list.push((name.clone(), None));
+                    if !self.structured.collapsed.contains(name) {
+                        list.extend(
+                            items
+                                .iter()
+                                .map(|(member, a)| (format!("  {member}"), Some(*a))),
+                        );
                     }
-                    ui.end_row();
-                    let mut list = Vec::new();
-                    let mut grouped = BTreeSet::new();
-                    let scalars: BTreeSet<_> = self
-                        .sim
-                        .tags
-                        .values()
-                        .filter_map(|v| self.sim.profile.address(v).ok())
-                        .collect();
-                    for (name, items) in &self.structured.watch {
-                        grouped.extend(items.iter().map(|(_, a)| *a));
-                        list.push((name.clone(), None));
-                        if !self.structured.collapsed.contains(name) {
-                            list.extend(
-                                items
-                                    .iter()
-                                    .map(|(member, a)| (format!("  {member}"), Some(*a))),
-                            );
-                        }
-                    }
-                    list.extend(
-                        self.history
-                            .keys()
-                            .filter(|a| !grouped.contains(a) || scalars.contains(a))
-                            .map(|a| (self.watch_symbol(*a), Some(*a))),
-                    );
-                    let mut jump = None;
-                    for (name, address) in list {
-                        let Some(a) = address else {
-                            let collapsed = self.structured.collapsed.contains(&name);
-                            let arrow = if collapsed { "+" } else { "−" };
-                            if ui.small_button(format!("{arrow} {name}")).clicked() {
-                                if collapsed {
-                                    self.structured.collapsed.remove(&name);
-                                } else {
-                                    self.structured.collapsed.insert(name.clone());
-                                }
-                            }
-                            ui.label(self.sim.tags.get(&name).map_or("", String::as_str));
-                            for _ in 0..5 {
-                                ui.label("");
-                            }
-                            ui.end_row();
-                            continue;
-                        };
-                        let Ok(effective) = self.sim.plc.memory.effective(a) else {
-                            continue;
-                        };
-                        let physical = self.sim.plc.memory.physical(a).unwrap_or(effective);
-                        let diverges =
-                            (a.area.is_input() || a.area.is_output()) && physical != effective;
-                        let linked = self
-                            .hovered_address
-                            .is_some_and(|h| grid::same_instance(a, h));
-                        let mut text = RichText::new(name).monospace();
-                        if linked {
-                            text = text.color(p.blue).strong();
-                        }
-                        let resp = ui
-                            .add(egui::Label::new(text).sense(Sense::click()))
-                            .on_hover_text("Clique para ir à rede no Ladder")
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if observed == Some(a) {
-                            resp.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
-                        }
-                        if resp.hovered() {
-                            self.next_hovered_address = Some(a);
-                        }
-                        if resp.clicked() {
-                            jump = Some(a);
-                        }
-                        ui.label(RichText::new(self.sim.profile.format(a)).monospace());
-                        ui.label(format!("{:?}", a.area.kind()).to_uppercase());
-                        let mut physical_text = RichText::new(display(physical)).monospace();
-                        let mut effective_text = RichText::new(display(effective)).monospace();
-                        if diverges {
-                            physical_text = physical_text.color(p.amber).strong();
-                            effective_text = effective_text.color(p.amber).strong();
-                        }
-                        let tip = if a.area.is_input() {
-                            "Físico e Efetivo divergem (aguardando 'Ler entradas' ou força)"
-                        } else {
-                            "Físico e Efetivo divergem (aguardando 'Escrever saídas' ou força)"
-                        };
-                        let physical_resp = ui.label(physical_text);
-                        let effective_resp = ui.label(effective_text);
-                        if diverges {
-                            physical_resp.on_hover_text(tip);
-                            effective_resp.on_hover_text(tip);
-                        }
-                        ui.horizontal(|ui| self.force_buttons(ui, a, effective));
-                        let mut selected = self.plotted.contains(&a);
-                        if ui.checkbox(&mut selected, "").changed() {
-                            if selected {
-                                self.plotted.insert(a);
+                }
+                list.extend(
+                    self.history
+                        .keys()
+                        .filter(|a| !grouped.contains(a) || scalars.contains(a))
+                        .map(|a| (self.watch_symbol(*a), Some(*a))),
+                );
+                let mut jump = None;
+                for (name, address) in list {
+                    let Some(a) = address else {
+                        let collapsed = self.structured.collapsed.contains(&name);
+                        let arrow = if collapsed { "+" } else { "−" };
+                        if ui.small_button(format!("{arrow} {name}")).clicked() {
+                            if collapsed {
+                                self.structured.collapsed.remove(&name);
                             } else {
-                                self.plotted.remove(&a);
+                                self.structured.collapsed.insert(name.clone());
                             }
+                        }
+                        ui.label(self.sim.tags.get(&name).map_or("", String::as_str));
+                        for _ in 0..5 {
+                            ui.label("");
                         }
                         ui.end_row();
+                        continue;
+                    };
+                    let Ok(effective) = self.sim.plc.memory.effective(a) else {
+                        continue;
+                    };
+                    let physical = self.sim.plc.memory.physical(a).unwrap_or(effective);
+                    let diverges =
+                        (a.area.is_input() || a.area.is_output()) && physical != effective;
+                    let linked = self
+                        .hovered_address
+                        .is_some_and(|h| grid::same_instance(a, h));
+                    let mut text = RichText::new(name).monospace();
+                    if linked {
+                        text = text.color(p.blue).strong();
                     }
-                    if let Some(a) = jump {
-                        self.jump_to_address(a);
+                    let resp = ui
+                        .add(egui::Label::new(text).sense(Sense::click()))
+                        .on_hover_text("Clique para ir à rede no Ladder")
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if observed == Some(a) {
+                        resp.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
                     }
-                });
-        });
+                    if resp.hovered() {
+                        self.next_hovered_address = Some(a);
+                    }
+                    if resp.clicked() {
+                        jump = Some(a);
+                    }
+                    ui.label(RichText::new(self.sim.profile.format(a)).monospace());
+                    ui.label(format!("{:?}", a.area.kind()).to_uppercase());
+                    let mut physical_text = RichText::new(display(physical)).monospace();
+                    let mut effective_text = RichText::new(display(effective)).monospace();
+                    if diverges {
+                        physical_text = physical_text.color(p.amber).strong();
+                        effective_text = effective_text.color(p.amber).strong();
+                    }
+                    let tip = if a.area.is_input() {
+                        "Físico e Efetivo divergem (aguardando 'Ler entradas' ou força)"
+                    } else {
+                        "Físico e Efetivo divergem (aguardando 'Escrever saídas' ou força)"
+                    };
+                    let physical_resp = ui.label(physical_text);
+                    let effective_resp = ui.label(effective_text);
+                    if diverges {
+                        physical_resp.on_hover_text(tip);
+                        effective_resp.on_hover_text(tip);
+                    }
+                    ui.horizontal(|ui| self.force_buttons(ui, a, effective));
+                    let mut selected = self.plotted.contains(&a);
+                    if ui.checkbox(&mut selected, "").changed() {
+                        if selected {
+                            self.plotted.insert(a);
+                        } else {
+                            self.plotted.remove(&a);
+                        }
+                    }
+                    ui.end_row();
+                }
+                if let Some(a) = jump {
+                    self.jump_to_address(a);
+                }
+            });
     }
 
     pub(super) fn force_buttons(&mut self, ui: &mut Ui, a: Address, value: Value) {
