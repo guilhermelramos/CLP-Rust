@@ -20,6 +20,7 @@ use std::{
 mod brand;
 mod cards_view;
 mod challenge;
+mod cpu_diagnostics;
 mod diagnostics;
 mod edit;
 mod electrical;
@@ -151,6 +152,8 @@ pub struct Workbench {
     st_diagnostics: Vec<crate::st_editor::StDiagnostic>,
     st_diag_key: Option<(u64, u64)>,
     st_show_values: bool,
+    /// 1-based Structured Text line requested by a diagnostic jump.
+    st_jump_line: Option<usize>,
     st_monitor_cache: Option<st::StMonitorCache>,
     source_id: Option<egui::Id>,
     wiring_edit: BTreeMap<String, String>,
@@ -237,6 +240,7 @@ pub struct Workbench {
     structured: structured::Form,
     inspector: InspectorState,
     diagnostics: diagnostics::DiagnosticsState,
+    cpu_diagnostics: cpu_diagnostics::CpuDiagnosticsState,
     cards: cards_view::CardsState,
     /// Rectangles of the real toolbar buttons and menu labels, used by the feature-card spotlight.
     feature_rects: BTreeMap<String, Rect>,
@@ -341,6 +345,7 @@ impl Workbench {
             st_diagnostics: Vec::new(),
             st_diag_key: None,
             st_show_values: true,
+            st_jump_line: None,
             st_monitor_cache: None,
             source_id: None,
             wiring_edit,
@@ -425,6 +430,7 @@ impl Workbench {
             structured: structured::Form::default(),
             inspector: InspectorState::default(),
             diagnostics: diagnostics::DiagnosticsState::default(),
+            cpu_diagnostics: cpu_diagnostics::CpuDiagnosticsState::default(),
             cards: cards_view::CardsState::default(),
             feature_rects: BTreeMap::new(),
             look: Look::default(),

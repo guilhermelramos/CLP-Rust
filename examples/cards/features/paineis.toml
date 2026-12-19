@@ -349,3 +349,26 @@ common_errors = [
   "Achar que o painel edita a interface do POU: por enquanto ele só mostra a declaração, o corpo e as chamadas.",
   "Estranhar Main_ST separado de Main: quando o projeto tem Ladder e Texto Estruturado no programa principal, cada corpo aparece na sua própria entrada.",
 ]
+
+[[cards]]
+id = "painel_cpu_diagnostico"
+name = "Painel Diagnóstico da CPU"
+category = "Exibir"
+summary = "Mostra o histórico de eventos da CPU com classe, horário virtual e origem."
+description = "O painel Diagnóstico da CPU lista os últimos 128 eventos registrados pelo CLP, do mais novo para o mais antigo, com classe (info, aviso ou falha), código, mensagem e o horário do relógio virtual em segundos e scans. Os filtros Todos, Info, Aviso e Falha mostram só a classe escolhida e trazem a contagem de cada uma. Quando o evento tem origem, como a rede de um watchdog ou a linha de um erro de texto, clicar no item leva o editor à rede ou linha correspondente. O painel nasce oculto e pode ser aberto em Exibir > Painéis, pela paleta Ctrl+K ou acoplado a qualquer grupo."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Exibir > Painéis > Diagnóstico da CPU ou Ctrl+K; escolha um filtro de classe e clique num evento com origem." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O painel mostra os eventos da CPU no relógio virtual e salta para a rede ou linha de origem ao clicar." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Painel acoplável", description = "Aba Diagnóstico da CPU, menu Exibir > Painéis e paleta Ctrl+K; nasce oculto." },
+  { name = "Capacidade", kind = "Limite", description = "O anel guarda os 128 eventos mais recentes; eventos antigos saem quando o buffer enche." },
+  { name = "Filtro", kind = "Lista", description = "Todos, Info, Aviso ou Falha, com contagem por classe." },
+]
+common_errors = [
+  "Procurar eventos antigos além dos 128 mais recentes: quando o anel enche, o mais velho sai.",
+  "Esperar horário de parede: o painel mostra o relógio virtual da simulação, que pode voltar a zero num reinício.",
+  "Achar que clicar num evento sem origem, como um modo alterado em RUN, leva a alguma rede: só eventos com rede ou linha saltam no editor.",
+]

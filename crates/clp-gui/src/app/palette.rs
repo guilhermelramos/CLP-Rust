@@ -551,6 +551,13 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
         ),
         item(
             "Visão",
+            "Painel: Diagnóstico da CPU",
+            "",
+            "diagnostico cpu buffer eventos info aviso falha watchdog modo relogio virtual origem rede linha",
+            CommandAction::Panel(Pane::CpuDiagnostics),
+        ),
+        item(
+            "Visão",
             "Restaurar layout padrão dos painéis",
             "",
             "layout paineis restaurar padrao resetar docas",
