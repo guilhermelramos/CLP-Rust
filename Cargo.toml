@@ -16,6 +16,7 @@ expect_used = "deny"
 
 [workspace.dependencies]
 libm = "0.2.16"
+crossbeam-channel = "0.5.17"
 clp-plant = { path = "crates/clp-plant" }
 clp-scenario = { path = "crates/clp-scenario" }
 ron = "0.12.3"
