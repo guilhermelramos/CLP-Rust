@@ -180,8 +180,8 @@ impl Tool {
             ),
             Self::Theme => (
                 "Tema",
-                "Tema claro ou escuro",
-                "Troca o visual da bancada entre claro e escuro.",
+                "Tema claro, escuro ou alto contraste",
+                "Alterna entre claro, escuro e alto contraste; no menu também há Seguir o sistema.",
                 "",
                 "tema",
             ),
@@ -526,16 +526,12 @@ impl Workbench {
             }
         });
         ui.menu_button("Tema", |ui| {
-            let mut pref = self.theme;
-            for (value, name) in [
-                (egui::ThemePreference::Light, "Claro"),
-                (egui::ThemePreference::Dark, "Escuro"),
-                (egui::ThemePreference::System, "Seguir o sistema"),
-            ] {
-                ui.selectable_value(&mut pref, value, name);
+            let mut selected = self.theme;
+            for theme in AppTheme::ALL {
+                ui.selectable_value(&mut selected, theme, theme.label());
             }
-            if pref != self.theme {
-                self.set_theme(&ui.ctx().clone(), pref);
+            if selected != self.theme {
+                self.set_theme(&ui.ctx().clone(), selected);
                 ui.close();
             }
         });

@@ -585,11 +585,7 @@ fn draw_callout(
     card: &CalloutData<'_>,
 ) -> Option<CalloutAction> {
     let screen = ctx.content_rect();
-    let p = if ctx.theme() == egui::Theme::Dark {
-        DARK
-    } else {
-        LIGHT
-    };
+    let p = palette_ctx(ctx);
 
     let desired_w: f32 = if card.signals.is_some() { 390.0 } else { 324.0 };
     let card_width = desired_w.min((screen.width() - 24.0).max(220.0));

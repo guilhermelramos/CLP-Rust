@@ -536,7 +536,7 @@ fn render_panel_screenshots() -> TestResult {
             split_events_beside_monitors(&mut app).ok_or("split failed")?;
         }
         if dark {
-            app.theme = egui::ThemePreference::Dark;
+            app.theme = crate::style::AppTheme::Dark;
         }
         let mut renderer = crate::capture::Renderer::new(w, h, dark)?;
         while app.playing && app.sim.now_ms < 6_000 {
@@ -1562,7 +1562,7 @@ fn render_panel_drag_screenshots() -> TestResult {
         let mut app = app()?;
         app.play_lesson();
         if dark {
-            app.theme = egui::ThemePreference::Dark;
+            app.theme = crate::style::AppTheme::Dark;
         }
         let mut renderer = crate::capture::Renderer::new(1400, 880, dark)?;
         for _ in 0..2 {

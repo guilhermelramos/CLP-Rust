@@ -175,7 +175,7 @@ pub struct Workbench {
     profile_confirm: Option<Profile>,
     closing: bool,
     math_faults: [bool; 2],
-    theme: egui::ThemePreference,
+    theme: AppTheme,
     references: clp_ladder::CrossReference,
     pulses: grid::PulseTracker,
     search_open: bool,
@@ -357,7 +357,7 @@ impl Workbench {
             profile_confirm: None,
             closing: false,
             math_faults: [false; 2],
-            theme: egui::ThemePreference::Light,
+            theme: AppTheme::Light,
             references,
             pulses: grid::PulseTracker::default(),
             search_open: false,
@@ -437,9 +437,9 @@ impl Workbench {
     /// Enable draft recovery and, on desktop, file history and the native theme preference.
     pub fn enable_session_persistence(&mut self, ctx: &egui::Context, check_recovery: bool) {
         self.storage = Storage::Platform;
-        if let Some(pref) = platform::load_theme() {
-            self.theme = pref;
-            ctx.set_theme(pref);
+        if let Some(theme) = platform::load_theme() {
+            self.theme = theme;
+            crate::style::apply_theme(ctx, theme);
         }
         self.recent_files = platform::recent_files();
         if let Some(open) = self.open_path.clone() {
@@ -1299,8 +1299,8 @@ impl Workbench {
         if self.share.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
-        if ui.ctx().options(|o| o.theme_preference) != self.theme {
-            ui.ctx().set_theme(self.theme);
+        if crate::style::applied_theme(ui.ctx()) != Some(self.theme) {
+            crate::style::apply_theme(ui.ctx(), self.theme);
         }
         if !self.closing && ui.ctx().input(|i| i.viewport().close_requested()) {
             if self.dirty() {

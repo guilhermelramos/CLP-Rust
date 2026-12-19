@@ -220,10 +220,10 @@ fn both_modes_reach_every_panel_and_the_help_cards() -> TestResult {
 
 #[test]
 fn theme_survives_without_a_saved_layout() -> TestResult {
-    use egui::ThemePreference::{Dark, Light, System};
+    use crate::style::AppTheme::{Dark, HighContrast, Light, System};
     let mut storage = MemoryStorage::default();
     let mut app = Workbench::from_lesson("tank")?;
-    for theme in [Dark, System, Light] {
+    for theme in [Dark, HighContrast, System, Light] {
         app.theme = theme;
         eframe::App::save(&mut app, &mut storage);
         storage.0.retain(|key, _| key == THEME_KEY);
@@ -231,9 +231,71 @@ fn theme_survives_without_a_saved_layout() -> TestResult {
         app.restore_layout(Some(&storage));
         assert_eq!(app.theme, theme);
     }
+    assert_eq!(storage.0.get(THEME_KEY).map(String::as_str), Some("light"));
     eframe::Storage::set_string(&mut storage, THEME_KEY, "unknown".into());
     app.restore_layout(Some(&storage));
     assert_eq!(app.theme, Light);
+    Ok(())
+}
+
+#[test]
+fn high_contrast_theme_renders_and_survives_storage_like_the_site() -> TestResult {
+    use crate::style::{HIGH_CONTRAST, LIGHT, palette_from_visuals};
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    let mut app = Workbench::from_lesson("tank")?;
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.execute_command(
+        &ctx,
+        palette::CommandAction::SetTheme(crate::style::AppTheme::HighContrast),
+    );
+    assert_eq!(app.theme, crate::style::AppTheme::HighContrast);
+    assert_eq!(ctx.theme(), egui::Theme::Dark);
+    assert_eq!(
+        palette_from_visuals(&ctx.global_style().visuals),
+        HIGH_CONTRAST
+    );
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(shapes.len() > 25);
+    assert!(has_text(&shapes, "Tema"));
+
+    // The browser build persists the theme in eframe storage under THEME_KEY.
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(&mut app, &mut storage);
+    assert_eq!(
+        storage.0.get(THEME_KEY).map(String::as_str),
+        Some("high-contrast")
+    );
+
+    // A fresh session restores the tag and applies the palette on its first frame.
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    assert_eq!(palette_from_visuals(&ctx.global_style().visuals), LIGHT);
+    let mut restored = Workbench::from_lesson("tank")?;
+    restored.restore_layout(Some(&storage));
+    assert_eq!(restored.theme, crate::style::AppTheme::HighContrast);
+    frame(&mut restored, &ctx, vec![]);
+    assert_eq!(
+        palette_from_visuals(&ctx.global_style().visuals),
+        HIGH_CONTRAST
+    );
+    assert_eq!(ctx.global_style().visuals.panel_fill, HIGH_CONTRAST.paper);
+
+    // Returning to dark clears the reinforced strokes instead of leaving them behind.
+    restored.execute_command(
+        &ctx,
+        palette::CommandAction::SetTheme(crate::style::AppTheme::Dark),
+    );
+    assert_eq!(
+        palette_from_visuals(&ctx.global_style().visuals),
+        crate::style::DARK
+    );
+    assert_eq!(
+        ctx.global_style().visuals.widgets.inactive.bg_stroke.width,
+        1.0
+    );
     Ok(())
 }
 
@@ -798,7 +860,7 @@ fn render_brand_screenshots() -> TestResult {
                 app.scan(false);
             }
             if dark {
-                app.theme = egui::ThemePreference::Dark;
+                app.theme = crate::style::AppTheme::Dark;
             }
             let mut renderer = crate::capture::Renderer::new(1400, 880, dark)?;
             let pixels = renderer.render(&mut app, 4)?;
@@ -837,7 +899,7 @@ fn render_experience_screenshots() -> TestResult {
             }
             app.set_experience(mode);
             if dark {
-                app.theme = egui::ThemePreference::Dark;
+                app.theme = crate::style::AppTheme::Dark;
             }
             let tone = if dark { "escuro" } else { "claro" };
             let path = Path::new(&folder).join(format!("modo-{name}-{tone}.png"));
@@ -876,7 +938,7 @@ fn render_electrical_screenshots() -> TestResult {
                 }
             }
             if dark {
-                app.theme = egui::ThemePreference::Dark;
+                app.theme = crate::style::AppTheme::Dark;
             }
             app.reveal(Pane::Electrical);
             app.electrical.view = view;
@@ -1275,7 +1337,7 @@ fn render_header_screenshots() -> TestResult {
             app.scan(false);
         }
         if dark {
-            app.theme = egui::ThemePreference::Dark;
+            app.theme = crate::style::AppTheme::Dark;
         }
         let name = format!("barra-{}-{w}.png", if dark { "escuro" } else { "claro" });
         snapshot_themed(&mut app, w, h, dark, &Path::new(&folder).join(name))?;
@@ -1289,7 +1351,7 @@ fn render_header_screenshots() -> TestResult {
             app.scan(false);
         }
         if dark {
-            app.theme = egui::ThemePreference::Dark;
+            app.theme = crate::style::AppTheme::Dark;
         }
         let tip = Path::new(&folder).join(format!("barra-dica-{tone}.png"));
         snapshot_hover(
@@ -1707,7 +1769,7 @@ fn dark_theme_toggles_visuals_and_persists_across_lessons() -> TestResult {
         frame(&mut app, &ctx, vec![]);
     }
     assert_eq!(ctx.theme(), egui::Theme::Dark);
-    assert_eq!(app.theme, egui::ThemePreference::Dark);
+    assert_eq!(app.theme, crate::style::AppTheme::Dark);
 
     // Loading another lesson preserves the chosen theme.
     app.load(LESSONS[0].project()?, None);
@@ -1725,13 +1787,33 @@ fn dark_theme_toggles_visuals_and_persists_across_lessons() -> TestResult {
         assert!(shapes.len() > 25);
     }
     assert_eq!(ctx.theme(), egui::Theme::Dark);
+    assert_eq!(
+        crate::style::palette_from_visuals(&ctx.global_style().visuals),
+        crate::style::DARK
+    );
 
-    // Switching back to light restores the light theme.
+    // Second click cycles to high contrast, rendered with dark preference and own palette.
+    click(&mut app, &ctx, "Tema")?;
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(app.theme, crate::style::AppTheme::HighContrast);
+    assert_eq!(ctx.theme(), egui::Theme::Dark);
+    assert_eq!(
+        crate::style::palette_from_visuals(&ctx.global_style().visuals),
+        crate::style::HIGH_CONTRAST
+    );
+
+    // Third click brings back the light theme.
     click(&mut app, &ctx, "Tema")?;
     for _ in 0..2 {
         frame(&mut app, &ctx, vec![]);
     }
     assert_eq!(ctx.theme(), egui::Theme::Light);
+    assert_eq!(
+        crate::style::palette_from_visuals(&ctx.global_style().visuals),
+        crate::style::LIGHT
+    );
     Ok(())
 }
 
@@ -1808,7 +1890,7 @@ fn palette_renders_drawn_ladder_icons_and_opens_block_dialog() -> TestResult {
 
     // Verify icons switch stroke color cleanly in dark theme.
     app.block = None;
-    app.theme = egui::ThemePreference::Dark;
+    app.theme = crate::style::AppTheme::Dark;
     let mut dark_shapes = vec![];
     for _ in 0..3 {
         dark_shapes = frame(&mut app, &ctx, vec![]);
@@ -2678,7 +2760,7 @@ fn hunt_profile_confirmation_blocks_command_palette_shortcut() -> TestResult {
     assert!(!app.command_palette);
     assert!(app.profile_confirm.is_some());
     assert!(app.hunt.active.is_some());
-    assert_eq!(app.theme, egui::ThemePreference::Light);
+    assert_eq!(app.theme, crate::style::AppTheme::Light);
 
     // Esc still dismisses the modal without ending the round or changing the profile.
     tap_shortcut(&mut app, &ctx, Key::Escape, egui::Modifiers::NONE);
@@ -5712,9 +5794,9 @@ fn palette_runs_the_new_menu_commands() -> TestResult {
     assert!(!app.slow_scan);
     app.execute_command(
         &ctx,
-        palette::CommandAction::SetTheme(egui::ThemePreference::Dark),
+        palette::CommandAction::SetTheme(crate::style::AppTheme::Dark),
     );
-    assert_eq!(app.theme, egui::ThemePreference::Dark);
+    assert_eq!(app.theme, crate::style::AppTheme::Dark);
     Ok(())
 }
 
@@ -6317,7 +6399,7 @@ fn render_card_screenshots() -> TestResult {
         let mut app = Workbench::from_lesson("motor")?;
         app.open_cards_library();
         if dark {
-            app.theme = egui::ThemePreference::Dark;
+            app.theme = crate::style::AppTheme::Dark;
         }
         let mut renderer = crate::capture::Renderer::new(1400, 880, dark)?;
         let pixels = renderer.render(&mut app, 4)?;
@@ -6367,7 +6449,7 @@ fn render_card_screenshots() -> TestResult {
             detail.tab = tab;
         }
         if dark {
-            app.theme = egui::ThemePreference::Dark;
+            app.theme = crate::style::AppTheme::Dark;
         }
         let mut renderer = crate::capture::Renderer::new(1400, 880, dark)?;
         let pixels = renderer.render(&mut app, 4)?;
@@ -6387,7 +6469,7 @@ fn render_card_screenshots() -> TestResult {
         let mut app = Workbench::from_lesson("tank")?;
         app.open_equipment_card("valvula_solenoide", 0.0);
         if dark {
-            app.theme = egui::ThemePreference::Dark;
+            app.theme = crate::style::AppTheme::Dark;
         }
         let mut renderer = crate::capture::Renderer::new(1400, 880, dark)?;
         let pixels = renderer.render(&mut app, 4)?;
@@ -6409,7 +6491,7 @@ fn render_card_screenshots() -> TestResult {
         let mut app = Workbench::from_lesson("tank")?;
         app.open_feature_card(card, 0.0);
         if dark {
-            app.theme = egui::ThemePreference::Dark;
+            app.theme = crate::style::AppTheme::Dark;
         }
         let mut renderer = crate::capture::Renderer::new(1400, 880, dark)?;
         let pixels = renderer.render(&mut app, 4)?;

@@ -383,11 +383,7 @@ impl Workbench {
 }
 
 fn palette_of(ctx: &egui::Context) -> Palette {
-    if ctx.global_style().visuals.dark_mode {
-        DARK
-    } else {
-        LIGHT
-    }
+    palette_ctx(ctx)
 }
 
 #[cfg(test)]
@@ -397,11 +393,11 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    fn theme_of(dark: bool) -> egui::ThemePreference {
+    fn theme_of(dark: bool) -> crate::style::AppTheme {
         if dark {
-            egui::ThemePreference::Dark
+            crate::style::AppTheme::Dark
         } else {
-            egui::ThemePreference::Light
+            crate::style::AppTheme::Light
         }
     }
 

@@ -52,7 +52,7 @@ pub(super) enum CommandAction {
     ZoomIn,
     ZoomOut,
     ZoomReset,
-    SetTheme(egui::ThemePreference),
+    SetTheme(AppTheme),
     SetExperience(Experience),
     Validate,
     Wiring,
@@ -534,9 +534,9 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
         ),
         item(
             "Visão",
-            "Alternar tema claro / escuro",
+            "Alternar tema (claro / escuro / alto contraste)",
             "",
-            "tema escuro claro dark light aparencia",
+            "tema escuro claro dark light alto contraste aparencia",
             CommandAction::ToggleTheme,
         ),
         item(
@@ -761,21 +761,28 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
             "Tema claro",
             "",
             "tema claro light aparencia",
-            CommandAction::SetTheme(egui::ThemePreference::Light),
+            CommandAction::SetTheme(AppTheme::Light),
         ),
         item(
             "Visão",
             "Tema escuro",
             "",
             "tema escuro dark aparencia",
-            CommandAction::SetTheme(egui::ThemePreference::Dark),
+            CommandAction::SetTheme(AppTheme::Dark),
+        ),
+        item(
+            "Visão",
+            "Tema alto contraste",
+            "",
+            "tema alto contraste acessibilidade contraste",
+            CommandAction::SetTheme(AppTheme::HighContrast),
         ),
         item(
             "Visão",
             "Tema do sistema",
             "",
             "tema sistema automatico aparencia",
-            CommandAction::SetTheme(egui::ThemePreference::System),
+            CommandAction::SetTheme(AppTheme::System),
         ),
         item(
             "Projeto",
@@ -1216,11 +1223,17 @@ impl Workbench {
             CommandAction::TogglePlant => self.toggle_panel(Pane::Plant),
             CommandAction::RestoreLayout => self.restore_default_layout(),
             CommandAction::ToggleTheme => {
-                let dark = ctx.theme() == egui::Theme::Dark;
-                let next = if dark {
-                    egui::ThemePreference::Light
-                } else {
-                    egui::ThemePreference::Dark
+                let next = match self.theme {
+                    AppTheme::Light => AppTheme::Dark,
+                    AppTheme::Dark => AppTheme::HighContrast,
+                    AppTheme::HighContrast => AppTheme::Light,
+                    AppTheme::System => {
+                        if ctx.theme() == egui::Theme::Dark {
+                            AppTheme::Light
+                        } else {
+                            AppTheme::Dark
+                        }
+                    }
                 };
                 self.set_theme(ctx, next);
             }
@@ -1349,11 +1362,11 @@ impl Workbench {
     }
 
     /// Applies one theme preference and remembers it.
-    pub(super) fn set_theme(&mut self, ctx: &egui::Context, pref: egui::ThemePreference) {
-        self.theme = pref;
-        ctx.set_theme(pref);
+    pub(super) fn set_theme(&mut self, ctx: &egui::Context, theme: AppTheme) {
+        self.theme = theme;
+        crate::style::apply_theme(ctx, theme);
         if self.uses_native_settings() {
-            platform::save_theme(pref);
+            platform::save_theme(theme);
         }
     }
 

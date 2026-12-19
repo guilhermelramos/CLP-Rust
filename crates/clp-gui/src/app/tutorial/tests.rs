@@ -288,7 +288,7 @@ fn render_u7_screenshots() -> TestResult {
         let mut app = Workbench::from_lesson("tank")?;
         app.play_lesson();
         if dark {
-            app.theme = egui::ThemePreference::Dark;
+            app.theme = crate::style::AppTheme::Dark;
         }
         while app.playing && app.sim.now_ms < 4_000 {
             app.scan(false);

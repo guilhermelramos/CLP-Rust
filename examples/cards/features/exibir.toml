@@ -150,12 +150,12 @@ common_errors = [
 
 [[cards]]
 id = "tema"
-name = "Tema claro ou escuro"
+name = "Tema claro, escuro ou alto contraste"
 category = "Exibir"
-summary = "Troca o visual da bancada entre claro e escuro."
-description = "Alterna entre o tema claro e o escuro no botão Tema da barra. No menu Exibir > Tema você também pode escolher Claro, Escuro ou Seguir o sistema. A preferência fica guardada no armazenamento local e volta na próxima sessão. O tema muda só o visual da bancada, sem alterar o programa nem o projeto."
+summary = "Alterna entre claro, escuro, alto contraste e seguir o sistema."
+description = "O botão Tema da barra alterna entre claro, escuro e alto contraste. No menu Exibir > Tema também é possível escolher Claro, Escuro, Alto contraste ou Seguir o sistema. O alto contraste usa fundo preto, texto branco, contornos reforçados e cores vivas para leitura em ambientes claros ou com baixa visão. A preferência fica guardada no armazenamento local e volta na próxima sessão, inclusive no site, sem alterar o programa nem o projeto."
 inputs = [
-  { name = "Acionar", kind = "Ação", description = "Clique no botão Tema da barra ou escolha uma opção em Exibir > Tema." },
+  { name = "Acionar", kind = "Ação", description = "Clique no botão Tema da barra ou escolha uma opção em Exibir > Tema, inclusive Alto contraste." },
 ]
 outputs = [
   { name = "Resultado", kind = "Efeito", description = "As cores da interface e os desenhos das cartas e da planta passam a usar o tema escolhido." },
