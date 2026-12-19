@@ -61,7 +61,29 @@ fn shift_node_targets(node: &mut Node, threshold: usize, offset: usize) {
     }
 }
 
+fn remap_node_targets(node: &mut Node, map: &mut dyn FnMut(usize) -> usize) {
+    match &mut node.operation {
+        Operation::Block(block) => block.remap_targets(map),
+        Operation::Parallel(paths) => {
+            for path in paths {
+                for child in path {
+                    remap_node_targets(child, map);
+                }
+            }
+        }
+    }
+}
+
 impl Program {
+    /// Rewrites all jump/call targets in every network through `map`.
+    pub fn remap_targets(&mut self, mut map: impl FnMut(usize) -> usize) {
+        for network in &mut self.networks {
+            for node in &mut network.nodes {
+                remap_node_targets(node, &mut map);
+            }
+        }
+    }
+
     /// Appends `later`'s main networks to run right after this program's main
     /// networks in the same scan. Both programs' subroutines stay out of the
     /// main path (later's are placed before this program's), and jump/call
