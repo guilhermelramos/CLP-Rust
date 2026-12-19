@@ -69,6 +69,9 @@ pub trait Instruction: Send {
     /// Rebases jump/call targets at or above `threshold` by `offset`.
     /// Used when two compiled programs are concatenated into one scan.
     fn shift_targets(&mut self, _threshold: usize, _offset: usize) {}
+    /// Rewrites every jump/call target through `map`. Used by the POU linker
+    /// to resolve placeholder call targets and rebase routines.
+    fn remap_targets(&mut self, _map: &mut dyn FnMut(usize) -> usize) {}
 }
 
 #[derive(Debug, thiserror::Error)]

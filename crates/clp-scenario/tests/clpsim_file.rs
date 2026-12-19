@@ -174,18 +174,22 @@ fn clpsim_rejects_corrupt_and_future_files_with_clear_errors() -> Result {
     check("isto", &["estrutura"])?;
     let truncated = &text[..text.len() / 2];
     check(truncated, &["Projeto .clpsim inválido: "])?;
-    let version = format!("format_version: {CLPSIM_FORMAT_VERSION}");
-    let future = text.replace(&version, "format_version: 99");
+    let current = format!("format_version: {CLPSIM_FORMAT_VERSION}");
+    let future = text.replace(&current, "format_version: 99");
     check(
         &future,
-        &["format_version 99", "mais novo", "versão atual 2"],
+        &[
+            "format_version 99",
+            "mais novo",
+            &format!("versão atual {CLPSIM_FORMAT_VERSION}"),
+        ],
     )?;
-    let zero = text.replace(&version, "format_version: 0");
+    let zero = text.replace(&current, "format_version: 0");
     check(&zero, &["format_version 0", "não é suportado"])?;
-    let not_number = text.replace(&version, "format_version: \"um\"");
+    let not_number = text.replace(&current, "format_version: \"um\"");
     check(&not_number, &["format_version", "número inteiro positivo"])?;
     check("(format_version: 1,)", &["falta o campo 'project'"])?;
-    let extra = text.replacen(&format!("{version},"), &format!("{version}, extra: 2,"), 1);
+    let extra = text.replacen(&format!("{current},"), &format!("{current}, extra: 2,"), 1);
     check(&extra, &["campo desconhecido 'extra'"])?;
     let bad_project = text.replacen("active: 0,", "active: 0, extra: 2,", 1);
     if bad_project != text {

@@ -1,8 +1,24 @@
 //! Renaming tags across a Ladder program and its tag table.
 use crate::compile::identifier;
+use crate::pou::{Pou, PouBody};
 use crate::{Diagram, Element, Error, Tags, literal};
 use clp_profiles::Profile;
 use std::collections::BTreeSet;
+
+/// Rename a global tag inside a user POU's Ladder body, leaving interface
+/// variable names (including local FB instances) untouched.
+pub fn rename_pou_tag(pou: &mut Pou, old: &str, new: &str, profile: &Profile) {
+    let pins: BTreeSet<String> = pou
+        .interface
+        .iter()
+        .map(|(_, var)| var.name.clone())
+        .collect();
+    if let PouBody::Ladder(diagram) = &mut pou.body {
+        for rung in &mut diagram.rungs {
+            rewrite_elements(&mut rung.elements, old, new, &pins, profile);
+        }
+    }
+}
 
 /// Rename `old` to `new` in `tags` and in every operand of `diagram`.
 ///
@@ -116,6 +132,7 @@ fn rewrite_elements(
                 let start = match op.as_str() {
                     "JMP" | "LABEL" | "CALL" | "SUBROUTINE" | "FB" | "RET" | "END" => continue,
                     "USE" => 2,
+                    "FC" => 1,
                     _ => 0,
                 };
                 for arg in args.iter_mut().skip(start) {

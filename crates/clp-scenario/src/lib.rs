@@ -19,6 +19,11 @@ mod simulation;
 mod storage;
 pub mod tours;
 use clp_core::{DataType, Value};
+use clp_ladder::pou::validate_pous;
+pub use clp_ladder::pou::{
+    BoundVar, DbField, DbInstance, FbInstance, InstanceDbs, Pou, PouBindings, PouBody, PouCallArg,
+    PouCallBlock, PouCallHost, PouInterface, PouJob, PouKind, PouSection, PouType, PouVar,
+};
 use clp_ladder::{Diagram, Tags};
 pub use clp_plant::{
     ContactForm, FREE, FieldDevice, IoElement, IoKind, IoPanel, TerminalFault, TerminalStripState,
@@ -77,6 +82,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Version 1 stored normally closed control events as electrical levels; version 2 stores the
 /// device position (`true` = operated), so version 1 files are migrated on load.
 pub const CLPSIM_FORMAT_VERSION: u32 = 2;
+/// Legacy `.clpsim` format version accepted for automatic migration.
+pub const CLPSIM_FORMAT_VERSION_V1: u32 = 1;
 const CLPSIM_LEGACY_VERSION: u32 = 1;
 
 /// Flips boolean `set` events that target normally closed field contacts. Legacy project files
@@ -460,6 +467,10 @@ pub fn parse_initial_value(raw: &str, kind: DataType) -> Result<Value> {
 pub struct Project {
     pub profile: Profile,
     pub program: Diagram,
+    /// User POUs (function blocks and functions) called from Main. Legacy
+    /// `FB`/`USE` definitions inside `program` remain accepted unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pous: Vec<Pou>,
     /// Optional Structured Text source saved beside the Ladder program.
     /// Omitted when absent so legacy RON output keeps the same fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -498,6 +509,7 @@ impl Project {
         Self {
             profile,
             program,
+            pous: Vec::new(),
             st: None,
             tags: scenario.tags.clone(),
             tag_meta: BTreeMap::new(),
@@ -536,7 +548,36 @@ impl Project {
         Ok(project)
     }
 
-    /// The virtual process this project runs against: a bundled plant or its own panel.
+    /// Unified POU view for tools/tree UI: `PROGRAM Main` built from the
+    /// project's `program`/`st` fields followed by the user POUs in `pous`.
+    /// Legacy projects with both Ladder and ST in Main expose the ST body as
+    /// an extra `Main_ST` entry so nothing is hidden.
+    pub fn all_pous(&self) -> Vec<Pou> {
+        let has_st = self
+            .st
+            .as_deref()
+            .is_some_and(|source| !source.trim().is_empty());
+        let mut out = Vec::new();
+        if self.program.rungs.is_empty() && has_st {
+            out.push(Pou::program(
+                "Main",
+                PouBody::St(self.st.clone().unwrap_or_default()),
+            ));
+        } else {
+            out.push(Pou::program("Main", PouBody::Ladder(self.program.clone())));
+            if has_st {
+                out.push(Pou::new(
+                    "Main_ST",
+                    PouKind::Program,
+                    PouBody::St(self.st.clone().unwrap_or_default()),
+                ));
+            }
+        }
+        out.extend(self.pous.iter().cloned());
+        out
+    }
+
+    /// Creates the virtual process this project runs against: a bundled plant or its own panel.
     pub fn engine(&self) -> Result<Engine> {
         let s = self.scenario()?;
         let mut engine = if s.plant == FREE {
@@ -630,7 +671,7 @@ impl Project {
                 "format_version {version} é mais novo que o suportado (versão atual {CLPSIM_FORMAT_VERSION}); atualize o clpsim para abrir este projeto"
             )));
         }
-        if version != CLPSIM_LEGACY_VERSION && version != CLPSIM_FORMAT_VERSION {
+        if version != CLPSIM_FORMAT_VERSION && version != CLPSIM_FORMAT_VERSION_V1 {
             return Err(Error::Clpsim(format!(
                 "format_version {version} não é suportado (versão atual {CLPSIM_FORMAT_VERSION})"
             )));
@@ -655,6 +696,7 @@ impl Project {
     fn validate(self) -> Result<Self> {
         self.profile.validate()?;
         clp_ladder::validate_udts(&self.profile, &self.udts)?;
+        validate_pous(&self.pous, &self.profile)?;
         let plant = self.scenario()?.plant.clone();
         match (&self.panel, plant == FREE) {
             (Some(_), false) => {
