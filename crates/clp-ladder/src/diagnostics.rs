@@ -5,7 +5,7 @@ use crate::udts::UdtDefs;
 use crate::xref::{CrossReference, instance};
 use crate::{Diagram, Element, Error, InternalInstances, Tags, compile_with_udts, literal};
 use clp_core::{Address, Area};
-use clp_profiles::Profile;
+use clp_profiles::{Profile, TimerBit};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -487,6 +487,14 @@ fn static_diagnostics(
             }
             for token in operands(op, args) {
                 if literal(token).is_some() {
+                    continue;
+                }
+                if matches!(op, "NO" | "NC")
+                    && args.len() == 1
+                    && profile
+                        .timer_bit(token)
+                        .is_some_and(|(_, bit)| bit == TimerBit::Timing)
+                {
                     continue;
                 }
                 let base = token_base(token);
