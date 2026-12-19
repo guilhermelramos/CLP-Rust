@@ -1,0 +1,221 @@
+[meta]
+id = "08_texto_estruturado"
+titulo = "Partida direta em Texto Estruturado"
+objetivo = "Escrever o selo e as proteções da partida direta em Texto Estruturado (ST)."
+nivel = "avancado"
+marca_padrao = "siemens"
+planta = "motor"
+linguagem = "st"
+
+[teoria]
+resumo = "Em Texto Estruturado, uma atribuição booleana pode expressar o selo e as proteções sem desenhar contatos: KM recebe (START OR KM) AND NOT STOP AND PERMIT AND NOT THERMAL. O ST compila para a mesma IR e roda no mesmo scan do Ladder."
+dicas = [
+    "O programa em ST está incompleto: KM só acompanha START.",
+    "O selo é a realimentação KM somada por OR a START; as proteções entram negadas ou em série por AND.",
+    "Use KM := (START OR KM) AND NOT STOP AND PERMIT AND NOT THERMAL;.",
+]
+
+[[bornes]]
+porta = "start"
+entrada = "I0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "I0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "thermal"
+entrada = "I0.2"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "running"
+entrada = "I0.3"
+simbolo = "RUNNING"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "main"
+saida = "Q0.0"
+simbolo = "KM"
+tipo = "bobina"
+
+[[bornes]]
+porta = "permit"
+entrada = "I0.4"
+simbolo = "PERMIT"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[tags]
+KM = "Q0.0"
+PERMIT = "I0.4"
+RUNNING = "I0.3"
+RUN_LAMP = "Q0.1"
+START = "I0.0"
+STOP = "I0.1"
+THERMAL = "I0.2"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[simulacao.variation]
+spread = 0.08
+
+[codigo_inicial]
+formato = "st"
+conteudo = "KM := START;"
+
+[solucao]
+formato = "st"
+conteudo = "KM := (START OR KM) AND NOT STOP AND PERMIT AND NOT THERMAL;"
+
+[[cenarios_teste]]
+nome = "Selo em Texto Estruturado"
+falha_msg = "KM precisa continuar verdadeiro depois de soltar START também no ST."
+duracao_ms = 1200
+dicas = [
+    "Depois de soltar START, KM deveria continuar ligado.",
+    "Inclua KM na expressão do próprio selo com OR.",
+    "Use KM := (START OR KM) ...;.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 250
+mensagem = "KM deve ligar com START pressionado."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 900
+mensagem = "KM deve permanecer ligado depois de soltar START."
+
+[[cenarios_teste]]
+nome = "Proteções em Texto Estruturado"
+falha_msg = "O ST deve desligar KM com STOP, sem PERMIT ou com THERMAL e não religar sozinho."
+duracao_ms = 2800
+dicas = [
+    "Teste START, STOP, permissivo e térmico no mesmo programa ST.",
+    "As proteções STOP e THERMAL entram como NOT; PERMIT entra direto no AND.",
+    "Use KM := (START OR KM) AND NOT STOP AND PERMIT AND NOT THERMAL;.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 600
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "thermal"
+falha = "overload"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 800
+
+[[cenarios_teste.passos]]
+acao = "clear"
+alvo = "thermal"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 400
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 600
+mensagem = "O motor deve estar selado."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main"
+tipo = "at"
+em_ms = 1300
+mensagem = "A sobrecarga térmica deve desligar o motor."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(port.main && THERMAL)"
+tipo = "always"
+mensagem = "KM não pode ficar ligado com THERMAL."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main"
+tipo = "at"
+em_ms = 1900
+mensagem = "O motor não pode religar sozinho ao limpar o térmico."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 2600
+mensagem = "Um novo START deve religar o motor."

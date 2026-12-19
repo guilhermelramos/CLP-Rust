@@ -58,7 +58,7 @@ fn catalog_converts_every_existing_lesson_challenge_and_mini_lesson() -> Result 
     assert_eq!(lesson::MINI_LESSONS.len(), all_mini_lessons()?.len());
     assert_eq!(
         lesson::all().count(),
-        LESSONS.len() + CHALLENGES.len() + all_mini_lessons()?.len()
+        lesson::TRACK_LESSONS.len() + LESSONS.len() + CHALLENGES.len() + all_mini_lessons()?.len()
     );
 
     let mut ids = BTreeSet::new();
