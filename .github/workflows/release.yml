@@ -1,0 +1,123 @@
+name: Release
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag v* já existente para anexar os binários (vazio: só compila e guarda os artefatos da execução)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux x86_64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: clpsim-linux-x86_64.tar.gz
+          - platform: Windows x86_64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: clpsim-windows-x86_64.zip
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          persist-credentials: false
+      - name: Dependências gráficas (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libgl1-mesa-dev libegl1-mesa-dev
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - run: rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+          workspaces: ". -> target"
+      - run: cargo build --locked --release --package clp-gui --package clp-cli --target ${{ matrix.target }}
+      - name: Empacotar (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="target/${{ matrix.target }}/release"
+          mkdir -p dist
+          cp "$bin/clp-gui" "$bin/clp-cli" dist/
+          ./dist/clp-cli --help > /dev/null
+          tar -czf "dist/${{ matrix.archive }}" -C dist clp-gui clp-cli
+      - name: Empacotar (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bin = "target/${{ matrix.target }}/release"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "$bin/clp-gui.exe", "$bin/clp-cli.exe" dist
+          & "dist\clp-cli.exe" --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "clp-cli --help falhou ($LASTEXITCODE)" }
+          Compress-Archive -Path "dist\clp-gui.exe", "dist\clp-cli.exe" -DestinationPath "dist\${{ matrix.archive }}" -Force
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.archive }}
+          path: dist/${{ matrix.archive }}
+          if-no-files-found: error
+
+  publish:
+    name: Anexar ao release
+    needs: build
+    if: github.event_name == 'push' || inputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publicar binários no release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9][0-9A-Za-z._+-]*$ ]]; then
+            echo "::error::Tag de release inválida: '$TAG'"
+            exit 1
+          fi
+          linux="dist/clpsim-${TAG}-linux-x86_64.tar.gz"
+          windows="dist/clpsim-${TAG}-windows-x86_64.zip"
+          sums="dist/clpsim-${TAG}-SHA256SUMS.txt"
+          mv dist/clpsim-linux-x86_64.tar.gz "$linux"
+          mv dist/clpsim-windows-x86_64.zip "$windows"
+          (cd dist && sha256sum "clpsim-${TAG}-linux-x86_64.tar.gz" "clpsim-${TAG}-windows-x86_64.zip" > "clpsim-${TAG}-SHA256SUMS.txt")
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            draft=$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)
+          else
+            gh release create "$TAG" --repo "$REPO" --verify-tag --draft --title "clpsim ${TAG#v}" --generate-notes
+            draft=true
+          fi
+          gh release upload "$TAG" --repo "$REPO" --clobber "$linux" "$windows" "$sums"
+          if [ "$draft" = "true" ]; then
+            gh release edit "$TAG" --repo "$REPO" --draft=false
+          fi
