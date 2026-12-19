@@ -770,11 +770,6 @@ impl Workbench {
 
     /// Addresses currently forced by the student.
     pub(super) fn forced_count(&self) -> usize {
-        self.sim
-            .profile
-            .memory
-            .addresses()
-            .filter(|&a| self.sim.plc.memory.forced(a).is_some())
-            .count()
+        self.sim.forced_count()
     }
 }

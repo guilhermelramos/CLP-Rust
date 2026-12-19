@@ -234,7 +234,7 @@ parameters = [
   { name = "Onde fica", kind = "Menu", description = "Menu Simulação, painel Falhas e paleta Ctrl+K." },
 ]
 common_errors = [
-  "Confundir falhas com forçamentos: para soltar forçamentos use Liberar todas as forças.",
+  "Confundir falhas com forçamentos: para soltar os forçamentos use Limpar todos no painel Observação e força.",
   "Achar que retirar falhas reinicia o cenário: o tempo virtual e o estado atual continuam.",
   "Deixar uma falha ativa e achar que o programa está com defeito.",
 ]

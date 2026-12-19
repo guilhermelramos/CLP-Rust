@@ -75,15 +75,15 @@ hint = "Você pode abrir ou fechar este painel a qualquer momento com Ctrl+5."
 
 [[tour.steps]]
 title = "Force um sinal para 0 ou 1"
-body = "Na coluna Forçamento, clique em 0 ou 1 para travar o valor que o CLP enxerga, sem encostar na planta. Em sinal analógico, digite o valor e clique em Forçar. É o jeito seguro de testar proteções como relé térmico ou emergência."
+body = "Na coluna Force, clique em 0 ou 1 para travar o valor que o CLP enxerga, sem mudar o valor Físico do campo. Em sinal analógico, digite o valor e clique em Forçar. É o jeito seguro de testar proteções como relé térmico ou emergência."
 target = "force_control"
-hint = "Enquanto um sinal está forçado, ele ignora o valor real vindo do campo."
+hint = "Enquanto um sinal está forçado, o Efetivo segue a coluna Force e ignora o valor real vindo do campo."
 
 [[tour.steps]]
 title = "Lembre de liberar o forçamento"
-body = "Terminou o teste? Clique em Liberar ao lado do sinal (ou em Liberar todas as forças, no topo do painel) para soltar o valor. Na indústria, esquecer um sinal forçado pode mascarar um defeito real."
+body = "Terminou o teste? Clique em Liberar ao lado do sinal (ou em Limpar todos, no topo do painel) para soltar o valor. Na indústria, esquecer um sinal forçado pode mascarar um defeito real."
 target = "watch_panel"
-hint = "Sinais forçados ficam marcados com F 0 ou F 1 na coluna Forçamento e exibem o botão Liberar."
+hint = "Sinais forçados mostram o valor em âmbar na coluna Force e exibem o botão Liberar."
 
 [[tour]]
 id = "passo_e_fases"

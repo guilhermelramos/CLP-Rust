@@ -382,16 +382,35 @@ impl Workbench {
     }
 
     pub(super) fn release_forces(&mut self) {
-        let active: Vec<_> = self
-            .sim
-            .profile
-            .memory
-            .addresses()
-            .filter(|&a| self.sim.plc.memory.forced(a).is_some())
-            .collect();
-        for address in active {
-            self.force(address, None);
+        let count = self.sim.forced_count();
+        if count == 0 {
+            return;
         }
+        let result = self.sim.clear_forces().map_err(|e| e.to_string());
+        if self.record_result(result).is_some() {
+            let noun = if count == 1 {
+                "forçamento removido"
+            } else {
+                "forçamentos removidos"
+            };
+            self.log(format!("Limpar todos · {count} {noun}"), false);
+        }
+    }
+
+    /// Symbol column for the watch table: tag or hidden instance name, else the address itself.
+    pub(super) fn watch_symbol(&self, a: Address) -> String {
+        if let Some(label) = self.sim.internal_instances.label(a) {
+            return label;
+        }
+        if let Some((name, _)) = self
+            .sim
+            .tags
+            .iter()
+            .find(|(_, v)| self.sim.profile.address(v).ok() == Some(a))
+        {
+            return name.clone();
+        }
+        self.sim.profile.format(a)
     }
 
     pub(super) fn watch(&mut self, ui: &mut Ui) {
@@ -400,7 +419,14 @@ impl Workbench {
             || self.sim.profile != self.editor.project.profile
         {
             ui.label("As tags mudaram. Compile o programa para atualizar a observação.");
-            if ui.button("Liberar todas as forças").clicked() {
+            let clear = ui
+                .add_enabled(
+                    self.sim.forced_count() > 0,
+                    egui::Button::new("Limpar todos"),
+                )
+                .on_hover_text("Limpar todos os forçamentos ativos")
+                .on_disabled_hover_text("Nenhum forçamento ativo");
+            if clear.clicked() {
                 self.release_forces();
             }
             if ui.button("Validar e compilar").clicked() {
@@ -455,7 +481,14 @@ impl Workbench {
                     self.watch_input.clear();
                 }
             }
-            if ui.button("Liberar todas as forças").clicked() {
+            let clear = ui
+                .add_enabled(
+                    self.sim.forced_count() > 0,
+                    egui::Button::new("Limpar todos"),
+                )
+                .on_hover_text("Limpar todos os forçamentos ativos")
+                .on_disabled_hover_text("Nenhum forçamento ativo");
+            if clear.clicked() {
                 self.release_forces();
             }
         });
@@ -478,20 +511,27 @@ impl Workbench {
         }
         ScrollArea::both().id_salt("watch").show(ui, |ui| {
             egui::Grid::new("watch-grid")
-                .num_columns(6)
+                .num_columns(7)
                 .min_col_width(90.0)
                 .striped(true)
                 .show(ui, |ui| {
                     let p = palette(ui);
-                    for title in [
-                        "Variável",
-                        "Tipo",
-                        "Imagem",
-                        "Campo",
-                        "Forçamento",
-                        "Gráfico",
+                    for (title, tip) in [
+                        (
+                            "Símbolo",
+                            "Sinal observado. Clique para ir à rede no Ladder",
+                        ),
+                        ("Endereço", "Endereço no perfil atual"),
+                        ("Tipo", "Tipo de dado do sinal"),
+                        ("Físico", "Valor físico no campo, sem força"),
+                        (
+                            "Efetivo",
+                            "Valor efetivo visto pelo programa, com força aplicada",
+                        ),
+                        ("Force", "Valor forçado ativo, ou — quando não há força"),
+                        ("Gráfico", "Marque para desenhar o sinal em Tendências"),
                     ] {
-                        ui.label(label(title, 12.0, p.sub));
+                        ui.label(label(title, 12.0, p.sub)).on_hover_text(tip);
                     }
                     ui.end_row();
                     let mut list = Vec::new();
@@ -506,19 +546,18 @@ impl Workbench {
                         grouped.extend(items.iter().map(|(_, a)| *a));
                         list.push((name.clone(), None));
                         if !self.structured.collapsed.contains(name) {
-                            list.extend(items.iter().map(|(member, a)| {
-                                (
-                                    format!("  {member}  {}", self.sim.profile.format(*a)),
-                                    Some(*a),
-                                )
-                            }));
+                            list.extend(
+                                items
+                                    .iter()
+                                    .map(|(member, a)| (format!("  {member}"), Some(*a))),
+                            );
                         }
                     }
                     list.extend(
                         self.history
                             .keys()
                             .filter(|a| !grouped.contains(a) || scalars.contains(a))
-                            .map(|a| (self.address_label(*a), Some(*a))),
+                            .map(|a| (self.watch_symbol(*a), Some(*a))),
                     );
                     let mut jump = None;
                     for (name, address) in list {
@@ -533,18 +572,18 @@ impl Workbench {
                                 }
                             }
                             ui.label(self.sim.tags.get(&name).map_or("", String::as_str));
-                            for _ in 0..4 {
+                            for _ in 0..5 {
                                 ui.label("");
                             }
                             ui.end_row();
                             continue;
                         };
-                        let Ok(value) = self.sim.plc.memory.read(a) else {
+                        let Ok(effective) = self.sim.plc.memory.effective(a) else {
                             continue;
                         };
-                        let field = self.sim.plc.memory.field(a).ok();
-                        let diverges = (a.area.is_input() || a.area.is_output())
-                            && field.is_some_and(|f| f != value);
+                        let physical = self.sim.plc.memory.physical(a).unwrap_or(effective);
+                        let diverges =
+                            (a.area.is_input() || a.area.is_output()) && physical != effective;
                         let linked = self
                             .hovered_address
                             .is_some_and(|h| grid::same_instance(a, h));
@@ -565,26 +604,26 @@ impl Workbench {
                         if resp.clicked() {
                             jump = Some(a);
                         }
+                        ui.label(RichText::new(self.sim.profile.format(a)).monospace());
                         ui.label(format!("{:?}", a.area.kind()).to_uppercase());
-                        let mut img_text = RichText::new(display(value)).monospace();
-                        let mut fld_text =
-                            RichText::new(field.map_or_else(|| "—".into(), display)).monospace();
+                        let mut physical_text = RichText::new(display(physical)).monospace();
+                        let mut effective_text = RichText::new(display(effective)).monospace();
                         if diverges {
-                            img_text = img_text.color(p.amber).strong();
-                            fld_text = fld_text.color(p.amber).strong();
+                            physical_text = physical_text.color(p.amber).strong();
+                            effective_text = effective_text.color(p.amber).strong();
                         }
                         let tip = if a.area.is_input() {
-                            "Imagem e campo divergem (aguardando 'Ler entradas' ou forçamento)"
+                            "Físico e Efetivo divergem (aguardando 'Ler entradas' ou força)"
                         } else {
-                            "Imagem e campo divergem (aguardando 'Escrever saídas' ou forçamento)"
+                            "Físico e Efetivo divergem (aguardando 'Escrever saídas' ou força)"
                         };
-                        let img_resp = ui.label(img_text);
-                        let fld_resp = ui.label(fld_text);
+                        let physical_resp = ui.label(physical_text);
+                        let effective_resp = ui.label(effective_text);
                         if diverges {
-                            img_resp.on_hover_text(tip);
-                            fld_resp.on_hover_text(tip);
+                            physical_resp.on_hover_text(tip);
+                            effective_resp.on_hover_text(tip);
                         }
-                        ui.horizontal(|ui| self.force_buttons(ui, a, value));
+                        ui.horizontal(|ui| self.force_buttons(ui, a, effective));
                         let mut selected = self.plotted.contains(&a);
                         if ui.checkbox(&mut selected, "").changed() {
                             if selected {
@@ -603,20 +642,30 @@ impl Workbench {
     }
 
     pub(super) fn force_buttons(&mut self, ui: &mut Ui, a: Address, value: Value) {
+        let p = palette(ui);
         if !a.area.is_output() && !a.area.is_input() {
             if self.sim.internal_instances.base_label(a).is_some() {
-                ui.label("Só leitura")
+                ui.label(RichText::new("Só leitura").size(12.0).color(p.sub))
                     .on_hover_text("Só é possível forçar entradas e saídas.");
             } else {
-                ui.label("—");
+                ui.label(RichText::new("—").monospace().color(p.sub));
             }
             return;
         }
         let forced = self.sim.plc.memory.forced(a);
-        let p = palette(ui);
         ui.push_id(a, |ui| {
-            if let Some(v) = forced {
-                ui.label(label(format!("F {}", display(v)), 12.0, p.amber));
+            let force_label =
+                RichText::new(forced.map_or_else(|| "—".into(), display)).monospace();
+            let force_label = if forced.is_some() {
+                force_label.color(p.amber).strong()
+            } else {
+                force_label.color(p.sub)
+            };
+            let force_resp = ui.label(force_label);
+            if forced.is_some() {
+                force_resp.on_hover_text(
+                    "Valor forçado ativo: o Efetivo segue este valor até você clicar em Liberar ou Limpar todos",
+                );
             }
             match value {
                 Value::Bool(_) => {
