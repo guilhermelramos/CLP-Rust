@@ -456,7 +456,7 @@ impl Grid<'_> {
         if level > 0.05 {
             painter.line_segment(
                 [a, b],
-                Stroke::new(5.0 * self.zoom, p.live.gamma_multiply(0.16 * level)),
+                Stroke::new(6.0 * self.zoom, p.live.gamma_multiply(0.20 * level)),
             );
         }
         painter.line_segment(
@@ -1558,6 +1558,23 @@ impl Grid<'_> {
         let body = Rect::from_min_max(pos2(x, rect.top() + 29.0), pos2(right, rect.bottom() - 5.0));
         let painter = self.ui.painter().clone();
         let p = self.palette;
+        let network = self
+            .sim
+            .plc
+            .program
+            .networks
+            .iter()
+            .find(|n| n.source == number && n.visited);
+        let input_powered = self.online && network.is_some();
+        let output_powered =
+            self.online && network.is_some_and(|n| n.nodes.last().is_some_and(|node| node.powered));
+        if output_powered {
+            painter.rect_filled(
+                Rect::from_min_max(pos2(x, rect.top() + 27.0), pos2(right, rect.bottom() - 2.0)),
+                0,
+                p.live.gamma_multiply(0.045),
+            );
+        }
         if executing {
             painter.rect_filled(rect, 0, p.blue.gamma_multiply(0.11));
             painter.rect_filled(
@@ -1704,34 +1721,39 @@ impl Grid<'_> {
                 p.blue,
             );
         }
+        let left_segment = [pos2(x, body.top() + 3.0), pos2(x, body.bottom() - 4.0)];
+        let right_segment = [
+            pos2(right, body.top() + 3.0),
+            pos2(right, body.bottom() - 4.0),
+        ];
+        if input_powered {
+            painter.line_segment(
+                left_segment,
+                Stroke::new(7.0 * z, p.live.gamma_multiply(0.16)),
+            );
+        }
+        if output_powered {
+            painter.line_segment(
+                right_segment,
+                Stroke::new(7.0 * z, p.live.gamma_multiply(0.16)),
+            );
+        }
         let left_rail = if self.active_phase == Some(ScanPhase::ReadInputs) {
             Stroke::new(4.5 * z, p.amber)
+        } else if input_powered {
+            Stroke::new(3.0 * z, p.live)
         } else {
             Stroke::new(3.0 * z, p.ink)
         };
         let right_rail = if self.active_phase == Some(ScanPhase::WriteOutputs) {
             Stroke::new(4.5 * z, p.live)
+        } else if output_powered {
+            Stroke::new(3.0 * z, p.live)
         } else {
             Stroke::new(3.0 * z, p.ink)
         };
-        painter.line_segment(
-            [pos2(x, body.top() + 3.0), pos2(x, body.bottom() - 4.0)],
-            left_rail,
-        );
-        painter.line_segment(
-            [
-                pos2(right, body.top() + 3.0),
-                pos2(right, body.bottom() - 4.0),
-            ],
-            right_rail,
-        );
-        let network = self
-            .sim
-            .plc
-            .program
-            .networks
-            .iter()
-            .find(|n| n.source == number && n.visited);
+        painter.line_segment(left_segment, left_rail);
+        painter.line_segment(right_segment, right_rail);
         let nodes = if self.online {
             network.map_or(&[][..], |n| n.nodes.as_slice())
         } else {
@@ -2985,6 +3007,64 @@ mod tests {
         // Offline mode shows no current dashes.
         let (shapes_off, _) = run_grid(&ctx, &editor, &sim, &refs, false, 0.5, &mut pulses);
         assert!(current_dashes(&shapes_off).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn power_flow_colors_energized_rails_and_clears_when_offline()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut project = LESSONS
+            .iter()
+            .find(|l| l.id == "motor")
+            .ok_or("missing motor lesson")?
+            .project()?;
+        project.program = "NO(START) COIL(KM)".parse()?;
+        let editor = Editor::new(project.clone());
+        let mut sim = Simulation::new(&project)?;
+        let refs =
+            clp_ladder::compile(&project.program, &project.profile, &project.tags)?.references;
+        sim.mode(Mode::Run)?;
+        let live_colors = [crate::style::LIGHT.live, crate::style::DARK.live];
+        let vertical_live = |shapes: &[egui::epaint::ClippedShape]| -> usize {
+            shapes
+                .iter()
+                .filter(|item| match &item.shape {
+                    Shape::LineSegment { points, stroke } => {
+                        live_colors.contains(&stroke.color)
+                            && (points[0].x - points[1].x).abs() < 0.1
+                            && (points[0].y - points[1].y).abs() > 40.0
+                    }
+                    _ => false,
+                })
+                .count()
+        };
+
+        // Open contact: only the left supply rail is energized; the path stops at the contact.
+        sim.plant.set_control("start", Value::Bool(false))?;
+        sim.tick(false)?;
+        let ctx = Context::default();
+        let mut pulses = PulseTracker::default();
+        let (open_shapes, _) = run_grid(&ctx, &editor, &sim, &refs, true, 0.2, &mut pulses);
+        assert_eq!(
+            vertical_live(&open_shapes),
+            1,
+            "left rail must be green while the rung is open"
+        );
+
+        // Closed contact: both rails light up and the coil closes the path in RUN.
+        sim.plant.set_control("start", Value::Bool(true))?;
+        sim.tick(false)?;
+        assert_eq!(sim.plant.signal("main")?, Value::Bool(true));
+        let (closed_shapes, _) = run_grid(&ctx, &editor, &sim, &refs, true, 0.3, &mut pulses);
+        assert_eq!(
+            vertical_live(&closed_shapes),
+            2,
+            "both rails must be green with the rung energized"
+        );
+
+        // Offline (STOP/PROGRAM) keeps the plain dark rails.
+        let (off_shapes, _) = run_grid(&ctx, &editor, &sim, &refs, false, 0.4, &mut pulses);
+        assert_eq!(vertical_live(&off_shapes), 0);
         Ok(())
     }
 

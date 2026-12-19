@@ -5,7 +5,7 @@ id = "editor_ladder"
 name = "Editor Ladder"
 category = "Exibir"
 summary = "Mostra o programa na grade gráfica de contatos, bobinas e blocos."
-description = "Troca a área principal para a aba Ladder, onde você edita o programa clicando, arrastando e usando os botões de contato e bobina. Cada rede aparece com os valores ao vivo quando a simulação está rodando. Se você estiver na aba Texto, a bancada tenta aplicar o texto antes de trocar de aba. Com o texto inválido, a troca não acontece e o erro continua visível para correção."
+description = "Troca a área principal para a aba Ladder, onde você edita o programa clicando, arrastando e usando os botões de contato e bobina. Cada rede aparece com os valores ao vivo quando a simulação está rodando. Em RUN, o fluxo de energia acende em verde os fios condutores e os trilhos laterais da rede energizada, com a corrente animada até o ponto em que o caminho abre. Se você estiver na aba Texto, a bancada tenta aplicar o texto antes de trocar de aba. Com o texto inválido, a troca não acontece e o erro continua visível para correção."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Use Exibir > Editor Ladder ou clique na aba Ladder acima do editor." },
 ]
