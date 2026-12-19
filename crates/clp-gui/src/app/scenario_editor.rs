@@ -824,7 +824,7 @@ impl Workbench {
                 ui.add_space(4.0);
                 self.explain(
                     ui,
-                    "A falha muda o que o CLP lê ou recebe; a física da planta continua. As datas e ações ficam gravadas no arquivo do projeto (.ron).",
+                    "A falha muda o que o CLP lê ou recebe; a física da planta continua. As datas e ações ficam gravadas no arquivo do projeto (.clpsim).",
                     12.0,
                     p.sub,
                 );

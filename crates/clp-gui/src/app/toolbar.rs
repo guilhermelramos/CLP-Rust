@@ -764,7 +764,7 @@ impl Workbench {
                 self.log(format!("Projeto salvo em {}", path.display()), false);
                 self.open_path = Some(path);
             }
-            Some(None) if downloads => self.log("Download de projeto.ron iniciado.", false),
+            Some(None) if downloads => self.log("Download de projeto .clpsim iniciado.", false),
             _ => return false,
         }
         self.saved = self.editor.revision;

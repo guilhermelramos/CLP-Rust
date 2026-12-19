@@ -15,7 +15,9 @@ fn dialog() -> rfd::FileDialog {
 pub fn open() -> Option<PathBuf> {
     dialog()
         .set_title("Abrir projeto ou cenário")
-        .add_filter("Projeto ou cenário", &["ron", "toml"])
+        .add_filter("Projeto clpsim", &["clpsim"])
+        .add_filter("Projeto RON legado", &["ron"])
+        .add_filter("Cenário TOML", &["toml"])
         .pick_file()
 }
 
@@ -97,7 +99,7 @@ pub fn save_project(
     project: &Project,
     path: Option<PathBuf>,
 ) -> clp_scenario::Result<Option<PathBuf>> {
-    let path = path.or_else(|| save("ron"));
+    let path = path.or_else(|| save("clpsim"));
     if let Some(path) = &path {
         project.save(path)?;
     }

@@ -3,7 +3,7 @@ use clp_scenario::{Error, Report};
 use std::path::PathBuf;
 use wasm_bindgen::prelude::*;
 
-pub const OPEN_LABEL: &str = "Abrir projeto .ron…    Ctrl+O";
+pub const OPEN_LABEL: &str = "Abrir projeto .clpsim…    Ctrl+O";
 
 #[wasm_bindgen(module = "/web/files.js")]
 extern "C" {
@@ -18,7 +18,7 @@ pub fn select(kind: Kind, ctx: &eframe::egui::Context) -> Selection {
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
         let ext = match kind {
-            Kind::Project => "ron",
+            Kind::Project => "clpsim,ron",
             Kind::Ladder => "ld",
             Kind::Profile => "toml",
         };
@@ -28,7 +28,7 @@ pub fn select(kind: Kind, ctx: &eframe::egui::Context) -> Selection {
                 .as_string()
                 .ok_or_else(|| "Arquivo inválido".to_owned())
                 .and_then(|text| match kind {
-                    Kind::Project => Project::parse_ron(&text)
+                    Kind::Project => Project::parse_clpsim(&text)
                         .map(|p| Import::Project(Box::new(p), None))
                         .map_err(|e| e.to_string()),
                     Kind::Profile => Profile::parse(&text)
@@ -91,7 +91,7 @@ pub fn save_project(
     _: Option<PathBuf>,
 ) -> clp_scenario::Result<Option<PathBuf>> {
     // A browser cannot confirm a completed download or overwrite the original.
-    export("ron", &project.to_ron()?)
+    export("clpsim", &project.to_clpsim()?)
 }
 
 pub(super) const PROGRESS_KEY: &str = "clpsim.progress.v1";

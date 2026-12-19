@@ -53,6 +53,8 @@ pub enum Error {
     Trace(#[from] std::io::Error),
     #[error("Projeto RON inválido: {0}")]
     Project(String),
+    #[error("Projeto .clpsim inválido: {0}")]
+    Clpsim(String),
     #[error(transparent)]
     Ladder(#[from] clp_ladder::Error),
     #[error(transparent)]
@@ -64,6 +66,22 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// Version written in `.clpsim` project files and accepted by [`Project::parse_clpsim`].
+pub const CLPSIM_FORMAT_VERSION: u32 = 1;
+
+#[derive(Serialize)]
+struct ClpsimOut<'a> {
+    format_version: u32,
+    project: &'a Project,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClpsimIn {
+    format_version: u32,
+    project: Project,
+}
 
 fn read(path: &Path) -> Result<String> {
     fs::read_to_string(path).map_err(|source| Error::File {
@@ -358,6 +376,10 @@ pub fn parse_initial_value(raw: &str, kind: DataType) -> Result<Value> {
 pub struct Project {
     pub profile: Profile,
     pub program: Diagram,
+    /// Optional Structured Text source saved beside the Ladder program.
+    /// Omitted when absent so legacy RON output keeps the same fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub st: Option<String>,
     #[serde(deserialize_with = "clp_ladder::unique::tags")]
     pub tags: Tags,
     #[serde(
@@ -392,6 +414,7 @@ impl Project {
         Self {
             profile,
             program,
+            st: None,
             tags: scenario.tags.clone(),
             tag_meta: BTreeMap::new(),
             udts: BTreeMap::new(),
@@ -463,6 +486,12 @@ impl Project {
         let source = read(path)?;
         if path
             .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("clpsim"))
+        {
+            return Self::parse_clpsim(&source);
+        }
+        if path
+            .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("ron"))
         {
             return Self::parse_ron(&source);
@@ -481,10 +510,63 @@ impl Project {
     pub fn parse_ron(source: &str) -> Result<Self> {
         let project: Self =
             ron::from_str(source).map_err(|e| Error::Project(ron_error::describe(source, &e)))?;
-        project.profile.validate()?;
-        clp_ladder::validate_udts(&project.profile, &project.udts)?;
-        let plant = project.scenario()?.plant.clone();
-        match (&project.panel, plant == FREE) {
+        project.validate()
+    }
+
+    /// Reads a versioned `.clpsim` project. Files without `format_version` are
+    /// accepted as legacy RON projects, so renaming or opening an older example
+    /// migrates it in memory without losing fields.
+    pub fn parse_clpsim(source: &str) -> Result<Self> {
+        let value: ron::Value =
+            ron::from_str(source).map_err(|e| Error::Clpsim(ron_error::describe(source, &e)))?;
+        let ron::Value::Map(map) = &value else {
+            return Err(Error::Clpsim(
+                "era esperada uma estrutura com 'format_version' e 'project'".into(),
+            ));
+        };
+        let key = ron::Value::String("format_version".into());
+        let Some(raw_version) = map.get(&key) else {
+            return Self::parse_ron(source).map_err(|error| match error {
+                Error::Project(message) => Error::Clpsim(format!(
+                    "o arquivo não tem 'format_version' nem é um projeto RON antigo válido ({message})"
+                )),
+                other => other,
+            });
+        };
+        let version: u32 = raw_version.clone().into_rust().map_err(|_| {
+            Error::Clpsim(format!(
+                "campo 'format_version' inválido: esperado um número inteiro positivo (versão atual {CLPSIM_FORMAT_VERSION})"
+            ))
+        })?;
+        if version > CLPSIM_FORMAT_VERSION {
+            return Err(Error::Clpsim(format!(
+                "format_version {version} é mais novo que o suportado (versão atual {CLPSIM_FORMAT_VERSION}); atualize o clpsim para abrir este projeto"
+            )));
+        }
+        if version != CLPSIM_FORMAT_VERSION {
+            return Err(Error::Clpsim(format!(
+                "format_version {version} não é suportado (versão atual {CLPSIM_FORMAT_VERSION})"
+            )));
+        }
+        let file: ClpsimIn =
+            ron::from_str(source).map_err(|e| Error::Clpsim(ron_error::describe(source, &e)))?;
+        let ClpsimIn {
+            format_version,
+            project,
+        } = file;
+        if format_version != version {
+            return Err(Error::Clpsim(format!(
+                "format_version {format_version} não confere com a versão lida ({version})"
+            )));
+        }
+        project.validate()
+    }
+
+    fn validate(self) -> Result<Self> {
+        self.profile.validate()?;
+        clp_ladder::validate_udts(&self.profile, &self.udts)?;
+        let plant = self.scenario()?.plant.clone();
+        match (&self.panel, plant == FREE) {
             (Some(_), false) => {
                 return Err(Error::Invalid(format!(
                     "O projeto usa a planta pronta '{plant}', que não tem painel de E/S livre; \
@@ -498,20 +580,43 @@ impl Project {
             }
             _ => {}
         }
-        if let Some(panel) = &project.panel {
+        if let Some(panel) = &self.panel {
             panel.validate()?;
         }
-        for scenario in &project.scenarios {
+        for scenario in &self.scenarios {
             scenario.validate()?;
         }
-        Ok(project)
+        Ok(self)
     }
+
     pub fn to_ron(&self) -> Result<String> {
         ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default().new_line("\n"))
             .map_err(|e| Error::Project(e.to_string()))
     }
+
+    /// Serializes the single versioned `.clpsim` project file.
+    pub fn to_clpsim(&self) -> Result<String> {
+        ron::ser::to_string_pretty(
+            &ClpsimOut {
+                format_version: CLPSIM_FORMAT_VERSION,
+                project: self,
+            },
+            ron::ser::PrettyConfig::default().new_line("\n"),
+        )
+        .map_err(|e| Error::Clpsim(e.to_string()))
+    }
+
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
-        save_text(path, &self.to_ron()?)
+        let path = path.as_ref();
+        let text = if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ron"))
+        {
+            self.to_ron()?
+        } else {
+            self.to_clpsim()?
+        };
+        save_text(path, &text)
     }
 }
 
