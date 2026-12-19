@@ -6,7 +6,7 @@ use clp_scenario::runtime::{
     FrameSnapshot, OpenPlcModbusBackend, OpenPlcModbusConfig, RuntimeCommand, RuntimeEvent,
     RuntimeHandle,
 };
-use clp_scenario::{LESSONS, Project};
+use clp_scenario::{DiagnosticClass, DiagnosticCode, LESSONS, Project};
 use std::{
     collections::BTreeSet,
     error::Error,
@@ -351,6 +351,18 @@ fn modbus_backend_exchanges_digital_and_analog_field_signals() -> Result<()> {
         RuntimeEvent::Error(message) => assert!(message.contains("hot-swap"), "{message}"),
         other => return Err(format!("unexpected event: {other:?}").into()),
     }
+    let frame = wait_for(&runtime, |frame| {
+        frame
+            .diagnostic_events()
+            .any(|event| event.code == DiagnosticCode::HotSwapRefused)
+    })?;
+    assert!(
+        frame
+            .diagnostic_events()
+            .any(|event| event.code == DiagnosticCode::HotSwapRefused
+                && event.message.contains("hot-swap")),
+        "unsupported hot-swap must be recorded as refused"
+    );
     runtime.send(RuntimeCommand::Shutdown)?;
     Ok(())
 }
@@ -383,7 +395,18 @@ fn modbus_backend_rejects_bad_ranges_and_reports_remote_errors() -> Result<()> {
         RuntimeEvent::Error(message) => assert!(message.contains("não é finita"), "{message}"),
         other => return Err(format!("unexpected event: {other:?}").into()),
     }
-    assert_eq!(runtime.latest().clock.scans, 0);
+    let frame = wait_for(&runtime, |frame| {
+        frame
+            .diagnostic_events()
+            .any(|event| event.code == DiagnosticCode::ModbusError)
+    })?;
+    assert_eq!(frame.clock.scans, 0);
+    let event = frame
+        .diagnostic_events()
+        .find(|event| event.code == DiagnosticCode::ModbusError)
+        .ok_or("missing ModbusError diagnostic")?;
+    assert_eq!(event.class, DiagnosticClass::Fault);
+    assert!(event.message.contains("não é finita"), "{}", event.message);
     runtime.send(RuntimeCommand::Shutdown)?;
     Ok(())
 }
@@ -408,6 +431,14 @@ fn clpsim_serve_skips_refused_sensor_coils_and_keeps_scanning() -> Result<()> {
     let config = OpenPlcModbusConfig::clpsim_serve(server.address);
     let backend = OpenPlcModbusBackend::new(&project, config)?;
     let runtime = RuntimeHandle::spawn_backend(Box::new(backend))?;
+    let initial = runtime.latest();
+    assert!(
+        initial
+            .diagnostic_events()
+            .any(|event| event.code == DiagnosticCode::BackendChanged
+                && event.message.contains("OpenPLC Modbus")),
+        "the backend switch must be recorded in the initial frame"
+    );
     runtime.send(RuntimeCommand::SetSpeed(Speed::Paused))?;
     runtime.send(RuntimeCommand::SetMode(Mode::Run))?;
     wait_for(&runtime, |frame| frame.mode == Mode::Run)?;
@@ -416,6 +447,20 @@ fn clpsim_serve_skips_refused_sensor_coils_and_keeps_scanning() -> Result<()> {
     let frame = wait_for(&runtime, |frame| frame.clock.scans >= 1)?;
     assert_eq!(frame.mode, Mode::Run);
     assert_eq!(frame.signal("main")?, Value::Bool(true));
+    {
+        let refused: Vec<_> = frame
+            .diagnostic_events()
+            .filter(|event| event.code == DiagnosticCode::ModbusRefused)
+            .collect();
+        assert_eq!(refused.len(), 1, "one event per refused address");
+        assert_eq!(refused[0].class, DiagnosticClass::Warning);
+        assert!(refused[0].message.contains("IllegalDataAddress"));
+        assert!(refused[0].message.contains(&running_coil.to_string()));
+        assert_eq!(
+            refused[0].origin.address,
+            Some(format!("coil {running_coil}"))
+        );
+    }
     {
         let memory = memory.lock().unwrap_or_else(|e| e.into_inner());
         assert!(!memory.coils[running_coil]);
@@ -433,6 +478,14 @@ fn clpsim_serve_skips_refused_sensor_coils_and_keeps_scanning() -> Result<()> {
     runtime.send(RuntimeCommand::Step)?;
     let frame = wait_for(&runtime, |frame| frame.clock.scans >= 2)?;
     assert_eq!(frame.signal("start")?, Value::Bool(true));
+    assert_eq!(
+        frame
+            .diagnostic_events()
+            .filter(|event| event.code == DiagnosticCode::ModbusRefused)
+            .count(),
+        1,
+        "a refused address is not logged again on later scans"
+    );
     {
         let memory = memory.lock().unwrap_or_else(|e| e.into_inner());
         assert!(memory.coils[1000], "writable START coil must be written");
@@ -441,6 +494,43 @@ fn clpsim_serve_skips_refused_sensor_coils_and_keeps_scanning() -> Result<()> {
             "refused derived sensor coil must stay untouched"
         );
     }
+    runtime.send(RuntimeCommand::Shutdown)?;
+    Ok(())
+}
+
+#[test]
+fn modbus_connection_failure_records_a_fault_diagnostic() -> Result<()> {
+    let project = project()?;
+    let addr: SocketAddr = "127.0.0.1:1".parse()?;
+    let mut config = OpenPlcModbusConfig::new(addr, 100, 200);
+    config.timeout = Duration::from_millis(100);
+    let backend = OpenPlcModbusBackend::new(&project, config)?;
+    let runtime = RuntimeHandle::spawn_backend(Box::new(backend))?;
+    runtime.send(RuntimeCommand::SetSpeed(Speed::Paused))?;
+    runtime.send(RuntimeCommand::SetMode(Mode::Run))?;
+    wait_for(&runtime, |frame| frame.mode == Mode::Run)?;
+    runtime.send(RuntimeCommand::Step)?;
+    match wait_event(&runtime)? {
+        RuntimeEvent::Error(message) => assert!(message.contains("conectar"), "{message}"),
+        other => return Err(format!("unexpected event: {other:?}").into()),
+    }
+    let frame = wait_for(&runtime, |frame| {
+        frame
+            .diagnostic_events()
+            .any(|event| event.code == DiagnosticCode::ModbusError)
+    })?;
+    let event = frame
+        .diagnostic_events()
+        .find(|event| event.code == DiagnosticCode::ModbusError)
+        .ok_or("missing ModbusError diagnostic")?;
+    assert_eq!(event.class, DiagnosticClass::Fault);
+    assert!(
+        event.message.contains("comunicação Modbus"),
+        "{}",
+        event.message
+    );
+    assert_eq!(event.origin.address, Some(addr.to_string()));
+    assert_eq!(frame.clock.scans, 0);
     runtime.send(RuntimeCommand::Shutdown)?;
     Ok(())
 }
