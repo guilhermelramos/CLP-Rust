@@ -4660,11 +4660,11 @@ fn structured_tags_expand_and_link_to_properties() -> TestResult {
             .iter()
             .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains(needle)))
     };
-    assert!(has(&mut app, "Bomba.Ativo  M"));
+    assert!(has(&mut app, "  Bomba.Ativo"));
     click(&mut app, &ctx, "− Bomba")?;
-    assert!(!has(&mut app, "Bomba.Ativo  M"));
+    assert!(!has(&mut app, "  Bomba.Ativo"));
     click(&mut app, &ctx, "+ Bomba")?;
-    assert!(has(&mut app, "Bomba.Ativo  M"));
+    assert!(has(&mut app, "  Bomba.Ativo"));
     click(&mut app, &ctx, "Sensores")?;
     assert!(has(&mut app, "Selecione um membro"));
     click(&mut app, &ctx, "Sensores[2]")?;
@@ -5154,6 +5154,164 @@ fn status_bar_warns_about_active_forces() -> TestResult {
     app.hide_panel(Pane::Watch);
     click_at(&mut app, &ctx, pos);
     assert!(app.is_pane_active(Pane::Watch));
+    Ok(())
+}
+
+#[test]
+fn watch_table_shows_physical_effective_force_and_clears_all() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.reveal(Pane::Watch);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let collect = |shapes: &[egui::epaint::ClippedShape]| -> Vec<(String, egui::Rect)> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    out.push((text.galley.text().to_owned(), text.visual_bounding_rect()))
+                }
+                egui::Shape::Vec(list) => {
+                    for inner in list {
+                        walk(inner, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    };
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for header in [
+        "Símbolo",
+        "Endereço",
+        "Tipo",
+        "Físico",
+        "Efetivo",
+        "Force",
+        "Gráfico",
+    ] {
+        assert!(has_text(&shapes, header), "missing header {header}");
+    }
+    assert!(has_text(&shapes, "Limpar todos"));
+
+    // Pick the lowest input address so its row is visible at the top of the table without scrolling.
+    let (tag_name, address) = app
+        .sim
+        .tags
+        .iter()
+        .filter_map(|(name, raw)| {
+            let parsed = app.sim.profile.address(raw).ok()?;
+            (parsed.area == Area::Input
+                && parsed.area.kind() == DataType::Bool
+                && app.sim.plc.memory.field(parsed).ok() == Some(Value::Bool(false)))
+            .then(|| (name.clone(), parsed))
+        })
+        .min_by_key(|(_, address)| *address)
+        .ok_or("missing digital input tag")?;
+    app.observe_tag(&tag_name)?;
+    let symbol = app.watch_symbol(address);
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(app.sim.plc.memory.physical(address)?, Value::Bool(false));
+    assert_eq!(app.sim.plc.memory.effective(address)?, Value::Bool(false));
+    assert!(app.sim.active_forces().is_empty());
+    assert_eq!(app.forced_count(), 0);
+
+    // Row text helper: every text shape on the same visual line as the watch-table symbol.
+    let address_text = app.sim.profile.format(address);
+    let row = |shapes: &[egui::epaint::ClippedShape]| -> Option<Vec<String>> {
+        let all = collect(shapes);
+        for (text, rect) in &all {
+            if text != &symbol || rect.left() > 100.0 {
+                continue;
+            }
+            let band: Vec<String> = all
+                .iter()
+                .filter(|(_, other)| {
+                    other.left() < 900.0 && (other.center().y - rect.center().y).abs() < 14.0
+                })
+                .map(|(text, _)| text.clone())
+                .collect();
+            if band.iter().any(|item| item == &address_text)
+                && band.iter().any(|item| item == "BOOL")
+            {
+                return Some(band);
+            }
+        }
+        None
+    };
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let before = row(&shapes).ok_or("missing watch row")?;
+    let count = |items: &[String], needle: &str| {
+        items.iter().filter(|item| item.as_str() == needle).count()
+    };
+    assert_eq!(
+        count(&before, "0"),
+        3,
+        "physical, effective and 0 button: {before:?}"
+    );
+    assert_eq!(
+        count(&before, "1"),
+        1,
+        "only the 1 button before forcing: {before:?}"
+    );
+    assert_eq!(count(&before, "—"), 1, "no active force yet: {before:?}");
+
+    app.force(address, Some(Value::Bool(true)));
+    assert_eq!(app.forced_count(), 1);
+    assert_eq!(app.sim.plc.memory.physical(address)?, Value::Bool(false));
+    assert_eq!(app.sim.plc.memory.effective(address)?, Value::Bool(true));
+    assert_eq!(app.sim.plc.memory.forced(address), Some(Value::Bool(true)));
+    assert_eq!(app.sim.active_forces(), vec![(address, Value::Bool(true))]);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let forced_row = row(&shapes).ok_or("missing forced watch row")?;
+    assert_eq!(
+        count(&forced_row, "1"),
+        3,
+        "effective, Force and 1 button: {forced_row:?}"
+    );
+    assert_eq!(
+        count(&forced_row, "0"),
+        2,
+        "physical and 0 button: {forced_row:?}"
+    );
+    assert_eq!(
+        count(&forced_row, "—"),
+        0,
+        "force column shows the forced value: {forced_row:?}"
+    );
+    assert!(forced_row.iter().any(|text| text == "Liberar"));
+
+    // A second forced I/O address proves "Limpar todos" releases every active force.
+    let second = app
+        .sim
+        .profile
+        .memory
+        .addresses()
+        .find(|&a| {
+            a != address
+                && (a.area == Area::Input || a.area == Area::Output)
+                && a.area.kind() == DataType::Bool
+        })
+        .ok_or("missing second digital I/O address")?;
+    app.force(second, Some(Value::Bool(true)));
+    assert_eq!(app.forced_count(), 2);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let pos = text_center(&shapes, "Limpar todos").ok_or("missing Limpar todos button")?;
+    click_at(&mut app, &ctx, pos);
+    assert_eq!(app.forced_count(), 0);
+    assert_eq!(app.sim.plc.memory.forced(address), None);
+    assert_eq!(app.sim.plc.memory.forced(second), None);
+    assert!(app.sim.active_forces().is_empty());
+    assert_eq!(app.sim.plc.memory.physical(address)?, Value::Bool(false));
+    assert_eq!(app.sim.plc.memory.effective(address)?, Value::Bool(false));
     Ok(())
 }
 

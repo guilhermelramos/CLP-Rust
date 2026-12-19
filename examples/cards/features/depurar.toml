@@ -114,15 +114,15 @@ id = "liberar_forcas"
 name = "Liberar todas as forças"
 category = "Depurar"
 summary = "Solta todos os forçamentos de E/S ativos de uma vez."
-description = "Remove todos os forçamentos de entradas e saídas que estiverem ativos no CLP. Cada liberação é registrada no painel Eventos e o aviso Forçamentos ativos some da barra de status. O comando fica desabilitado quando não há nenhum sinal forçado. Ele não mexe no programa nem nas falhas injetadas na planta."
+description = "Remove todos os forçamentos de entradas e saídas que estiverem ativos no CLP, pelo menu Depurar > Liberar todas as forças, pela paleta ou pelo botão Limpar todos do painel Observação e força. A liberação é registrada no painel Eventos e o aviso Forçamentos ativos some da barra de status. O comando fica desabilitado quando não há nenhum sinal forçado. Ele não mexe no programa nem nas falhas injetadas na planta."
 inputs = [
-  { name = "Acionar", kind = "Ação", description = "Use Depurar > Liberar todas as forças, o botão no painel Observação e força ou a paleta Ctrl+K." },
+  { name = "Acionar", kind = "Ação", description = "Use Depurar > Liberar todas as forças, o botão Limpar todos no painel Observação e força ou a paleta Ctrl+K." },
 ]
 outputs = [
-  { name = "Resultado", kind = "Efeito", description = "Todos os sinais forçados voltam a seguir o valor real do campo e o aviso da barra desaparece." },
+  { name = "Resultado", kind = "Efeito", description = "Todos os sinais forçados voltam a seguir o valor Físico do campo e o aviso da barra desaparece." },
 ]
 parameters = [
-  { name = "Onde fica", kind = "Menu e painel", description = "Menu Depurar, painel Observação e força e paleta Ctrl+K." },
+  { name = "Onde fica", kind = "Menu e painel", description = "Menu Depurar, botão Limpar todos no painel Observação e força e paleta Ctrl+K." },
 ]
 common_errors = [
   "Confundir liberar forças com retirar falhas: são controles separados.",
