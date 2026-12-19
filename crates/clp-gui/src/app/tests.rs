@@ -8123,3 +8123,209 @@ fn frozen_oscilloscope_trace_survives_ring_buffer_rollover() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn lesson_screen_validates_blank_then_reference_solution_and_shows_hints() -> TestResult {
+    let entry = clp_scenario::lesson::find("partida_direta").ok_or("missing partida_direta")?;
+    let spec = entry.spec()?;
+    let scenario_count = spec.cenarios_teste.len();
+    let mut app = Workbench::new(spec.starter()?)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.open_lesson_screen();
+    for _ in 0..4 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(
+        app.lesson_screen.selected.as_deref(),
+        Some("partida_direta")
+    );
+    let texts: Vec<String> = frame(&mut app, &ctx, vec![])
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    for expected in [
+        "Tela de aulas",
+        "Validar Solução",
+        "Praticar do zero",
+        "Abrir solução",
+        "Cenários de teste",
+    ] {
+        assert!(
+            texts.iter().any(|text| text.contains(expected)),
+            "missing {expected:?} in {texts:?}"
+        );
+    }
+
+    click(&mut app, &ctx, "Validar Solução")?;
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let (outcomes, all_passed) = {
+        let result = app
+            .lesson_screen
+            .result
+            .as_ref()
+            .ok_or("missing validation result")?;
+        (result.outcomes.len(), result.all_passed)
+    };
+    assert_eq!(outcomes, scenario_count);
+    assert!(!all_passed, "blank starter must fail the challenge");
+    assert!(
+        app.lesson_screen
+            .result
+            .as_ref()
+            .is_some_and(|result| result.outcomes.iter().all(|outcome| !outcome.passed))
+    );
+    assert!(!app.progress.stars.contains_key("partida_direta"));
+    let failed_texts: Vec<String> = frame(&mut app, &ctx, vec![])
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        failed_texts.iter().any(|text| text == "FALHOU"),
+        "{failed_texts:?}"
+    );
+    assert!(
+        failed_texts.iter().any(|text| text.contains("Pedir dica")),
+        "failed scenario should offer hints: {failed_texts:?}"
+    );
+
+    click(&mut app, &ctx, "Pedir dica")?;
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let hint_texts: Vec<String> = frame(&mut app, &ctx, vec![])
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        hint_texts.iter().any(|text| text.starts_with("Dica 1: ")),
+        "{hint_texts:?}"
+    );
+
+    click(&mut app, &ctx, "Abrir solução")?;
+    for _ in 0..4 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert!(
+        app.lesson_screen.result.is_none(),
+        "opening the solution clears the old validation"
+    );
+    click(&mut app, &ctx, "Validar Solução")?;
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let result = app
+        .lesson_screen
+        .result
+        .as_ref()
+        .ok_or("missing solution validation result")?;
+    assert!(
+        result.all_passed,
+        "reference solution must pass: {result:?}"
+    );
+    assert!(result.outcomes.iter().all(|outcome| outcome.passed));
+    assert!(result.stars >= 1);
+    assert!(
+        app.progress
+            .stars
+            .get("partida_direta")
+            .copied()
+            .unwrap_or(0)
+            >= 1
+    );
+    let passed_texts: Vec<String> = frame(&mut app, &ctx, vec![])
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        passed_texts.iter().any(|text| text == "PASSOU"),
+        "{passed_texts:?}"
+    );
+    assert!(
+        passed_texts
+            .iter()
+            .any(|text| text.contains("cenários passaram")),
+        "{passed_texts:?}"
+    );
+
+    app.lesson_screen.hint_level = 1;
+    app.validate_lesson_solution();
+    assert_eq!(
+        app.lesson_screen.result.as_ref().map(|result| result.stars),
+        Some(2),
+        "one opened hint must cost one star through the official engine"
+    );
+    app.lesson_screen.hint_level = 2;
+    app.validate_lesson_solution();
+    assert_eq!(
+        app.lesson_screen.result.as_ref().map(|result| result.stars),
+        Some(1),
+        "two or more hints cap the award at one star"
+    );
+    assert_eq!(
+        app.progress.stars.get("partida_direta").copied(),
+        Some(3),
+        "progress keeps the best stars seen"
+    );
+
+    click(&mut app, &ctx, "Praticar do zero")?;
+    for _ in 0..4 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert!(
+        app.exercise.is_some(),
+        "Praticar do zero enters exercise mode"
+    );
+    assert!(app.editor.project.program.rungs.is_empty());
+    assert_eq!(
+        lesson_screen::identify_lesson(&app.editor.project),
+        Some("partida_direta")
+    );
+    Ok(())
+}
+
+#[test]
+fn lesson_screen_lists_catalog_and_switches_lessons() -> TestResult {
+    let spec = clp_scenario::lesson::find("partida_direta")
+        .ok_or("missing partida_direta")?
+        .spec()?;
+    let mut app = Workbench::new(spec.starter()?)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.open_lesson_screen();
+    for _ in 0..4 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "Partida direta")?;
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(app.lesson_screen.selected.as_deref(), Some("motor"));
+    assert!(app.lesson_screen.result.is_none());
+    let texts: Vec<String> = frame(&mut app, &ctx, vec![])
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        texts.iter().any(|text| text.contains("Cenários de teste")),
+        "{texts:?}"
+    );
+    Ok(())
+}

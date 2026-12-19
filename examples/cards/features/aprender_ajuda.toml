@@ -278,3 +278,26 @@ common_errors = [
   "Procurar a lista de atalhos no menu Exibir, de onde ela saiu na barra nova.",
   "Achar que todos os atalhos da lista são bloqueados num campo de texto: F1, F5, F6, F10 e Ctrl+S, O, N e F continuam valendo, como nas IDEs industriais, mas os atalhos de uma tecla (I, N, B, Enter e setas) vão para o campo enquanto você digita.",
 ]
+
+[[cards]]
+id = "tela_aulas"
+name = "Tela de aulas"
+category = "Aprender"
+summary = "Mostra a trilha, a teoria, os cenários de teste e o botão Validar Solução."
+description = "A Tela de aulas abre uma janela com o catálogo de aulas declarativas e uma lista de cenários de teste para cada uma. No detalhe aparecem o objetivo, o resumo teórico, os bornes, as dicas progressivas e os botões Validar Solução, Praticar do zero e Abrir solução. Validar Solução roda os cenários no motor virtual sem parar a simulação ao vivo e marca cada cenário como PASSOU ou FALHOU, mostrando a mensagem de falha e as estrelas conquistadas. As dicas e as estrelas ficam ligadas à aula e ao progresso salvo do aluno."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Aprender > Tela de aulas, a paleta Ctrl+K ou o comando Tela de aulas: Validar Solução e trilha." },
+  { name = "Validar", kind = "Ação", description = "Escolha uma aula, corrija o programa e clique em Validar Solução; use Pedir dica para revelar uma pista por vez." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "Cada cenário mostra PASSOU ou FALHOU com a mensagem de falha, e a aprovação completa registra as estrelas da aula." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Janela", description = "Menu Aprender, paleta Ctrl+K e janela Tela de aulas." },
+  { name = "Trilha", kind = "Lista", description = "Quando a trilha nova tem aulas, ela aparece primeiro; Ver todas as aulas mostra também o acervo convertido." },
+]
+common_errors = [
+  "Achar que Validar Solução troca o projeto aberto: a validação roda os cenários em cópias isoladas e só grava as estrelas.",
+  "Procurar o botão Validar Solução na barra: ele fica dentro da Tela de aulas, junto dos cenários de teste.",
+  "Pedir a solução pronta e esperar aprender o caminho: use Praticar do zero para começar em branco e valide aos poucos.",
+]

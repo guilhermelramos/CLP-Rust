@@ -12,6 +12,7 @@ pub(super) enum CommandAction {
     ToggleExercise,
     VerifyExercise,
     OpenTrail,
+    OpenLessonScreen,
     OpenLearn(tutorial::TrailTab),
     StartTour(String),
     StartCurrentMiniLesson,
@@ -321,6 +322,13 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
             "",
             "trilha estrelas progresso aulas",
             CommandAction::OpenTrail,
+        ),
+        item(
+            "Aulas",
+            "Tela de aulas: Validar Solução e trilha",
+            "",
+            "aula tela trilha validar solucao cenarios teste f5 declarativa",
+            CommandAction::OpenLessonScreen,
         ),
         item(
             "Aulas",
@@ -1157,6 +1165,7 @@ impl Workbench {
             CommandAction::OpenTrail => {
                 self.open_learn_tab(tutorial::TrailTab::Lessons);
             }
+            CommandAction::OpenLessonScreen => self.open_lesson_screen(),
             CommandAction::OpenLearn(tab) => {
                 self.open_learn_tab(tab);
             }
