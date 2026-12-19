@@ -25,6 +25,7 @@ toml = "1"
 anyhow = "1"
 clp-core = { path = "crates/clp-core" }
 clp-ladder = { path = "crates/clp-ladder" }
+clp-st = { path = "crates/clp-st" }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 clap = { version = "4", features = ["derive"] }

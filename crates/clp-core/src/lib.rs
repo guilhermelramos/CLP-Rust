@@ -66,6 +66,9 @@ pub trait Instruction: Send {
     fn writes(&self) -> Vec<Address> {
         Vec::new()
     }
+    /// Rebases jump/call targets at or above `threshold` by `offset`.
+    /// Used when two compiled programs are concatenated into one scan.
+    fn shift_targets(&mut self, _threshold: usize, _offset: usize) {}
 }
 
 #[derive(Debug, thiserror::Error)]
