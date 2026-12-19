@@ -244,6 +244,24 @@ impl Memory {
         Ok(())
     }
 
+    /// Copies the physical input fields into the input image. External
+    /// runtime backends call this after refreshing the virtual field and
+    /// before reading input values to exchange with a remote PLC.
+    pub fn latch_inputs(&mut self) {
+        self.capture();
+    }
+
+    /// Publishes outputs to the field, applying output forces and driving
+    /// non-forced outputs to zero when `running` is false.
+    pub fn publish_outputs(&mut self, running: bool) {
+        self.publish(running);
+    }
+
+    /// Stamps effective changes at the given virtual clock instant.
+    pub fn stamp_changes(&mut self, clock: Clock) {
+        self.observe(clock);
+    }
+
     pub(crate) fn capture(&mut self) {
         for area in [Area::Input, Area::AnalogInput] {
             for cell in &mut self.banks[area as usize] {

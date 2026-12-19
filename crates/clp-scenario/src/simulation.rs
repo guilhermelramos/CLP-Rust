@@ -558,6 +558,47 @@ impl Simulation {
         Ok(())
     }
 
+    /// Refresh the virtual field inputs and return every input address with
+    /// its effective value (after input forces). Used by external runtime
+    /// backends before exchanging the field image with a remote PLC.
+    #[cfg(all(feature = "modbus-backend", not(target_arch = "wasm32")))]
+    pub(crate) fn external_inputs(&mut self) -> Result<Vec<(Address, Value)>> {
+        self.read_inputs()?;
+        self.plc.memory.latch_inputs();
+        let mut values = Vec::new();
+        for area in [Area::Input, Area::AnalogInput] {
+            for index in 0..self.profile.memory.count(area) {
+                let address = Address::new(area, index);
+                values.push((address, self.plc.memory.effective(address)?));
+            }
+        }
+        Ok(values)
+    }
+
+    /// Commit outputs read from a remote PLC into the local process image,
+    /// publish them to the field honoring output forces, stamp changes and
+    /// drive the virtual plant actuators.
+    #[cfg(all(feature = "modbus-backend", not(target_arch = "wasm32")))]
+    pub(crate) fn external_commit(
+        &mut self,
+        outputs: &[(Address, Value)],
+        clock: clp_core::Clock,
+    ) -> Result<()> {
+        for &(address, value) in outputs {
+            if !address.area.is_output() {
+                return Err(Error::Invalid(format!(
+                    "Saída externa inválida para {:?}",
+                    address.area
+                )));
+            }
+            self.plc.memory.write(address, value)?;
+        }
+        self.plc.memory.publish_outputs(true);
+        self.plc.clock = clock;
+        self.plc.memory.stamp_changes(clock);
+        self.write_outputs()
+    }
+
     fn write_outputs(&mut self) -> Result<()> {
         for (name, value) in &mut self.commands {
             *value = self.plc.memory.field(self.links[name])?;
