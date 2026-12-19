@@ -211,6 +211,14 @@ impl Registry {
         }
         reg
     }
+    /// Standard set where arithmetic operations abort with [`Error::Arithmetic`]
+    /// on division/modulo by zero and overflow instead of only flagging the
+    /// system bits. Used by Structured Text so arithmetic errors fault the PLC.
+    pub fn standard_with_arithmetic_faults() -> Self {
+        let mut reg = Self::standard();
+        numeric::register_faulting(&mut reg);
+        reg
+    }
     pub fn register(&mut self, name: &str, factory: Factory) {
         self.factories.insert(name.to_ascii_uppercase(), factory);
     }

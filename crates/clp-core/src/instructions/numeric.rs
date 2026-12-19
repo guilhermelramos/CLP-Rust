@@ -13,6 +13,13 @@ pub(super) fn register(reg: &mut Registry) {
     }
 }
 
+/// Re-registers arithmetic operations with scan-aborting error handling.
+pub(super) fn register_faulting(reg: &mut Registry) {
+    for &(name, _) in OPERATIONS {
+        reg.register(name, calculate_faulting);
+    }
+}
+
 struct Compare {
     lhs: Operand,
     rhs: Operand,
@@ -84,6 +91,29 @@ enum Op {
 }
 use Op::*;
 
+impl Op {
+    fn name(self) -> &'static str {
+        match self {
+            Add => "ADD",
+            Sub => "SUB",
+            Mul => "MUL",
+            Div => "DIV",
+            Mod => "MOD",
+            Neg => "NEG",
+            Abs => "ABS",
+            Move => "MOVE",
+            And => "AND",
+            Or => "OR",
+            Xor => "XOR",
+            Not => "NOT",
+            Shl => "SHL",
+            Shr => "SHR",
+            Rol => "ROL",
+            Ror => "ROR",
+        }
+    }
+}
+
 const OPERATIONS: &[(&str, Op)] = &[
     ("ADD", Add),
     ("SUB", Sub),
@@ -108,9 +138,23 @@ struct Calculate {
     lhs: Operand,
     rhs: Operand,
     dest: Operand,
+    /// Report division/modulo by zero and overflow as [`Error::Arithmetic`].
+    fault: bool,
 }
 
 fn calculate(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
+    build_calculate(name, args, false)
+}
+
+fn calculate_faulting(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error> {
+    build_calculate(name, args, true)
+}
+
+fn build_calculate(
+    name: &str,
+    args: &[Operand],
+    fault: bool,
+) -> Result<Box<dyn Instruction>, Error> {
     let &(_, op) = OPERATIONS
         .iter()
         .find(|&&(s, _)| s == name)
@@ -149,6 +193,7 @@ fn calculate(name: &str, args: &[Operand]) -> Result<Box<dyn Instruction>, Error
         lhs,
         rhs,
         dest: out.destination_operand(kind)?,
+        fault,
     }))
 }
 
@@ -166,6 +211,12 @@ impl Instruction for Calculate {
             a
         } else if matches!(self.op, Div | Mod) && b.as_number() == 0.0 {
             ctx.memory.write(DIV_ZERO, Value::Bool(true))?;
+            if self.fault {
+                return Err(Error::Arithmetic(format!(
+                    "Divisão por zero em {} (divisor igual a zero)",
+                    self.op.name()
+                )));
+            }
             a.kind().zero()
         } else {
             match (a, b) {
@@ -181,6 +232,12 @@ impl Instruction for Calculate {
                     };
                     if !x.is_finite() {
                         ctx.memory.write(OVERFLOW, Value::Bool(true))?;
+                        if self.fault {
+                            return Err(Error::Arithmetic(format!(
+                                "Estouro aritmético em {} (resultado fora da faixa de REAL)",
+                                self.op.name()
+                            )));
+                        }
                     }
                     Value::Real(x.clamp(f32::MIN, f32::MAX))
                 }
@@ -222,6 +279,12 @@ impl Calculate {
             Shl | Shr | Rol | Ror => {
                 if b < 0 {
                     ctx.memory.write(OVERFLOW, Value::Bool(true))?;
+                    if self.fault {
+                        return Err(Error::Arithmetic(format!(
+                            "Estouro aritmético em {} (deslocamento negativo)",
+                            self.op.name()
+                        )));
+                    }
                     return Ok(self.dest.kind()?.zero());
                 }
                 let mask = (1_u64 << width) - 1;
@@ -244,6 +307,13 @@ impl Calculate {
         };
         if !(min..=max).contains(&n) {
             ctx.memory.write(OVERFLOW, Value::Bool(true))?;
+            if self.fault {
+                let kind = if width == 16 { "INT" } else { "DINT" };
+                return Err(Error::Arithmetic(format!(
+                    "Estouro aritmético em {} (resultado fora da faixa de {kind})",
+                    self.op.name()
+                )));
+            }
         }
         let n = n.clamp(min, max);
         Ok(if width == 16 {

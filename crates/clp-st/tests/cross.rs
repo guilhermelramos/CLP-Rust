@@ -465,42 +465,74 @@ fn counters_count_edges_reset_and_load() -> Result {
     Ok(())
 }
 
-#[test]
-fn arithmetic_errors_set_runtime_flags_instead_of_faulting() -> Result {
+fn assert_st_arithmetic_fault(src: &str, expected: &[&str]) -> Result {
     let profile = Profile::builtin("siemens")?;
-    let compiled = compile_stripped(
-        "\
-        VAR W : INT; Z : INT; R : REAL; F : BOOL; G : BOOL; END_VAR
-        W := 32767 + 1;
-        Z := 10 / 0;
-        R := 1.0 / 0.0;
-        F := $OVERFLOW;
-        G := $DIV0;
-        ",
-        &profile,
-        &Tags::new(),
-    )?;
+    let compiled = compile_stripped(src, &profile, &Tags::new())?;
     let mut plc = plc_from(&profile, compiled.program)?;
-    assert_eq!(plc.scan()?, Outcome::Complete);
+    let result = plc.scan();
+    let Err(clp_core::Error::Arithmetic(message)) = result else {
+        return Err(format!("esperado Fault aritmético, veio {result:?}").into());
+    };
+    for needle in expected {
+        assert!(
+            message.contains(needle),
+            "mensagem {message:?} não contém {needle:?}"
+        );
+    }
+    assert_eq!(plc.fault(), Some(message.as_str()));
+    assert_eq!(plc.mode(), Mode::Stop);
+    let refused = plc.set_mode(Mode::Run);
+    assert!(refused.is_err(), "RUN deve ser recusado após Fault");
+    if let Err(error) = refused {
+        let text = error.to_string();
+        assert!(text.contains("Reinicie o CLP após a falha"), "{text}");
+        assert!(text.contains(message.as_str()), "{text}");
+    }
+    plc.restart(false);
     assert_eq!(plc.fault(), None);
-    assert_eq!(plc.mode(), Mode::Run);
-    assert_eq!(
-        plc.memory.read(Address::new(Area::Word, 0))?,
-        Value::Int(32767)
-    );
-    assert_eq!(plc.memory.read(Address::new(Area::Word, 1))?, Value::Int(0));
-    assert_eq!(
-        plc.memory.read(Address::new(Area::Real, 0))?,
-        Value::Real(0.0)
-    );
-    assert_eq!(
-        plc.memory.read(Address::new(Area::Marker, 0))?,
-        Value::Bool(true)
-    );
-    assert_eq!(
-        plc.memory.read(Address::new(Area::Marker, 1))?,
-        Value::Bool(true)
-    );
+    plc.set_mode(Mode::Run)?;
+    Ok(())
+}
+
+#[test]
+fn division_or_modulo_by_zero_faults_st_scan() -> Result {
+    assert_st_arithmetic_fault(
+        "VAR Z : INT; END_VAR Z := 10 / 0;",
+        &["Divisão por zero", "DIV"],
+    )?;
+    assert_st_arithmetic_fault(
+        "VAR Z : DINT; END_VAR Z := DINT#7 MOD 0;",
+        &["Divisão por zero", "MOD"],
+    )?;
+    assert_st_arithmetic_fault(
+        "VAR Z : REAL; END_VAR Z := 1.0 / 0.0;",
+        &["Divisão por zero", "DIV"],
+    )?;
+    Ok(())
+}
+
+#[test]
+fn overflow_faults_st_scan() -> Result {
+    assert_st_arithmetic_fault(
+        "VAR W : INT; END_VAR W := 32767 + 1;",
+        &["Estouro aritmético", "ADD", "INT"],
+    )?;
+    assert_st_arithmetic_fault(
+        "VAR W : INT; END_VAR W := 300 * 200;",
+        &["Estouro aritmético", "MUL", "INT"],
+    )?;
+    assert_st_arithmetic_fault(
+        "VAR W : DINT; END_VAR W := DINT#2147483647 + 1;",
+        &["Estouro aritmético", "ADD", "DINT"],
+    )?;
+    assert_st_arithmetic_fault(
+        "VAR W : REAL; END_VAR W := 1.0e38 * 10.0;",
+        &["Estouro aritmético", "MUL", "REAL"],
+    )?;
+    assert_st_arithmetic_fault(
+        "VAR W : INT; END_VAR W := -32767 - 1; W := -W;",
+        &["Estouro aritmético", "NEG", "INT"],
+    )?;
     Ok(())
 }
 
