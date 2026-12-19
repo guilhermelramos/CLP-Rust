@@ -805,6 +805,35 @@ fn st_main_calls_user_fb_and_fc_through_host() -> Result {
 }
 
 #[test]
+fn st_fc_call_uses_declared_initial_for_omitted_input() -> Result {
+    let interface = PouInterface {
+        inputs: vec![
+            PouVar::new("A", PouType::Int).with_initial("5"),
+            PouVar::new("B", PouType::Int),
+        ],
+        outputs: vec![PouVar::new("Y", PouType::Int)],
+        inouts: vec![],
+        locals: vec![],
+        temps: vec![],
+    };
+    let default_add = Pou::function(
+        "DefaultAdd",
+        interface,
+        PouBody::Ladder("ADD(A, B, Y)".parse()?),
+    );
+    let mut project = Project::free("FC defaults", "siemens")?;
+    project.program = Diagram::default();
+    project.st = Some("DefaultAdd(B := 2, Y => MW0);".into());
+    project.pous = vec![default_add];
+    let mut sim = Simulation::new(&project)?;
+    let mw0 = sim.profile.address("MW0")?;
+    sim.mode(Mode::Run)?;
+    sim.tick(false)?;
+    assert_eq!(sim.plc.memory.read(mw0)?, Value::Int(7));
+    Ok(())
+}
+
+#[test]
 fn st_pou_body_can_call_nested_fb_instance() -> Result {
     let inner_interface = PouInterface {
         inputs: vec![PouVar::new("IN", PouType::Bool)],
