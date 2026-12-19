@@ -1,8 +1,10 @@
 //! Deterministic PLC execution. No file, UI or wall-clock dependencies.
+mod force;
 mod instructions;
 mod memory;
 mod runtime;
 mod snapshot;
+pub use force::*;
 pub use instructions::*;
 pub use memory::Memory;
 pub use runtime::*;

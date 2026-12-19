@@ -368,6 +368,22 @@ impl Simulation {
         self.write_outputs()
     }
 
+    /// Active input and output forces in stable address order.
+    pub fn active_forces(&self) -> Vec<(Address, Value)> {
+        self.plc.memory.active_forces()
+    }
+
+    /// Number of active input and output forces.
+    pub fn forced_count(&self) -> usize {
+        self.plc.memory.active_forces().len()
+    }
+
+    /// Releases every active force and sends the resulting outputs to the plant.
+    pub fn clear_forces(&mut self) -> Result<()> {
+        self.plc.memory.clear_forces();
+        self.write_outputs()
+    }
+
     pub fn inject(&mut self, name: &str, fault: Option<Fault>) -> Result<()> {
         let before = self.plant.powered();
         self.plant.inject(name, fault)?;

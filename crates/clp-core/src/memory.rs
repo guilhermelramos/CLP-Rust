@@ -1,10 +1,10 @@
+use crate::force::ForceLayer;
 use crate::{Address, Area, Clock, Error, Layout, ProcessImage, Value};
 
 #[derive(Debug, Clone, PartialEq)]
 struct Cell {
     image: Value,
     field: Value,
-    forced: Option<Value>,
     retain: bool,
     /// Effective value seen by the last observation.
     seen: Value,
@@ -13,12 +13,7 @@ struct Cell {
 }
 
 impl Cell {
-    fn effective(&self) -> Value {
-        self.forced.unwrap_or(self.image)
-    }
-
-    fn observe(&mut self, clock: Clock) {
-        let value = self.effective();
+    fn observe(&mut self, clock: Clock, value: Value) {
         if value != self.seen {
             self.seen = value;
             self.changed = Some(clock);
@@ -26,16 +21,21 @@ impl Cell {
     }
 }
 
-/// Inputs are latched at the start of a scan. Outputs reach the field at commit.
+/// Inputs are latched from the physical field at the start of a scan. Outputs
+/// reach the field at commit. Forces live in a separate [`ForceLayer`] with
+/// masks for input and output cells:
 ///
-/// Every cell remembers the virtual instant at which its effective value (the
-/// value contacts read, forcing included) last changed. Changes made by the
-/// program are observed once per completed scan, so a value that toggles and
-/// returns within the same scan is not reported. Forcing is observed at once,
-/// with the instant of the last completed scan.
+/// field -> input force -> IR -> output force -> field
+///
+/// Every cell remembers the virtual instant at which its effective value
+/// (the value after forcing only where the scan applies it) last changed.
+/// Changes made by the program are observed once per completed scan, so a
+/// value that toggles and returns within the same scan is not reported.
+/// Forcing is observed at once, with the instant of the last completed scan.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Memory {
     banks: [Vec<Cell>; Area::ALL.len()],
+    forces: ForceLayer,
     now: Clock,
     /// Whether outputs are being published by a running scan (`false` in STOP/PROGRAM).
     running: bool,
@@ -51,7 +51,6 @@ impl Memory {
                     Cell {
                         image: zero,
                         field: zero,
-                        forced: None,
                         retain: false,
                         seen: zero,
                         changed: None,
@@ -59,6 +58,7 @@ impl Memory {
                     layout.count(area)
                 ]
             }),
+            forces: ForceLayer::new(layout),
             now: Clock::default(),
             running: false,
         }
@@ -89,8 +89,15 @@ impl Memory {
     /// observation with `clock`.
     pub(crate) fn observe(&mut self, clock: Clock) {
         self.now = clock;
-        for cell in self.banks.iter_mut().flatten() {
-            cell.observe(clock);
+        let forces = &self.forces;
+        for (area_index, cells) in self.banks.iter_mut().enumerate() {
+            let area = Area::ALL[area_index];
+            for (index, cell) in cells.iter_mut().enumerate() {
+                let effective = forces
+                    .forced(Address::new(area, index))
+                    .unwrap_or(cell.image);
+                cell.observe(clock, effective);
+            }
         }
     }
 
@@ -106,6 +113,11 @@ impl Memory {
             .ok_or(Error::Address(a))
     }
 
+    /// The force layer of this process image.
+    pub fn forces(&self) -> &ForceLayer {
+        &self.forces
+    }
+
     pub fn set_input(&mut self, a: Address, value: Value) -> Result<(), Error> {
         if !a.area.is_input() {
             return Err(Error::Invalid(
@@ -116,6 +128,44 @@ impl Memory {
         Ok(())
     }
 
+    /// Physical value at the field/terminal side of an I/O cell; for cells
+    /// without a field (markers, words, system bits) this is the image value.
+    /// Forcing never changes the physical input field of a sensor.
+    pub fn physical(&self, a: Address) -> Result<Value, Error> {
+        let cell = self.cell(a)?;
+        Ok(if a.area.is_input() || a.area.is_output() {
+            cell.field
+        } else {
+            cell.image
+        })
+    }
+
+    /// Effective value seen by the program and monitoring: input and output
+    /// forces applied to the image. This is the value read by external
+    /// callers of [`ProcessImage::read`]; the scan itself uses [`Memory::logic_read`]
+    /// so output forces stay after the IR.
+    pub fn effective(&self, a: Address) -> Result<Value, Error> {
+        let cell = self.cell(a)?;
+        Ok(self.forces.forced(a).unwrap_or(cell.image))
+    }
+
+    /// Process image value without any force applied.
+    pub fn image(&self, a: Address) -> Result<Value, Error> {
+        Ok(self.cell(a)?.image)
+    }
+
+    /// Value read by the IR during a scan: input forces apply before the
+    /// program, output forces only affect the published field afterwards.
+    pub(crate) fn logic_read(&self, a: Address) -> Result<Value, Error> {
+        let cell = self.cell(a)?;
+        if a.area.is_input() {
+            Ok(self.forces.forced(a).unwrap_or(cell.image))
+        } else {
+            Ok(cell.image)
+        }
+    }
+
+    /// Physical field value of an input or output cell.
     pub fn field(&self, a: Address) -> Result<Value, Error> {
         if !(a.area.is_input() || a.area.is_output()) {
             return Err(Error::Invalid("Endereço sem sinal de campo".into()));
@@ -123,26 +173,44 @@ impl Memory {
         Ok(self.cell(a)?.field)
     }
 
-    /// Forces or releases an I/O cell. While the PLC is stopped, an output
-    /// cell publishes its forced value (or zero after release) immediately, so
-    /// the field and the plant follow a force applied or removed in STOP.
+    /// Lists every active force in [`crate::FORCE_AREAS`] order and index order.
+    pub fn active_forces(&self) -> Vec<(Address, Value)> {
+        self.forces.active()
+    }
+
+    /// Forces or releases an I/O cell, keeping the force in the separate
+    /// [`ForceLayer`]. While the PLC is stopped, an output cell publishes its
+    /// forced value (or zero after release) immediately, so the field and the
+    /// plant follow a force applied or removed in STOP.
     pub fn force(&mut self, a: Address, value: Option<Value>) -> Result<(), Error> {
-        if !(a.area.is_input() || a.area.is_output()) {
-            return Err(Error::Invalid("Somente E/S permitem forçamento".into()));
-        }
+        self.forces.force(a, value)?;
+        let forced = self.forces.forced(a);
         let now = self.now;
         let running = self.running;
+        let effective = forced.unwrap_or(self.cell(a)?.image);
         let cell = self.cell_mut(a)?;
-        cell.forced = value.map(|v| v.require(a.area.kind())).transpose()?;
-        cell.observe(now);
+        cell.observe(now, effective);
         if a.area.is_output() && !running {
-            cell.field = cell.forced.unwrap_or_else(|| a.area.kind().zero());
+            cell.field = forced.unwrap_or_else(|| a.area.kind().zero());
         }
         Ok(())
     }
 
+    /// Releases every active force and republishes outputs. Effective changes
+    /// are stamped at the current virtual instant.
+    pub fn clear_forces(&mut self) {
+        if self.forces.is_empty() {
+            return;
+        }
+        self.forces.clear_all();
+        let now = self.now;
+        let running = self.running;
+        self.observe(now);
+        self.publish(running);
+    }
+
     pub fn forced(&self, a: Address) -> Option<Value> {
-        self.cell(a).ok()?.forced
+        self.forces.forced(a)
     }
 
     pub fn retain(&mut self, a: Address, enabled: bool) -> Result<(), Error> {
@@ -174,17 +242,19 @@ impl Memory {
         }
     }
 
-    /// Publishes outputs to the field. In RUN every output shows its effective
-    /// value; outside RUN non-forced outputs go to zero, while forced outputs
-    /// still send their forced value to the field and to the plant.
+    /// Publishes outputs to the field. In RUN every output shows output force
+    /// or its image value; outside RUN non-forced outputs go to zero, while
+    /// forced outputs still send their forced value to the field and the plant.
     pub(crate) fn publish(&mut self, running: bool) {
         self.running = running;
+        let forces = &self.forces;
         for area in [Area::Output, Area::AnalogOutput] {
-            for cell in &mut self.banks[area as usize] {
+            for (index, cell) in self.banks[area as usize].iter_mut().enumerate() {
+                let forced = forces.forced(Address::new(area, index));
                 cell.field = if running {
-                    cell.effective()
+                    forced.unwrap_or(cell.image)
                 } else {
-                    cell.forced.unwrap_or_else(|| area.kind().zero())
+                    forced.unwrap_or_else(|| area.kind().zero())
                 };
             }
         }
@@ -192,17 +262,22 @@ impl Memory {
 
     /// Warm start after STOP: every non-retentive cell outside the input areas goes back to zero.
     /// Inputs mirror the field and are read again on the next scan, so they are left alone, and so
-    /// are the forced values and the clock.
+    /// are forced values and the clock.
     pub(crate) fn warm_start(&mut self) {
-        for area in Area::ALL {
+        let forces = &self.forces;
+        let banks = &mut self.banks;
+        for (area_index, cells) in banks.iter_mut().enumerate() {
+            let area = Area::ALL[area_index];
             if area.is_input() {
                 continue;
             }
-            for cell in &mut self.banks[area as usize] {
+            for (index, cell) in cells.iter_mut().enumerate() {
                 if !cell.retain {
                     cell.image = area.kind().zero();
                 }
-                cell.seen = cell.effective();
+                cell.seen = forces
+                    .forced(Address::new(area, index))
+                    .unwrap_or(cell.image);
                 cell.changed = None;
             }
         }
@@ -210,15 +285,20 @@ impl Memory {
     }
 
     pub(crate) fn reset(&mut self, cold: bool) {
-        for area in Area::ALL {
-            for cell in &mut self.banks[area as usize] {
+        if cold {
+            self.forces.clear_all();
+        }
+        let forces = &self.forces;
+        let banks = &mut self.banks;
+        for (area_index, cells) in banks.iter_mut().enumerate() {
+            let area = Area::ALL[area_index];
+            for (index, cell) in cells.iter_mut().enumerate() {
                 if cold || !cell.retain {
                     cell.image = area.kind().zero();
                 }
-                if cold {
-                    cell.forced = None;
-                }
-                cell.seen = cell.effective();
+                cell.seen = forces
+                    .forced(Address::new(area, index))
+                    .unwrap_or(cell.image);
                 cell.changed = None;
             }
         }
@@ -229,7 +309,7 @@ impl Memory {
 
 impl ProcessImage for Memory {
     fn read(&self, a: Address) -> Result<Value, Error> {
-        Ok(self.cell(a)?.effective())
+        self.effective(a)
     }
 
     fn write(&mut self, a: Address, value: Value) -> Result<(), Error> {
