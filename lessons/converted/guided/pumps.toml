@@ -1,0 +1,197 @@
+[meta]
+id = "pumps"
+titulo = "Bombas alternadas"
+objetivo = "Esvazie o poço com duas bombas: alterne a principal a cada ciclo para dividir as horas de uso e ligue a reserva se a principal falhar."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "pumps"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Esvazie o poço com duas bombas: alterne a principal a cada ciclo para dividir as horas de uso e ligue a reserva se a principal falhar."
+
+[[bornes]]
+porta = "ack"
+entrada = "I0.4"
+simbolo = "ACK"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "low"
+entrada = "I0.0"
+simbolo = "LOW"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "high"
+entrada = "I0.1"
+simbolo = "HIGH"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "run1"
+entrada = "I0.2"
+simbolo = "RUN1"
+tipo = "contato_auxiliar"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "run2"
+entrada = "I0.3"
+simbolo = "RUN2"
+tipo = "contato_auxiliar"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "pump1"
+saida = "Q0.0"
+simbolo = "PUMP1"
+tipo = "bobina"
+
+[[bornes]]
+porta = "pump2"
+saida = "Q0.1"
+simbolo = "PUMP2"
+tipo = "bobina"
+
+[[bornes]]
+porta = "alarm"
+saida = "Q0.2"
+simbolo = "ALARM"
+tipo = "lampada"
+
+[tags]
+ACK = "I0.4"
+ALARM = "Q0.2"
+DEMAND = "M0.0"
+FAIL1 = "M0.2"
+FAIL2 = "M0.3"
+HIGH = "I0.1"
+LEAD2 = "M0.1"
+LOW = "I0.0"
+NEXT = "M0.4"
+PUMP1 = "Q0.0"
+PUMP2 = "Q0.1"
+RUN1 = "I0.2"
+RUN2 = "I0.3"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[simulacao.variation]
+spread = 0.03
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = """
+{ NO(HIGH) | NO(DEMAND) } NO(LOW) COIL(DEMAND) // Esvazia do nível alto até o nível baixo
+N(DEMAND) NC(LEAD2) COIL(NEXT) // Ao fim de cada ciclo, a outra bomba passa a ser a principal
+N(DEMAND) NO(LEAD2) RESET(LEAD2) // Volta para a bomba 1
+NO(NEXT) SET(LEAD2) // Passa para a bomba 2 (o primeiro ciclo é da bomba 1)
+NO(PUMP1) NC(RUN1) TON(T0, T#2s) SET(FAIL1) // Bomba 1 ligada sem vazão por 2 s: falha
+NO(PUMP2) NC(RUN2) TON(T1, T#2s) SET(FAIL2) // Bomba 2 ligada sem vazão por 2 s: falha
+NO(ACK) RESET(FAIL1) // Reconhece a falha da bomba 1
+NO(ACK) RESET(FAIL2) // Reconhece a falha da bomba 2
+NO(DEMAND) { NC(LEAD2) NC(FAIL1) | NO(LEAD2) NO(FAIL2) } COIL(PUMP1) // Bomba 1: principal ou reserva
+NO(DEMAND) { NO(LEAD2) NC(FAIL2) | NC(LEAD2) NO(FAIL1) } COIL(PUMP2) // Bomba 2: principal ou reserva
+{ NO(FAIL1) | NO(FAIL2) } COIL(ALARM) // Alarme enquanto houver falha
+"""
+
+[[cenarios_teste]]
+nome = "Bombas alternadas"
+falha_msg = "Esvazie o poço com duas bombas: alterne a principal a cada ciclo para dividir as horas de uso e ligue a reserva se a principal falhar."
+duracao_ms = 90000
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 40000
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "pump1"
+falha = "unresponsive"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 16000
+
+[[cenarios_teste.passos]]
+acao = "clear"
+alvo = "pump1"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1000
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "ack"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 300
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "ack"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "DEMAND && (PUMP1 || PUMP2)"
+tipo = "at"
+em_ms = 8000
+mensagem = "Ao chegar no nível alto uma bomba deve ligar e esvaziar o poço."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "DEMAND && PUMP2 && !PUMP1"
+tipo = "at"
+em_ms = 25000
+mensagem = "A bomba principal deve alternar a cada ciclo: o primeiro ciclo é da 1, este é da 2."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "state.gap < 1.0"
+tipo = "at"
+em_ms = 36000
+mensagem = "O rodízio deve igualar as horas de uso das duas bombas."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "FAIL1 && PUMP2 && !PUMP1 && ALARM"
+tipo = "at"
+em_ms = 45000
+mensagem = "Sem vazão da bomba 1 por 2 s, registre a falha, ligue a reserva e acione o alarme."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!FAIL1 && !ALARM"
+tipo = "at"
+em_ms = 58000
+mensagem = "Depois do reparo e do reconhecimento o alarme deve apagar."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "PUMP1 && !PUMP2 && RUN1"
+tipo = "at"
+em_ms = 82000
+mensagem = "A bomba 1 reparada deve voltar ao rodízio."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(PUMP1 && PUMP2)"
+tipo = "always"
+mensagem = "Nunca ligue as duas bombas juntas."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!state.overflow"
+tipo = "always"
+mensagem = "O poço não pode transbordar."

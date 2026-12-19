@@ -1,0 +1,142 @@
+[meta]
+id = "mini_parking"
+titulo = "Estacionamento com contador de vagas"
+objetivo = "Contar cada carro que passa pelo laço de entrada e descontar cada saída com um contador bidirecional (CTUD). Quando chegar a 4 carros, acender LOTADO e bloquear a cancela de entrada."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "parking"
+linguagem = "ladder"
+duracao = "2 min"
+aula_relacionada = "parking"
+
+[teoria]
+resumo = "Um estacionamento para 4 carros com cancela de entrada, cancela de saída, sensores de presença/laço indutivo no piso e placa luminosa de LOTADO."
+dicas = ["Contar pela borda de subida do laço evita somar o mesmo carro várias vezes."]
+
+[[bornes]]
+porta = "entry_wait"
+entrada = "I0.0"
+simbolo = "ENTRY_WAIT"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+papel = "Carro aguardando na entrada"
+
+[[bornes]]
+porta = "entry_loop"
+entrada = "I0.1"
+simbolo = "ENTRY_LOOP"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+papel = "Laço indutivo de passagem na entrada"
+
+[[bornes]]
+porta = "exit_wait"
+entrada = "I0.2"
+simbolo = "EXIT_WAIT"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+papel = "Carro aguardando na saída"
+
+[[bornes]]
+porta = "exit_loop"
+entrada = "I0.3"
+simbolo = "EXIT_LOOP"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+papel = "Laço indutivo de passagem na saída"
+
+[[bornes]]
+porta = "entry_arm"
+saida = "Q0.0"
+simbolo = "ENTRY_ARM"
+tipo = "bobina"
+papel = "Cancela motorizada de entrada"
+
+[[bornes]]
+porta = "exit_arm"
+saida = "Q0.1"
+simbolo = "EXIT_ARM"
+tipo = "bobina"
+papel = "Cancela motorizada de saída"
+
+[[bornes]]
+porta = "full_sign"
+saida = "Q0.2"
+simbolo = "FULL_SIGN"
+tipo = "lampada"
+papel = "Placa luminosa de LOTADO"
+
+[tags]
+ENTRY_ARM = "Q0.0"
+ENTRY_LOOP = "I0.1"
+ENTRY_WAIT = "I0.0"
+EXIT_ARM = "Q0.1"
+EXIT_LOOP = "I0.3"
+EXIT_WAIT = "I0.2"
+FULL_SIGN = "Q0.2"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[solucao]
+formato = "ladder"
+conteudo = """
+NO(ENTRY_LOOP) CTUD(C0, 4, EXIT_LOOP) // Vagas ocupadas: sobe na entrada e desce na saída
+NO(C0) COIL(FULL_SIGN) // Placa de lotado com todas as vagas ocupadas
+{ NO(ENTRY_WAIT) NC(C0) | NO(ENTRY_LOOP) } COIL(ENTRY_ARM) // Cancela de entrada só com vaga livre
+{ NO(EXIT_WAIT) | NO(EXIT_LOOP) } COIL(EXIT_ARM) // Cancela de saída
+"""
+
+[desafio_pratico]
+titulo = "Veja o contador CTUD travar a entrada"
+enunciado = "Acompanhe 4 carros entrarem na planta e veja no Ladder o valor CV do contador chegar a 4, acender FULL_SIGN (Q0.2) e impedir ENTRY_ARM (Q0.0) de abrir até alguém sair."
+dica = "Contar pela borda de subida do laço evita somar o mesmo carro várias vezes."
+alvo = "ladder"
+
+[[cenarios_teste]]
+nome = "Estacionamento com vagas"
+falha_msg = "Conte os carros que entram e saem, acenda LOTADO quando as quatro vagas estiverem ocupadas e só abra a cancela de entrada com vaga livre."
+duracao_ms = 36000
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "C0.CV == 3 && !FULL_SIGN"
+tipo = "at"
+em_ms = 8500
+mensagem = "O contador deve acompanhar os carros que entram; com 3 vagas ocupadas a placa fica apagada."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "C0.CV == 4 && FULL_SIGN && !ENTRY_ARM && ENTRY_WAIT"
+tipo = "at"
+em_ms = 13000
+mensagem = "Com as 4 vagas ocupadas acenda LOTADO e mantenha a cancela de entrada fechada."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "C0.CV == 3 && !FULL_SIGN && ENTRY_ARM"
+tipo = "at"
+em_ms = 15200
+mensagem = "Quando um carro sai, o contador deve baixar, a placa apagar e a cancela de entrada liberar."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "C0.CV == 4 && FULL_SIGN && !ENTRY_ARM && state.cars == 4"
+tipo = "at"
+em_ms = 18500
+mensagem = "Depois que o carro que esperava entra, o estacionamento lota de novo."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "EXIT_ARM && FULL_SIGN"
+tipo = "at"
+em_ms = 29500
+mensagem = "A cancela de saída abre para o carro que quer sair mesmo com o estacionamento lotado."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "state.cars <= 4 && !state.overflow"
+tipo = "always"
+mensagem = "Nunca deixe entrar mais carros do que o número de vagas."

@@ -1,0 +1,227 @@
+[meta]
+id = "diagnostic"
+titulo = "Diagnóstico da partida"
+objetivo = "Investigue a diferença entre o valor da bobina KM, o contator de campo e o retorno de movimento. Após a falta de energia, exija nova partida."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "motor"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Investigue a diferença entre o valor da bobina KM, o contator de campo e o retorno de movimento. Após a falta de energia, exija nova partida."
+
+[[bornes]]
+porta = "start"
+entrada = "I0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "I0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "thermal"
+entrada = "I0.2"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "running"
+entrada = "I0.3"
+simbolo = "RUNNING"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "main"
+saida = "Q0.0"
+simbolo = "KM"
+tipo = "bobina"
+
+[[bornes]]
+porta = "permit"
+entrada = "I0.4"
+simbolo = "PERMIT"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[tags]
+KM = "Q0.0"
+PERMIT = "I0.4"
+RUNNING = "I0.3"
+RUN_LAMP = "Q0.1"
+START = "I0.0"
+STOP = "I0.1"
+THERMAL = "I0.2"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(KM) } NC(STOP) NO(PERMIT) NC(THERMAL) COIL(KM) // Selo do contator e permissivos
+NO(RUNNING) COIL(RUN_LAMP) // Lâmpada de motor em marcha, comandada pelo retorno de rotação
+"""
+
+[[cenarios_teste]]
+nome = "Diagnóstico da partida"
+falha_msg = "Investigue a diferença entre o valor da bobina KM, o contator de campo e o retorno de movimento. Após a falta de energia, exija nova partida."
+duracao_ms = 5000
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "main"
+falha = "unresponsive"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 650
+
+[[cenarios_teste.passos]]
+acao = "clear"
+alvo = "main"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 650
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "running"
+falha = "broken_wire"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 500
+
+[[cenarios_teste.passos]]
+acao = "clear"
+alvo = "running"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 500
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "power"
+falha = "power_loss"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 700
+
+[[cenarios_teste.passos]]
+acao = "clear"
+alvo = "power"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 500
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 300
+
+[[cenarios_teste.passos]]
+acao = "force"
+alvo = "stop"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "release"
+alvo = "stop"
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "KM && !port.main && !RUNNING"
+tipo = "at"
+em_ms = 500
+mensagem = "O programa pediu partida, mas o atuador não respondeu."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "RUNNING && KM"
+tipo = "at"
+em_ms = 1200
+mensagem = "O atuador não voltou a girar."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!RUNNING && state.rpm > 500.0"
+tipo = "at"
+em_ms = 1800
+mensagem = "Compare a realimentação com a velocidade real."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!powered && !KM"
+tipo = "at"
+em_ms = 2700
+mensagem = "A saída deve desenergizar na falta de energia."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "powered && !KM"
+tipo = "at"
+em_ms = 3500
+mensagem = "Bloqueie a partida espontânea após a queda."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "KM"
+tipo = "at"
+em_ms = 4000
+mensagem = "Confira a retomada após novo comando."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!KM && STOP"
+tipo = "at"
+em_ms = 4300
+mensagem = "O comando forçado precisa prevalecer."

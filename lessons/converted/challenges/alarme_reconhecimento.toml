@@ -1,0 +1,341 @@
+[meta]
+id = "alarme_reconhecimento"
+titulo = "Desafio · Alarme com reconhecimento"
+objetivo = "Um sensor (a chave ALARM_IN) fecha quando a temperatura passa do limite. Ao fechar, a lâmpada LAMP acende e a buzina HORN toca. O botão ACK reconhece o alarme: a buzina cala, mas a lâmpada fica acesa enquanto o problema existir. Quando o problema some e o alarme já foi reconhecido, a lâmpada apaga. Se o problema some antes do reconhecimento, lâmpada e buzina continuam até alguém apertar ACK. Uma nova ocorrência faz a buzina tocar de novo."
+nivel = "intermediario"
+marca_padrao = "iec"
+planta = "free"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Um sensor (a chave ALARM_IN) fecha quando a temperatura passa do limite. Ao fechar, a lâmpada LAMP acende e a buzina HORN toca. O botão ACK reconhece o alarme: a buzina cala, mas a lâmpada fica acesa enquanto o problema existir. Quando o problema some e o alarme já foi reconhecido, a lâmpada apaga. Se o problema some antes do reconhecimento, lâmpada e buzina continuam até alguém apertar ACK. Uma nova ocorrência faz a buzina tocar de novo."
+
+[[bornes]]
+porta = "alarm_in"
+entrada = "%IX0.0"
+simbolo = "ALARM_IN"
+tipo = "chave"
+
+[[bornes]]
+porta = "ack"
+entrada = "%IX0.1"
+simbolo = "ACK"
+tipo = "pulsante"
+contato_fisico = "NA"
+travamento = false
+
+[[bornes]]
+porta = "lamp"
+saida = "%QX0.0"
+simbolo = "LAMP"
+tipo = "lampada"
+
+[[bornes]]
+porta = "horn"
+saida = "%QX0.1"
+simbolo = "HORN"
+tipo = "buzina"
+
+[tags]
+ACK = "%IX0.1"
+ALARM_IN = "%IX0.0"
+HORN = "%QX0.1"
+LAMP = "%QX0.0"
+
+[simulacao]
+seed = 1
+scan_ms = 10
+step_ms = 5
+
+[solucao]
+formato = "ladder"
+conteudo = """
+P(ALARM_IN) SET(%MX0.0) // Alarme novo ainda não reconhecido
+NO(ACK) RESET(%MX0.0) // ACK reconhece
+NO(%MX0.0) COIL(HORN) // Buzina toca até o reconhecimento
+{ NO(ALARM_IN) | NO(%MX0.0) } COIL(LAMP) // Lâmpada enquanto houver alarme ou pendência
+"""
+
+[[cenarios_teste]]
+nome = "Sem alarme, a lâmpada e a buzina ficam apagadas."
+falha_msg = "Sem alarme, a lâmpada e a buzina ficam apagadas."
+duracao_ms = 1500
+dicas = [
+    "Algo está ligado sem motivo.",
+    "As saídas só devem ligar quando ALARM_IN fecha.",
+    "NO(ALARM_IN) COIL(LAMP) é a base. Evite deixar uma saída ligada sem condição.",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.lamp && !port.horn"
+tipo = "always"
+
+[[cenarios_teste]]
+nome = "Quando ALARM_IN fecha, a lâmpada acende e a buzina toca."
+falha_msg = "Quando ALARM_IN fecha, a lâmpada acende e a buzina toca."
+duracao_ms = 2000
+dicas = [
+    "O alarme não avisa o operador.",
+    "As duas saídas respondem à entrada de alarme.",
+    "A lâmpada vale enquanto ALARM_IN estiver fechado. A buzina precisa de uma memória, para só calar com ACK.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 500
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "alarm_in"
+valor = true
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.lamp && port.horn"
+tipo = "at"
+em_ms = 1200
+
+[[cenarios_teste]]
+nome = "ACK cala a buzina, e a lâmpada continua acesa enquanto o alarme existir."
+falha_msg = "ACK cala a buzina, e a lâmpada continua acesa enquanto o alarme existir."
+duracao_ms = 3500
+dicas = [
+    "O reconhecimento deve silenciar só a buzina.",
+    "Uma memória 'não reconhecido' liga a buzina, e ACK a limpa.",
+    "Memória: P(ALARM_IN) SET(M) e NO(ACK) RESET(M). Buzina: NO(M) COIL(HORN).",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 500
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "alarm_in"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1000
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "ack"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "ack"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.horn"
+tipo = "at"
+em_ms = 1400
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.horn && port.lamp"
+tipo = "at"
+em_ms = 2500
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.horn && port.lamp"
+tipo = "at"
+em_ms = 3400
+
+[[cenarios_teste]]
+nome = "Com o alarme já reconhecido, a lâmpada apaga quando o problema some, e a buzina não volta."
+falha_msg = "Com o alarme já reconhecido, a lâmpada apaga quando o problema some, e a buzina não volta."
+duracao_ms = 4500
+dicas = [
+    "Depois do reconhecimento, voltar ao normal apaga tudo.",
+    "A lâmpada vale (alarme fechado) OU (ainda não reconhecido).",
+    "{ NO(ALARM_IN) | NO(M) } COIL(LAMP).",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 500
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "alarm_in"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1000
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "ack"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "ack"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 750
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "alarm_in"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.lamp"
+tipo = "at"
+em_ms = 2400
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.lamp && !port.horn"
+tipo = "at"
+em_ms = 3500
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.lamp && !port.horn"
+tipo = "at"
+em_ms = 4400
+
+[[cenarios_teste]]
+nome = "Se o problema some antes do ACK, lâmpada e buzina continuam até o reconhecimento."
+falha_msg = "Se o problema some antes do ACK, lâmpada e buzina continuam até o reconhecimento."
+duracao_ms = 5000
+dicas = [
+    "O alarme que passou sem ser visto deve continuar sinalizado.",
+    "A memória 'não reconhecido' continua ligada mesmo sem ALARM_IN.",
+    "Só ACK limpa a memória: NO(ACK) RESET(M).",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 500
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "alarm_in"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1000
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "alarm_in"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1500
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "ack"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "ack"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.lamp && port.horn"
+tipo = "at"
+em_ms = 2500
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.lamp && !port.horn"
+tipo = "at"
+em_ms = 3500
+
+[[cenarios_teste]]
+nome = "Uma nova ocorrência depois do reconhecimento faz a buzina tocar de novo."
+falha_msg = "Uma nova ocorrência depois do reconhecimento faz a buzina tocar de novo."
+duracao_ms = 6000
+dicas = [
+    "A buzina deve voltar a cada nova ocorrência.",
+    "A memória é ligada pela borda de subida de ALARM_IN, não pelo nível.",
+    "P(ALARM_IN) SET(M): o contato P conduz só no instante em que a entrada fecha.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 500
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "alarm_in"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1000
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "ack"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "ack"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 750
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "alarm_in"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1000
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "alarm_in"
+valor = true
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.horn && !port.lamp"
+tipo = "at"
+em_ms = 3400
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.horn && port.lamp"
+tipo = "at"
+em_ms = 4500

@@ -1,0 +1,128 @@
+[meta]
+id = "tank_pid"
+titulo = "Tanque com PID"
+objetivo = "Abra a válvula após START e regule a velocidade da bomba de 0 a 100% para estabilizar o nível em 65%."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "tank"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Abra a válvula após START e regule a velocidade da bomba de 0 a 100% para estabilizar o nível em 65%."
+
+[[bornes]]
+porta = "start"
+entrada = "I0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "I0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "low"
+entrada = "I0.2"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "high"
+entrada = "I0.3"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "level"
+entrada = "AI0"
+simbolo = "LEVEL"
+tipo = "transmissor"
+
+[[bornes]]
+porta = "pump"
+saida = "Q0.0"
+tipo = "bobina"
+
+[[bornes]]
+porta = "valve"
+saida = "Q0.1"
+simbolo = "VALVE"
+tipo = "solenoide"
+
+[[bornes]]
+porta = "speed"
+saida = "AQ0"
+simbolo = "SPEED"
+tipo = "atuador"
+
+[tags]
+AUTO = "M0.0"
+LEVEL = "AI0"
+SPEED = "AQ0"
+START = "I0.0"
+STOP = "I0.1"
+VALVE = "Q0.1"
+
+[simulacao]
+seed = 42
+scan_ms = 50
+step_ms = 10
+
+[simulacao.variation]
+spread = 0.05
+noise = 0.025
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(AUTO) } NC(STOP) COIL(AUTO) // Habilitação geral
+NO(AUTO) COIL(VALVE) // Consumo contínuo
+NO(AUTO) PID(65.0, LEVEL, 5.0, 0.8, 0.1, TRUE, 0.0, SPEED) // Controle proporcional, integral e derivativo
+"""
+
+[[cenarios_teste]]
+nome = "Tanque com PID"
+falha_msg = "Abra a válvula após START e regule a velocidade da bomba de 0 a 100% para estabilizar o nível em 65%."
+duracao_ms = 30000
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "LEVEL >= 60.0"
+tipo = "by"
+em_ms = 10000
+mensagem = "Revise o sentido do erro do PID."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "LEVEL > 63.5 && LEVEL < 66.5 && VALVE"
+tipo = "at"
+em_ms = 30000
+mensagem = "Estabilize a malha em 65%."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "SPEED >= 0.0 && SPEED <= 100.0"
+tipo = "always"
+mensagem = "Respeite os limites do inversor."

@@ -1,0 +1,146 @@
+[meta]
+id = "pneumatic"
+titulo = "Cilindros pneumáticos"
+objetivo = "Após uma borda de START, execute A+ B+ A− B−, aguardando os fins de curso. Finalize com as duas hastes recolhidas."
+nivel = "basico"
+marca_padrao = "clic"
+planta = "pneumatic"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Após uma borda de START, execute A+ B+ A− B−, aguardando os fins de curso. Finalize com as duas hastes recolhidas."
+
+[[bornes]]
+porta = "start"
+entrada = "I1"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "a_in"
+entrada = "I2"
+simbolo = "A_IN"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "a_out"
+entrada = "I3"
+simbolo = "A_OUT"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "b_in"
+entrada = "I4"
+simbolo = "B_IN"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "b_out"
+entrada = "I5"
+simbolo = "B_OUT"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "extend_a"
+saida = "Q1"
+simbolo = "EXTEND_A"
+tipo = "solenoide"
+
+[[bornes]]
+porta = "extend_b"
+saida = "Q2"
+simbolo = "EXTEND_B"
+tipo = "solenoide"
+
+[tags]
+A_IN = "I2"
+A_OUT = "I3"
+B_IN = "I4"
+B_OUT = "I5"
+EXTEND_A = "Q1"
+EXTEND_B = "Q2"
+PHASE = "W1"
+START = "I1"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[simulacao.variation]
+spread = 0.05
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = """
+EQ(PHASE, 0) P(START) NO(A_IN) NO(B_IN) MOVE(1, PHASE) // Início na posição recolhida
+EQ(PHASE, 1) NO(A_OUT) MOVE(2, PHASE) // A avançou
+EQ(PHASE, 2) NO(B_OUT) MOVE(3, PHASE) // B avançou
+EQ(PHASE, 3) NO(A_IN) MOVE(4, PHASE) // A recuou
+EQ(PHASE, 4) NO(B_IN) MOVE(0, PHASE) // B recuou
+{ EQ(PHASE, 1) | EQ(PHASE, 2) } COIL(EXTEND_A) // A+
+{ EQ(PHASE, 2) | EQ(PHASE, 3) } COIL(EXTEND_B) // B+
+"""
+
+[[cenarios_teste]]
+nome = "Cilindros pneumáticos"
+falha_msg = "Após uma borda de START, execute A+ B+ A− B−, aguardando os fins de curso. Finalize com as duas hastes recolhidas."
+duracao_ms = 5000
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "EXTEND_A && !EXTEND_B"
+tipo = "at"
+em_ms = 500
+mensagem = "Comece avançando apenas A."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "A_OUT && EXTEND_B"
+tipo = "at"
+em_ms = 1300
+mensagem = "Espere o fim de curso de A."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "B_OUT && !EXTEND_A && EXTEND_B"
+tipo = "at"
+em_ms = 2300
+mensagem = "Recue A mantendo B avançado."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "A_IN && !EXTEND_B"
+tipo = "at"
+em_ms = 3200
+mensagem = "Recue B depois de A."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "A_IN && B_IN && PHASE == 0"
+tipo = "at"
+em_ms = 4500
+mensagem = "Volte ao estado inicial."

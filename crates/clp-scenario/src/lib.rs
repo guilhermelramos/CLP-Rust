@@ -7,6 +7,7 @@ pub mod equipment;
 pub mod features;
 pub mod grade;
 pub mod hunt;
+pub mod lesson;
 mod panel;
 pub mod progress;
 mod ron_error;

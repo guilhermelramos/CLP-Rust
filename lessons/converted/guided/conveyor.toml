@@ -1,0 +1,142 @@
+[meta]
+id = "conveyor"
+titulo = "Esteira de seleção"
+objetivo = "Ligue a esteira com selo. Conte entradas em C0, saídas em C1 e use o sensor de defeito para rejeitar a cada terceira peça."
+nivel = "basico"
+marca_padrao = "mitsubishi"
+planta = "conveyor"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Ligue a esteira com selo. Conte entradas em C0, saídas em C1 e use o sensor de defeito para rejeitar a cada terceira peça."
+
+[[bornes]]
+porta = "start"
+entrada = "X0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "X1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "entry"
+entrada = "X2"
+simbolo = "ENTRY"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "defective"
+entrada = "X3"
+simbolo = "DEFECT"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "exit"
+entrada = "X4"
+simbolo = "EXIT"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "thermal"
+entrada = "X5"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "belt"
+saida = "Y0"
+simbolo = "BELT"
+tipo = "bobina"
+
+[[bornes]]
+porta = "reject"
+saida = "Y1"
+simbolo = "REJECT"
+tipo = "solenoide"
+
+[tags]
+BELT = "Y0"
+DEFECT = "X3"
+ENTRY = "X2"
+EXIT = "X4"
+REJECT = "Y1"
+START = "X0"
+STOP = "X1"
+THERMAL = "X5"
+
+[simulacao]
+seed = 42
+scan_ms = 20
+step_ms = 7
+
+[simulacao.variation]
+spread = 0.06
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(BELT) } NC(STOP) NC(THERMAL) COIL(BELT) // Acionamento da correia
+NO(ENTRY) CTU(C0, 5, STOP) // Conta peças detectadas na entrada
+NO(BELT) NO(DEFECT) TP(T0, T#250ms) COIL(REJECT) // Desvio da peça com defeito
+NO(EXIT) CTU(C1, 4, STOP) // Conta as peças aprovadas
+"""
+
+[[cenarios_teste]]
+nome = "Esteira de seleção"
+falha_msg = "Ligue a esteira com selo. Conte entradas em C0, saídas em C1 e use o sensor de defeito para rejeitar a cada terceira peça."
+duracao_ms = 11500
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "C0.CV >= 5"
+tipo = "by"
+em_ms = 10000
+mensagem = "Cheque a contagem por borda de entrada."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "state.rejected >= 1"
+tipo = "by"
+em_ms = 7500
+mensagem = "A peça defeituosa passou sem desvio."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "C1.CV >= 4 && state.accepted >= 4"
+tipo = "by"
+em_ms = 11500
+mensagem = "Não descarte peças boas."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "C1.CV <= C0.CV"
+tipo = "always"
+mensagem = "Há mais saídas do que entradas."

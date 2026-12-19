@@ -1,0 +1,303 @@
+[meta]
+id = "panel"
+titulo = "Painel de comando"
+objetivo = "Monte o comando de um motor com seletora Manual-0-Auto, parada de emergência com trava, sinaleiros e buzina. Em Automático a partida usa selo. Em Manual o motor gira só com o botão pressionado. A emergência desliga tudo e o motor não volta sozinho ao soltar o cogumelo."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "panel"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Monte o comando de um motor com seletora Manual-0-Auto, parada de emergência com trava, sinaleiros e buzina. Em Automático a partida usa selo. Em Manual o motor gira só com o botão pressionado. A emergência desliga tudo e o motor não volta sozinho ao soltar o cogumelo."
+
+[[bornes]]
+porta = "start"
+entrada = "I0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "I0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "sel_manual"
+entrada = "I0.2"
+simbolo = "SEL_MANUAL"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "sel_auto"
+entrada = "I0.3"
+simbolo = "SEL_AUTO"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "estop"
+entrada = "I0.4"
+simbolo = "ESTOP"
+tipo = "trava"
+contato_fisico = "NF"
+
+[[bornes]]
+porta = "thermal"
+entrada = "I0.5"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "running"
+entrada = "I0.6"
+simbolo = "RUNNING"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "main"
+saida = "Q0.0"
+simbolo = "KM"
+tipo = "bobina"
+
+[[bornes]]
+porta = "lamp_run"
+saida = "Q0.1"
+simbolo = "LAMP_RUN"
+tipo = "lampada"
+
+[[bornes]]
+porta = "lamp_fault"
+saida = "Q0.2"
+simbolo = "LAMP_FAULT"
+tipo = "lampada"
+
+[[bornes]]
+porta = "lamp_manual"
+saida = "Q0.3"
+simbolo = "LAMP_MANUAL"
+tipo = "lampada"
+
+[[bornes]]
+porta = "horn"
+saida = "Q0.4"
+simbolo = "HORN"
+tipo = "buzina"
+
+[tags]
+AUTO_RUN = "M0.1"
+ESTOP = "I0.4"
+HORN = "Q0.4"
+JOG = "M0.2"
+KM = "Q0.0"
+LAMP_FAULT = "Q0.2"
+LAMP_MANUAL = "Q0.3"
+LAMP_RUN = "Q0.1"
+RUNNING = "I0.6"
+SAFE = "M0.0"
+SEL_AUTO = "I0.3"
+SEL_MANUAL = "I0.2"
+START = "I0.0"
+STOP = "I0.1"
+THERMAL = "I0.5"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = """
+NO(ESTOP) NC(THERMAL) COIL(SAFE) // Cadeia de segurança: emergência solta e sem sobrecarga
+{ NO(START) | NO(AUTO_RUN) } NO(SEL_AUTO) NC(STOP) NO(SAFE) COIL(AUTO_RUN) // Automático: partida com selo
+NO(START) NO(SEL_MANUAL) NC(STOP) NO(SAFE) COIL(JOG) // Manual: o motor só gira com o botão pressionado
+{ NO(AUTO_RUN) | NO(JOG) } COIL(KM) // Contator principal
+NO(RUNNING) COIL(LAMP_RUN) // Sinaleiro verde
+NO(SEL_MANUAL) COIL(LAMP_MANUAL) // Sinaleiro âmbar
+{ NC(ESTOP) | NO(THERMAL) } COIL(LAMP_FAULT) // Sinaleiro vermelho
+NC(ESTOP) NO($CLK2) COIL(HORN) // Buzina intermitente na emergência
+"""
+
+[[cenarios_teste]]
+nome = "Painel de comando"
+falha_msg = "Monte o comando de um motor com seletora Manual-0-Auto, parada de emergência com trava, sinaleiros e buzina. Em Automático a partida usa selo. Em Manual o motor gira só com o botão pressionado. A emergência desliga tudo e o motor não volta sozinho ao soltar o cogumelo."
+duracao_ms = 9000
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "sel_manual"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 400
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 400
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "sel_manual"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "sel_auto"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1600
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "estop"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 2000
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "estop"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 500
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1300
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "thermal"
+falha = "overload"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1000
+
+[[cenarios_teste.passos]]
+acao = "clear"
+alvo = "thermal"
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "KM && LAMP_MANUAL"
+tipo = "at"
+em_ms = 450
+mensagem = "Em Manual o motor deve girar com START pressionado e o sinaleiro âmbar deve acender."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!KM"
+tipo = "at"
+em_ms = 900
+mensagem = "Em Manual não use selo. O motor deve parar ao soltar START."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "KM && LAMP_RUN"
+tipo = "at"
+em_ms = 2000
+mensagem = "Em Automático o selo deve manter o motor e o sinaleiro verde."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!KM && LAMP_FAULT"
+tipo = "at"
+em_ms = 3500
+mensagem = "A emergência deve desligar o motor e acender o sinaleiro vermelho."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!KM && !LAMP_FAULT"
+tipo = "at"
+em_ms = 5300
+mensagem = "Soltar a emergência não pode religar o motor. Perca o selo ao abrir ESTOP."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "KM"
+tipo = "at"
+em_ms = 6500
+mensagem = "Depois de soltar a emergência uma nova partida deve funcionar."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(KM && (!ESTOP || THERMAL))"
+tipo = "always"
+mensagem = "Revise a cadeia de segurança de KM."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(HORN && ESTOP)"
+tipo = "always"
+mensagem = "A buzina só deve soar com a emergência acionada."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!KM && LAMP_FAULT"
+tipo = "at"
+em_ms = 7500
+mensagem = "A sobrecarga deve desligar o motor e acender o sinaleiro vermelho."

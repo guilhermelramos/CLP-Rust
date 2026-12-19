@@ -37,6 +37,7 @@ projeto RON --> tags + diagrama ou texto LD --> clp-ladder --> IR tipada
 | `*.ld` | uma rede por linha, instruções em série, grupos paralelos entre chaves e comentário de rede |
 | `*.ron` | estrutura do projeto, perfil, diagrama, tags, fiação e cenários |
 | `examples/scenarios/*.toml` | perfil, planta, programa, seed, duração, fiação, eventos e asserções |
+| `lessons/**/*.toml` | aula declarativa F5: metadados, bornes, dicas, código inicial/solução, cenários de teste com passos e `falha_msg` |
 | `*.csv` | instante virtual, valores observáveis em ordem estável e fim de linha LF |
 
 ## Roteiro e critérios de aceite

@@ -1,0 +1,139 @@
+[meta]
+id = "oven"
+titulo = "Forno com PID"
+objetivo = "Regule o forno a 150 °C com saída de 0 a 100%. Aceite a seleção de potência manual e volte ao controle automático sem salto."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "oven"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Regule o forno a 150 °C com saída de 0 a 100%. Aceite a seleção de potência manual e volte ao controle automático sem salto."
+
+[[bornes]]
+porta = "automatic"
+entrada = "I0.0"
+simbolo = "AUTO"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "manual"
+entrada = "AI0"
+simbolo = "MANUAL"
+tipo = "transmissor"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "setpoint"
+entrada = "AI1"
+simbolo = "SETPOINT"
+tipo = "transmissor"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "temperature"
+entrada = "AI2"
+simbolo = "TEMP"
+tipo = "transmissor"
+
+[[bornes]]
+porta = "heat"
+saida = "AQ0"
+simbolo = "HEAT"
+tipo = "atuador"
+
+[tags]
+AUTO = "I0.0"
+HEAT = "AQ0"
+INDICATION = "AQ1"
+MANUAL = "AI0"
+SETPOINT = "AI1"
+TEMP = "AI2"
+
+[simulacao]
+seed = 42
+scan_ms = 50
+step_ms = 10
+
+[simulacao.variation]
+spread = 0.03
+noise = 0.015
+drift_per_s = 0.001
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = """
+PID(SETPOINT, TEMP, 1.8, 0.225, 0.04, AUTO, MANUAL, HEAT) // Temperatura em °C e potência de 0 a 100%
+NORM_X(25.0, TEMP, 245.0, MR0) // Fração da faixa de trabalho
+SCALE_X(0.0, MR0, 1000.0, INDICATION) // Indicação em milésimos no medidor analógico do painel
+"""
+
+[[cenarios_teste]]
+nome = "Forno com PID"
+falha_msg = "Regule o forno a 150 °C com saída de 0 a 100%. Aceite a seleção de potência manual e volte ao controle automático sem salto."
+duracao_ms = 40000
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 25000
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "manual"
+valor = 40
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "automatic"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 2000
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "automatic"
+valor = true
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "TEMP >= 140.0"
+tipo = "by"
+em_ms = 16000
+mensagem = "O forno não aqueceu no prazo."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "TEMP >= 147.0 && TEMP <= 153.0"
+tipo = "at"
+em_ms = 24000
+mensagem = "Ajuste a malha automática."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "HEAT == 40.0"
+tipo = "at"
+em_ms = 26000
+mensagem = "A saída deve seguir o comando manual."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "HEAT == 40.0"
+tipo = "at"
+em_ms = 27000
+mensagem = "Evite salto no retorno ao automático."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "HEAT >= 0.0 && HEAT <= 100.0"
+tipo = "always"
+mensagem = "A potência ultrapassou o limite."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "TEMP >= 144.0 && TEMP <= 154.0"
+tipo = "at"
+em_ms = 40000
+mensagem = "Verifique o retorno da temperatura."

@@ -1,0 +1,185 @@
+[meta]
+id = "mini_mixer"
+titulo = "Misturador por batelada"
+objetivo = "Ao apertar START, dosar o ingrediente A até 30% (DOSE_DONE), completar com B até 80% (FULL), ligar o misturador por 2 s e abrir a descarga até o sensor EMPTY indicar tanque vazio."
+nivel = "basico"
+marca_padrao = "mitsubishi"
+planta = "mixer"
+linguagem = "ladder"
+duracao = "2 min"
+aula_relacionada = "mixer"
+
+[teoria]
+resumo = "Um tanque industrial de receita que recebe dois ingredientes (válvulas A e B), agita com um motor misturador por tempo definido e descarrega o produto pronto pela válvula inferior."
+dicas = ["Cada passo da batelada só liga uma etapa por vez, evitando desperdício de ingrediente."]
+
+[[bornes]]
+porta = "start"
+entrada = "X0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+papel = "Botão NA para iniciar a batelada"
+
+[[bornes]]
+porta = "empty"
+entrada = "X1"
+simbolo = "EMPTY"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+papel = "Sensor de tanque vazio"
+
+[[bornes]]
+porta = "dose_done"
+entrada = "X2"
+simbolo = "DOSE_DONE"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+papel = "Sensor de nível intermediário (30%)"
+
+[[bornes]]
+porta = "full"
+entrada = "X3"
+simbolo = "FULL"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+papel = "Sensor de tanque cheio (80%)"
+
+[[bornes]]
+porta = "level"
+entrada = "AI0"
+simbolo = "LEVEL"
+tipo = "transmissor"
+papel = "Nível contínuo da mistura"
+
+[[bornes]]
+porta = "dose_a"
+saida = "Y0"
+simbolo = "DOSE_A"
+tipo = "solenoide"
+papel = "Válvula do ingrediente A"
+
+[[bornes]]
+porta = "dose_b"
+saida = "Y1"
+simbolo = "DOSE_B"
+tipo = "solenoide"
+papel = "Válvula do ingrediente B"
+
+[[bornes]]
+porta = "mix"
+saida = "Y2"
+simbolo = "MIX"
+tipo = "bobina"
+papel = "Motor do agitador"
+
+[[bornes]]
+porta = "drain"
+saida = "Y3"
+simbolo = "DRAIN"
+tipo = "solenoide"
+papel = "Válvula de descarga do produto"
+
+[tags]
+DOSE_A = "Y0"
+DOSE_B = "Y1"
+DOSE_DONE = "X2"
+DRAIN = "Y3"
+EMPTY = "X1"
+FULL = "X3"
+LEVEL = "AI0"
+MIX = "Y2"
+PHASE = "D0"
+START = "X0"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[simulacao.variation]
+spread = 0.04
+
+[solucao]
+formato = "ladder"
+conteudo = """
+EQ(PHASE, 0) P(START) NO(EMPTY) MOVE(1, PHASE) // Inicia um lote
+EQ(PHASE, 1) NO(DOSE_DONE) MOVE(2, PHASE)
+EQ(PHASE, 2) NO(FULL) MOVE(3, PHASE)
+EQ(PHASE, 3) TON(T0, T#2s) MOVE(4, PHASE) // Tempo de homogeneização
+EQ(PHASE, 4) NO(EMPTY) MOVE(0, PHASE)
+EQ(PHASE, 1) LT(LEVEL, 98.0) COIL(DOSE_A) // Não dosa se o nível analógico já estiver quase no topo
+EQ(PHASE, 2) LT(LEVEL, 98.0) COIL(DOSE_B)
+EQ(PHASE, 3) COIL(MIX)
+EQ(PHASE, 4) COIL(DRAIN)
+"""
+
+[desafio_pratico]
+titulo = "Siga a receita em 4 etapas"
+enunciado = "Clique em Iniciar na planta e confira na aba Tags (Ctrl+3) o registrador PHASE (D0) avançar enquanto DOSE_A, DOSE_B, MIX e DRAIN atuam um após o outro."
+dica = "Cada passo da batelada só liga uma etapa por vez, evitando desperdício de ingrediente."
+alvo = "tags_panel"
+
+[[cenarios_teste]]
+nome = "Misturador por batelada"
+falha_msg = "Dose A até 30%, complete com B até 80%, misture por 2 s e descarregue até o sensor de vazio."
+duracao_ms = 9000
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "DOSE_A && !DOSE_B"
+tipo = "at"
+em_ms = 500
+mensagem = "Inicie com a dosagem A."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "DOSE_B && !DOSE_A"
+tipo = "at"
+em_ms = 2000
+mensagem = "Passe para a dosagem B."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "FULL && MIX"
+tipo = "at"
+em_ms = 4400
+mensagem = "Mantenha a mistura por 2 s."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "DRAIN && !MIX"
+tipo = "at"
+em_ms = 6200
+mensagem = "Descarregue após a mistura."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(DOSE_A && DOSE_B) && !(DRAIN && (DOSE_A || DOSE_B || MIX))"
+tipo = "always"
+mensagem = "Não sobreponha etapas."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "state.cycles == 1 && EMPTY"
+tipo = "at"
+em_ms = 8800
+mensagem = "Conclua o lote com o misturador vazio."

@@ -1,0 +1,261 @@
+[meta]
+id = "semaforo"
+titulo = "Desafio · Cruzamento com pedestre"
+objetivo = "Comande os semáforos das vias A e B e o sinal de travessia WALK. O ciclo normal é: verde A (3 s), amarelo A (1 s), verde B (3 s), amarelo B (1 s), e repete. O botão REQUEST do pedestre deve ser memorizado: ao fim do ciclo, ambas as vias ficam em vermelho por 2 s com WALK ligado, e então o ciclo recomeça."
+nivel = "intermediario"
+marca_padrao = "slc"
+planta = "traffic"
+linguagem = "ladder"
+aula_relacionada = "traffic"
+
+[teoria]
+resumo = "Comande os semáforos das vias A e B e o sinal de travessia WALK. O ciclo normal é: verde A (3 s), amarelo A (1 s), verde B (3 s), amarelo B (1 s), e repete. O botão REQUEST do pedestre deve ser memorizado: ao fim do ciclo, ambas as vias ficam em vermelho por 2 s com WALK ligado, e então o ciclo recomeça."
+
+[[bornes]]
+porta = "request"
+entrada = "I:0/0"
+simbolo = "REQUEST"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "red_a"
+saida = "O:0/0"
+simbolo = "RED_A"
+tipo = "lampada"
+
+[[bornes]]
+porta = "yellow_a"
+saida = "O:0/1"
+simbolo = "YELLOW_A"
+tipo = "lampada"
+
+[[bornes]]
+porta = "green_a"
+saida = "O:0/2"
+simbolo = "GREEN_A"
+tipo = "lampada"
+
+[[bornes]]
+porta = "red_b"
+saida = "O:0/3"
+simbolo = "RED_B"
+tipo = "lampada"
+
+[[bornes]]
+porta = "yellow_b"
+saida = "O:0/4"
+simbolo = "YELLOW_B"
+tipo = "lampada"
+
+[[bornes]]
+porta = "green_b"
+saida = "O:0/5"
+simbolo = "GREEN_B"
+tipo = "lampada"
+
+[[bornes]]
+porta = "walk"
+saida = "O:0/6"
+simbolo = "WALK"
+tipo = "lampada"
+
+[tags]
+GREEN_A = "O:0/2"
+GREEN_B = "O:0/5"
+PENDING = "B3:0/0"
+PHASE = "N7:0"
+RED_A = "O:0/0"
+RED_B = "O:0/3"
+REQUEST = "I:0/0"
+WALK = "O:0/6"
+YELLOW_A = "O:0/1"
+YELLOW_B = "O:0/4"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[solucao]
+formato = "ladder"
+conteudo = """
+NO(REQUEST) SET(PENDING) // Memoriza pedido de travessia
+EQ(PHASE, 0) TON(T4:0, T#3s) MOVE(1, PHASE) // Fim do verde A
+EQ(PHASE, 1) TON(T4:1, T#1s) MOVE(2, PHASE) // Fim do amarelo A
+EQ(PHASE, 2) TON(T4:2, T#3s) MOVE(3, PHASE) // Fim do verde B
+EQ(PHASE, 3) TON(T4:3, T#1s) MOVE(4, PHASE) // Fim do amarelo B
+EQ(PHASE, 4) NC(PENDING) MOVE(0, PHASE) // Ciclo sem pedestre
+EQ(PHASE, 4) TON(T4:4, T#2s) RESET(PENDING) MOVE(0, PHASE) // Fim da travessia
+EQ(PHASE, 0) COIL(GREEN_A)
+EQ(PHASE, 1) COIL(YELLOW_A)
+GE(PHASE, 2) COIL(RED_A)
+EQ(PHASE, 2) COIL(GREEN_B)
+EQ(PHASE, 3) COIL(YELLOW_B)
+{ LT(PHASE, 2) | EQ(PHASE, 4) } COIL(RED_B)
+EQ(PHASE, 4) COIL(WALK)
+"""
+
+[[cenarios_teste]]
+nome = "O ciclo começa com a via A em verde e a via B em vermelho."
+falha_msg = "O ciclo começa com a via A em verde e a via B em vermelho."
+duracao_ms = 1500
+dicas = [
+    "Logo ao ligar, a via A deve estar livre.",
+    "Use uma variável de fase (um inteiro) que começa em 0, e ligue o verde de A quando a fase for 0.",
+    "EQ(PHASE, 0) COIL(GREEN_A) e EQ(PHASE, 0) COIL(RED_B), com PHASE guardando a etapa do ciclo.",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.green_a && port.red_b && !port.red_a && !port.walk"
+tipo = "at"
+em_ms = 1000
+
+[[cenarios_teste]]
+nome = "Depois de 3 s de verde, a via A passa 1 s em amarelo, com a via B ainda em vermelho."
+falha_msg = "Depois de 3 s de verde, a via A passa 1 s em amarelo, com a via B ainda em vermelho."
+duracao_ms = 4000
+dicas = [
+    "O verde acaba depois de um tempo fixo, e o amarelo vem em seguida.",
+    "Um TON de 3 s na fase 0 avança a fase para 1, e a fase 1 acende o amarelo de A.",
+    "EQ(PHASE, 0) TON(T4:0, T#3s) MOVE(1, PHASE) e EQ(PHASE, 1) COIL(YELLOW_A).",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.yellow_a && port.red_b && !port.green_a"
+tipo = "at"
+em_ms = 3500
+
+[[cenarios_teste]]
+nome = "Em seguida a via B abre (verde) com a via A em vermelho."
+falha_msg = "Em seguida a via B abre (verde) com a via A em vermelho."
+duracao_ms = 6000
+dicas = [
+    "Depois do amarelo de A, a vez é da via B.",
+    "A fase 2 acende o verde de B e o vermelho de A.",
+    "GE(PHASE, 2) COIL(RED_A) e EQ(PHASE, 2) COIL(GREEN_B).",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.green_b && port.red_a && !port.green_a"
+tipo = "at"
+em_ms = 5000
+
+[[cenarios_teste]]
+nome = "Depois do verde de B, a via B passa 1 s em amarelo, com a via A ainda em vermelho."
+falha_msg = "Depois do verde de B, a via B passa 1 s em amarelo, com a via A ainda em vermelho."
+duracao_ms = 8000
+dicas = [
+    "O verde de B também acaba depois de um tempo fixo, e o amarelo vem em seguida.",
+    "Um TON de 3 s na fase 2 avança a fase para 3, e a fase 3 acende o amarelo de B por 1 s.",
+    "EQ(PHASE, 2) TON(T4:2, T#3s) MOVE(3, PHASE) e EQ(PHASE, 3) TON(T4:3, T#1s) MOVE(4, PHASE) e EQ(PHASE, 3) COIL(YELLOW_B).",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.yellow_b && port.red_a && !port.green_b"
+tipo = "at"
+em_ms = 7200
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.yellow_b && port.red_a && !port.green_b"
+tipo = "at"
+em_ms = 7800
+
+[[cenarios_teste]]
+nome = "Sem pedido de travessia, o ciclo volta direto ao verde de A e WALK nunca liga."
+falha_msg = "Sem pedido de travessia, o ciclo volta direto ao verde de A e WALK nunca liga."
+duracao_ms = 9500
+dicas = [
+    "Depois do amarelo de B o ciclo recomeça, se ninguém pediu para atravessar.",
+    "Na fase 4, sem pedido memorizado, volte a fase para 0 sem esperar.",
+    "EQ(PHASE, 4) NC(PENDING) MOVE(0, PHASE).",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.green_a && port.red_b"
+tipo = "at"
+em_ms = 8500
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.walk"
+tipo = "always"
+
+[[cenarios_teste]]
+nome = "Um pedido de travessia, mesmo curto, é memorizado: ao fim do ciclo ambas as vias ficam vermelhas e WALK liga por 2 s."
+falha_msg = "Um pedido de travessia, mesmo curto, é memorizado: ao fim do ciclo ambas as vias ficam vermelhas e WALK liga por 2 s."
+duracao_ms = 11000
+dicas = [
+    "O botão só é apertado por um instante, então o pedido precisa ser lembrado.",
+    "Memorize o pedido com SET e use uma fase extra (4) de 2 s para a travessia.",
+    "NO(REQUEST) SET(PENDING); EQ(PHASE, 4) COIL(WALK); e ao fim RESET(PENDING).",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 2000
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "request"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 150
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "request"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.walk && port.red_a && port.red_b"
+tipo = "at"
+em_ms = 8500
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.walk && port.green_a"
+tipo = "at"
+em_ms = 10500
+
+[[cenarios_teste]]
+nome = "Nunca há dois verdes ao mesmo tempo e WALK só liga com os dois vermelhos."
+falha_msg = "Nunca há dois verdes ao mesmo tempo e WALK só liga com os dois vermelhos."
+duracao_ms = 11000
+dicas = [
+    "Alguma combinação de luzes é perigosa.",
+    "Cada luz deve depender de uma só fase, que é única em cada instante.",
+    "Use uma fase única (PHASE) para decidir todas as luzes, e não flags soltas.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 2000
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "request"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 150
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "request"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(port.green_a && port.green_b) && (!port.walk || (port.red_a && port.red_b)) && !state.conflict"
+tipo = "always"

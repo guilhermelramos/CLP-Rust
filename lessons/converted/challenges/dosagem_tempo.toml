@@ -1,0 +1,362 @@
+[meta]
+id = "dosagem_tempo"
+titulo = "Desafio · Dosagem por tempo"
+objetivo = "Uma bomba PUMP enche garrafas por tempo. A seletora DOSE tem três posições: 1 = 2 s, 2 = 4 s e 3 = 6 s. START inicia a dosagem com o tempo da posição escolhida e acende a lâmpada BUSY enquanto a bomba trabalha. Apertar START de novo durante a dosagem não prolonga nem reinicia. STOP é um botão normalmente fechado (lido com NO) e interrompe a dosagem na hora. A seletora entrega uma porta por posição (DOSE_1, DOSE_2 e DOSE_3), e só uma fica fechada."
+nivel = "intermediario"
+marca_padrao = "iec"
+planta = "free"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Uma bomba PUMP enche garrafas por tempo. A seletora DOSE tem três posições: 1 = 2 s, 2 = 4 s e 3 = 6 s. START inicia a dosagem com o tempo da posição escolhida e acende a lâmpada BUSY enquanto a bomba trabalha. Apertar START de novo durante a dosagem não prolonga nem reinicia. STOP é um botão normalmente fechado (lido com NO) e interrompe a dosagem na hora. A seletora entrega uma porta por posição (DOSE_1, DOSE_2 e DOSE_3), e só uma fica fechada."
+
+[[bornes]]
+porta = "start"
+entrada = "%IX0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+travamento = false
+
+[[bornes]]
+porta = "stop"
+entrada = "%IX0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NF"
+travamento = false
+
+[[bornes]]
+porta = "dose"
+tipo = "seletora"
+posicoes = 3
+
+[[bornes]]
+porta = "pump"
+saida = "%QX0.0"
+simbolo = "PUMP"
+tipo = "motor"
+
+[[bornes]]
+porta = "busy"
+saida = "%QX0.1"
+simbolo = "BUSY"
+tipo = "lampada"
+
+[tags]
+BUSY = "%QX0.1"
+DOSE_1 = "%IX0.2"
+DOSE_2 = "%IX0.3"
+DOSE_3 = "%IX0.4"
+PUMP = "%QX0.0"
+START = "%IX0.0"
+STOP = "%IX0.1"
+
+[simulacao]
+seed = 1
+scan_ms = 10
+step_ms = 5
+
+[solucao]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(BUSY) } NO(STOP) NC(T0) NC(T1) NC(T2) COIL(BUSY) // Dosagem em andamento
+NO(BUSY) NO(DOSE_1) TON(T0, T#2s) // Posição 1: 2 s
+NO(BUSY) NO(DOSE_2) TON(T1, T#4s) // Posição 2: 4 s
+NO(BUSY) NO(DOSE_3) TON(T2, T#6s) // Posição 3: 6 s
+NO(BUSY) COIL(PUMP) // Bomba acompanha a dosagem
+"""
+
+[[cenarios_teste]]
+nome = "Na posição 1, START liga a bomba por cerca de 2 s e depois ela desliga sozinha."
+falha_msg = "Na posição 1, START liga a bomba por cerca de 2 s e depois ela desliga sozinha."
+duracao_ms = 4000
+dicas = [
+    "A bomba deve desligar sozinha depois de um tempo.",
+    "Um temporizador TON de 2 s, ligado enquanto a dosagem está em andamento, encerra a dosagem.",
+    "{ NO(START) | NO(BUSY) } NO(STOP) NC(T0) COIL(BUSY) e NO(BUSY) NO(DOSE_1) TON(T0, T#2s). A bomba segue BUSY.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.pump && port.busy"
+tipo = "at"
+em_ms = 1000
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.pump && !port.busy"
+tipo = "at"
+em_ms = 2600
+
+[[cenarios_teste]]
+nome = "Na posição 2 a dosagem dura cerca de 4 s."
+falha_msg = "Na posição 2 a dosagem dura cerca de 4 s."
+duracao_ms = 6500
+dicas = [
+    "Cada posição da seletora tem seu tempo.",
+    "Um temporizador por posição, só ligado quando aquela posição está fechada.",
+    "NO(BUSY) NO(DOSE_2) TON(T1, T#4s), e NC(T1) em série na rede de BUSY.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 50
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "dose_1"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "dose_2"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 50
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.pump"
+tipo = "at"
+em_ms = 3500
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.pump"
+tipo = "at"
+em_ms = 4500
+
+[[cenarios_teste]]
+nome = "Na posição 3 a dosagem dura cerca de 6 s."
+falha_msg = "Na posição 3 a dosagem dura cerca de 6 s."
+duracao_ms = 8500
+dicas = [
+    "A terceira posição é igual às outras, com outro tempo.",
+    "Mais um temporizador, de 6 s, para DOSE_3.",
+    "NO(BUSY) NO(DOSE_3) TON(T2, T#6s), e NC(T2) em série na rede de BUSY.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 50
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "dose_1"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "dose_3"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 50
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.pump"
+tipo = "at"
+em_ms = 5500
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.pump"
+tipo = "at"
+em_ms = 6600
+
+[[cenarios_teste]]
+nome = "Apertar START durante a dosagem não prolonga nem reinicia o tempo."
+falha_msg = "Apertar START durante a dosagem não prolonga nem reinicia o tempo."
+duracao_ms = 4000
+dicas = [
+    "Um segundo START não pode mexer na dosagem em andamento.",
+    "O tempo deve correr sem ser reiniciado.",
+    "Só a rede de BUSY lê START: o temporizador não depende dele.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 850
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.pump"
+tipo = "at"
+em_ms = 1800
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.pump"
+tipo = "at"
+em_ms = 2600
+
+[[cenarios_teste]]
+nome = "STOP interrompe a dosagem na hora, e uma nova partida funciona depois."
+falha_msg = "STOP interrompe a dosagem na hora, e uma nova partida funciona depois."
+duracao_ms = 6000
+dicas = [
+    "A parada não funciona, ou a bomba não volta depois dela.",
+    "STOP é normalmente fechado: use NO(STOP) em série com BUSY.",
+    "Depois de parar, o temporizador zera e um novo START parte do zero.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 650
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1750
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.pump"
+tipo = "at"
+em_ms = 800
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.pump && !port.busy"
+tipo = "at"
+em_ms = 1500
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.pump"
+tipo = "at"
+em_ms = 3800
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.pump"
+tipo = "at"
+em_ms = 5300

@@ -1,0 +1,162 @@
+[meta]
+id = "mini_pneumatic"
+titulo = "Sequência de cilindros pneumáticos"
+objetivo = "Após um pulso em START, executar a sequência clássica A+ B+ A- B-, sempre esperando o fim de curso confirmar cada movimento antes de passar para a próxima etapa."
+nivel = "basico"
+marca_padrao = "clic"
+planta = "pneumatic"
+linguagem = "ladder"
+duracao = "2 min"
+aula_relacionada = "pneumatic"
+
+[teoria]
+resumo = "Dois cilindros pneumáticos (A e B) com retorno por mola e quatro sensores de fim de curso que avisam quando cada haste chegou totalmente recuada ou totalmente avançada."
+dicas = ["No perfil WEG CLIC, entradas e saídas começam em 1: I1..I5 e Q1..Q2."]
+
+[[bornes]]
+porta = "start"
+entrada = "I1"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+papel = "Botão NA de início de ciclo (perfil CLIC)"
+
+[[bornes]]
+porta = "a_in"
+entrada = "I2"
+simbolo = "A_IN"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+papel = "Fim de curso do cilindro A recuado"
+
+[[bornes]]
+porta = "a_out"
+entrada = "I3"
+simbolo = "A_OUT"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+papel = "Fim de curso do cilindro A avançado"
+
+[[bornes]]
+porta = "b_in"
+entrada = "I4"
+simbolo = "B_IN"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+papel = "Fim de curso do cilindro B recuado"
+
+[[bornes]]
+porta = "b_out"
+entrada = "I5"
+simbolo = "B_OUT"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+papel = "Fim de curso do cilindro B avançado"
+
+[[bornes]]
+porta = "extend_a"
+saida = "Q1"
+simbolo = "EXTEND_A"
+tipo = "solenoide"
+papel = "Válvula que avança o cilindro A"
+
+[[bornes]]
+porta = "extend_b"
+saida = "Q2"
+simbolo = "EXTEND_B"
+tipo = "solenoide"
+papel = "Válvula que avança o cilindro B"
+
+[tags]
+A_IN = "I2"
+A_OUT = "I3"
+B_IN = "I4"
+B_OUT = "I5"
+EXTEND_A = "Q1"
+EXTEND_B = "Q2"
+PHASE = "W1"
+START = "I1"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[simulacao.variation]
+spread = 0.05
+
+[solucao]
+formato = "ladder"
+conteudo = """
+EQ(PHASE, 0) P(START) NO(A_IN) NO(B_IN) MOVE(1, PHASE) // Início na posição recolhida
+EQ(PHASE, 1) NO(A_OUT) MOVE(2, PHASE) // A avançou
+EQ(PHASE, 2) NO(B_OUT) MOVE(3, PHASE) // B avançou
+EQ(PHASE, 3) NO(A_IN) MOVE(4, PHASE) // A recuou
+EQ(PHASE, 4) NO(B_IN) MOVE(0, PHASE) // B recuou
+{ EQ(PHASE, 1) | EQ(PHASE, 2) } COIL(EXTEND_A) // A+
+{ EQ(PHASE, 2) | EQ(PHASE, 3) } COIL(EXTEND_B) // B+
+"""
+
+[desafio_pratico]
+titulo = "Acompanhe cada etapa A+ B+ A- B-"
+enunciado = "Clique em Iniciar na planta e observe a variável PHASE (W1) avançar passo a passo no Ladder conforme cada fim de curso (I2..I5) fecha."
+dica = "No perfil WEG CLIC, entradas e saídas começam em 1: I1..I5 e Q1..Q2."
+alvo = "plant"
+
+[[cenarios_teste]]
+nome = "Cilindros pneumáticos"
+falha_msg = "Após uma borda de START, execute A+ B+ A− B−, aguardando os fins de curso. Finalize com as duas hastes recolhidas."
+duracao_ms = 5000
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "EXTEND_A && !EXTEND_B"
+tipo = "at"
+em_ms = 500
+mensagem = "Comece avançando apenas A."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "A_OUT && EXTEND_B"
+tipo = "at"
+em_ms = 1300
+mensagem = "Espere o fim de curso de A."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "B_OUT && !EXTEND_A && EXTEND_B"
+tipo = "at"
+em_ms = 2300
+mensagem = "Recue A mantendo B avançado."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "A_IN && !EXTEND_B"
+tipo = "at"
+em_ms = 3200
+mensagem = "Recue B depois de A."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "A_IN && B_IN && PHASE == 0"
+tipo = "at"
+em_ms = 4500
+mensagem = "Volte ao estado inicial."
