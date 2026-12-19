@@ -3,6 +3,36 @@ use clp_scenario::Variable;
 use eframe::egui::{Align2, FontId, Rect, Sense, pos2};
 use egui_plot::{Line, Plot, VLine};
 
+/// Trigger edge of the oscilloscope trace.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum ScopeTrigger {
+    Free,
+    Rising,
+    Falling,
+}
+
+impl ScopeTrigger {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Free => "Livre",
+            Self::Rising => "Subida (0→1)",
+            Self::Falling => "Descida (1→0)",
+        }
+    }
+
+    fn crossing(self, previous: f64, current: f64, threshold: f64) -> bool {
+        match self {
+            Self::Free => false,
+            Self::Rising => previous < threshold && current >= threshold,
+            Self::Falling => previous >= threshold && current < threshold,
+        }
+    }
+}
+
+/// Time windows offered by the oscilloscope time base, in seconds.
+const SCOPE_WINDOWS: [f64; 5] = [1.0, 2.0, 5.0, 10.0, 15.0];
+const SCOPE_SAMPLES: usize = 1500;
+
 impl Workbench {
     pub(super) fn prepare_monitor(&mut self) {
         self.refresh_monitor(false);
@@ -36,6 +66,18 @@ impl Workbench {
             .iter()
             .map(|a| (*a, old.remove(a).unwrap_or_default()))
             .collect();
+        if let Some(source) = self.scope_source
+            && !watch.contains(&source)
+        {
+            self.scope_source = None;
+            self.scope_capture = None;
+            self.scope_armed = false;
+        }
+        if !keep_history {
+            self.scope_capture = None;
+            self.scope_armed =
+                self.scope_trigger != ScopeTrigger::Free && self.scope_source.is_some();
+        }
         self.plotted.retain(|a| watch.contains(a));
         if self.plotted.is_empty() {
             self.plotted.extend(
@@ -69,14 +111,64 @@ impl Workbench {
 
     pub(super) fn sample(&mut self) {
         let t = self.sim.now_ms as f64 / 1000.0;
+        let trigger = self.scope_trigger;
+        let source = self.scope_source;
+        let armed = self.scope_armed;
+        let level = self.scope_level;
+        let mut fired = false;
         for (address, history) in &mut self.history {
             if let Ok(v) = self.sim.plc.memory.read(*address) {
-                history.push_back([t, v.as_number()]);
-                if history.len() > 1500 {
+                let value = v.as_number();
+                let previous = history.back().map(|point| point[1]);
+                history.push_back([t, value]);
+                if history.len() > SCOPE_SAMPLES {
                     history.pop_front();
+                }
+                if armed
+                    && source == Some(*address)
+                    && let Some(previous) = previous
+                {
+                    let threshold = if address.area.kind() == DataType::Bool {
+                        0.5
+                    } else {
+                        level
+                    };
+                    fired |= trigger.crossing(previous, value, threshold);
                 }
             }
         }
+        if fired {
+            self.scope_armed = false;
+            self.scope_capture = Some(t);
+            self.log(
+                format!("Disparo do osciloscópio capturado em {t:.3} s"),
+                false,
+            );
+        }
+    }
+
+    /// Visible time range of the oscilloscope in seconds: `(left, right, live_or_capture_end)`.
+    pub(super) fn scope_bounds(&self) -> (f64, f64, f64) {
+        let window = self.scope_window_s.clamp(0.1, 60.0);
+        if let Some(t) = self.scope_capture {
+            let left = (t - window * 0.6).max(0.0);
+            return (left, left + window, t);
+        }
+        let end = self.sim.now_ms as f64 / 1000.0;
+        let right = end.max(window);
+        (right - window, right, end)
+    }
+
+    fn arm_scope(&mut self) {
+        self.scope_capture = None;
+        self.scope_armed = self.scope_trigger != ScopeTrigger::Free && self.scope_source.is_some();
+    }
+
+    fn clear_scope_trace(&mut self) {
+        for points in self.history.values_mut() {
+            points.clear();
+        }
+        self.arm_scope();
     }
 
     pub(super) fn events_panel(&mut self, ui: &mut Ui) {
@@ -101,12 +193,140 @@ impl Workbench {
 
     pub(super) fn trend(&mut self, ui: &mut Ui) {
         let p = palette(ui);
+        let sources: Vec<Address> = self.history.keys().copied().collect();
+        let selected_source = self
+            .scope_source
+            .map(|a| self.address_label(a))
+            .unwrap_or_else(|| "—".to_owned());
+        let source_is_bool = self
+            .scope_source
+            .is_some_and(|a| a.area.kind() == DataType::Bool);
+        let default_source = self
+            .plotted
+            .iter()
+            .copied()
+            .find(|a| a.area.kind() == DataType::Bool)
+            .or_else(|| self.plotted.iter().next().copied())
+            .or_else(|| self.history.keys().next().copied());
+        let mut clear_trace = false;
+        let mut rearm = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Osciloscópio").strong().color(p.ink));
+            ui.separator();
+            ui.label(RichText::new("Janela").size(12.0).color(p.sub));
+            ComboBox::from_id_salt("scope-window")
+                .selected_text(format!("{:.0} s", self.scope_window_s))
+                .width(62.0)
+                .show_ui(ui, |ui| {
+                    for window in SCOPE_WINDOWS {
+                        ui.selectable_value(
+                            &mut self.scope_window_s,
+                            window,
+                            format!("{window:.0} s"),
+                        );
+                    }
+                });
+            ui.separator();
+            ui.label(RichText::new("Disparo").size(12.0).color(p.sub));
+            ComboBox::from_id_salt("scope-trigger")
+                .selected_text(self.scope_trigger.label())
+                .width(118.0)
+                .show_ui(ui, |ui| {
+                    for trigger in [
+                        ScopeTrigger::Free,
+                        ScopeTrigger::Rising,
+                        ScopeTrigger::Falling,
+                    ] {
+                        if ui
+                            .selectable_label(self.scope_trigger == trigger, trigger.label())
+                            .clicked()
+                            && self.scope_trigger != trigger
+                        {
+                            self.scope_trigger = trigger;
+                            if trigger == ScopeTrigger::Free {
+                                self.scope_capture = None;
+                                self.scope_armed = false;
+                            } else {
+                                if self.scope_source.is_none() {
+                                    self.scope_source = default_source;
+                                    if let Some(source) = default_source {
+                                        self.plotted.insert(source);
+                                    }
+                                }
+                                self.arm_scope();
+                            }
+                        }
+                    }
+                });
+            if self.scope_trigger != ScopeTrigger::Free {
+                ui.label(RichText::new("Canal").size(12.0).color(p.sub));
+                ComboBox::from_id_salt("scope-source")
+                    .selected_text(selected_source)
+                    .width(104.0)
+                    .show_ui(ui, |ui| {
+                        for &addr in &sources {
+                            let label = self.address_label(addr);
+                            if ui
+                                .selectable_label(self.scope_source == Some(addr), label)
+                                .clicked()
+                            {
+                                self.scope_source = Some(addr);
+                                self.plotted.insert(addr);
+                                self.arm_scope();
+                            }
+                        }
+                    });
+                if self.scope_source.is_some() && !source_is_bool {
+                    ui.label(RichText::new("Nível").size(12.0).color(p.sub));
+                    ui.add(
+                        egui::DragValue::new(&mut self.scope_level)
+                            .speed(0.1)
+                            .max_decimals(2),
+                    );
+                }
+                match (self.scope_source, self.scope_capture) {
+                    (None, _) => {
+                        ui.label(RichText::new("Escolha o canal").size(12.0).color(p.amber));
+                    }
+                    (Some(_), Some(t)) => {
+                        ui.label(
+                            RichText::new(format!("Disparado em {t:.3} s"))
+                                .size(12.0)
+                                .color(p.live),
+                        );
+                        if ui.button("Rearmar").clicked() {
+                            rearm = true;
+                        }
+                    }
+                    (Some(_), None) if self.scope_armed => {
+                        ui.label(
+                            RichText::new("Aguardando disparo")
+                                .size(12.0)
+                                .color(p.amber),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            if ui.button("Limpar traço").clicked() {
+                clear_trace = true;
+            }
+        });
+        if clear_trace {
+            self.clear_scope_trace();
+        }
+        if rearm {
+            self.arm_scope();
+        }
         let h = ui.available_height().max(45.0);
         let w = (ui.available_width() - 260.0).max(100.0);
+        let (left, right, _) = self.scope_bounds();
+        let capture = self.scope_capture;
+        let has_bool = self.plotted.iter().any(|a| a.area.kind() == DataType::Bool);
         let scrub_time = self.inspected_time_ms().map(|ms| ms as f64 / 1000.0);
         let mut clicked_time = None;
         ui.horizontal_top(|ui| {
-            let plot_resp = Plot::new(("trend", self.editor.project.active, self.compiled))
+            let mut builder = Plot::new(("trend", self.editor.project.active, self.compiled))
                 .width(w)
                 .height(h)
                 .include_y(0.0)
@@ -127,39 +347,50 @@ impl Workbench {
                 }))
                 .grid_spacing(18.0..=110.0)
                 .grid_color(p.line)
-                .show_background(false)
-                .show(ui, |plot| {
-                    let any_linked = self
-                        .hovered_address
-                        .is_some_and(|h| self.plotted.iter().any(|&a| grid::same_instance(a, h)));
-                    for (i, a) in self.plotted.iter().enumerate() {
-                        if let Some(data) = self.history.get(a) {
-                            let points: Vec<[f64; 2]> = data.iter().copied().collect();
-                            let active = self
-                                .hovered_address
-                                .is_some_and(|h| grid::same_instance(*a, h));
-                            let base = p.chart[i % p.chart.len()];
-                            let color = if any_linked && !active {
-                                base.gamma_multiply(0.42)
-                            } else {
-                                base
-                            };
-                            plot.line(
-                                Line::new(self.sim.label(*a), points)
-                                    .width(if active { 4.0 } else { 2.3 })
-                                    .color(color),
-                            );
+                .show_background(false);
+            if has_bool {
+                builder = builder.include_y(1.0);
+            }
+            let plot_resp = builder.show(ui, |plot| {
+                plot.set_plot_bounds_x(left..=right);
+                let any_linked = self
+                    .hovered_address
+                    .is_some_and(|h| self.plotted.iter().any(|&a| grid::same_instance(a, h)));
+                for (i, a) in self.plotted.iter().enumerate() {
+                    if let Some(data) = self.history.get(a) {
+                        let points =
+                            scope_points(data, left, right, a.area.kind() == DataType::Bool);
+                        if points.len() < 2 {
+                            continue;
                         }
+                        let active = self
+                            .hovered_address
+                            .is_some_and(|h| grid::same_instance(*a, h));
+                        let base = p.chart[i % p.chart.len()];
+                        let color = if any_linked && !active {
+                            base.gamma_multiply(0.42)
+                        } else {
+                            base
+                        };
+                        plot.line(
+                            Line::new(self.sim.label(*a), points)
+                                .width(if active { 4.0 } else { 2.3 })
+                                .color(color),
+                        );
                     }
-                    if let Some(t) = scrub_time {
-                        plot.vline(VLine::new("Instante", t).color(p.amber).width(2.0));
-                    }
-                    if (plot.response().clicked() || plot.response().dragged())
-                        && let Some(coord) = plot.pointer_coordinate()
-                    {
-                        clicked_time = Some(coord.x);
-                    }
-                });
+                }
+                if let Some(t) = capture {
+                    plot.vline(VLine::new("Disparo", t).color(p.live).width(2.0));
+                }
+                if let Some(t) = scrub_time {
+                    plot.vline(VLine::new("Instante", t).color(p.amber).width(2.0));
+                }
+                if (plot.response().clicked() || plot.response().dragged())
+                    && let Some(coord) = plot.pointer_coordinate()
+                {
+                    clicked_time = Some(coord.x);
+                }
+            });
             let _ = plot_resp;
             ui.separator();
             ui.vertical(|ui| {
@@ -205,7 +436,16 @@ impl Workbench {
                                 .inner_margin(Margin::symmetric(3, 1))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
-                                        led(ui, true, p.chart[i % p.chart.len()]);
+                                        let value = if let Some(s) = &snap {
+                                            s.read(addr).ok()
+                                        } else {
+                                            self.sim.plc.memory.read(addr).ok()
+                                        };
+                                        let on = value.is_some_and(|v| match v {
+                                            Value::Bool(bit) => bit,
+                                            _ => v.as_number() != 0.0,
+                                        });
+                                        led(ui, on, p.chart[i % p.chart.len()]);
                                         let lbl = ui
                                             .add(
                                                 egui::Label::new(self.address_label(addr))
@@ -219,11 +459,6 @@ impl Workbench {
                                         if lbl.clicked() {
                                             jump = Some(addr);
                                         }
-                                        let value = if let Some(s) = &snap {
-                                            s.read(addr).ok()
-                                        } else {
-                                            self.sim.plc.memory.read(addr).ok()
-                                        };
                                         if let Some(v) = value {
                                             ui.monospace(display(v));
                                         }
@@ -247,6 +482,7 @@ impl Workbench {
         }
     }
 
+    /// Points of one channel clipped to the visible window; digital signals become square steps.
     pub(super) fn bits(&mut self, ui: &mut Ui) {
         let pal = palette(ui);
         let end = (self.sim.now_ms as f32 / 1000.0).max(5.0);
@@ -790,4 +1026,40 @@ impl Workbench {
         self.mode(Mode::Program);
         self.reveal(Pane::Exercise);
     }
+}
+
+pub(super) fn scope_points(
+    data: &VecDeque<[f64; 2]>,
+    left: f64,
+    right: f64,
+    digital: bool,
+) -> Vec<[f64; 2]> {
+    let Some(first) = data.iter().position(|p| p[0] >= left) else {
+        return Vec::new();
+    };
+    let start = first.saturating_sub(1);
+    let mut end = data.len();
+    for (i, point) in data.iter().enumerate().skip(start) {
+        if point[0] > right {
+            end = (i + 1).min(data.len());
+            break;
+        }
+    }
+    let raw: Vec<[f64; 2]> = data.range(start..end).copied().collect();
+    if !digital {
+        return raw;
+    }
+    let mut steps = Vec::with_capacity(raw.len() * 2);
+    if let Some(&first) = raw.first() {
+        steps.push(first);
+    }
+    for pair in raw.windows(2) {
+        let a = pair[0];
+        let b = pair[1];
+        if (a[1] >= 0.5) != (b[1] >= 0.5) {
+            steps.push([b[0], a[1]]);
+        }
+        steps.push(b);
+    }
+    steps
 }

@@ -115,13 +115,13 @@ common_errors = [
 id = "painel_tendencias"
 name = "Painel Tendências"
 category = "Exibir"
-summary = "Desenha gráficos de linha dos sinais ao longo do tempo."
-description = "O painel Tendências plota os sinais escolhidos em função do tempo virtual da simulação. Você marca os sinais no painel ou usa Selecionar sinais para incluir tags, timers e contadores. Clicar no gráfico leva a inspeção para aquele instante do passado, sem alterar o CLP ao vivo. O botão Voltar ao presente encerra a inspeção e devolve o tempo real da simulação."
+summary = "Osciloscópio de sinais digitais e analógicos ao longo do tempo."
+description = "O painel Tendências funciona como osciloscópio: plota os sinais escolhidos contra o tempo virtual da simulação e desenha sinais digitais em degraus. Em Janela você escolhe a base de tempo (1, 2, 5, 10 ou 15 s); em Disparo escolhe Livre, Subida (0→1) ou Descida (1→0), o Canal e, para sinal analógico, o Nível. Ao cruzar o limiar, o traço congela em Disparado com uma marca vertical até você clicar Rearmar, enquanto o CLP continua rodando. Limpar traço apaga as amostras do gráfico sem parar o CLP, e clicar no gráfico continua levando a inspeção àquele instante do passado, com Voltar ao presente para sair. A legenda mostra o valor atual de cada canal e o botão Selecionar sinais escolhe o que aparece no traço."
 inputs = [
-  { name = "Acionar", kind = "Ação", description = "Abra a aba Tendências (Ctrl+6), marque os sinais e clique no gráfico para inspecionar um instante." },
+  { name = "Acionar", kind = "Ação", description = "Abra a aba Tendências (Ctrl+6), escolha Janela e Disparo, clique em Limpar traço ou clique no gráfico para inspecionar um instante." },
 ]
 outputs = [
-  { name = "Resultado", kind = "Efeito", description = "O gráfico mostra as curvas dos sinais e o clique no tempo abre a inspeção histórica." },
+  { name = "Resultado", kind = "Efeito", description = "O gráfico mostra as curvas dos sinais, a marca de disparo e o clique no tempo abre a inspeção histórica." },
 ]
 parameters = [
   { name = "Atalho", kind = "Teclado", description = "Ctrl+6 abre ou fecha o painel Tendências." },
@@ -129,7 +129,7 @@ parameters = [
 ]
 common_errors = [
   "Achar que clicar no gráfico apaga o histórico da simulação: o clique só escolhe o instante inspecionado.",
-  "Esperar ver um sinal que não foi marcado nem observado no painel.",
+  "Achar que o Disparo para o CLP: ele só congela a janela do traço; o CLP continua em RUN até você usar Pausar ou Parar.",
   "Confundir o fim do histórico com perda de dados: o gráfico guarda uma janela limitada de amostras.",
 ]
 

@@ -96,6 +96,8 @@ Em **Observação e força** (**Ctrl+5**), o campo **Endereço ou símbolo** ace
 3. Ative **Fases** (botão da barra ou **Depurar → Fases do scan**) e use **Próx. fase** para acompanhar um ciclo de execução. Compare a imagem interna com o valor de campo antes e depois da publicação das saídas.
 4. Clique na onda do **Diagrama de bits** ou no gráfico de **Tendências** para inspecionar o Ladder. A bancada pausa a execução e guarda até 600 amostras, inclusive durante quedas de energia. Use as setas para percorrê-las e **Voltar ao presente** para sair da inspeção.
 
+O painel **Tendências** funciona como osciloscópio: **Janela** escolhe a base de tempo (1, 2, 5, 10 ou 15 s), **Disparo** escolhe entre Livre, Subida (0→1) e Descida (1→0), **Canal** escolhe o sinal e **Nível** define o limiar dos sinais analógicos. Ao disparar, o traço congela com a marca **Disparo** e o botão **Rearmar** volta a armar a captura; **Limpar traço** apaga as amostras do gráfico sem parar o CLP, que segue rodando.
+
 A linha do tempo guarda cópias completas do estado do CLP, então o custo de memória cresce com o tamanho do programa: cada amostra ocupa aproximadamente 100 a 150 KB (cerca de 103 KB numa aula de 5 redes e 147 KB num projeto de 800 tags e 288 redes). Com as 600 amostras cheias, isso fica em torno de 60 a 90 MB no app nativo em projetos grandes; o uso se estabiliza quando a linha do tempo enche e não cresce depois. No navegador, o custo acompanha o tamanho do programa e também para ao atingir as 600 amostras.
 
 ## Pratique e guarde o progresso

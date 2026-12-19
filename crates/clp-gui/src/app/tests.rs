@@ -7708,3 +7708,106 @@ fn watch_table_degrades_with_scroll_below_600x400() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn oscilloscope_has_time_base_trigger_capture_and_clear_trace() -> TestResult {
+    use super::monitor::ScopeTrigger;
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.reveal(Pane::Trend);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame_at(&mut app, &ctx, 920, 620);
+    for needle in ["Osciloscópio", "Janela", "Disparo", "Limpar traço", "Livre"] {
+        assert!(
+            has_text(&shapes, needle),
+            "missing {needle:?} in oscilloscope toolbar"
+        );
+    }
+
+    // Toolbar controls work through real clicks: time base and trigger mode.
+    click(&mut app, &ctx, "5 s")?;
+    click(&mut app, &ctx, "2 s")?;
+    assert_eq!(app.scope_window_s, 2.0);
+    click(&mut app, &ctx, "Livre")?;
+    click(&mut app, &ctx, "Subida (0→1)")?;
+    assert_eq!(app.scope_trigger, ScopeTrigger::Rising);
+    assert!(app.scope_source.is_some());
+    let shapes = frame_at(&mut app, &ctx, 920, 620);
+    assert!(has_text(&shapes, "Canal"));
+    assert!(has_text(&shapes, "Aguardando disparo"));
+
+    // Time base: a fixed window follows virtual time.
+    for _ in 0..10 {
+        app.scan(false);
+    }
+    let (left, right, end) = app.scope_bounds();
+    assert!((right - left - 2.0).abs() < 1e-6);
+    assert!(left <= end + 1e-9 && end <= right + 1e-9);
+
+    // Rising-edge trigger on START captures the first 0 -> 1.
+    let start = *app.sim.links.get("start").ok_or("missing start link")?;
+    app.scope_trigger = ScopeTrigger::Rising;
+    app.scope_source = Some(start);
+    app.scope_armed = true;
+    app.control("start", Value::Bool(false));
+    app.scan(false);
+    assert!(app.scope_armed && app.scope_capture.is_none());
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Aguardando disparo"));
+    app.control("start", Value::Bool(true));
+    app.scan(false);
+    let captured = app.scope_capture.ok_or("rising edge did not trigger")?;
+    assert!(!app.scope_armed);
+
+    // The trace freezes at the capture while the PLC keeps scanning.
+    let scans = app.sim.plc.clock.scans;
+    app.scan(false);
+    assert_eq!(app.sim.plc.clock.scans, scans + 1);
+    assert_eq!(app.scope_capture, Some(captured));
+    let (left, right, _) = app.scope_bounds();
+    assert!(left <= captured && captured <= right);
+    assert!((right - left - 2.0).abs() < 1e-6);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Disparado em"));
+
+    // Re-arming and switching to a falling edge captures the next 1 -> 0.
+    app.scope_trigger = ScopeTrigger::Falling;
+    app.scope_capture = None;
+    app.scope_armed = true;
+    app.control("start", Value::Bool(false));
+    app.scan(false);
+    assert!(app.scope_capture.is_some());
+    assert!(!app.scope_armed);
+
+    // Clearing the trace drops the samples without touching the running PLC.
+    app.scope_trigger = ScopeTrigger::Rising;
+    click(&mut app, &ctx, "Limpar traço")?;
+    assert!(app.history.values().all(|points| points.is_empty()));
+    assert!(app.scope_capture.is_none());
+    assert!(app.scope_armed);
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    // Digital channels are drawn as square steps; analog channels keep linear samples.
+    let data = VecDeque::from([[0.0, 0.0], [1.0, 0.0], [2.0, 1.0], [3.0, 1.0], [4.0, 0.0]]);
+    let steps = super::monitor::scope_points(&data, 1.0, 3.0, true);
+    assert_eq!(
+        steps,
+        vec![
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [2.0, 0.0],
+            [2.0, 1.0],
+            [3.0, 1.0],
+            [4.0, 1.0],
+            [4.0, 0.0]
+        ]
+    );
+    let linear = super::monitor::scope_points(&data, 1.0, 3.0, false);
+    assert_eq!(
+        linear,
+        vec![[0.0, 0.0], [1.0, 0.0], [2.0, 1.0], [3.0, 1.0], [4.0, 0.0]]
+    );
+    Ok(())
+}
