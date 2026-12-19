@@ -1429,7 +1429,10 @@ fn pointer_and_keyboard_interact_with_real_widgets() -> TestResult {
     click(&mut app, &ctx, "RUN")?;
     assert!(app.playing);
     click(&mut app, &ctx, "+ Ramo")?;
-    assert_eq!(app.sim.plc.mode(), Mode::Program);
+    // Online edit: an unfinished parallel branch keeps the PLC in RUN on the last valid program.
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    assert!(app.playing);
+    assert_ne!(app.compiled, Some(app.editor.revision));
     assert!(app.editor.can_undo());
     click(&mut app, &ctx, "Desfazer")?;
     assert!(app.editor.can_redo());
@@ -1464,6 +1467,80 @@ fn reopening_incomplete_work_disables_run_until_repaired() -> TestResult {
     app.mode(Mode::Run);
     assert!(app.playing);
     assert_eq!(app.sim.plc.mode(), Mode::Run);
+    Ok(())
+}
+
+#[test]
+fn online_edit_in_run_keeps_clock_forces_and_retained_state() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    let start = *app.sim.links.get("start").ok_or("missing start link")?;
+    let km = Address::new(Area::Output, 0);
+    let lamp = Address::new(Area::Output, 1);
+    app.force(start, Some(Value::Bool(true)));
+    for _ in 0..3 {
+        app.scan(false);
+    }
+    assert_eq!(app.sim.plc.memory.effective(km)?, Value::Bool(true));
+    let scans = app.sim.plc.clock.scans;
+    let now = app.sim.now_ms;
+    assert!(scans > 0 && now > 0);
+
+    // Online edit: the new program enters between scans and keeps clock, force and seal-in.
+    let program: Diagram = "NO(START) COIL(KM)\nNO(KM) COIL(RUN_LAMP)".parse()?;
+    app.editor.change(|p, _| p.program = program.clone());
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.compiled, Some(app.editor.revision));
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    assert!(app.playing, "online edit does not stop the run");
+    assert_eq!(app.sim.plc.clock.scans, scans, "scan count kept");
+    assert_eq!(app.sim.now_ms, now, "virtual time kept");
+    assert_eq!(
+        app.sim.active_forces(),
+        vec![(start, Value::Bool(true))],
+        "active force kept"
+    );
+    assert_eq!(app.sim.plc.program.networks.len(), 2);
+    app.scan(false);
+    assert_eq!(app.sim.plc.clock.scans, scans + 1);
+    assert_eq!(
+        app.sim.plc.memory.effective(lamp)?,
+        Value::Bool(true),
+        "the swapped program is already running"
+    );
+
+    // An invalid draft never stops the running PLC; it stays on the last valid program.
+    let good_revision = app.editor.revision;
+    let invalid: Diagram = "NO(UNDEFINED) COIL(KM)".parse()?;
+    app.editor.change(|p, _| p.program = invalid.clone());
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    assert!(app.playing);
+    assert_eq!(app.compiled, Some(good_revision));
+    assert_eq!(app.sim.plc.program.networks.len(), 2);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Alterações pendentes"));
+    let scans = app.sim.plc.clock.scans;
+    app.scan(false);
+    assert_eq!(app.sim.plc.clock.scans, scans + 1);
+    assert_eq!(
+        app.sim.active_forces(),
+        vec![(start, Value::Bool(true))],
+        "force still kept while the draft is invalid"
+    );
+
+    // Fixing the draft applies it online again, still without resetting the clock.
+    app.editor.change(|p, _| p.program = program.clone());
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.compiled, Some(app.editor.revision));
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    assert_eq!(app.sim.plc.clock.scans, scans + 1);
+    assert_eq!(app.sim.now_ms, now + 2 * app.sim.plc.timing.period_ms);
     Ok(())
 }
 
@@ -7397,6 +7474,7 @@ fn status_bar_never_overlaps_with_forces_scenario_or_notice() -> TestResult {
                 }
                 5 => {
                     app.compiled = None;
+                    app.edit_rejected = Some(app.editor.revision);
                     must.push("Alterações pendentes");
                 }
                 6 => {

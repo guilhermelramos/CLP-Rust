@@ -5,6 +5,17 @@ use egui_plot::{Line, Plot, VLine};
 
 impl Workbench {
     pub(super) fn prepare_monitor(&mut self) {
+        self.refresh_monitor(false);
+        self.focus_default_monitor();
+    }
+
+    /// Refreshes the observed signals after an online edit, keeping the samples already
+    /// collected for signals that remain watched.
+    pub(super) fn refresh_monitor_live(&mut self) {
+        self.refresh_monitor(true);
+    }
+
+    fn refresh_monitor(&mut self, keep_history: bool) {
         self.structured.watch =
             clp_ladder::symbols(&self.sim.profile, &self.sim.tags, &self.sim.udts)
                 .map(|s| structured::groups(&s))
@@ -16,7 +27,15 @@ impl Workbench {
         self.additional_watch
             .retain(|a| self.sim.profile.memory.contains(*a));
         watch.extend(&self.additional_watch);
-        self.history = watch.iter().map(|a| (*a, VecDeque::new())).collect();
+        let mut old = if keep_history {
+            std::mem::take(&mut self.history)
+        } else {
+            BTreeMap::new()
+        };
+        self.history = watch
+            .iter()
+            .map(|a| (*a, old.remove(a).unwrap_or_default()))
+            .collect();
         self.plotted.retain(|a| watch.contains(a));
         if self.plotted.is_empty() {
             self.plotted.extend(
@@ -39,7 +58,6 @@ impl Workbench {
                     .extend(watch.iter().filter(|a| a.area == Area::Output).take(3));
             }
         }
-        self.focus_default_monitor();
     }
 
     /// A project with only digital signals opens on the bit diagram instead of the trend.
@@ -430,7 +448,7 @@ impl Workbench {
                 self.release_forces();
             }
             if ui.button("Validar e compilar").clicked() {
-                self.recompile();
+                self.apply_edits();
             }
             return;
         }

@@ -5,7 +5,7 @@ id = "executar"
 name = "Executar (RUN)"
 category = "Simulação"
 summary = "Coloca o CLP para rodar: ele lê as entradas, executa o programa e escreve as saídas, sem parar."
-description = "Coloca o CLP no modo RUN, em que a simulação repete o ciclo de varredura continuamente. Se o programa ainda não foi compilado ou mudou, a bancada compila antes de rodar e, havendo erro, não entra em RUN. A partir daí o tempo virtual avança, as saídas são atualizadas e a planta reage. Quem vem de STOP faz uma partida a quente: o que não é retentivo começa do zero. O botão RUN fica aceso na chave de modo da barra."
+description = "Coloca o CLP no modo RUN, em que a simulação repete o ciclo de varredura continuamente. Se o programa ainda não foi compilado ou mudou, a bancada compila antes de rodar e, havendo erro, não entra em RUN; com o CLP já em RUN, editar o programa vale entre scans e preserva relógio, forças e valores retentivos. A partir daí o tempo virtual avança, as saídas são atualizadas e a planta reage. Quem vem de STOP faz uma partida a quente: o que não é retentivo começa do zero. O botão RUN fica aceso na chave de modo da barra."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Clique no botão RUN da barra, use Simulação > Modo RUN, pressione F5 ou busque Executar na paleta Ctrl+K." },
 ]
@@ -49,7 +49,7 @@ id = "modo_program"
 name = "Modo PROGRAM (editar)"
 category = "Simulação"
 summary = "Coloca o CLP no modo de edição, sem executar o programa."
-description = "Coloca o CLP em PROGRAM, o modo em que o programa não roda e a edição fica liberada. Use para montar ou corrigir o Ladder com calma, sem a corrente verde mudando a cada scan. Ao apertar Passo ou RUN, a bancada sai do modo de edição e compila o programa. O modo atual aparece na barra de status e na chave de modo."
+description = "Coloca o CLP em PROGRAM, o modo em que o programa não roda e a edição fica liberada; com o CLP em RUN, as edições válidas também entram entre scans. Use PROGRAM para montar ou corrigir o Ladder com calma, sem a corrente verde mudando a cada scan. Ao apertar Passo ou RUN, a bancada sai do modo de edição e compila o programa. O modo atual aparece na barra de status e na chave de modo."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Clique no botão PROG da chave de modo, use Simulação > Modo PROGRAM ou busque na paleta Ctrl+K." },
 ]

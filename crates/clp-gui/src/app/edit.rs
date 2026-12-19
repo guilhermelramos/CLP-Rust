@@ -297,8 +297,8 @@ impl Workbench {
             Page::Text => {
                 ui.horizontal(|ui| {
                     ui.add_space(9.0);
-                    if ui.add(button("Aplicar texto", BLUE)).clicked() && self.commit_text() {
-                        self.recompile();
+                    if ui.add(button("Aplicar texto", BLUE)).clicked() {
+                        self.apply_edits();
                     }
                     if ui.button("Reverter texto").clicked() {
                         self.source = formatted_program(&self.editor.project);
@@ -328,9 +328,6 @@ impl Workbench {
                     }
                     if output.response.changed() {
                         self.panel_history.source_edited();
-                        if self.playing || self.sim.plc.mode() != Mode::Program {
-                            self.mode(Mode::Program);
-                        }
                         self.clear_verification();
                     }
                 });
