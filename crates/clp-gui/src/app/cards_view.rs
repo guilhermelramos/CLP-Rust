@@ -2614,6 +2614,7 @@ pub(super) fn feature_for_command(action: &palette::CommandAction) -> Option<&'s
         C::ToggleExercise => Some("modo_exercicio"),
         C::VerifyExercise => Some("verificar_solucao"),
         C::OpenTrail => Some("trilha_aulas"),
+        C::OpenLessonScreen => Some("tela_aulas"),
         C::OpenLearn(tutorial::TrailTab::Lessons) => Some("trilha_aulas"),
         C::OpenLearn(tutorial::TrailTab::Tours) => Some("tours_guiados"),
         C::OpenLearn(tutorial::TrailTab::MiniLessons) => Some("mini_aulas"),

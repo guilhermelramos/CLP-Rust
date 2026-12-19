@@ -723,6 +723,11 @@ impl Workbench {
         app.tutorial = self.tutorial;
         app.tutorial_persist = self.tutorial_persist;
         app.challenge = self.challenge.carried();
+        let mut lesson_screen = std::mem::take(&mut self.lesson_screen);
+        lesson_screen.result = None;
+        lesson_screen.hint_level = 0;
+        lesson_screen.notice = None;
+        app.lesson_screen = lesson_screen;
     }
 
     pub(super) fn load(&mut self, project: Project, path: Option<PathBuf>) -> bool {

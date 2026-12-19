@@ -1,6 +1,7 @@
 //! Native dialogs, app directories, and lightweight session persistence.
 use clp_profiles::Profile;
 use clp_scenario::Project;
+use clp_scenario::lesson::LessonReport;
 use clp_scenario::progress::{AttemptResult, ProgressEntry, ProgressStore, StudentProgress};
 #[cfg(not(target_arch = "wasm32"))]
 use directories::ProjectDirs;
@@ -106,6 +107,24 @@ impl Progress {
 
     pub fn total_stars(&self) -> usize {
         self.stars.values().map(|&s| usize::from(s)).sum()
+    }
+
+    /// Records one declarative `Validar Solução` attempt through the official
+    /// [`StudentProgress::record_lesson_validation`] and refreshes this
+    /// best-stars view; returns whether the best stars improved.
+    pub fn record_lesson_validation(&mut self, lesson_id: &str, report: &LessonReport) -> bool {
+        let before = self.stars.get(lesson_id).copied().unwrap_or(0);
+        let mut student = StudentProgress::from(&*self);
+        if student
+            .record_lesson_validation(lesson_id, report, 0)
+            .is_err()
+        {
+            return false;
+        }
+        let updated = Self::from(&student);
+        let improved = updated.stars.get(lesson_id).copied().unwrap_or(0) > before;
+        *self = updated;
+        improved
     }
 }
 
@@ -330,6 +349,42 @@ pub fn save_progress(progress: &Progress) -> io::Result<()> {
         load_student_progress().map_err(|error| io::Error::other(error.to_string()))?;
     merge_legacy_view(&mut student, progress);
     save_student_progress(&student).map_err(|error| io::Error::other(error.to_string()))
+}
+
+/// Wall-clock milliseconds for progress timestamps: Unix epoch on desktop and
+/// the browser's performance clock on wasm (which does not panic without a host
+/// clock).
+pub fn now_ms() -> u64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis().min(u128::from(u64::MAX)) as u64)
+            .unwrap_or(0)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        eframe::web_sys::window()
+            .and_then(|window| window.performance())
+            .map_or(0, |performance| performance.now() as u64)
+    }
+}
+
+/// Records a declarative `Validar Solução` attempt in the versioned student
+/// progress ([`StudentProgress::record_lesson_validation`], including attempts,
+/// dates, hints and checks) and returns the updated best-stars view.
+pub fn save_lesson_validation(
+    lesson_id: &str,
+    report: &LessonReport,
+    at_ms: u64,
+) -> io::Result<Progress> {
+    let mut student =
+        load_student_progress().map_err(|error| io::Error::other(error.to_string()))?;
+    student
+        .record_lesson_validation(lesson_id, report, at_ms)
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    save_student_progress(&student).map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(Progress::from(&student))
 }
 
 #[cfg(test)]
@@ -760,6 +815,35 @@ mod tests {
             std::env::temp_dir().join(format!("clpsim-{name}-{}-{stamp}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn progress_view_records_declarative_lesson_validation()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let spec = clp_scenario::lesson::find("mini_motor")
+            .ok_or("missing mini_motor")?
+            .spec()?;
+        let solution = spec.solution()?;
+        let three = spec.validate_solution(&solution)?;
+        assert_eq!(three.stars, 3);
+        let mut view = Progress::default();
+        assert!(view.record_lesson_validation("mini_motor", &three));
+        assert_eq!(view.stars.get("mini_motor"), Some(&3));
+
+        let hinted = spec.validate_solution_with_hints(&solution, 1)?;
+        assert_eq!(hinted.stars, 2);
+        assert!(!view.record_lesson_validation("mini_motor", &hinted));
+        assert_eq!(view.stars.get("mini_motor"), Some(&3));
+
+        let mut broken = solution.clone();
+        broken.program = "NO(NAO_EXISTE) COIL(KM)".parse()?;
+        let failing = spec.validate_solution(&broken)?;
+        assert!(!failing.passed());
+        assert!(!view.record_lesson_validation("mini_motor", &failing));
+        assert_eq!(view.stars.get("mini_motor"), Some(&3));
+        assert!(!view.record_lesson_validation("partida_direta", &failing));
+        assert!(!view.stars.contains_key("partida_direta"));
+        Ok(())
     }
 
     #[test]
