@@ -123,6 +123,7 @@ enum NetworkStep {
 /// Execution is resumable at network boundaries. No input resampling or time
 /// advancement occurs while a scan is suspended.
 pub struct Plc {
+    layout: Layout,
     pub memory: Memory,
     pub program: Program,
     pub clock: Clock,
@@ -198,6 +199,7 @@ impl Plc {
         timing.validate()?;
         let expanded = layout_with_internal(layout, &program);
         Ok(Self {
+            layout: layout.clone(),
             memory: Memory::new(&expanded),
             program,
             timing,
@@ -437,6 +439,49 @@ impl Plc {
         }
     }
 
+    /// Replaces the compiled program atomically between two scans in RUN,
+    /// preserving the process image, forces, clock, mode, timing and pause
+    /// state. A scan in progress (phases or a suspended breakpoint) or another
+    /// mode is refused, as is a program that does not fit the current memory.
+    pub fn hot_swap(&mut self, program: Program) -> Result<(), Error> {
+        if self.mode != Mode::Run {
+            return Err(Error::Invalid("Hot-swap só é permitido em RUN".into()));
+        }
+        if self.suspended || self.phase_active {
+            return Err(Error::Invalid(
+                "Hot-swap só é permitido entre dois scans".into(),
+            ));
+        }
+        let expanded = layout_with_internal(&self.layout, &program);
+        let fits = Area::ALL
+            .into_iter()
+            .all(|area| expanded.count(area) <= self.memory.capacity(area))
+            && program_writes_fit(&program, &self.memory);
+        if !fits {
+            return Err(Error::Invalid(
+                "O novo programa não cabe na memória do CLP".into(),
+            ));
+        }
+        self.program = program;
+        self.pc = 0;
+        self.stack.clear();
+        self.suspended = false;
+        self.phase_active = false;
+        self.last_phase = None;
+        self.cost = 0;
+        self.last_cost_us = 0;
+        self.scan_timing_us = 0;
+        self.generation = self.generation.wrapping_add(1);
+        for network in &mut self.program.networks {
+            network.powered = false;
+            network.visited = false;
+            for node in &mut network.nodes {
+                node.reset(false);
+            }
+        }
+        Ok(())
+    }
+
     pub fn scan(&mut self) -> Result<Outcome, Error> {
         if self.mode != Mode::Run || self.paused {
             return Ok(Outcome::Idle);
@@ -651,6 +696,19 @@ impl ProcessImage for ProgramImage<'_> {
     fn write(&mut self, a: Address, value: Value) -> Result<(), Error> {
         ProcessImage::write(self.0, a, value)
     }
+}
+
+fn program_writes_fit(program: &Program, memory: &Memory) -> bool {
+    fn visit(node: &Node, memory: &Memory) -> bool {
+        match &node.operation {
+            Operation::Block(block) => block.writes().into_iter().all(|a| memory.contains(a)),
+            Operation::Parallel(paths) => paths.iter().flatten().all(|child| visit(child, memory)),
+        }
+    }
+    program
+        .networks
+        .iter()
+        .all(|network| network.nodes.iter().all(|node| visit(node, memory)))
 }
 
 fn series(
