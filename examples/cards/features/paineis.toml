@@ -286,6 +286,28 @@ common_errors = [
 ]
 
 [[cards]]
+id = "painel_bornes"
+name = "Painel Bornes 24 V"
+category = "Exibir"
+summary = "Mostra a régua de bornes 24 V entre a planta e o CLP, com contatos e falhas por borne."
+description = "O painel Bornes 24 V desenha o barramento +24 V, os bornes de entrada com seus dispositivos de campo e os bornes de saída rumo ao retorno 0 V. Cada cartão mostra o LED do fio energizado, o endereço do CLP, o dispositivo, o contato físico NA/NF, a tensão e a indicação de intertravamento aberto. Nas entradas, o seletor NA/NF muda o contato físico do campo e o menu Falha do borne injeta fio rompido, curto a 24 V ou sensor travado. O painel nasce oculto e fica indisponível durante o Caça-falhas para não revelar a falha oculta; abra por Exibir > Painéis, pelo botão Bornes 24 V do painel E/S ou pelo Ctrl+K."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Abra Exibir > Painéis > Bornes 24 V, use o botão Bornes 24 V no painel E/S ou busque o painel em Ctrl+K; escolha NA ou NF, ou a falha do borne." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A régua mostra os LEDs, contatos, tensões e falhas dos bornes ao vivo, e as escolhas de contato e falha mudam o comportamento do campo." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Painel acoplável", description = "Painel Bornes 24 V no grupo elétrico lateral, menu Exibir > Painéis, botão no painel E/S e paleta Ctrl+K." },
+  { name = "Falhas de borne", kind = "Seleção", description = "Fio rompido, Curto a 24 V e Sensor travado nas entradas; nas saídas, Fio rompido e Curto a 24 V. Normal retira a falha." },
+]
+common_errors = [
+  "Procurar o painel Bornes 24 V aberto por padrão: ele nasce oculto, como a Visão elétrica, e abre por Exibir > Painéis, pelo painel E/S ou pelo Ctrl+K.",
+  "Trocar NA por NF achando que inverte a tensão do borne: o contato físico muda a leitura de sensores PNP/NPN e o desenho do campo; a tensão segue o estado real do borne.",
+  "Procurar os bornes durante o Caça-falhas: o painel fica bloqueado para não mostrar a falha oculta da rodada.",
+]
+
+[[cards]]
 id = "painel_instrucoes"
 name = "Paleta de instruções"
 category = "Exibir"

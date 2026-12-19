@@ -5381,6 +5381,100 @@ fn status_bar_shows_real_scan_metrics() -> TestResult {
 }
 
 #[test]
+fn terminals_panel_shows_bornes_contacts_and_faults() -> TestResult {
+    let mut app = Workbench::from_lesson("bornes_emergencia")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert!(!app.is_pane_visible(Pane::Terminals));
+    app.reveal(Pane::Terminals);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for text in [
+        "Bornes 24 V",
+        "Barramento +24 V",
+        "Retorno 0 V",
+        "Entradas (",
+        "Saídas (",
+        "Falha do borne",
+        "Emergência",
+        "Botoeira pulsante",
+    ] {
+        assert!(has_text(&shapes, text), "missing {text}");
+    }
+    let state = app.sim.plant.terminal_state();
+    let estop = state.terminal("estop").ok_or("missing estop terminal")?;
+    assert_eq!(estop.contact, ContactForm::NormallyClosed);
+    assert_eq!(estop.voltage, 24.0);
+    assert!(estop.energized);
+    let start_addr = *app.sim.links.get("start").ok_or("missing start link")?;
+    let start_addr_text = app.sim.profile.format(start_addr);
+    assert!(
+        has_text(&shapes, &start_addr_text),
+        "missing address {start_addr_text}"
+    );
+
+    // The first entry is `start` (NA); clicking its NF button changes the physical contact.
+    let start_contact = |app: &Workbench| {
+        app.sim
+            .plant
+            .terminal_state()
+            .terminal("start")
+            .map(|t| t.contact)
+    };
+    assert_eq!(start_contact(&app), Some(ContactForm::NormallyOpen));
+    click(&mut app, &ctx, "NF")?;
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(start_contact(&app), Some(ContactForm::NormallyClosed));
+
+    // The first fault combo belongs to the same card; picking Fio rompido injects the terminal fault.
+    click(&mut app, &ctx, "Normal")?;
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "Fio rompido")?;
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let start = app
+        .sim
+        .plant
+        .terminal_state()
+        .terminal("start")
+        .cloned()
+        .ok_or("missing start terminal")?;
+    assert_eq!(start.fault, Some(Fault::BrokenWire));
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Fio rompido"));
+
+    app.inject_terminal_fault("start", clp_plant::TerminalFault::Normal);
+    assert_eq!(
+        app.sim
+            .plant
+            .terminal_state()
+            .terminal("start")
+            .and_then(|t| t.fault),
+        None
+    );
+
+    // During a fault hunt the panel must not reveal the hidden fault.
+    app.start_fault_hunt(7);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Modo caça-falhas ativo"));
+    assert!(!has_text(&shapes, "Falha do borne"));
+    Ok(())
+}
+
+#[test]
 fn palette_runs_the_new_menu_commands() -> TestResult {
     let mut app = Workbench::from_lesson("tank")?;
     let ctx = Context::default();

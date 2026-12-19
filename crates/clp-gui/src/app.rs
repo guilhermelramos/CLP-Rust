@@ -38,6 +38,7 @@ mod scenario_editor;
 mod share;
 mod shortcuts;
 mod structured;
+mod terminals;
 mod toolbar;
 mod trail;
 mod tutorial;
