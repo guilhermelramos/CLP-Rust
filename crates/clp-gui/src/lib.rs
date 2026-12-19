@@ -7,6 +7,7 @@ mod app;
 mod capture;
 mod grid;
 mod platform;
+pub mod st_editor;
 mod style;
 pub use app::Workbench;
 mod plant_view;
