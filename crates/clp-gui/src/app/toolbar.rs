@@ -928,11 +928,11 @@ impl Workbench {
                 })
                 .inner
                 .on_hover_text(
-                    "Há entradas ou saídas presas por forçamento. Clique para ver e liberar em Observação e força",
+                    "Há entradas ou saídas presas por forçamento. Clique para ver a tabela de forçamentos",
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             if response.clicked() {
-                self.reveal(Pane::Watch);
+                self.reveal(Pane::Forces);
             }
             ui.separator();
         }

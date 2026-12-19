@@ -5425,11 +5425,11 @@ fn status_bar_warns_about_active_forces() -> TestResult {
     assert_eq!(app.forced_count(), 1);
     let shapes = frame(&mut app, &ctx, vec![]);
     assert!(has_text(&shapes, "Force ativo (1)"));
-    // A click on the warning opens the force panel.
+    // A click on the warning opens the global force table.
     let pos = text_center(&shapes, "Force ativo (1)").ok_or("missing warning")?;
-    app.hide_panel(Pane::Watch);
+    app.hide_panel(Pane::Forces);
     click_at(&mut app, &ctx, pos);
-    assert!(app.is_pane_active(Pane::Watch));
+    assert!(app.is_pane_active(Pane::Forces));
     Ok(())
 }
 
@@ -5588,6 +5588,92 @@ fn watch_table_shows_physical_effective_force_and_clears_all() -> TestResult {
     assert!(app.sim.active_forces().is_empty());
     assert_eq!(app.sim.plc.memory.physical(address)?, Value::Bool(false));
     assert_eq!(app.sim.plc.memory.effective(address)?, Value::Bool(false));
+    Ok(())
+}
+
+#[test]
+fn global_force_table_lists_enables_disables_reason_time_and_clears() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.reveal(Pane::Forces);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for needle in [
+        "Tabela global de forçamentos",
+        "Nenhum forçamento na tabela",
+        "0 ativo(s) · 0 desativado(s)",
+    ] {
+        assert!(has_text(&shapes, needle), "missing {needle}");
+    }
+    let input = Address::new(Area::Input, 0);
+    let output = Address::new(Area::Output, 0);
+    app.force_reason = "Sensor travado".into();
+    app.force(input, Some(Value::Bool(true)));
+    app.force_reason.clear();
+    app.force(output, Some(Value::Bool(false)));
+    assert_eq!(app.forced_count(), 2);
+    assert_eq!(app.sim.force_table_len(), 2);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for needle in [
+        "Ativo",
+        "Símbolo",
+        "Endereço",
+        "Tipo",
+        "Valor",
+        "Tempo",
+        "Motivo",
+        "2 ativo(s) · 0 desativado(s)",
+        "Sensor travado",
+        "Manual",
+        "Sim",
+        "Liberar",
+    ] {
+        assert!(has_text(&shapes, needle), "missing {needle}");
+    }
+
+    // Per-row enable checkbox: clicking the first "Sim" suspends just that row.
+    let pos = text_center(&shapes, "Sim").ok_or("missing enabled row")?;
+    click_at(&mut app, &ctx, pos);
+    assert_eq!(app.forced_count(), 1);
+    assert_eq!(app.sim.force_table_len(), 2);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "1 ativo(s) · 1 desativado(s)"));
+    assert!(has_text(&shapes, "Não"));
+    // Re-enable the disabled row through its checkbox.
+    let pos = text_center(&shapes, "Não").ok_or("missing disabled row")?;
+    click_at(&mut app, &ctx, pos);
+    assert_eq!(app.forced_count(), 2);
+
+    // Disable all and enable all keep the rows in the table.
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let pos = text_center(&shapes, "Desativar todos").ok_or("missing disable all")?;
+    click_at(&mut app, &ctx, pos);
+    assert_eq!(app.forced_count(), 0);
+    assert_eq!(app.sim.force_table_len(), 2);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "0 ativo(s) · 2 desativado(s)"));
+    let pos = text_center(&shapes, "Ativar todos").ok_or("missing enable all")?;
+    click_at(&mut app, &ctx, pos);
+    assert_eq!(app.forced_count(), 2);
+
+    // Editing the reason updates the consolidated view.
+    app.set_force_reason(input, "Cabo solto".into());
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Cabo solto"));
+
+    // Releasing a row removes only that point; Limpar todos clears the rest.
+    app.force(output, None);
+    assert_eq!(app.sim.force_table_len(), 1);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let pos = text_center(&shapes, "Limpar todos").ok_or("missing clear all")?;
+    click_at(&mut app, &ctx, pos);
+    assert_eq!(app.sim.force_table_len(), 0);
+    assert_eq!(app.forced_count(), 0);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Nenhum forçamento na tabela"));
     Ok(())
 }
 

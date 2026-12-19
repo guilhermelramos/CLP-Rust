@@ -500,6 +500,13 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
         ),
         item(
             "Visão",
+            "Monitor: Tabela de forçamentos",
+            "",
+            "forcamentos tabela global force forca ativo desativar habilitar motivo tempo liberar",
+            CommandAction::Panel(Pane::Forces),
+        ),
+        item(
+            "Visão",
             "Monitor: Eventos",
             "",
             "log eventos historico",

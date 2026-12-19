@@ -1,5 +1,6 @@
 use super::{Action, Error, Event, Project, Result, parse_initial_value};
 use crate::diagnostics::{DiagnosticBuffer, DiagnosticCode, DiagnosticOrigin, DiagnosticSnapshot};
+use crate::force_table::{ForceEntry, ForceTable};
 use clp_core::{Address, Area, Layout, Mode, Outcome, Plc, ProcessImage, Value};
 use clp_ladder::pou::{InstanceDbs, PouBody};
 use clp_ladder::{
@@ -50,6 +51,7 @@ pub struct Simulation {
     /// How to build the plant again at the start of the scenario (see `restart`).
     blueprint: Blueprint,
     diagnostics: DiagnosticBuffer,
+    force_table: ForceTable,
     backend: String,
     /// Last observed `$OVERFLOW` and `$DIV0` system bits, to log rising edges.
     math_faults: [bool; 2],
@@ -406,6 +408,7 @@ impl Simulation {
                 interlocks: scenario.interlocks.clone(),
             },
             diagnostics: DiagnosticBuffer::default(),
+            force_table: ForceTable::default(),
             backend: "Rust embarcado".into(),
             math_faults: [false; 2],
         };
@@ -611,10 +614,15 @@ impl Simulation {
     pub fn restart(&mut self, cold: bool) -> Result<()> {
         let previous_mode = self.plc.mode();
         let cleared_forces = if cold {
-            self.plc.memory.active_forces().len()
+            self.force_table
+                .len()
+                .max(self.plc.memory.active_forces().len())
         } else {
             0
         };
+        if cold {
+            self.force_table.clear();
+        }
         let mut plant = self.blueprint.build(self.panel.as_ref())?;
         for (name, fault) in self.plant.faults() {
             plant.inject(name, Some(*fault))?;
@@ -771,22 +779,168 @@ impl Simulation {
     /// the plant right away. In STOP, a forced output keeps its forced value
     /// in the field and plant; releasing it drives the output to zero.
     pub fn force(&mut self, address: Address, value: Option<Value>) -> Result<()> {
+        self.force_with_reason(address, value, "")
+    }
+
+    /// Forces or releases an I/O address and records `reason` in the global
+    /// force table. An empty reason keeps the existing row's reason, or uses
+    /// "Manual" for a new row.
+    pub fn force_with_reason(
+        &mut self,
+        address: Address,
+        value: Option<Value>,
+        reason: &str,
+    ) -> Result<()> {
         self.plc.memory.force(address, value)?;
         let label = self.profile.format(address);
         let origin = DiagnosticOrigin::address(label.clone());
         match value {
-            Some(value) => self.record_diagnostic(
-                DiagnosticCode::ForceOn,
-                format!("Forçamento ligado em {label} = {value}"),
-                origin,
-            ),
-            None => self.record_diagnostic(
-                DiagnosticCode::ForceOff,
-                format!("Forçamento desligado em {label}"),
-                origin,
-            ),
+            Some(value) => {
+                let clean = reason.trim();
+                let reason = if clean.is_empty() {
+                    self.force_table
+                        .get(address)
+                        .map(|entry| entry.reason.clone())
+                        .unwrap_or_else(|| "Manual".into())
+                } else {
+                    clean.to_owned()
+                };
+                self.force_table.insert(ForceEntry {
+                    address,
+                    value,
+                    enabled: true,
+                    at_ms: self.plc.clock.now_ms,
+                    reason,
+                });
+                self.record_diagnostic(
+                    DiagnosticCode::ForceOn,
+                    format!("Forçamento ligado em {label} = {value}"),
+                    origin,
+                );
+            }
+            None => {
+                self.force_table.remove(address);
+                self.record_diagnostic(
+                    DiagnosticCode::ForceOff,
+                    format!("Forçamento desligado em {label}"),
+                    origin,
+                );
+            }
         }
         self.write_outputs()
+    }
+
+    /// Global force table rows, active and disabled, in stable I/O order.
+    pub fn force_table(&self) -> Vec<ForceEntry> {
+        self.force_table.entries()
+    }
+
+    /// One force-table row for `address`, active or disabled.
+    pub fn force_entry(&self, address: Address) -> Option<&ForceEntry> {
+        self.force_table.get(address)
+    }
+
+    /// Number of rows in the global force table (active plus disabled).
+    pub fn force_table_len(&self) -> usize {
+        self.force_table.len()
+    }
+
+    /// Enables or disables one row without removing it from the force table.
+    /// Disabling releases the core force; enabling re-applies the stored value.
+    pub fn set_force_enabled(&mut self, address: Address, enabled: bool) -> Result<()> {
+        let label = self.profile.format(address);
+        let Some(entry) = self.force_table.get(address).cloned() else {
+            return Err(Error::Invalid(format!(
+                "Endereço {label} não está na tabela de forçamentos"
+            )));
+        };
+        if entry.enabled == enabled {
+            return Ok(());
+        }
+        if enabled {
+            self.plc.memory.force(address, Some(entry.value))?;
+        } else {
+            self.plc.memory.force(address, None)?;
+        }
+        if let Some(row) = self.force_table.get_mut(address) {
+            row.enabled = enabled;
+            if enabled {
+                row.at_ms = self.plc.clock.now_ms;
+            }
+        }
+        let origin = DiagnosticOrigin::address(label.clone());
+        if enabled {
+            self.record_diagnostic(
+                DiagnosticCode::ForceOn,
+                format!("Forçamento reativado em {label} = {}", entry.value),
+                origin,
+            );
+        } else {
+            self.record_diagnostic(
+                DiagnosticCode::ForceOff,
+                format!("Forçamento desativado em {label}"),
+                origin,
+            );
+        }
+        self.write_outputs()
+    }
+
+    /// Enables or disables every row of the force table in one step.
+    pub fn set_all_forces_enabled(&mut self, enabled: bool) -> Result<()> {
+        let changed: Vec<ForceEntry> = self
+            .force_table
+            .entries()
+            .into_iter()
+            .filter(|entry| entry.enabled != enabled)
+            .collect();
+        if changed.is_empty() {
+            return Ok(());
+        }
+        for entry in &changed {
+            let value = enabled.then_some(entry.value);
+            self.plc.memory.force(entry.address, value)?;
+        }
+        for entry in &changed {
+            if let Some(row) = self.force_table.get_mut(entry.address) {
+                row.enabled = enabled;
+                if enabled {
+                    row.at_ms = self.plc.clock.now_ms;
+                }
+            }
+        }
+        let count = changed.len();
+        if enabled {
+            self.record_diagnostic(
+                DiagnosticCode::ForceOn,
+                format!("Todos os forçamentos ativados ({count})"),
+                DiagnosticOrigin::default(),
+            );
+        } else {
+            self.record_diagnostic(
+                DiagnosticCode::ForceOff,
+                format!("Todos os forçamentos desativados ({count})"),
+                DiagnosticOrigin::default(),
+            );
+        }
+        self.write_outputs()
+    }
+
+    /// Replaces the reason shown for a force-table row.
+    pub fn set_force_reason(&mut self, address: Address, reason: impl AsRef<str>) -> Result<()> {
+        let label = self.profile.format(address);
+        let clean = reason.as_ref().trim();
+        let reason = if clean.is_empty() {
+            "Manual".to_owned()
+        } else {
+            clean.to_owned()
+        };
+        let Some(row) = self.force_table.get_mut(address) else {
+            return Err(Error::Invalid(format!(
+                "Endereço {label} não está na tabela de forçamentos"
+            )));
+        };
+        row.reason = reason;
+        Ok(())
     }
 
     /// Real scan measurements, separate from the deterministic virtual clock.
@@ -804,9 +958,12 @@ impl Simulation {
         self.plc.memory.active_forces().len()
     }
 
-    /// Releases every active force and sends the resulting outputs to the plant.
+    /// Releases every active force, removes all force-table rows (including
+    /// disabled ones) and sends the resulting outputs to the plant.
     pub fn clear_forces(&mut self) -> Result<()> {
-        let removed = self.plc.memory.active_forces().len();
+        let active = self.plc.memory.active_forces().len();
+        let removed = self.force_table.len().max(active);
+        self.force_table.clear();
         self.plc.memory.clear_forces();
         if removed > 0 {
             self.record_diagnostic(
@@ -925,7 +1082,10 @@ impl Simulation {
                             )));
                         }
                     }
-                    _ => self.force(a, value)?,
+                    Action::Force | Action::Release => {
+                        self.force_with_reason(a, value, "Cenário")?
+                    }
+                    Action::Fault | Action::Clear => {}
                 }
                 self.used.insert(a);
                 Ok(())

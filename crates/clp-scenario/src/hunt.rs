@@ -90,7 +90,7 @@ impl Hunt {
         address: Address,
         value: Option<Value>,
     ) -> Result<()> {
-        sim.force(address, value)?;
+        sim.force_with_reason(address, value, "Caça-falhas")?;
         if value.is_some() {
             self.forcings += 1;
         }

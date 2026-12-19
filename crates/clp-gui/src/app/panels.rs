@@ -36,13 +36,14 @@ pub(super) enum Pane {
     Trend,
     Bits,
     Watch,
+    Forces,
     Events,
     Exercise,
 }
 
 impl Pane {
     /// Every panel that can be hidden, in the order of the menu.
-    pub(super) const OPTIONAL: [Self; 15] = [
+    pub(super) const OPTIONAL: [Self; 16] = [
         Self::Plant,
         Self::Instructions,
         Self::Diagnostics,
@@ -56,6 +57,7 @@ impl Pane {
         Self::Trend,
         Self::Bits,
         Self::Watch,
+        Self::Forces,
         Self::Events,
         Self::Exercise,
     ];
@@ -76,6 +78,7 @@ impl Pane {
             Self::Trend => "Tendências",
             Self::Bits => "Diagrama de bits",
             Self::Watch => "Observação e força",
+            Self::Forces => "Tabela de forçamentos",
             Self::Events => "Eventos",
             Self::Exercise => "Exercício",
         }
@@ -101,7 +104,7 @@ impl Pane {
     const fn is_monitor(self) -> bool {
         matches!(
             self,
-            Self::Trend | Self::Bits | Self::Watch | Self::Events | Self::Exercise
+            Self::Trend | Self::Bits | Self::Watch | Self::Forces | Self::Events | Self::Exercise
         )
     }
 }
@@ -203,6 +206,7 @@ fn default_tree() -> Tree<Pane> {
         Pane::Diagnostics,
         Pane::Bits,
         Pane::Watch,
+        Pane::Forces,
         Pane::Events,
         Pane::Exercise,
     ]
@@ -702,6 +706,7 @@ impl Workbench {
                 Pane::Trend => self.trend(ui),
                 Pane::Bits => self.bits(ui),
                 Pane::Watch => self.watch(ui),
+                Pane::Forces => self.forces_panel(ui),
                 Pane::Events => self.events_panel(ui),
                 Pane::Exercise => self.exercise_and_hunt_ui(ui),
                 Pane::Xref => self.xref_panel(ui),

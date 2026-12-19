@@ -156,6 +156,7 @@ pub struct Workbench {
     hover_tool: Option<menubar::Tool>,
     additional_watch: BTreeSet<Address>,
     watch_input: String,
+    force_reason: String,
     plotted: BTreeSet<Address>,
     history: BTreeMap<Address, VecDeque<[f64; 2]>>,
     /// Oscilloscope settings and single-shot trigger state for the trend panel.
@@ -341,6 +342,7 @@ impl Workbench {
             wiring_open: false,
             hover_tool: None,
             watch_input: String::new(),
+            force_reason: String::new(),
             additional_watch: BTreeSet::new(),
             plotted: BTreeSet::new(),
             history: BTreeMap::new(),

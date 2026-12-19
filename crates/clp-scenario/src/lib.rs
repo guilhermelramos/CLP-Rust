@@ -6,6 +6,7 @@ mod conversion;
 pub mod diagnostics;
 pub mod equipment;
 pub mod features;
+mod force_table;
 pub mod grade;
 pub mod hunt;
 pub mod lesson;
@@ -36,6 +37,7 @@ pub use diagnostics::{
     CpuEvent, DiagnosticBuffer, DiagnosticClass, DiagnosticCode, DiagnosticOrigin,
     DiagnosticSnapshot,
 };
+pub use force_table::ForceEntry;
 pub use runner::*;
 pub use schematic::{
     Device as ElectricalDevice, Electrical, Motor, Symbol as DeviceSymbol, control_rests_closed,
