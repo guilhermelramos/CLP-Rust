@@ -1280,7 +1280,7 @@ impl Workbench {
             CommandAction::SetTheme(pref) => self.set_theme(ctx, pref),
             CommandAction::SetExperience(mode) => self.set_experience(mode),
             CommandAction::Validate => {
-                self.recompile();
+                self.apply_edits();
             }
             CommandAction::Wiring => {
                 self.wiring_edit = self.editor.project.wiring.clone();

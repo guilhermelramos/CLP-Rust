@@ -969,14 +969,12 @@ impl Workbench {
             ui.add(egui::Label::new(RichText::new(&notice).color(p.red)).truncate())
                 .on_hover_text(notice);
         } else if self.compiled != Some(self.editor.revision) {
-            ui.add(
-                egui::Label::new(label(
-                    "Alterações pendentes. Coloque em RUN para compilar.",
-                    12.0,
-                    p.amber,
-                ))
-                .truncate(),
-            );
+            let pending = if self.sim.plc.mode() == Mode::Run {
+                "Alterações pendentes. O CLP segue com o último programa válido."
+            } else {
+                "Alterações pendentes. Coloque em RUN para compilar."
+            };
+            ui.add(egui::Label::new(label(pending, 12.0, p.amber)).truncate());
         }
     }
 

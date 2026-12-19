@@ -126,6 +126,8 @@ pub struct Workbench {
     clipboard: Option<Clip>,
     sim: Simulation,
     compiled: Option<u64>,
+    /// Editor revision whose online edit was already refused by errors, to log it once.
+    edit_rejected: Option<u64>,
     saved: u64,
     speed: Speed,
     budget_ms: f64,
@@ -274,6 +276,7 @@ impl Workbench {
             clipboard: None,
             sim,
             compiled: ready.then_some(0),
+            edit_rejected: None,
             saved: 0,
             speed: Speed::Normal,
             budget_ms: 0.0,
@@ -770,6 +773,7 @@ impl Workbench {
         }
         self.references = build_references(&self.editor.project);
         self.compiled = Some(self.editor.revision);
+        self.edit_rejected = None;
         self.reset_monitor();
         self.prepare_monitor();
         self.log("Programa compilado", false);
@@ -781,6 +785,63 @@ impl Workbench {
         }
         true
     }
+    /// Whether the project program has no compilation error.
+    fn program_compiles(&self) -> bool {
+        let project = &self.editor.project;
+        !clp_ladder::diagnose_with_udts(
+            &project.program,
+            &project.profile,
+            &project.tags,
+            &project.udts,
+        )
+        .iter()
+        .any(|d| d.severity == clp_ladder::Severity::Error)
+    }
+
+    /// Online edit is possible while the PLC runs normally: not in slow phases, pause holds a
+    /// scan open, or a fault hunt is active.
+    fn can_online_edit(&self) -> bool {
+        self.sim.plc.mode() == Mode::Run
+            && !self.slow_scan
+            && !self.sim.plc.phase_active()
+            && self.hunt.active.is_none()
+    }
+
+    /// Swaps the edited program in between scans, keeping the clock, forces and retained memory.
+    fn try_hot_swap(&mut self) -> bool {
+        if let Err(error) = self.sim.hot_swap(&self.editor.project) {
+            // A structural change (wiring, profile, memory) still falls back to PROGRAM; log it
+            // without raising a status-bar notice that would outlive the edit.
+            self.log(format!("Online edit recusado: {error}"), false);
+            return false;
+        }
+        self.edit_rejected = None;
+        self.compiled = Some(self.editor.revision);
+        self.references = build_references(&self.editor.project);
+        self.wiring_edit.clone_from(&self.editor.project.wiring);
+        self.exit_time_travel();
+        self.refresh_monitor_live();
+        self.log("Programa atualizado em RUN (online edit)", false);
+        for warning in self.sim.warnings.clone() {
+            self.log(warning, true);
+        }
+        true
+    }
+
+    /// Applies pending editor changes: online in RUN when possible, otherwise recompiling.
+    fn apply_edits(&mut self) -> bool {
+        if !self.commit_text() {
+            return false;
+        }
+        if self.compiled == Some(self.editor.revision) {
+            return true;
+        }
+        if self.can_online_edit() && self.program_compiles() && self.try_hot_swap() {
+            return true;
+        }
+        self.recompile()
+    }
+
     fn edited(&mut self) {
         if self.verified_revision.is_some_and(|rev| {
             rev != self.editor.revision
@@ -789,21 +850,41 @@ impl Workbench {
         }) {
             self.clear_verification();
         }
-        if self.compiled != Some(self.editor.revision) {
-            self.playing = false;
-            self.slow_auto = false;
-            self.exit_time_travel();
-            self.demonstration = None;
-            if self.sim.plc.mode() != Mode::Program {
-                let result = self.sim.mode(Mode::Program);
-                self.record_result(result);
+        if self.compiled == Some(self.editor.revision) {
+            return;
+        }
+        // Online edit: with the PLC in RUN, a valid change enters between scans and keeps the
+        // clock, forces and retained memory; an invalid draft never stops the running PLC.
+        if self.can_online_edit() {
+            if self.edit_rejected == Some(self.editor.revision) {
+                return;
             }
+            if !self.program_compiles() {
+                self.edit_rejected = Some(self.editor.revision);
+                self.log(
+                    "Programa com erros: o CLP continua com o último programa válido.",
+                    false,
+                );
+                return;
+            }
+            if self.try_hot_swap() {
+                return;
+            }
+        }
+        self.edit_rejected = None;
+        self.playing = false;
+        self.slow_auto = false;
+        self.exit_time_travel();
+        self.demonstration = None;
+        if self.sim.plc.mode() != Mode::Program {
+            let result = self.sim.mode(Mode::Program);
+            self.record_result(result);
         }
     }
     fn mode(&mut self, mode: Mode) {
         if mode == Mode::Run
             && (!self.commit_text()
-                || (self.compiled != Some(self.editor.revision) && !self.recompile()))
+                || (self.compiled != Some(self.editor.revision) && !self.apply_edits()))
         {
             return;
         }
@@ -913,7 +994,8 @@ impl Workbench {
     }
 
     fn step_phase_inner(&mut self) -> bool {
-        if !self.commit_text() || (self.compiled != Some(self.editor.revision) && !self.recompile())
+        if !self.commit_text()
+            || (self.compiled != Some(self.editor.revision) && !self.apply_edits())
         {
             self.slow_auto = false;
             return false;
@@ -1053,7 +1135,8 @@ impl Workbench {
         out
     }
     fn step(&mut self) {
-        if !self.commit_text() || (self.compiled != Some(self.editor.revision) && !self.recompile())
+        if !self.commit_text()
+            || (self.compiled != Some(self.editor.revision) && !self.apply_edits())
         {
             return;
         }
