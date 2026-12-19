@@ -1,6 +1,100 @@
 //! Structured Text tab: live compilation, diagnostics and the shared project source.
 use super::*;
-use crate::st_editor::{StDiagnostic, StEditor, StSeverity};
+use crate::st_editor::{
+    StDiagnostic, StEditor, StMonitor, StMonitorLine, StMonitorToken, StSeverity,
+};
+
+#[derive(Clone)]
+struct StMonitorRef {
+    name: String,
+    line: u32,
+    column: u32,
+    length: u32,
+    address: Address,
+}
+
+/// Resolved ST references reused across frames; values themselves are always read fresh from the
+/// snapshot, so monitoring never compiles or scans the PLC during rendering.
+pub(super) struct StMonitorCache {
+    revision: u64,
+    source_hash: u64,
+    tokens: Vec<clp_st::Token>,
+    refs: Vec<StMonitorRef>,
+}
+
+#[derive(Clone, Copy)]
+enum EvalValue {
+    Bool(bool),
+    Int(i64),
+    Real(f64),
+    Time(u64),
+}
+
+impl EvalValue {
+    fn from_value(value: Value) -> Self {
+        match value {
+            Value::Bool(flag) => Self::Bool(flag),
+            Value::Int(value) => Self::Int(i64::from(value)),
+            Value::DInt(value) => Self::Int(i64::from(value)),
+            Value::Real(value) => Self::Real(f64::from(value)),
+            Value::Time(value) => Self::Time(value),
+        }
+    }
+
+    fn as_number(self) -> Option<f64> {
+        match self {
+            Self::Int(value) => Some(value as f64),
+            Self::Real(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+fn numeric_binary(left: EvalValue, right: EvalValue, operator: &str) -> Option<EvalValue> {
+    match (left, right) {
+        (EvalValue::Int(a), EvalValue::Int(b)) => match operator {
+            "+" => a.checked_add(b).map(EvalValue::Int),
+            "-" => a.checked_sub(b).map(EvalValue::Int),
+            "*" => a.checked_mul(b).map(EvalValue::Int),
+            "/" if b != 0 => Some(EvalValue::Int(a / b)),
+            "MOD" if b != 0 => Some(EvalValue::Int(a % b)),
+            _ => None,
+        },
+        _ => {
+            let a = left.as_number()?;
+            let b = right.as_number()?;
+            match operator {
+                "+" => Some(EvalValue::Real(a + b)),
+                "-" => Some(EvalValue::Real(a - b)),
+                "*" => Some(EvalValue::Real(a * b)),
+                "/" if b != 0.0 => Some(EvalValue::Real(a / b)),
+                _ => None,
+            }
+        }
+    }
+}
+
+fn compare_values(left: EvalValue, right: EvalValue, operator: &str) -> Option<bool> {
+    let ordering = match (left, right) {
+        (EvalValue::Bool(a), EvalValue::Bool(b)) => match operator {
+            "=" => return Some(a == b),
+            "<>" => return Some(a != b),
+            _ => return None,
+        },
+        (EvalValue::Int(a), EvalValue::Int(b)) => a.partial_cmp(&b)?,
+        (EvalValue::Time(a), EvalValue::Time(b)) => a.partial_cmp(&b)?,
+        (a, b) => a.as_number()?.partial_cmp(&b.as_number()?)?,
+    };
+    Some(match operator {
+        "=" => ordering.is_eq(),
+        "<>" => ordering.is_ne(),
+        "<" => ordering.is_lt(),
+        "<=" => ordering.is_le(),
+        ">" => ordering.is_gt(),
+        ">=" => ordering.is_ge(),
+        _ => return None,
+    })
+}
 
 impl Workbench {
     /// Compiles the current ST source with the same reservations the simulation
@@ -90,6 +184,552 @@ impl Workbench {
         true
     }
 
+    fn st_monitor_snapshot(&self) -> Option<&Snapshot> {
+        self.inspected_snapshot()
+            .or_else(|| self.timeline.back().map(|entry| &entry.snapshot))
+    }
+
+    fn st_field_address(base: Address, field: &str) -> Option<Address> {
+        let field = field.to_ascii_uppercase();
+        match base.area {
+            Area::TimerQ => match field.as_str() {
+                "Q" | "QU" | "DN" => Some(Address::new(Area::TimerQ, base.index)),
+                "ET" | "ACC" => Some(Address::new(Area::TimerEt, base.index)),
+                "PT" | "PRE" => Some(Address::new(Area::TimerPt, base.index)),
+                "IN" | "EN" => Some(Address::new(Area::TimerIn, base.index)),
+                _ => None,
+            },
+            Area::CounterQ => match field.as_str() {
+                "Q" | "QU" => Some(Address::new(Area::CounterQ, base.index)),
+                "CV" => Some(Address::new(Area::CounterCv, base.index)),
+                "QD" => Some(Address::new(Area::CounterDown, base.index)),
+                _ => None,
+            },
+            Area::Marker | Area::Output if field == "Q" => Some(base),
+            _ => None,
+        }
+    }
+
+    fn resolve_st_monitor_address(&self, token: &str, snapshot: &Snapshot) -> Option<Address> {
+        if let Some(&address) = self.sim.st_bindings.get(token) {
+            return Some(address);
+        }
+        if let Some((base, field)) = token.split_once('.')
+            && let Some(&address) = self.sim.st_bindings.get(base)
+            && let Some(mapped) = Self::st_field_address(address, field)
+        {
+            return Some(mapped);
+        }
+        if let Ok(address) = self.sim.profile.address(token) {
+            return Some(address);
+        }
+        if let Some((instance, bit)) = self.sim.profile.timer_bit(token) {
+            return match bit {
+                clp_profiles::TimerBit::Enable => Some(Address::new(Area::TimerIn, instance.index)),
+                clp_profiles::TimerBit::Done => Some(Address::new(Area::TimerQ, instance.index)),
+                clp_profiles::TimerBit::Timing => None,
+            };
+        }
+        clp_ladder::resolve_typed_with_index(
+            &self.sim.profile,
+            &self.sim.tags,
+            &self.sim.udts,
+            token,
+            &|address| snapshot.read(address),
+        )
+        .ok()
+    }
+
+    fn ensure_st_monitor_cache(&mut self) {
+        let source_hash = super::diagnostics::source_hash(&self.st_source);
+        if self.st_monitor_cache.as_ref().is_some_and(|cache| {
+            cache.revision == self.editor.revision && cache.source_hash == source_hash
+        }) {
+            return;
+        }
+        let (tokens, refs) = {
+            let snapshot = self.st_monitor_snapshot();
+            let tokens: Vec<clp_st::Token> = clp_st::tokenize(&self.st_source)
+                .into_iter()
+                .filter(|token| token.kind != clp_st::TokenKind::Comment)
+                .collect();
+            let mut refs = Vec::new();
+            if let Some(snapshot) = snapshot {
+                let mut resolved: BTreeMap<String, Option<Address>> = BTreeMap::new();
+                for (index, token) in tokens.iter().enumerate() {
+                    if token.kind != clp_st::TokenKind::Identifier {
+                        continue;
+                    }
+                    let Some(text) = self.st_source.get(token.start..token.end) else {
+                        continue;
+                    };
+                    let next = tokens.get(index + 1);
+                    let prev = index.checked_sub(1).and_then(|i| tokens.get(i));
+                    let names_argument = next.is_some_and(|next| {
+                        next.kind == clp_st::TokenKind::Operator
+                            && self
+                                .st_source
+                                .get(next.start..next.end)
+                                .is_some_and(|op| op == ":=" || op == "=>")
+                    }) && prev.is_some_and(|prev| {
+                        prev.kind == clp_st::TokenKind::Punctuation
+                            && self
+                                .st_source
+                                .get(prev.start..prev.end)
+                                .is_some_and(|text| text == "(" || text == ",")
+                    });
+                    if names_argument {
+                        continue;
+                    }
+                    let address = *resolved
+                        .entry(text.to_owned())
+                        .or_insert_with(|| self.resolve_st_monitor_address(text, snapshot));
+                    let Some(address) = address else {
+                        continue;
+                    };
+                    if snapshot.read(address).is_err() {
+                        continue;
+                    }
+                    refs.push(StMonitorRef {
+                        name: text.to_owned(),
+                        line: token.line,
+                        column: token.col,
+                        length: text.chars().count() as u32,
+                        address,
+                    });
+                }
+            }
+            (tokens, refs)
+        };
+        self.st_monitor_cache = Some(StMonitorCache {
+            revision: self.editor.revision,
+            source_hash,
+            tokens,
+            refs,
+        });
+    }
+
+    fn st_value_text(value: Value) -> String {
+        match value {
+            Value::Bool(true) => "TRUE".into(),
+            Value::Bool(false) => "FALSE".into(),
+            _ => crate::style::display(value),
+        }
+    }
+
+    fn eval_condition(
+        tokens: &[clp_st::Token],
+        source: &str,
+        values: &BTreeMap<(u32, u32), Value>,
+    ) -> Option<bool> {
+        struct Eval<'a> {
+            tokens: &'a [clp_st::Token],
+            source: &'a str,
+            values: &'a BTreeMap<(u32, u32), Value>,
+            pos: usize,
+        }
+        impl Eval<'_> {
+            fn text(&self, token: &clp_st::Token) -> &str {
+                self.source.get(token.start..token.end).unwrap_or("")
+            }
+            fn peek(&self) -> Option<&clp_st::Token> {
+                self.tokens.get(self.pos)
+            }
+            fn eat_word(&mut self, word: &str) -> bool {
+                if self.peek().is_some_and(|token| {
+                    token.kind == clp_st::TokenKind::Keyword
+                        && self.text(token).eq_ignore_ascii_case(word)
+                }) {
+                    self.pos += 1;
+                    true
+                } else {
+                    false
+                }
+            }
+            fn eat_operator(&mut self, operator: &str) -> bool {
+                if self.peek().is_some_and(|token| {
+                    token.kind == clp_st::TokenKind::Operator && self.text(token) == operator
+                }) {
+                    self.pos += 1;
+                    true
+                } else {
+                    false
+                }
+            }
+            fn eat_punct(&mut self, punct: &str) -> bool {
+                if self.peek().is_some_and(|token| {
+                    token.kind == clp_st::TokenKind::Punctuation && self.text(token) == punct
+                }) {
+                    self.pos += 1;
+                    true
+                } else {
+                    false
+                }
+            }
+            fn or(&mut self) -> Option<EvalValue> {
+                let mut value = self.xor()?;
+                while self.eat_word("OR") {
+                    let right = self.xor()?;
+                    match (value, right) {
+                        (EvalValue::Bool(a), EvalValue::Bool(b)) => value = EvalValue::Bool(a || b),
+                        _ => return None,
+                    }
+                }
+                Some(value)
+            }
+            fn xor(&mut self) -> Option<EvalValue> {
+                let mut value = self.and()?;
+                while self.eat_word("XOR") {
+                    let right = self.and()?;
+                    match (value, right) {
+                        (EvalValue::Bool(a), EvalValue::Bool(b)) => value = EvalValue::Bool(a ^ b),
+                        _ => return None,
+                    }
+                }
+                Some(value)
+            }
+            fn and(&mut self) -> Option<EvalValue> {
+                let mut value = self.compare()?;
+                while self.eat_word("AND") {
+                    let right = self.compare()?;
+                    match (value, right) {
+                        (EvalValue::Bool(a), EvalValue::Bool(b)) => value = EvalValue::Bool(a && b),
+                        _ => return None,
+                    }
+                }
+                Some(value)
+            }
+            fn compare(&mut self) -> Option<EvalValue> {
+                let left = self.additive()?;
+                for operator in ["=", "<>", "<=", ">=", "<", ">"] {
+                    if self.eat_operator(operator) {
+                        let right = self.additive()?;
+                        return compare_values(left, right, operator).map(EvalValue::Bool);
+                    }
+                }
+                Some(left)
+            }
+            fn additive(&mut self) -> Option<EvalValue> {
+                let mut value = self.multiplicative()?;
+                loop {
+                    let operator = if self.eat_operator("+") {
+                        "+"
+                    } else if self.eat_operator("-") {
+                        "-"
+                    } else {
+                        break;
+                    };
+                    let right = self.multiplicative()?;
+                    value = numeric_binary(value, right, operator)?;
+                }
+                Some(value)
+            }
+            fn multiplicative(&mut self) -> Option<EvalValue> {
+                let mut value = self.unary()?;
+                loop {
+                    let operator = if self.eat_operator("*") {
+                        "*"
+                    } else if self.eat_operator("/") {
+                        "/"
+                    } else if self.eat_word("MOD") {
+                        "MOD"
+                    } else {
+                        break;
+                    };
+                    let right = self.unary()?;
+                    value = numeric_binary(value, right, operator)?;
+                }
+                Some(value)
+            }
+            fn unary(&mut self) -> Option<EvalValue> {
+                if self.eat_word("NOT") {
+                    return match self.unary()? {
+                        EvalValue::Bool(value) => Some(EvalValue::Bool(!value)),
+                        _ => None,
+                    };
+                }
+                if self.eat_operator("-") {
+                    return match self.unary()? {
+                        EvalValue::Int(value) => Some(EvalValue::Int(value.checked_neg()?)),
+                        EvalValue::Real(value) => Some(EvalValue::Real(-value)),
+                        _ => None,
+                    };
+                }
+                if self.eat_operator("+") {
+                    return match self.unary()? {
+                        value @ (EvalValue::Int(_) | EvalValue::Real(_)) => Some(value),
+                        _ => None,
+                    };
+                }
+                self.primary()
+            }
+            fn primary(&mut self) -> Option<EvalValue> {
+                if self.eat_punct("(") {
+                    let value = self.or()?;
+                    if !self.eat_punct(")") {
+                        return None;
+                    }
+                    return Some(value);
+                }
+                let token = *self.peek()?;
+                let text = self.text(&token).to_owned();
+                let value = match token.kind {
+                    clp_st::TokenKind::Boolean | clp_st::TokenKind::Keyword => {
+                        if text.eq_ignore_ascii_case("TRUE") {
+                            EvalValue::Bool(true)
+                        } else if text.eq_ignore_ascii_case("FALSE") {
+                            EvalValue::Bool(false)
+                        } else {
+                            return None;
+                        }
+                    }
+                    clp_st::TokenKind::Number => {
+                        let clean = text.replace('_', "");
+                        if let Ok(value) = clean.parse::<i64>() {
+                            EvalValue::Int(value)
+                        } else {
+                            EvalValue::Real(clean.parse::<f64>().ok()?)
+                        }
+                    }
+                    clp_st::TokenKind::Real => {
+                        EvalValue::Real(text.replace('_', "").parse::<f64>().ok()?)
+                    }
+                    clp_st::TokenKind::TypedLiteral => {
+                        EvalValue::from_value(clp_ladder::literal(&text)?)
+                    }
+                    clp_st::TokenKind::Identifier => {
+                        EvalValue::from_value(*self.values.get(&(token.line, token.col))?)
+                    }
+                    _ => return None,
+                };
+                self.pos += 1;
+                Some(value)
+            }
+        }
+        let mut eval = Eval {
+            tokens,
+            source,
+            values,
+            pos: 0,
+        };
+        let value = eval.or()?;
+        if eval.pos != tokens.len() {
+            return None;
+        }
+        match value {
+            EvalValue::Bool(flag) => Some(flag),
+            _ => None,
+        }
+    }
+
+    fn st_monitor_lines(
+        &self,
+        token_values: &[StMonitorToken],
+        by_pos: &BTreeMap<(u32, u32), usize>,
+        raw_values: &BTreeMap<(u32, u32), Value>,
+    ) -> Vec<StMonitorLine> {
+        let Some(cache) = &self.st_monitor_cache else {
+            return Vec::new();
+        };
+        let tokens = &cache.tokens;
+        let source = self.st_source.as_str();
+        let text_of = |token: &clp_st::Token| source.get(token.start..token.end).unwrap_or("");
+        let mut lines: BTreeMap<u32, StMonitorLine> = BTreeMap::new();
+        let mut push_line = |line: u32, text: String, boolean: Option<bool>, forced: bool| {
+            lines
+                .entry(line)
+                .and_modify(|existing| {
+                    if !existing.text.is_empty() {
+                        existing.text.push_str(" · ");
+                    }
+                    existing.text.push_str(&text);
+                    if existing.boolean != boolean {
+                        existing.boolean = None;
+                    }
+                    existing.forced |= forced;
+                })
+                .or_insert(StMonitorLine {
+                    line,
+                    text,
+                    boolean,
+                    forced,
+                });
+        };
+        let forced_in = |range: &[clp_st::Token]| {
+            range.iter().any(|token| {
+                by_pos
+                    .get(&(token.line, token.col))
+                    .is_some_and(|&index| token_values[index].forced.is_some())
+            })
+        };
+        for (index, token) in tokens.iter().enumerate() {
+            if token.kind != clp_st::TokenKind::Identifier {
+                continue;
+            }
+            let Some(next) = tokens.get(index + 1) else {
+                continue;
+            };
+            if next.kind != clp_st::TokenKind::Operator || text_of(next) != ":=" {
+                continue;
+            }
+            let prev = index.checked_sub(1).and_then(|i| tokens.get(i));
+            if prev.is_some_and(|prev| {
+                prev.kind == clp_st::TokenKind::Punctuation && matches!(text_of(prev), "(" | ",")
+            }) {
+                continue;
+            }
+            let Some(&value_index) = by_pos.get(&(token.line, token.col)) else {
+                continue;
+            };
+            let value = &token_values[value_index];
+            let text = format!("{} = {}", text_of(token), value.value);
+            push_line(token.line, text, value.boolean, value.forced.is_some());
+        }
+        let mut index = 0usize;
+        while index < tokens.len() {
+            let token = tokens[index];
+            if token.kind != clp_st::TokenKind::Keyword {
+                index += 1;
+                continue;
+            }
+            let keyword = text_of(&token).to_ascii_uppercase();
+            if !matches!(keyword.as_str(), "IF" | "ELSIF" | "CASE") {
+                index += 1;
+                continue;
+            }
+            let end_keyword = if keyword == "CASE" { "OF" } else { "THEN" };
+            let mut depth = 0i32;
+            let mut end = None;
+            let mut cursor = index + 1;
+            while cursor < tokens.len() {
+                let current = &tokens[cursor];
+                let current_text = text_of(current);
+                if current.kind == clp_st::TokenKind::Punctuation {
+                    match current_text {
+                        "(" => depth += 1,
+                        ")" => depth -= 1,
+                        _ => {}
+                    }
+                }
+                if depth <= 0
+                    && current.kind == clp_st::TokenKind::Keyword
+                    && current_text.eq_ignore_ascii_case(end_keyword)
+                {
+                    end = Some(cursor);
+                    break;
+                }
+                cursor += 1;
+            }
+            let Some(end) = end else {
+                index += 1;
+                continue;
+            };
+            let cond = &tokens[index + 1..end];
+            let evaluated = if keyword == "CASE" {
+                None
+            } else {
+                Self::eval_condition(cond, source, raw_values)
+            };
+            if let Some(flag) = evaluated {
+                push_line(
+                    token.line,
+                    format!("{keyword} = {}", if flag { "TRUE" } else { "FALSE" }),
+                    Some(flag),
+                    forced_in(cond),
+                );
+            } else {
+                let mut parts: Vec<String> = Vec::new();
+                let mut forced = false;
+                let mut boolean = None;
+                let mut mixed = false;
+                for part in cond {
+                    if part.kind != clp_st::TokenKind::Identifier {
+                        continue;
+                    }
+                    let Some(&value_index) = by_pos.get(&(part.line, part.col)) else {
+                        continue;
+                    };
+                    let value = &token_values[value_index];
+                    let piece = format!("{} = {}", text_of(part), value.value);
+                    if !parts.contains(&piece) {
+                        parts.push(piece);
+                    }
+                    forced |= value.forced.is_some();
+                    match value.boolean {
+                        Some(flag) => match boolean {
+                            None => boolean = Some(flag),
+                            Some(old) if old != flag => mixed = true,
+                            _ => {}
+                        },
+                        None => mixed = true,
+                    }
+                }
+                if !parts.is_empty() {
+                    let prefix = if keyword == "CASE" { "CASE " } else { "" };
+                    push_line(
+                        token.line,
+                        format!("{prefix}{}", parts.join(" · ")),
+                        if mixed { None } else { boolean },
+                        forced,
+                    );
+                }
+            }
+            index = end + 1;
+        }
+        lines.into_values().collect()
+    }
+
+    fn build_st_monitor(&self, snapshot: &Snapshot) -> StMonitor {
+        let mut tokens = Vec::new();
+        let mut by_pos: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+        let mut raw_values: BTreeMap<(u32, u32), Value> = BTreeMap::new();
+        if let Some(cache) = &self.st_monitor_cache {
+            for entry in &cache.refs {
+                let Ok(value) = snapshot.read(entry.address) else {
+                    continue;
+                };
+                let forced = snapshot.forced(entry.address).map(Self::st_value_text);
+                let index = tokens.len();
+                tokens.push(StMonitorToken {
+                    line: entry.line,
+                    column: entry.column,
+                    length: entry.length,
+                    name: entry.name.clone(),
+                    address: self.sim.label(entry.address),
+                    value: Self::st_value_text(value),
+                    boolean: match value {
+                        Value::Bool(flag) => Some(flag),
+                        _ => None,
+                    },
+                    forced,
+                });
+                by_pos.insert((entry.line, entry.column), index);
+                raw_values.insert((entry.line, entry.column), value);
+            }
+        }
+        let lines = if self.st_show_values && !tokens.is_empty() {
+            self.st_monitor_lines(&tokens, &by_pos, &raw_values)
+        } else {
+            Vec::new()
+        };
+        StMonitor { tokens, lines }
+    }
+
+    fn st_monitor_view(&mut self) -> Option<StMonitor> {
+        if self.sim.plc.mode() != Mode::Run || self.compiled != Some(self.editor.revision) {
+            return None;
+        }
+        let active = self
+            .st_monitor_snapshot()
+            .is_some_and(|snapshot| snapshot.mode() == Mode::Run);
+        if !active {
+            return None;
+        }
+        self.ensure_st_monitor_cache();
+        let snapshot = self.st_monitor_snapshot()?;
+        Some(self.build_st_monitor(snapshot))
+    }
+
     pub(super) fn st_page(&mut self, ui: &mut Ui) {
         let key = self.st_source_key();
         if self.st_diag_key != Some(key) {
@@ -123,6 +763,19 @@ impl Workbench {
                         .size(12.0)
                         .color(p.sub),
                     );
+                    let running = self.sim.plc.mode() == Mode::Run
+                        && self.compiled == Some(self.editor.revision);
+                    let toggle = ui
+                        .add_enabled_ui(running, |ui| {
+                            ui.selectable_label(self.st_show_values, "Valores")
+                                .on_hover_text(
+                                    "Mostrar o valor efetivo ao lado de cada atribuição e condição em RUN",
+                                )
+                        })
+                        .inner;
+                    if toggle.clicked() {
+                        self.st_show_values = !self.st_show_values;
+                    }
                 });
             });
         if !self.st_diagnostics.is_empty() {
@@ -160,13 +813,17 @@ impl Workbench {
                         });
                 });
         }
+        let monitor = self.st_monitor_view();
         let diagnostics = self.st_diagnostics.clone();
         let mut source = std::mem::take(&mut self.st_source);
-        let output = StEditor::new(&mut source)
+        let mut editor = StEditor::new(&mut source)
             .id_salt("project_st")
             .desired_rows(24)
-            .diagnostics(&diagnostics)
-            .show(ui);
+            .diagnostics(&diagnostics);
+        if let Some(monitor) = monitor.as_ref() {
+            editor = editor.monitor(monitor);
+        }
+        let output = editor.show(ui);
         self.st_source = source;
         if output.changed {
             self.apply_st_edit();
@@ -390,6 +1047,133 @@ mod tests {
         render(&mut app, &ctx);
         assert_eq!(app.compiled, Some(initial));
         assert_eq!(app.sim.plc.mode(), Mode::Run);
+        Ok(())
+    }
+
+    #[test]
+    fn st_online_values_follow_scan_and_show_forced_values() -> TestResult {
+        let project = project_with_st(Some(
+            "VAR Lamp : BOOL; END_VAR\nLamp := I0.0;\nIF Lamp THEN\n  Q0.1 := TRUE;\nELSE\n  Q0.1 := FALSE;\nEND_IF;\nQ0.2 := Lamp;",
+        ))?;
+        let mut app = Workbench::new(project)?;
+        let ctx = Context::default();
+        Workbench::configure(&ctx);
+        for _ in 0..2 {
+            render(&mut app, &ctx);
+        }
+        assert!(app.switch_page(Page::St));
+        let input = Address::new(Area::Input, 0);
+        app.sim.input(input, Value::Bool(true))?;
+        app.scan(false);
+        let shapes = render(&mut app, &ctx);
+        assert!(has_text(&shapes, "Valores"));
+        assert!(has_text(&shapes, "Lamp = TRUE"));
+        assert!(has_text(&shapes, "IF = TRUE"));
+        assert!(has_text(&shapes, "Q0.2 = TRUE"));
+        let monitor = app.st_monitor_view().ok_or("monitor in RUN")?;
+        let token = |name: &str, line: u32| {
+            monitor
+                .tokens
+                .iter()
+                .find(|token| token.name == name && token.line == line)
+                .cloned()
+                .ok_or("monitor token")
+        };
+        let lamp = token("Lamp", 2)?;
+        assert_eq!(lamp.value, "TRUE");
+        assert_eq!(lamp.boolean, Some(true));
+        assert!(lamp.forced.is_none());
+        let q02 = token("Q0.2", 8)?;
+        assert_eq!(q02.value, "TRUE");
+        let input_token = token("I0.0", 2)?;
+        assert_eq!(input_token.value, "TRUE");
+        assert_eq!(input_token.boolean, Some(true));
+
+        // The value follows the next scan: input falls, Lamp and Q0.2 go FALSE.
+        app.sim.input(input, Value::Bool(false))?;
+        app.scan(false);
+        let shapes = render(&mut app, &ctx);
+        assert!(has_text(&shapes, "Lamp = FALSE"));
+        assert!(has_text(&shapes, "IF = FALSE"));
+        assert!(has_text(&shapes, "Q0.2 = FALSE"));
+        let monitor = app.st_monitor_view().ok_or("monitor in RUN")?;
+        let q02 = monitor
+            .tokens
+            .iter()
+            .find(|token| token.name == "Q0.2")
+            .ok_or("Q0.2 token")?;
+        assert_eq!(q02.value, "FALSE");
+        assert_eq!(q02.boolean, Some(false));
+        assert!(q02.forced.is_none());
+        let input_token = monitor
+            .tokens
+            .iter()
+            .find(|token| token.name == "I0.0")
+            .ok_or("I0.0 token")?;
+        assert_eq!(input_token.value, "FALSE");
+        assert_eq!(input_token.boolean, Some(false));
+
+        // Forcing Q0.2 wins over the program in the snapshot and marks the line.
+        app.sim
+            .force(Address::new(Area::Output, 2), Some(Value::Bool(true)))?;
+        app.scan(false);
+        let shapes = render(&mut app, &ctx);
+        assert!(has_text(&shapes, "Q0.2 = TRUE · forçado"));
+        assert!(has_text(&shapes, "Lamp = FALSE"));
+        let monitor = app.st_monitor_view().ok_or("monitor in RUN")?;
+        let q02 = monitor
+            .tokens
+            .iter()
+            .find(|token| token.name == "Q0.2")
+            .ok_or("Q0.2 token")?;
+        assert_eq!(q02.value, "TRUE");
+        assert_eq!(q02.boolean, Some(true));
+        assert_eq!(q02.forced.as_deref(), Some("TRUE"));
+
+        // Turning the inline mode off keeps hover data but hides the value column.
+        app.st_show_values = false;
+        let shapes = render(&mut app, &ctx);
+        assert!(!has_text(&shapes, "Q0.2 = TRUE · forçado"));
+        let monitor = app.st_monitor_view().ok_or("monitor in RUN")?;
+        assert!(monitor.lines.is_empty());
+        assert!(!monitor.tokens.is_empty());
+        app.st_show_values = true;
+
+        // An invalid ST draft hides monitoring for the uncompiled text while RUN continues.
+        app.st_source = "Q0.2 := ;".into();
+        app.apply_st_edit();
+        let shapes = render(&mut app, &ctx);
+        assert!(!has_text(&shapes, "Q0.2 = TRUE · forçado"));
+        assert!(app.st_monitor_view().is_none());
+        assert_eq!(app.sim.plc.mode(), Mode::Run);
+
+        // Outside RUN there are no live values.
+        app.st_source = "VAR Lamp : BOOL; END_VAR\nLamp := I0.0;\nQ0.2 := Lamp;".into();
+        app.apply_st_edit();
+        assert!(app.st_monitor_view().is_some());
+        app.mode(Mode::Stop);
+        let shapes = render(&mut app, &ctx);
+        assert!(!has_text(&shapes, "Q0.2 = "));
+        assert!(app.st_monitor_view().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn st_condition_with_comparison_shows_boolean_value() -> TestResult {
+        let project = project_with_st(Some(
+            "VAR Count : INT; END_VAR\nCount := 7;\nIF Count > 5 THEN\n  Q0.1 := TRUE;\nEND_IF;",
+        ))?;
+        let mut app = Workbench::new(project)?;
+        let ctx = Context::default();
+        Workbench::configure(&ctx);
+        for _ in 0..2 {
+            render(&mut app, &ctx);
+        }
+        assert!(app.switch_page(Page::St));
+        app.scan(false);
+        let shapes = render(&mut app, &ctx);
+        assert!(has_text(&shapes, "Count = 7"));
+        assert!(has_text(&shapes, "IF = TRUE"));
         Ok(())
     }
 

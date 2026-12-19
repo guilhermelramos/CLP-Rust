@@ -34,6 +34,49 @@ pub struct StDiagnostic {
     pub severity: StSeverity,
 }
 
+/// A live value for an identifier or address in the ST editor, read from a snapshot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StMonitorToken {
+    /// 1-based logical line in the editor source.
+    pub line: u32,
+    /// 1-based character column where the reference starts.
+    pub column: u32,
+    /// Character length of the reference on the line.
+    pub length: u32,
+    /// Reference text as written in the source (for example `Q0.1` or `Timer.ET`).
+    pub name: String,
+    /// PLC address label shown in the tooltip.
+    pub address: String,
+    /// Effective value text (`TRUE`, `FALSE`, `42`, ...).
+    pub value: String,
+    /// `Some` for boolean values so the value can be coloured green/red.
+    pub boolean: Option<bool>,
+    /// Forced value text when the address is currently forced.
+    pub forced: Option<String>,
+}
+
+/// An inline value shown in the right-hand monitor column of an ST line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StMonitorLine {
+    /// 1-based logical line in the editor source.
+    pub line: u32,
+    /// Summary text such as `Q0.1 = TRUE` or `Start = TRUE · Stop = FALSE`.
+    pub text: String,
+    /// Overall boolean value for colouring the summary, when it has one.
+    pub boolean: Option<bool>,
+    /// At least one referenced address on the line is forced.
+    pub forced: bool,
+}
+
+/// Live values passed to [`StEditor`] while the PLC runs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StMonitor {
+    /// Hoverable references anywhere in the source.
+    pub tokens: Vec<StMonitorToken>,
+    /// One inline summary per assignment or condition line.
+    pub lines: Vec<StMonitorLine>,
+}
+
 impl StDiagnostic {
     pub fn error(line: u32, column: u32, message: impl Into<String>) -> Self {
         Self {
@@ -646,6 +689,61 @@ fn tooltip_entry(
     ui.label(RichText::new(diagnostic.message.as_str()).color(colors.text));
 }
 
+fn value_color(boolean: Option<bool>, colors: &StPalette) -> Color32 {
+    match boolean {
+        Some(true) => colors.string,
+        Some(false) => colors.error,
+        None => colors.text,
+    }
+}
+
+fn value_tooltip(ui: &mut Ui, token: &StMonitorToken, colors: &StPalette) {
+    ui.set_max_width(320.0);
+    ui.label(
+        RichText::new(token.name.as_str())
+            .strong()
+            .monospace()
+            .color(colors.text),
+    );
+    if token.address != token.name {
+        ui.label(
+            RichText::new(token.address.as_str())
+                .monospace()
+                .size(11.5)
+                .color(colors.gutter),
+        );
+    }
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("Valor efetivo:")
+                .size(12.0)
+                .color(colors.gutter),
+        );
+        ui.label(
+            RichText::new(token.value.as_str())
+                .strong()
+                .monospace()
+                .color(value_color(token.boolean, colors)),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Forçado:").size(12.0).color(colors.gutter));
+        match token.forced.as_deref() {
+            Some(forced) => {
+                ui.label(
+                    RichText::new(format!("sim ({forced})"))
+                        .strong()
+                        .monospace()
+                        .color(colors.warning),
+                );
+            }
+            None => {
+                ui.label(RichText::new("não").size(12.0).color(colors.gutter));
+            }
+        }
+    });
+}
+
 /// Output of [`StEditor::show`].
 pub struct StEditorOutput {
     /// The editor interaction response (id, focus, changes).
@@ -654,12 +752,15 @@ pub struct StEditorOutput {
     pub changed: bool,
     /// Screen rectangle of each diagnostic underline, in the same order as the input slice.
     pub diagnostic_spans: Vec<Rect>,
+    /// Screen rectangle of each monitor token, in the same order as `monitor.tokens`.
+    pub monitor_spans: Vec<Rect>,
 }
 
 /// Structured Text code editor with syntax colours, line numbers and diagnostics.
 pub struct StEditor<'a> {
     text: &'a mut String,
     diagnostics: &'a [StDiagnostic],
+    monitor: Option<&'a StMonitor>,
     id_salt: &'static str,
     id: Option<Id>,
     desired_rows: usize,
@@ -673,6 +774,7 @@ impl<'a> StEditor<'a> {
         Self {
             text,
             diagnostics: &[],
+            monitor: None,
             id_salt: "st_editor",
             id: None,
             desired_rows: 24,
@@ -697,6 +799,12 @@ impl<'a> StEditor<'a> {
     /// Diagnostics marked by 1-based line and character column.
     pub fn diagnostics(mut self, diagnostics: &'a [StDiagnostic]) -> Self {
         self.diagnostics = diagnostics;
+        self
+    }
+
+    /// Live values from a snapshot: hover tooltips and the optional inline value column.
+    pub fn monitor(mut self, monitor: &'a StMonitor) -> Self {
+        self.monitor = Some(monitor);
         self
     }
 
@@ -726,6 +834,7 @@ impl<'a> StEditor<'a> {
         let Self {
             text,
             diagnostics,
+            monitor,
             id_salt,
             id,
             desired_rows,
@@ -734,7 +843,9 @@ impl<'a> StEditor<'a> {
             focus,
         } = self;
         let colors = StPalette::for_ui(ui);
+        let app_palette = style::palette(ui);
         let font = FontId::monospace(font_size);
+        let badge_font = FontId::monospace(12.0);
         let index = LineIndex::new(text);
         let resolved = resolve_diagnostics(&index, diagnostics);
         let numbers_width = measure_numbers(ui, index.lines(), &font, colors.gutter);
@@ -748,13 +859,49 @@ impl<'a> StEditor<'a> {
                 *slot = Some(severity);
             }
         }
+        let value_lines = monitor.map_or(&[][..], |monitor| monitor.lines.as_slice());
+        let badge_text = |line: &StMonitorLine| -> String {
+            if line.forced {
+                format!("{} · forçado", line.text)
+            } else {
+                line.text.clone()
+            }
+        };
+        let max_badge_width = value_lines.iter().fold(0.0_f32, |max, line| {
+            let text = badge_text(line);
+            let width = ui.fonts_mut(|fonts| {
+                fonts
+                    .layout_no_wrap(text, badge_font.clone(), colors.text)
+                    .size()
+                    .x
+            });
+            max.max(width)
+        });
+        let available = ui.available_width();
+        let total_width = desired_width.map_or(available, |w| w.min(available));
+        let mut reserve = 0.0_f32;
+        if !value_lines.is_empty() && total_width >= 300.0 {
+            let wanted = (max_badge_width + 30.0).min(total_width * 0.45);
+            if total_width - wanted >= 120.0 {
+                reserve = wanted;
+            }
+        }
+        let text_width = (total_width - reserve).max(1.0);
+        let mut line_badges: Vec<Option<&StMonitorLine>> = vec![None; index.lines()];
+        if reserve > 0.0 {
+            for line in value_lines {
+                if let Some(slot) =
+                    line_badges.get_mut((line.line.max(1) as usize).saturating_sub(1))
+                {
+                    *slot = Some(line);
+                }
+            }
+        }
 
         ScrollArea::vertical()
             .id_salt(("st_editor_scroll", id_salt))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let available = ui.available_width();
-                let width = desired_width.map_or(available, |w| w.min(available));
                 let mut layouter =
                     |ui: &Ui, buf: &dyn TextBuffer, wrap_width: f32| -> Arc<egui::Galley> {
                         let mut job = syntax_job(buf.as_str(), &colors, font.clone());
@@ -764,7 +911,7 @@ impl<'a> StEditor<'a> {
                 let output = TextEdit::multiline(text)
                     .code_editor()
                     .desired_rows(desired_rows)
-                    .desired_width(width)
+                    .desired_width(text_width)
                     .margin(Margin {
                         left: left_margin,
                         right: 10,
@@ -796,6 +943,16 @@ impl<'a> StEditor<'a> {
                         Stroke::new(1.0, colors.divider),
                     );
                 }
+                let value_column_left = frame_rect.right() + 8.0;
+                if reserve > 0.0 && line_bottom > line_top {
+                    painter.line_segment(
+                        [
+                            pos2(value_column_left - 5.0, line_top),
+                            pos2(value_column_left - 5.0, line_bottom),
+                        ],
+                        Stroke::new(1.0, colors.divider),
+                    );
+                }
 
                 let mut markers = Vec::new();
                 let mut line0 = 0usize;
@@ -817,6 +974,55 @@ impl<'a> StEditor<'a> {
                         continue;
                     }
                     let y = row_rect.center().y;
+                    if reserve > 0.0
+                        && let Some(hint) = line_badges.get(line0).copied().flatten()
+                    {
+                        let text = badge_text(hint);
+                        let color = match hint.boolean {
+                            Some(true) => colors.string,
+                            Some(false) => colors.error,
+                            None => colors.text,
+                        };
+                        let background = match hint.boolean {
+                            Some(true) => app_palette.live.gamma_multiply(0.16),
+                            Some(false) => app_palette.red.gamma_multiply(0.14),
+                            None => app_palette.blue.gamma_multiply(0.10),
+                        };
+                        let column_right =
+                            (frame_rect.right() + reserve - 8.0).min(viewport_clip.right());
+                        if column_right > value_column_left + 16.0 {
+                            let text_width = ui.fonts_mut(|fonts| {
+                                fonts
+                                    .layout_no_wrap(text.clone(), badge_font.clone(), color)
+                                    .size()
+                                    .x
+                            });
+                            let chip_width =
+                                (text_width + 12.0).min(column_right - value_column_left);
+                            let chip = Rect::from_min_size(
+                                pos2(value_column_left, y - 9.0),
+                                vec2(chip_width.max(20.0), 18.0),
+                            );
+                            let chip_painter =
+                                painter.with_clip_rect(chip.intersect(viewport_clip));
+                            chip_painter.rect_filled(chip, 4.0, background);
+                            if hint.forced {
+                                chip_painter.rect_stroke(
+                                    chip,
+                                    4.0,
+                                    Stroke::new(1.2, colors.warning),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            chip_painter.text(
+                                pos2(chip.left() + 6.0, y),
+                                Align2::LEFT_CENTER,
+                                text,
+                                badge_font.clone(),
+                                color,
+                            );
+                        }
+                    }
                     let severity = line_severity.get(line0).copied().flatten();
                     let number_color =
                         severity.map_or(colors.gutter, |value| severity_color(value, &colors));
@@ -858,6 +1064,40 @@ impl<'a> StEditor<'a> {
                         vec2(width.max(6.0), (start.max.y - start.min.y).max(1.0)),
                     );
                     diagnostic_spans.push(rect);
+                }
+
+                let mut monitor_spans = Vec::new();
+                if let Some(monitor) = monitor {
+                    for (idx, token) in monitor.tokens.iter().enumerate() {
+                        let line0 = (token.line.max(1) as usize) - 1;
+                        let col0 = (token.column.max(1) as usize) - 1;
+                        let start_char = index.char_index(line0, col0);
+                        let end_char = start_char.saturating_add(token.length.max(1) as usize);
+                        let start = galley.pos_from_cursor(CCursor::new(start_char));
+                        let end = galley.pos_from_cursor(CCursor::new(end_char));
+                        let same_row = (end.min.y - start.min.y).abs() < 0.5;
+                        let width = if same_row && end.min.x > start.min.x {
+                            end.min.x - start.min.x
+                        } else {
+                            font_size * 0.6
+                        };
+                        let rect = Rect::from_min_size(
+                            pos2(origin.x + start.min.x, origin.y + start.min.y),
+                            vec2(width.max(4.0), (start.max.y - start.min.y).max(1.0)),
+                        );
+                        monitor_spans.push(rect);
+                        let hit = Rect::from_min_max(
+                            pos2(rect.left() - 1.0, rect.top()),
+                            pos2(rect.right() + 1.0, rect.bottom()),
+                        )
+                        .intersect(viewport_clip);
+                        if hit.width() <= 0.0 || hit.height() <= 0.0 {
+                            continue;
+                        }
+                        let response =
+                            ui.interact(hit, text_id.with(("st_value", idx)), Sense::hover());
+                        response.on_hover_ui(|ui| value_tooltip(ui, token, &colors));
+                    }
                 }
 
                 for (entry_idx, entry) in resolved.iter().enumerate() {
@@ -913,6 +1153,7 @@ impl<'a> StEditor<'a> {
                     response: output.response.response.clone(),
                     changed: output.response.changed(),
                     diagnostic_spans,
+                    monitor_spans,
                 }
             })
             .inner
@@ -1333,6 +1574,134 @@ mod tests {
         assert!(texts(&shapes).iter().any(|text| text == "1"));
         assert!(edition.diagnostic_spans.is_empty());
         assert!(circles(&shapes).is_empty());
+        Ok(())
+    }
+
+    fn text_color(shape: &Shape, needle: &str) -> Option<Color32> {
+        match shape {
+            Shape::Text(text) if text.galley.text() == needle => text
+                .galley
+                .job
+                .sections
+                .first()
+                .map(|section| section.format.color),
+            Shape::Vec(list) => list.iter().find_map(|inner| text_color(inner, needle)),
+            _ => None,
+        }
+    }
+
+    fn color_of(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Color32> {
+        shapes
+            .iter()
+            .find_map(|clipped| text_color(&clipped.shape, needle))
+    }
+
+    #[test]
+    fn monitor_shows_inline_values_with_colours_and_hover_tooltip() -> TestResult {
+        let ctx = Context::default();
+        style::configure(&ctx);
+        ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
+        let mut source = "IF Start THEN\n  Lamp := Stop;\nEND_IF;".to_owned();
+        let monitor = StMonitor {
+            tokens: vec![
+                StMonitorToken {
+                    line: 1,
+                    column: 4,
+                    length: 5,
+                    name: "Start".into(),
+                    address: "I0.0".into(),
+                    value: "FALSE".into(),
+                    boolean: Some(false),
+                    forced: None,
+                },
+                StMonitorToken {
+                    line: 2,
+                    column: 3,
+                    length: 4,
+                    name: "Lamp".into(),
+                    address: "Q0.1".into(),
+                    value: "TRUE".into(),
+                    boolean: Some(true),
+                    forced: Some("TRUE".into()),
+                },
+            ],
+            lines: vec![
+                StMonitorLine {
+                    line: 1,
+                    text: "IF = FALSE".into(),
+                    boolean: Some(false),
+                    forced: false,
+                },
+                StMonitorLine {
+                    line: 2,
+                    text: "Lamp = TRUE".into(),
+                    boolean: Some(true),
+                    forced: true,
+                },
+            ],
+        };
+        let render =
+            |ctx: &Context, source: &mut String, events: Vec<Event>, monitor: &StMonitor| {
+                let mut raw = viewport(900.0, 400.0);
+                raw.events = events;
+                let mut result = None;
+                let mut output = ctx.run_ui(raw, |ui| {
+                    result = Some(
+                        StEditor::new(source)
+                            .id_salt("monitor_test")
+                            .desired_rows(6)
+                            .desired_width(820.0)
+                            .monitor(monitor)
+                            .show(ui),
+                    );
+                });
+                output.textures_delta.clear();
+                (output.shapes, result)
+            };
+        let (shapes, result) = render(&ctx, &mut source, vec![], &monitor);
+        let edition = result.ok_or("editor output")?;
+        assert_eq!(edition.monitor_spans.len(), 2);
+        assert!(has_text(&shapes, "IF = FALSE"));
+        assert!(has_text(&shapes, "Lamp = TRUE · forçado"));
+        let palette = StPalette::from_palette(style::LIGHT);
+        assert_eq!(color_of(&shapes, "IF = FALSE"), Some(palette.error));
+        assert_eq!(
+            color_of(&shapes, "Lamp = TRUE · forçado"),
+            Some(palette.string)
+        );
+
+        // Hovering Start shows the effective FALSE value and that it is not forced.
+        let start = edition.monitor_spans[0].center();
+        let _ = render(
+            &ctx,
+            &mut source,
+            vec![Event::PointerMoved(start)],
+            &monitor,
+        );
+        let _ = render(
+            &ctx,
+            &mut source,
+            vec![Event::PointerMoved(start)],
+            &monitor,
+        );
+        let (shapes, _) = render(&ctx, &mut source, vec![], &monitor);
+        let shown = texts(&shapes);
+        assert!(shown.iter().any(|text| text.contains("Valor efetivo:")));
+        assert!(shown.iter().any(|text| text.contains("FALSE")));
+        assert!(shown.iter().any(|text| text.contains("Forçado:")));
+        assert!(shown.iter().any(|text| text == "não"), "shown: {shown:?}");
+
+        // Hovering the forced Lamp shows the effective value and the forced value.
+        let lamp = edition.monitor_spans[1].center();
+        let _ = render(&ctx, &mut source, vec![Event::PointerMoved(lamp)], &monitor);
+        let _ = render(&ctx, &mut source, vec![Event::PointerMoved(lamp)], &monitor);
+        let (shapes, _) = render(&ctx, &mut source, vec![], &monitor);
+        let shown = texts(&shapes);
+        assert!(
+            shown.iter().any(|text| text == "sim (TRUE)"),
+            "shown: {shown:?}"
+        );
+        assert!(shown.iter().any(|text| text == "Q0.1"), "shown: {shown:?}");
         Ok(())
     }
 
