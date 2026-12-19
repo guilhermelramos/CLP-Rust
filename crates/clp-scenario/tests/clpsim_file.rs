@@ -77,7 +77,7 @@ fn rich_project_round_trips_through_clpsim_and_keeps_every_field() -> Result {
     project.save(&path)?;
     assert_eq!(Project::load(&path)?, project);
     let saved = fs::read_to_string(&path)?;
-    assert!(saved.contains("format_version: 1"));
+    assert!(saved.contains(&format!("format_version: {CLPSIM_FORMAT_VERSION}")));
 
     // Without ST the optional field disappears from the file and stays absent.
     let mut no_st = project.clone();
@@ -130,7 +130,11 @@ fn legacy_ron_examples_migrate_to_clpsim_without_losing_data() -> Result {
             path.display()
         );
         let text = project.to_clpsim()?;
-        assert!(text.contains("format_version: 1"), "{}", path.display());
+        assert!(
+            text.contains(&format!("format_version: {CLPSIM_FORMAT_VERSION}")),
+            "{}",
+            path.display()
+        );
         assert_eq!(Project::parse_clpsim(&text)?, project, "{}", path.display());
         let out = dir.path().join(
             path.file_stem()
@@ -170,17 +174,18 @@ fn clpsim_rejects_corrupt_and_future_files_with_clear_errors() -> Result {
     check("isto", &["estrutura"])?;
     let truncated = &text[..text.len() / 2];
     check(truncated, &["Projeto .clpsim inválido: "])?;
-    let future = text.replace("format_version: 1", "format_version: 99");
+    let version = format!("format_version: {CLPSIM_FORMAT_VERSION}");
+    let future = text.replace(&version, "format_version: 99");
     check(
         &future,
-        &["format_version 99", "mais novo", "versão atual 1"],
+        &["format_version 99", "mais novo", "versão atual 2"],
     )?;
-    let zero = text.replace("format_version: 1", "format_version: 0");
+    let zero = text.replace(&version, "format_version: 0");
     check(&zero, &["format_version 0", "não é suportado"])?;
-    let not_number = text.replace("format_version: 1", "format_version: \"um\"");
+    let not_number = text.replace(&version, "format_version: \"um\"");
     check(&not_number, &["format_version", "número inteiro positivo"])?;
     check("(format_version: 1,)", &["falta o campo 'project'"])?;
-    let extra = text.replacen("format_version: 1,", "format_version: 1, extra: 2,", 1);
+    let extra = text.replacen(&format!("{version},"), &format!("{version}, extra: 2,"), 1);
     check(&extra, &["campo desconhecido 'extra'"])?;
     let bad_project = text.replacen("active: 0,", "active: 0, extra: 2,", 1);
     if bad_project != text {

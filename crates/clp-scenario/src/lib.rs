@@ -23,7 +23,7 @@ pub use clp_plant::{
     ContactForm, FREE, FieldDevice, IoElement, IoKind, IoPanel, TerminalFault, TerminalStripState,
     TerminalView,
 };
-use clp_plant::{Engine, Fault, Interlock, Variation};
+use clp_plant::{Direction, Engine, Fault, Interlock, Variation};
 use clp_profiles::Profile;
 pub use runner::*;
 pub use schematic::{
@@ -33,7 +33,7 @@ pub use schematic::{
 use serde::{Deserialize, Serialize};
 pub use simulation::*;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -73,7 +73,85 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Version written in `.clpsim` project files and accepted by [`Project::parse_clpsim`].
-pub const CLPSIM_FORMAT_VERSION: u32 = 1;
+/// Version 1 stored normally closed control events as electrical levels; version 2 stores the
+/// device position (`true` = operated), so version 1 files are migrated on load.
+pub const CLPSIM_FORMAT_VERSION: u32 = 2;
+const CLPSIM_LEGACY_VERSION: u32 = 1;
+
+/// Flips boolean `set` events that target normally closed field contacts. Legacy project files
+/// (`.clpsim` version 1 and bare RON) store those events as the electrical level; current
+/// projects store the device position. This conversion is its own inverse.
+fn flip_normally_closed_controls(project: &mut Project) {
+    let panel = project.panel.clone();
+    let wiring = project.wiring.clone();
+    let profile = project.profile.clone();
+    let tags = project.tags.clone();
+    let udts = project.udts.clone();
+    for scenario in &mut project.scenarios {
+        let engine = if scenario.plant == FREE {
+            match &panel {
+                Some(panel) => {
+                    Engine::free(panel, scenario.seed, scenario.step_ms, scenario.variation)
+                }
+                None => continue,
+            }
+        } else {
+            Engine::builtin(
+                &scenario.plant,
+                scenario.seed,
+                scenario.step_ms,
+                scenario.variation,
+            )
+        };
+        let Ok(engine) = engine else { continue };
+        let state = engine.terminal_state();
+        let normally_closed: BTreeSet<String> = state
+            .terminals
+            .iter()
+            .filter(|terminal| {
+                terminal.direction == Direction::Control
+                    && terminal.contact == ContactForm::NormallyClosed
+            })
+            .map(|terminal| terminal.port.clone())
+            .collect();
+        if normally_closed.is_empty() {
+            continue;
+        }
+        let mut addresses = BTreeSet::new();
+        for port in &normally_closed {
+            let token = wiring.get(port).or_else(|| scenario.wiring.get(port));
+            if let Some(token) = token
+                && let Ok(address) = clp_ladder::resolve_typed(&profile, &tags, &udts, token)
+            {
+                addresses.insert(address);
+            }
+        }
+        let ports: BTreeSet<String> = engine
+            .ports()
+            .iter()
+            .map(|port| port.name.to_owned())
+            .collect();
+        for event in &mut scenario.events {
+            if event.action != Action::Set {
+                continue;
+            }
+            let Some(Scalar::Boolean(value)) = event.value else {
+                continue;
+            };
+            let is_normally_closed = if normally_closed.contains(&event.target) {
+                true
+            } else if ports.contains(&event.target) {
+                false
+            } else {
+                clp_ladder::resolve_typed(&profile, &tags, &udts, &event.target)
+                    .is_ok_and(|address| addresses.contains(&address))
+            };
+            if is_normally_closed {
+                event.value = Some(Scalar::Boolean(!value));
+            }
+        }
+    }
+}
 
 #[derive(Serialize)]
 struct ClpsimOut<'a> {
@@ -512,9 +590,12 @@ impl Project {
         let program = Diagram::parse_for_profile(&source, &profile)?;
         Ok(Self::from_scenario(scenario, profile, program))
     }
+    /// Reads a bare RON project (the legacy format). Its normally closed control events store
+    /// the electrical level, so they are migrated to device positions on load.
     pub fn parse_ron(source: &str) -> Result<Self> {
-        let project: Self =
+        let mut project: Self =
             ron::from_str(source).map_err(|e| Error::Project(ron_error::describe(source, &e)))?;
+        flip_normally_closed_controls(&mut project);
         project.validate()
     }
 
@@ -548,7 +629,7 @@ impl Project {
                 "format_version {version} é mais novo que o suportado (versão atual {CLPSIM_FORMAT_VERSION}); atualize o clpsim para abrir este projeto"
             )));
         }
-        if version != CLPSIM_FORMAT_VERSION {
+        if version != CLPSIM_LEGACY_VERSION && version != CLPSIM_FORMAT_VERSION {
             return Err(Error::Clpsim(format!(
                 "format_version {version} não é suportado (versão atual {CLPSIM_FORMAT_VERSION})"
             )));
@@ -557,12 +638,15 @@ impl Project {
             ron::from_str(source).map_err(|e| Error::Clpsim(ron_error::describe(source, &e)))?;
         let ClpsimIn {
             format_version,
-            project,
+            mut project,
         } = file;
         if format_version != version {
             return Err(Error::Clpsim(format!(
                 "format_version {format_version} não confere com a versão lida ({version})"
             )));
+        }
+        if version == CLPSIM_LEGACY_VERSION {
+            flip_normally_closed_controls(&mut project);
         }
         project.validate()
     }
@@ -594,8 +678,12 @@ impl Project {
         Ok(self)
     }
 
+    /// Serializes bare RON with the legacy electrical-level encoding for normally closed
+    /// control events, so older readers of the RON format keep the same meaning.
     pub fn to_ron(&self) -> Result<String> {
-        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default().new_line("\n"))
+        let mut legacy = self.clone();
+        flip_normally_closed_controls(&mut legacy);
+        ron::ser::to_string_pretty(&legacy, ron::ser::PrettyConfig::default().new_line("\n"))
             .map_err(|e| Error::Project(e.to_string()))
     }
 
