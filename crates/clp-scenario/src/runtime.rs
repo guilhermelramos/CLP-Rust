@@ -6,7 +6,7 @@
 //! an internal three-slot buffer whose slots have exclusive ownership, so the
 //! reader and the worker never contend for the same `Mutex`. The wasm build
 //! keeps using [`Simulation`] synchronously.
-use super::{Error, Event, Project, Result, Simulation};
+use super::{DiagnosticSnapshot, Error, Event, Project, Result, Simulation};
 mod backend;
 #[cfg(feature = "modbus-backend")]
 mod modbus;
@@ -99,6 +99,9 @@ pub struct FrameSnapshot {
     pub controls: Signals,
     /// Injected plant faults.
     pub faults: BTreeMap<String, Fault>,
+    /// Snapshot of the CPU diagnostic circular buffer (oldest first). Read
+    /// from the published frame without waiting for or locking the engine.
+    pub diagnostics: DiagnosticSnapshot,
 }
 
 impl FrameSnapshot {
@@ -128,6 +131,7 @@ impl FrameSnapshot {
             controls: sim.plant.controls().clone(),
             faults: sim.plant.faults().clone(),
             snapshot,
+            diagnostics: sim.diagnostics(),
         }
     }
 
@@ -149,6 +153,11 @@ impl FrameSnapshot {
 
     pub fn active_forces(&self) -> Vec<(Address, Value)> {
         self.snapshot.active_forces()
+    }
+
+    /// Diagnostic events carried by this frame, oldest first.
+    pub fn diagnostic_events(&self) -> impl Iterator<Item = &super::CpuEvent> {
+        self.diagnostics.iter()
     }
 
     pub fn forced_count(&self) -> usize {

@@ -916,10 +916,9 @@ impl Workbench {
             }
             if !self.program_compiles() {
                 self.edit_rejected = Some(self.editor.revision);
-                self.log(
-                    "Programa com erros: o CLP continua com o último programa válido.",
-                    false,
-                );
+                let reason = "Programa com erros: o CLP continua com o último programa válido.";
+                self.sim.record_hot_swap_refused(reason);
+                self.log(reason, false);
                 return;
             }
             if self.try_hot_swap() {
@@ -968,7 +967,7 @@ impl Workbench {
     fn pause(&mut self) {
         self.playing = false;
         self.slow_auto = false;
-        self.sim.plc.pause();
+        self.sim.pause();
         self.log("Execução pausada", false);
     }
 

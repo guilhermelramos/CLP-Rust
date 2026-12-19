@@ -537,6 +537,7 @@ dependencies = [
  "clp-profiles",
  "clp-st",
  "crossbeam-channel",
+ "proptest",
  "ron",
  "roxmltree",
  "serde",

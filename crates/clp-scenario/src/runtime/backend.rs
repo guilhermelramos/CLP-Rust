@@ -77,7 +77,7 @@ impl PlcRuntimeBackend for EmbeddedRustBackend {
     }
 
     fn pause(&mut self) {
-        self.sim.plc.pause();
+        self.sim.pause();
     }
 
     fn paused(&self) -> bool {
