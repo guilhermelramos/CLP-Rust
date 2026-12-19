@@ -852,6 +852,7 @@ impl Workbench {
     /// scan open, or a fault hunt is active.
     fn can_online_edit(&self) -> bool {
         self.sim.plc.mode() == Mode::Run
+            && !self.sim.plc.paused()
             && !self.slow_scan
             && !self.sim.plc.phase_active()
             && self.hunt.active.is_none()
