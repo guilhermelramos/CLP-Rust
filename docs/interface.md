@@ -149,6 +149,12 @@ No topo, a faixa do barramento **+24 V** acende em âmbar quando a fonte está e
 
 Nas entradas, os botões **NA** e **NF** mudam o contato físico do borne: em botoeiras, emergência e sensores PNP/NPN isso inverte o campo elétrico e a leitura no próximo scan (um contato NF em repouso fica fechado e em 24 V; acionado, abre e cai a 0 V). O menu **Falha do borne** injeta **Fio rompido**, **Curto a 24 V** ou **Sensor travado** nas entradas (nas saídas, **Fio rompido** e **Curto a 24 V**); **Normal** retira a falha. Cada injeção ou retirada entra no painel **Eventos** e a falha ativa aparece em vermelho no cartão e na barra de estado. Durante o **Caça-falhas**, o painel mostra apenas o aviso de que a falha oculta está protegida, como o painel Falhas.
 
+## Árvore de POUs
+
+O painel **Árvore de POUs** mostra a organização do projeto aberto usando `Project::all_pous()`: o programa principal `Main` (Ladder ou Texto Estruturado), uma eventual entrada `Main_ST` quando o projeto tem Ladder e ST no programa principal, os blocos de função (`FB`) e as funções (`FC`) do usuário. Abra por **Exibir → Painéis → Árvore de POUs** ou por `Ctrl+K` (*Painel: Árvore de POUs*). Como a Visão elétrica e os Bornes 24 V, o painel nasce oculto e é acoplável.
+
+Cada POU aparece com o tipo (`PROGRAM`, `FB` ou `FC`), a linguagem do corpo e, ao abrir os detalhes, o comentário, a interface declarada por seção (`VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT`, `VAR`, `VAR_TEMP`) com tipo e valor inicial, o resumo do corpo e as chamadas Ladder `USE` (instância e tipo do bloco) e `FC`. Blocos de função mostram também as instâncias compiladas no projeto (`U1 · DB1`, com a contagem de campos, timers e contadores). Clique no nome para recolher ou abrir os detalhes; em `Main`/`Main_ST`, **Abrir no editor** leva à página correspondente. O painel é só de leitura: a edição de POUs do usuário fica no arquivo `.clpsim` e no modelo do projeto, e um projeto sem POUs do usuário mostra apenas o programa principal com uma nota explicativa.
+
 ## Modo da interface: Educativo ou Industrial
 
 A primeira vez que o app abre ele pergunta como você quer começar; a escolha fica guardada e muda a qualquer hora em **Exibir → Modo da interface** ou por `Ctrl+K` (*Modo Educativo*, *Modo Industrial*). Os dois modos têm os mesmos comandos, painéis, atalhos e programas; muda só o quanto a tela explica.

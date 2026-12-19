@@ -527,6 +527,13 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
         ),
         item(
             "Visão",
+            "Painel: Árvore de POUs",
+            "",
+            "pou arvore programa bloco funcao fb fc interface main chamadas instancias",
+            CommandAction::Panel(Pane::Pous),
+        ),
+        item(
+            "Visão",
             "Restaurar layout padrão dos painéis",
             "",
             "layout paineis restaurar padrao resetar docas",
