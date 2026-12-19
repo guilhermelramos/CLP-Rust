@@ -1,7 +1,8 @@
 //! Versioned student progress: lessons/challenges by stable id, attempts,
-//! best result, completion dates and hints used, with legacy migration and
-//! local storage behind a small trait.
+//! best result, completion dates and hints used, with legacy migration,
+//! F5 report converters and local storage behind a small trait.
 use super::challenge::{CHALLENGES, Outcome};
+use super::lesson::LessonReport;
 use super::runner::Report;
 use super::{Error, LESSONS, Result};
 use serde::{Deserialize, Serialize};
@@ -61,6 +62,16 @@ impl AttemptResult {
             stars: outcome.stars.min(3),
             checks_passed: to_u32(checks_passed),
             checks_total: to_u32(checks_total),
+        }
+    }
+
+    /// Summary of a declarative F5 lesson validation [`LessonReport`].
+    pub fn from_lesson_report(report: &LessonReport) -> Self {
+        Self {
+            passed: report.passed(),
+            stars: report.stars.min(3),
+            checks_passed: report.checks_passed,
+            checks_total: report.checks_total,
         }
     }
 
@@ -494,6 +505,21 @@ impl StudentProgress {
             lesson_id,
             AttemptResult::from_report(report, stars),
             hints_used,
+            at_ms,
+        )
+    }
+
+    /// Records one `Validar Solução` attempt from a declarative F5 lesson report.
+    pub fn record_lesson_validation(
+        &mut self,
+        lesson_id: &str,
+        report: &LessonReport,
+        at_ms: u64,
+    ) -> Result<bool> {
+        self.record_lesson_attempt(
+            lesson_id,
+            AttemptResult::from_lesson_report(report),
+            report.hints_used,
             at_ms,
         )
     }

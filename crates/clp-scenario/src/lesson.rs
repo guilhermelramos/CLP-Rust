@@ -394,6 +394,60 @@ pub struct CompiledScenario {
     pub duration_ms: u64,
 }
 
+/// Result of one test scenario validated on the virtual clock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScenarioResult {
+    pub nome: String,
+    pub passed: bool,
+    /// Pedagogical failure message from the lesson; `None` when the scenario passed.
+    pub falha_msg: Option<String>,
+    /// Percentage of assertions passed in this scenario (0..=100).
+    pub nota: u8,
+    pub checks_passed: u32,
+    pub checks_total: u32,
+    /// Virtual time of the first failed assertion, when one failed.
+    pub failed_at_ms: Option<u64>,
+    /// Values observed by the failed assertions.
+    pub observed: Vec<String>,
+}
+
+/// Result of running every test scenario of a lesson against a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LessonReport {
+    pub lesson_id: String,
+    pub scenarios: Vec<ScenarioResult>,
+    /// 0 when any scenario fails; otherwise 3 without hints, 2 with one hint, 1 with two or more.
+    pub stars: u8,
+    pub hints_used: u32,
+    pub checks_passed: u32,
+    pub checks_total: u32,
+    /// First compilation/execution error when a scenario could not run.
+    pub error: Option<String>,
+    pub feedback: String,
+}
+
+impl LessonReport {
+    /// True when every test scenario ran and all assertions passed.
+    pub fn passed(&self) -> bool {
+        self.error.is_none()
+            && !self.scenarios.is_empty()
+            && self.checks_total > 0
+            && self.scenarios.iter().all(|scenario| scenario.passed)
+    }
+
+    /// Number of test scenarios that passed.
+    pub fn completed(&self) -> usize {
+        self.scenarios
+            .iter()
+            .filter(|scenario| scenario.passed)
+            .count()
+    }
+}
+
+fn to_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
 impl TestScenario {
     /// Checks and compiles the step list, resolving fault targets against `base` when present.
     fn compile_steps(&self, base: Option<&Project>) -> Result<CompiledScenario> {
@@ -1198,6 +1252,164 @@ impl LessonSpec {
             .dicas
             .get(level.min(self.teoria.dicas.len().saturating_sub(1)))
             .map(String::as_str)
+    }
+
+    /// The `Validar Solução` engine: runs every test scenario on the virtual
+    /// clock against `project` and returns a result per scenario.
+    pub fn validate_solution(&self, project: &Project) -> Result<LessonReport> {
+        self.validate_solution_with_hints(project, 0)
+    }
+
+    /// Same as [`Self::validate_solution`], counting `hints_used` in the stars.
+    pub fn validate_solution_with_hints(
+        &self,
+        project: &Project,
+        hints_used: u32,
+    ) -> Result<LessonReport> {
+        let base = self.starter()?;
+        let base_scenario = base.scenario()?.clone();
+        let student = project.scenario()?;
+        if student.plant != self.meta.planta {
+            return Err(Error::Invalid(format!(
+                "Este projeto usa a planta '{}', mas a aula é da planta '{}'",
+                student.plant, self.meta.planta
+            )));
+        }
+        let mut scenarios = Vec::new();
+        let mut error: Option<String> = None;
+        for test in &self.cenarios_teste {
+            let compiled = test.compile(&base)?;
+            let (events, assertions) = if project.profile == base.profile {
+                (compiled.events, compiled.assertions)
+            } else {
+                let mut carrier = base.clone();
+                carrier.program = clp_ladder::Diagram::default();
+                carrier.st = None;
+                carrier.scenarios[0].duration_ms = compiled.duration_ms;
+                carrier.scenarios[0].events = compiled.events;
+                carrier.scenarios[0].assertions = compiled.assertions;
+                let converted = carrier.converted(project.profile.clone())?;
+                let scenario = converted.scenario()?;
+                (scenario.events.clone(), scenario.assertions.clone())
+            };
+            let scenario = Scenario {
+                name: test.nome.clone(),
+                description: test.falha_msg.clone(),
+                profile: student.profile.clone(),
+                plant: base_scenario.plant.clone(),
+                seed: base_scenario.seed,
+                program: base_scenario.program.clone(),
+                wiring: project.wiring.clone(),
+                duration_ms: compiled.duration_ms,
+                scan_ms: base_scenario.scan_ms,
+                step_ms: base_scenario.step_ms,
+                tags: project.tags.clone(),
+                retain: Vec::new(),
+                variation: base_scenario.variation,
+                interlocks: base_scenario.interlocks.clone(),
+                events,
+                assertions,
+            };
+            let mut hidden = project.clone();
+            hidden.panel.clone_from(&base.panel);
+            hidden.scenarios = vec![scenario];
+            hidden.active = 0;
+            match crate::verify(&hidden) {
+                Ok(report) => {
+                    let total = report.checks.len();
+                    let passed_count = report.checks.iter().filter(|check| check.passed).count();
+                    let passed = total > 0 && report.passed();
+                    let failed_at_ms = report
+                        .checks
+                        .iter()
+                        .filter(|check| !check.passed)
+                        .map(|check| check.time_ms)
+                        .min();
+                    let observed = report
+                        .checks
+                        .iter()
+                        .filter(|check| !check.passed)
+                        .flat_map(|check| check.observed.iter().cloned())
+                        .collect();
+                    let nota = ((passed_count * 100 + total / 2)
+                        .checked_div(total)
+                        .unwrap_or(0))
+                    .min(100) as u8;
+                    scenarios.push(ScenarioResult {
+                        nome: test.nome.clone(),
+                        passed,
+                        falha_msg: (!passed).then(|| test.falha_msg.clone()),
+                        nota,
+                        checks_passed: to_u32(passed_count),
+                        checks_total: to_u32(total),
+                        failed_at_ms,
+                        observed,
+                    });
+                }
+                Err(err) => {
+                    let message = err.to_string();
+                    if error.is_none() {
+                        error = Some(message.clone());
+                    }
+                    scenarios.push(ScenarioResult {
+                        nome: test.nome.clone(),
+                        passed: false,
+                        falha_msg: Some(test.falha_msg.clone()),
+                        nota: 0,
+                        checks_passed: 0,
+                        checks_total: 0,
+                        failed_at_ms: None,
+                        observed: vec![message],
+                    });
+                }
+            }
+        }
+        let checks_passed = scenarios
+            .iter()
+            .map(|scenario| scenario.checks_passed)
+            .sum();
+        let checks_total = scenarios.iter().map(|scenario| scenario.checks_total).sum();
+        let passed = error.is_none()
+            && !scenarios.is_empty()
+            && checks_total > 0
+            && scenarios.iter().all(|scenario| scenario.passed);
+        let stars = if !passed {
+            0
+        } else {
+            match hints_used {
+                0 => 3,
+                1 => 2,
+                _ => 1,
+            }
+        };
+        let feedback = if let Some(message) = &error {
+            format!("Não foi possível validar: {message}")
+        } else if passed {
+            format!(
+                "{} de {} cenários atendidos · {} de 3 estrelas.",
+                scenarios.len(),
+                scenarios.len(),
+                stars
+            )
+        } else {
+            let done = scenarios.iter().filter(|scenario| scenario.passed).count();
+            let first = scenarios
+                .iter()
+                .find(|scenario| !scenario.passed)
+                .and_then(|scenario| scenario.falha_msg.clone())
+                .unwrap_or_default();
+            format!("{done}/{} cenários atendidos. {first}", scenarios.len())
+        };
+        Ok(LessonReport {
+            lesson_id: self.meta.id.clone(),
+            scenarios,
+            stars,
+            hints_used,
+            checks_passed,
+            checks_total,
+            error,
+            feedback,
+        })
     }
 }
 

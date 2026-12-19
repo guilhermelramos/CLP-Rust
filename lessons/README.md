@@ -61,3 +61,16 @@ passos = [
   - Asserções: `assercao = "expressao"` com `expr` (linguagem de asserções do runner), `tipo` (`at`, `always`, `by`), `em_ms`/`at_ms`, `mensagem` e `dicas`; ou `assercao = "saida_igual"` com `alvo` e `esperado` (booleano, inteiro ou real). Sem `tipo`/`em_ms`, a asserção vale no instante acumulado pelos passos anteriores.
 
 Os arquivos convertidos ficam em `lessons/converted/guided/` (18 aulas), `lessons/converted/challenges/` (8 desafios) e `lessons/converted/mini/` (15 mini-aulas por planta). A trilha nova fica na raiz de `lessons/`.
+
+## Validar Solução
+
+O motor de avaliação vive em `clp_scenario::lesson` e roda cada cenário de teste no relógio virtual, reutilizando `verify`, sem relógio do sistema:
+
+```rust
+let spec = clp_scenario::lesson::find("motor").unwrap().spec()?;
+let report = spec.validate_solution(&student_project)?;
+// ou, contando as dicas pedidas para as estrelas:
+let report = spec.validate_solution_with_hints(&student_project, hints_used)?;
+```
+
+`LessonReport` traz `lesson_id`, `scenarios` (um `ScenarioResult` por cenário), `stars` (0..=3), `hints_used`, `checks_passed`, `checks_total`, `error` e `feedback`. Cada `ScenarioResult` tem `nome`, `passed`, `falha_msg` (`Some` só quando falha, com a `falha_msg` do cenário), `nota` (0..=100, porcentagem de asserções atendidas), `checks_passed`, `checks_total`, `failed_at_ms` e `observed` (valores observados pelas asserções que falharam). A planta deve ser a mesma da aula; erro de compilação/fiação vira `error` no relatório e reprova todos os cenários, sem pânico. Se o projeto do aluno foi convertido para outro perfil, os cenários de teste também são convertidos para o mesmo dialeto antes de rodar. `AttemptResult::from_lesson_report(&report)` e `StudentProgress::record_lesson_validation(id, &report, at_ms)` conectam o resultado ao progresso versionado do aluno (chaves `String`).
