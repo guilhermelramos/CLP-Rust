@@ -114,6 +114,7 @@ impl Scene<'_> {
                 Fault::BrokenWire => self.broken_wire(x, y),
                 Fault::StuckLow => self.padlock(x, y, Some(if analog { "mín" } else { "0" })),
                 Fault::StuckHigh => self.padlock(x, y, Some(if analog { "máx" } else { "1" })),
+                Fault::ShortTo24V => self.padlock(x, y, Some("24V")),
                 Fault::Frozen => self.padlock(x, y, Some("II")),
                 Fault::ValveStuck => self.padlock(x, y, None),
                 Fault::Intermittent => self.flicker(x, y),

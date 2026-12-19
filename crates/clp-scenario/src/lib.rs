@@ -18,8 +18,11 @@ mod storage;
 pub mod tours;
 use clp_core::{DataType, Value};
 use clp_ladder::{Diagram, Tags};
-pub use clp_plant::{ContactForm, FREE, IoElement, IoKind, IoPanel};
-use clp_plant::{Engine, Fault, Variation};
+pub use clp_plant::{
+    ContactForm, FREE, FieldDevice, IoElement, IoKind, IoPanel, TerminalFault, TerminalStripState,
+    TerminalView,
+};
+use clp_plant::{Engine, Fault, Interlock, Variation};
 use clp_profiles::Profile;
 pub use runner::*;
 pub use schematic::{
@@ -221,6 +224,10 @@ pub struct Scenario {
     pub retain: Vec<String>,
     #[serde(default)]
     pub variation: Variation,
+    /// Hardware interlocks between output contactors: NC auxiliary contact of `series_nc` in
+    /// series with the coil of `coil`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interlocks: Vec<Interlock>,
     #[serde(default)]
     pub events: Vec<Event>,
     #[serde(default)]
@@ -241,6 +248,16 @@ impl Scenario {
             return Err(Error::Invalid(
                 "Use períodos positivos e até 10 milhões de passos".into(),
             ));
+        }
+        for rule in &self.interlocks {
+            if rule.coil.trim().is_empty()
+                || rule.series_nc.trim().is_empty()
+                || rule.coil == rule.series_nc
+            {
+                return Err(Error::Invalid(
+                    "Intertravamento por hardware inválido".into(),
+                ));
+            }
         }
         for e in &self.events {
             e.validate(self.duration_ms)?;
@@ -403,6 +420,7 @@ impl Project {
             tags: Tags::new(),
             retain: vec![],
             variation: Variation::default(),
+            interlocks: vec![],
             events: vec![],
             assertions: vec![],
         };
@@ -414,14 +432,18 @@ impl Project {
     /// The virtual process this project runs against: a bundled plant or its own panel.
     pub fn engine(&self) -> Result<Engine> {
         let s = self.scenario()?;
-        if s.plant == FREE {
+        let mut engine = if s.plant == FREE {
             let panel = self.panel.as_ref().ok_or_else(|| {
                 Error::Invalid("O projeto livre precisa de um painel de E/S".into())
             })?;
-            Ok(Engine::free(panel, s.seed, s.step_ms, s.variation)?)
+            Engine::free(panel, s.seed, s.step_ms, s.variation)?
         } else {
-            Ok(Engine::builtin(&s.plant, s.seed, s.step_ms, s.variation)?)
+            Engine::builtin(&s.plant, s.seed, s.step_ms, s.variation)?
+        };
+        for rule in &s.interlocks {
+            engine.add_interlock(&rule.coil, &rule.series_nc)?;
         }
+        Ok(engine)
     }
     pub fn scenario(&self) -> Result<&Scenario> {
         self.scenarios.get(self.active).ok_or_else(|| {
@@ -540,6 +562,7 @@ pub const LESSONS: &[Lesson] = &[
     lesson!("pumps"),
     lesson!("filling"),
     lesson!("coldroom"),
+    lesson!("bornes_emergencia"),
 ];
 
 #[cfg(test)]

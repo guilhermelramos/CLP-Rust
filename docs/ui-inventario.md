@@ -64,7 +64,7 @@ Este documento serve como tabela de referência para a **Fase 3 · Onda 1** (`U1
 | --- | --- | --- | --- | --- | --- |
 | Logo `clpsim` | `app/toolbar.rs:77-103` | Identidade visual da aplicação (não clicável) | Não | Barra superior (identidade compacta) | Não |
 | Menu `Arquivo` | `app/toolbar.rs:104` | Abre ações de projeto, importação/exportação e ajuda | Não | Menu **Arquivo** (sem itens de ajuda) | Não |
-| ComboBox de aulas / título do projeto (`lesson`) | `app/toolbar.rs:105-143` | Mostra o nome do projeto/aula (com `*` se sujo) e abre qualquer uma das 17 aulas com estrelas | Sim (`Trilha de aulas` em `app/trail.rs:593` e `Ctrl+K` em `app/palette.rs:326`) | Nome do projeto na barra (sem dropdown); lista das 17 aulas vai para **Menu Aprender → Aulas** | Sim (lista de aulas); Não (título do projeto) |
+| ComboBox de aulas / título do projeto (`lesson`) | `app/toolbar.rs:105-143` | Mostra o nome do projeto/aula (com `*` se sujo) e abre qualquer uma das 18 aulas com estrelas | Sim (`Trilha de aulas` em `app/trail.rs:593` e `Ctrl+K` em `app/palette.rs:326`) | Nome do projeto na barra (sem dropdown); lista das 18 aulas vai para **Menu Aprender → Aulas** | Sim (lista de aulas); Não (título do projeto) |
 | Menu `Simulação` | `app/toolbar.rs:144-222` | Agrupa execução, partidas, aulas/desafios, câmera lenta, planta e tema | Não | Dividido em **Simulação**, **Depurar**, **Exibir** e **Aprender** | Não |
 | Relógio virtual (`MM:SS.cc`) | `app/toolbar.rs:223-236` | Exibe o tempo virtual decorrido da simulação | Não | Barra de ferramentas (grupo Simulação) ou barra de status | Não |
 | Botão `Executar` | `app/toolbar.rs:248-254` | Compila alterações pendentes e coloca o CLP em `RUN` | Sim (`Simulação`, `Ctrl+K`, `F5`, `Espaço`) | Chave de modo `RUN/STOP/PROG` na barra (grupo Simulação) + menu `Simulação` | Não |
@@ -74,7 +74,7 @@ Este documento serve como tabela de referência para a **Fase 3 · Onda 1** (`U1
 | ComboBox de velocidade (`rate`: `Pausa`, `0,1×`, `1×`, `10×`, `Máx.`) | `app/toolbar.rs:279-303` | Ajusta a velocidade do tempo virtual (inclui item redundante `Pausa`) | Sim (`Pausa` duplica `app/toolbar.rs:256`) | Seletor de velocidade na barra (grupo Simulação) + menu `Simulação`, **sem** o item `Pausa` | Não |
 | Botão `Fases` / `Fases ✓` | `app/toolbar.rs:304-313` | Liga ou desliga o scan em câmera lenta por fases | Sim (`Simulação` em `app/toolbar.rs:185`) | Botão `Fases` na barra (grupo Depuração) + menu `Depurar` | Não |
 | Botão `Claro` / `Escuro` | `app/toolbar.rs:314-331` | Alterna entre tema claro e escuro e salva preferência | Sim (`Simulação → Tema` em `app/toolbar.rs:205`, `Ctrl+K` em `app/palette.rs:284`) | Botão `Tema` no grupo Exibição da barra e menu **Exibir → Tema** | Não |
-| Botão `Trilha` / `Trilha ★N` | `app/toolbar.rs:332-345` | Abre ou fecha a janela da trilha de 17 aulas | Sim (`Simulação` em `app/toolbar.rs:170`, aba `Exercício` em `app/trail.rs:276`, `Ctrl+K` em `app/palette.rs:109`) | Menu **Aprender → Trilha de aulas** (removido da barra) | Sim |
+| Botão `Trilha` / `Trilha ★N` | `app/toolbar.rs:332-345` | Abre ou fecha a janela da trilha de 18 aulas | Sim (`Simulação` em `app/toolbar.rs:170`, aba `Exercício` em `app/trail.rs:276`, `Ctrl+K` em `app/palette.rs:109`) | Menu **Aprender → Trilha de aulas** (removido da barra) | Sim |
 | Botão `?` | `app/toolbar.rs:346-350` | Abre a janela `Atalhos da bancada` | Sim (`Arquivo` em `app/toolbar.rs:762`, `Ctrl+K` em `app/palette.rs:291`, `F1`) | Menu **Ajuda → Atalhos e instruções** (`F1`); no `U3`, `?` contextual abre cartas de instrução | Não |
 
 ### 2.2 Menu `Arquivo`
@@ -107,7 +107,7 @@ Este documento serve como tabela de referência para a **Fase 3 · Onda 1** (`U1
 | `Partida a frio` | `app/toolbar.rs:156` | Reinicia o CLP zerando memória e reaplicando valores iniciais | Sim (`Ctrl+K` em `app/palette.rs:88`) | Menu **Simulação → Partida a frio** | Não |
 | `Reproduzir cenário` | `app/toolbar.rs:162-165` | Reexecuta a sequência de eventos programados da aula | Sim (barra do Monitor em `app/monitor.rs:84`, `Ctrl+K` em `app/palette.rs:74`) | Menu **Simulação → Reproduzir cenário** (oculto em projetos livres) | Sim |
 | `Modo exercício` | `app/toolbar.rs:166-169` | Alterna entre programa em branco e gabarito da aula | Sim (aba `Exercício` em `app/trail.rs:301`, `Ctrl+K` em `app/palette.rs:95`) | Menu **Aprender → Modo exercício** + painel **Exercício** | Sim |
-| `Trilha de aulas` | `app/toolbar.rs:170-173` | Abre a janela com as 17 aulas e estrelas | Sim (cabeçalho, aba `Exercício`, `Ctrl+K`) | Menu **Aprender → Trilha de aulas** | Sim |
+| `Trilha de aulas` | `app/toolbar.rs:170-173` | Abre a janela com as 18 aulas e estrelas | Sim (cabeçalho, aba `Exercício`, `Ctrl+K`) | Menu **Aprender → Trilha de aulas** | Sim |
 | `Desafios` | `app/toolbar.rs:174-177` | Abre a janela com os 8 desafios avaliados | Não (falta em `Ctrl+K`) | Menu **Aprender → Desafios** (+ incluir em `Ctrl+K`) | Sim |
 | `Caça-falhas` | `app/toolbar.rs:178-182` | Abre a aba `Exercício → Caça-falhas` | Sim (subaba em `app/trail.rs:272`, botão na Trilha em `app/trail.rs:636`, `Ctrl+K` em `app/palette.rs:116`) | Menu **Aprender → Caça-falhas** + subaba no painel **Exercício** | Sim |
 | Checkbox `Scan em câmera lenta` | `app/toolbar.rs:184-188` | Ativa/desativa a execução fase a fase do scan | Sim (botão `Fases` no cabeçalho em `app/toolbar.rs:305`) | Menu **Depurar → Scan em câmera lenta** + botão `Fases` na barra (grupo Depuração) | Não |
@@ -175,7 +175,7 @@ Este documento serve como tabela de referência para a **Fase 3 · Onda 1** (`U1
 | Aba `Exercício` — subaba `Verificar e dicas` (`Começar com programa em branco`/`Restaurar programa original`, `Verificar`, `Pedir dica`) | `app/monitor.rs:66`, `app/trail.rs:257-403` | Alterna modo prática da aula, executa verificações automáticas, concede estrelas e libera dicas | Sim (`Simulação → Modo exercício` em `app/toolbar.rs:166`, `Ctrl+K` em `app/palette.rs:95, 102, 277`) | Painel acoplável **Exercício** (`Exibir → Painéis` e menu **Aprender**) | Sim |
 | Aba `Exercício` — subaba `Cenário` (`+ Adicionar evento`, `+ Adicionar verificação`, `Remover`, `Verificar`, `Reproduzir cenário`) | `app/scenario_editor.rs` | Edita nome, enunciado, duração, seed, eventos e asserções do cenário ativo sem TOML/RON e roda os dois comandos | Não | Subaba do painel acoplável **Exercício** | Não |
 | Aba `Exercício` — subaba `Caça-falhas` (`Seed`, `Iniciar caça-falhas`/`Nova rodada`, ComboBoxes porta/falha, `Enviar diagnóstico`, `Revelar gabarito`) | `app/trail.rs:267-274, 405-543` | Inicia e avalia rodadas de diagnóstico de falha oculta por seed | Sim (`Simulação → Caça-falhas` em `app/toolbar.rs:178`, botão na Trilha em `app/trail.rs:636`, `Ctrl+K` em `app/palette.rs:116`) | Subaba do painel acoplável **Exercício** + menu **Aprender → Caça-falhas** | Sim |
-| Botão `Trilha de aulas` (canto direito da sub-barra de `Exercício`) | `app/trail.rs:275-279` | Abre a janela da trilha de 17 aulas | Sim (cabeçalho, `Simulação`, `Ctrl+K`) | **Removido** (unificado em **Aprender → Trilha de aulas**) | Sim |
+| Botão `Trilha de aulas` (canto direito da sub-barra de `Exercício`) | `app/trail.rs:275-279` | Abre a janela da trilha de 18 aulas | Sim (cabeçalho, `Simulação`, `Ctrl+K`) | **Removido** (unificado em **Aprender → Trilha de aulas**) | Sim |
 | Botão `Reproduzir cenário` / `Encerrar reprodução` (canto direito da barra do Monitor) | `app/monitor.rs:78-86` | Executa ou interrompe a demonstração automática dos eventos da aula | Sim (`Simulação → Reproduzir cenário` em `app/toolbar.rs:162`, `Ctrl+K` em `app/palette.rs:74`) | Menu **Simulação → Reproduzir cenário** (com botão contextual `Encerrar reprodução` apenas enquanto ativo) | Sim |
 
 ### 2.8 Barra de status inferior
@@ -204,7 +204,7 @@ Este documento serve como tabela de referência para a **Fase 3 · Onda 1** (`U1
 | Modal `Alterações não salvas` (`Voltar`, `Descartar`, `Salvar`/`Baixar .ron`) | `app/edit.rs:825-871` | Protege alterações pendentes ao abrir outro projeto ou fechar a janela | Não | Modal de confirmação (mantido) | Não |
 | Janela `Atalhos da bancada` (+ botão `Iniciar tutorial interativo`) | `app/edit.rs:874-908` | Lista teclas de atalho e permite reiniciar o tutorial | Sim (`Iniciar tutorial` duplica `Arquivo → Tutorial interativo` em `app/toolbar.rs:758`) | Janela acionada por **Ajuda → Atalhos e instruções** (`F1`); atualizar tabela completa e remover botão duplicado no modo Industrial | Não (botão de tutorial: Sim) |
 | Janela `Diagnósticos` | `app/diagnostics.rs:182-307` | Lista erros e avisos com severidade e salta à rede/linha ao clicar | Não | **Promovida a painel acoplável Diagnósticos** (`Ctrl+8`, `Exibir → Painéis` e clique na barra de status) | Não |
-| Janela `Trilha de aulas` (`Abrir`, `Praticar`, `Iniciar Caça-falhas (motor)`) | `app/trail.rs:545-674` | Mostra progresso das 17 aulas em estrelas e lança aula, prática ou caça-falhas | Sim (`Abrir` duplica ComboBox `lesson` em `app/toolbar.rs:127`; `Caça-falhas` duplica `Simulação`) | Janela acionada por **Aprender → Trilha de aulas** | Sim |
+| Janela `Trilha de aulas` (`Abrir`, `Praticar`, `Iniciar Caça-falhas (motor)`) | `app/trail.rs:545-674` | Mostra progresso das 18 aulas em estrelas e lança aula, prática ou caça-falhas | Sim (`Abrir` duplica ComboBox `lesson` em `app/toolbar.rs:127`; `Caça-falhas` duplica `Simulação`) | Janela acionada por **Aprender → Trilha de aulas** | Sim |
 | Janela `Desafios` (`Abrir desafio`, `Avaliar`, `Pedir dica`, `Recomeçar`) | `app/challenge.rs:193-425` | Lista os 8 desafios, requisitos, dicas progressivas e estrelas | Não | Janela ou painel acionado por **Aprender → Desafios** | Sim |
 | Janela flutuante e sobreposição de tela cheia `Planta ampliada`: selo `Sem energia`, zoom `−`/`+`/percentual, `Ajustar`, modos de rótulo (`Sem rótulos`, `TAG · endereço`, `Com nomes`) + legenda de cores, `Tela cheia`/`Voltar à janela`, `Fechar` (em tela cheia), seção recolhível `Comandos da planta` (oculta no painel livre), arrastar/duplo clique e destaque cruzado planta ↔ Ladder (clique salta à rede e sai da tela cheia) | `app.rs:1156`, `app/plant_zoom.rs:116-164, 167-370`, `plant_view/labels.rs:1-288`, `plant_view/equipment.rs:1-283` | Exibe a planta em tamanho grande ou tela cheia com zoom (`50%`–`800%`), pan, rótulos `TAG · endereço` nas 15 plantas e destaque cruzado com o Ladder | Sim (abertura duplicada entre `Ampliar` em `app/process.rs:39-47` e `Simulação → Ampliar a planta` em `app/toolbar.rs:196-203`) | Abertura canônica pelo botão `Ampliar` do painel **Planta** (`Ctrl+1`) e por **Exibir → Planta ampliada** (removendo de `Simulação`), mantendo todos os controles internos da janela flutuante e da tela cheia | Não |
 | Sobreposição `Tutorial interativo` (`Pular tutorial`, `Anterior`, `Próximo`/`Concluir`) | `app/tutorial.rs:134-292` | Balões guiados em 3 passos ancorados nos botões reais | Não | Motor reaproveitado no `U7` (mini-aulas), acionado por **Aprender → Tutorial interativo** | Sim |
@@ -212,7 +212,7 @@ Este documento serve como tabela de referência para a **Fase 3 · Onda 1** (`U1
 
 ### 2.10 Paleta de comandos `Ctrl+K` (todos os itens)
 
-Todos os itens definidos em `app/palette.rs:42-351` (62 entradas no total em aulas: 40 comandos fixos + 17 aulas + 5 perfis; em projetos livres, `Reproduzir cenário`, `Alternar modo exercício` e `Verificar solução` são filtrados em `app/palette.rs:420-429`):
+Todos os itens definidos em `app/palette.rs:42-351` (63 entradas no total em aulas: 40 comandos fixos + 18 aulas + 5 perfis; em projetos livres, `Reproduzir cenário`, `Alternar modo exercício` e `Verificar solução` são filtrados em `app/palette.rs:420-429`):
 
 | Categoria / item `Ctrl+K` | Onde aparece (`arquivo:linha`) | O que faz | Duplicado? | Comando canônico (U1/U2) | Só Educativo? |
 | --- | --- | --- | --- | --- | --- |
@@ -256,7 +256,7 @@ Todos os itens definidos em `app/palette.rs:42-351` (62 entradas no total em aul
 | `Arquivo · Abrir projeto ou cenário…` (`Ctrl+O`) | `app/palette.rs:303-309` | Abre arquivo `.ron`/`.toml` | Sim (`Arquivo`, `Ctrl+O`) | `Arquivo → Abrir…` | Não |
 | `Arquivo · Salvar projeto` (`Ctrl+S`) | `app/palette.rs:310-316` | Salva projeto atual | Sim (`Arquivo`, `Ctrl+S`) | `Arquivo → Salvar` | Não |
 | `Arquivo · Salvar projeto como…` (`Ctrl+Shift+S`) | `app/palette.rs:317-323` | Salva projeto em novo arquivo | Sim (`Arquivo`, `Ctrl+Shift+S`) | `Arquivo → Salvar como…` | Não |
-| `Aula · Abrir aula: <17 aulas>` | `app/palette.rs:326-336` | Abre qualquer uma das 17 aulas embutidas | Sim (ComboBox `lesson`, `Trilha`) | `Aprender → Aulas` | Sim |
+| `Aula · Abrir aula: <18 aulas>` | `app/palette.rs:326-336` | Abre qualquer uma das 18 aulas embutidas | Sim (ComboBox `lesson`, `Trilha`) | `Aprender → Aulas` | Sim |
 | `Perfil · Converter perfil: <5 perfis>` | `app/palette.rs:338-348` | Converte o projeto para o perfil escolhido | Sim (ComboBox `Perfil` em `Símbolos`) | `Projeto → Perfil do CLP` | Não |
 
 > **Itens faltantes a acrescentar em `Ctrl+K` no U1/U2:** `Ampliar a planta`, `Abrir Diagnósticos` (`Ctrl+8`), `Abrir Referência cruzada`, `Abrir Desafios` *(Só Educativo)*, `Scan em câmera lenta (Fases)`, `Avançar fase` (`Shift+F10`), `Restaurar layout` e `Alternar modo Educativo / Industrial` (`U5a`).
@@ -314,7 +314,7 @@ Todos os itens definidos em `app/palette.rs:42-351` (62 entradas no total em aul
 | **Projeto** | `Perfil do CLP ▸` (5 perfis embutidos + `Carregar perfil TOML…`), —, `Validar e compilar`, `Fiação da planta…` *(abre o editor de fiação com `Aplicar fiação`, hoje em `Símbolos`, em diálogo modal dedicado ou subaba de **Tags**/**Planta**)*, `Gerenciar tags e UDTs` (foca **Tags**, `Ctrl+3`) | Não |
 | **Simulação** | `Modo RUN` (`F5`), `Modo STOP` (`F6`), `Modo PROGRAM`, —, `Pausar / Retomar` (`Espaço`), `Velocidade ▸` (`0,1×`, `1×`, `10×`, `Máx.`), —, `Partida a quente`, `Partida a frio`, —, `Reproduzir cenário` *(Só Educativo)*, `Retirar todas as falhas` | Não (exceto `Reproduzir cenário`: **Sim**) |
 | **Depurar** | `Avançar um scan (Passo)` (`F10`), `Alternar ponto de parada` (`F9`), —, `Scan em câmera lenta (Fases)`, `Avançar fase` (`Shift+F10`), `Auto fases`, —, `Liberar todas as forças`, `Voltar ao presente` *(habilitado em inspeção)*, —, `Diagnósticos` (`Ctrl+8`), `Referência cruzada` | Não |
-| **Aprender** | `Trilha de aulas`, `Aulas ▸` (lista das 17 aulas com estrelas), —, `Modo exercício (programa em branco)`, `Verificar solução`, —, `Desafios (8)`, `Caça-falhas`, —, `Biblioteca de cartas` *(U4b)*, `Tutorial interativo / Mini-aulas` *(U7 — lugar único na barra de menus)* | **Sim (menu inteiro)** |
+| **Aprender** | `Trilha de aulas`, `Aulas ▸` (lista das 18 aulas com estrelas), —, `Modo exercício (programa em branco)`, `Verificar solução`, —, `Desafios (8)`, `Caça-falhas`, —, `Biblioteca de cartas` *(U4b)*, `Tutorial interativo / Mini-aulas` *(U7 — lugar único na barra de menus)* | **Sim (menu inteiro)** |
 | **Ajuda** | `Paleta de comandos…` (`Ctrl+K`), `Atalhos e instruções` (`F1`), `Sobre o clpsim / Documentação` *(sem repetir `Tutorial interativo` no menu; botão contextual dentro da janela de Ajuda é opcional só no Educativo)* | Não |
 
 ### 3.2 Barra de ferramentas agrupada (U2 — sem duplicados)
@@ -329,7 +329,7 @@ Todos os itens definidos em `app/palette.rs:42-351` (62 entradas no total em aul
 - **Grupo Depuração:** `Passo` (`F10`), `Ponto de parada` (`F9`) e toggle `Fases` (câmera lenta).
 - **Grupo Exibição:** `Tema` (claro, escuro ou seguir o sistema) e `Planta` (mostra ou oculta o painel da planta). Os dois ficam na barra porque são o que o aluno mais alterna durante a aula (a planta é a imagem do processo e o tema muda com a luz da sala); ambos continuam em `Exibir` e na paleta `Ctrl+K`. Decisão do PR de acabamento, que corrige a primeira versão deste inventário.
 - **No modo Educativo (`U3`):** botões exibem ícone + rótulo curto e tooltip didático com atalho; no modo Industrial (`U5a`), ficam compactos (ícone + tooltip com atalho).
-- **Fora da barra superior (removidos para eliminar poluição e repetição):** `Trilha` (→ `Aprender`), `?` (→ `Ajuda`), o botão `Trilha de aulas` repetido na aba `Exercício` (→ `Aprender → Trilha de aulas`) e dropdown gigante de 17 aulas (→ `Aprender → Aulas`).
+- **Fora da barra superior (removidos para eliminar poluição e repetição):** `Trilha` (→ `Aprender`), `?` (→ `Ajuda`), o botão `Trilha de aulas` repetido na aba `Exercício` (→ `Aprender → Trilha de aulas`) e dropdown gigante de 18 aulas (→ `Aprender → Aulas`).
 
 ### 3.3 Barra de status inferior (U2)
 
@@ -370,7 +370,7 @@ Todo painel pode ser escondido, minimizado, arrastado, reordenado e dividido, co
 | Recurso | Local em `f205dad` | Destino em U1/U2 | Comportamento no modo Industrial |
 | --- | --- | --- | --- |
 | Menu **Aprender** inteiro | Espalhado em `Simulação` e `Arquivo` | Menu **Aprender** | Oculto |
-| **Trilha de aulas** e lista das **17 aulas** (`lesson`, `Ctrl+K`) | `app/toolbar.rs:121-143, 170, 332`, `app/trail.rs:276, 545`, `app/palette.rs:109, 326` | `Aprender → Trilha de aulas` / `Aulas` | Oculto (aulas `.ron` ainda podem ser abertas via `Arquivo → Abrir…`) |
+| **Trilha de aulas** e lista das **18 aulas** (`lesson`, `Ctrl+K`) | `app/toolbar.rs:121-143, 170, 332`, `app/trail.rs:276, 545`, `app/palette.rs:109, 326` | `Aprender → Trilha de aulas` / `Aulas` | Oculto (aulas `.ron` ainda podem ser abertas via `Arquivo → Abrir…`) |
 | **Modo exercício**, **Verificar** e **Pedir dica** | `app/toolbar.rs:166`, `app/trail.rs:288-403`, `app/palette.rs:95, 102` | Painel **Exercício** + `Aprender` | Oculto |
 | **Reproduzir cenário** / selo `Cenário` | `app/toolbar.rs:162, 869`, `app/monitor.rs:79-86`, `app/palette.rs:74` | `Simulação → Reproduzir cenário` | Oculto |
 | **Desafios** (8 desafios e estrelas) | `app/toolbar.rs:174`, `app/challenge.rs:193-425` | `Aprender → Desafios` | Oculto |

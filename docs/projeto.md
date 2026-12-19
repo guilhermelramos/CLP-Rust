@@ -1,6 +1,6 @@
 # Modo projeto e depuração
 
-Além da trilha de 17 aulas guiadas, o **clpsim** permite criar projetos próprios do zero, escolher qualquer um dos cinco perfis de CLP, montar uma bancada de entradas e saídas sob medida, organizar dados com arrays e tipos personalizados (UDTs), validar o programa em tempo real e depurar cada scan como em um ambiente industrial.
+Além da trilha de 18 aulas guiadas, o **clpsim** permite criar projetos próprios do zero, escolher qualquer um dos cinco perfis de CLP, montar uma bancada de entradas e saídas sob medida, organizar dados com arrays e tipos personalizados (UDTs), validar o programa em tempo real e depurar cada scan como em um ambiente industrial.
 
 Projetos criados no modo livre ficam separados da trilha de aulas: eles não trazem eventos nem asserções prontas e não alteram o progresso das lições. Arquivos `.ron` e `.ld` salvos antes da fase 2 continuam abrindo e compilando sem conversão obrigatória.
 
@@ -138,6 +138,24 @@ cargo run -p clp-cli -- challenge
 cargo run -p clp-cli -- challenge partida_direta --profile slc --start desafio.ron
 cargo run -p clp-cli -- challenge partida_direta --profile slc --program solucao.ld --hint 1
 ```
+
+---
+
+## Bornes 24 V e intertravamento por hardware
+
+Cada planta do `clp-plant` passa por uma régua de bornes 24 V entre o processo e o CLP. A régua tem fonte `+24 V` e retorno `0 V`; cada entrada tem um dispositivo de campo com contato físico NA ou NF (botoeira pulsante, emergência com trava NF, seletora, fim de curso, sensor PNP ou NPN, contato auxiliar de contator ou relé térmico). Cada saída energiza uma bobina, sinaleiro, buzina, solenoide ou atuador analógico.
+
+As falhas de borne podem ser injetadas por `Engine::inject_terminal` ou pelo cenário com os nomes `open_circuit` (fio rompido, também aceito como `broken_wire`), `short_to_24v` e `stuck_sensor` (também aceito como `frozen`); `normal` limpa a falha. Elas reaproveitam o sistema de falhas existente (`Fault::ShortTo24V` foi adicionado sem mudar os nomes antigos). Em particular, a emergência NF fica em 24 V em repouso e o Ladder usa contato **NA**; romper o fio do borne derruba a entrada e desliga o motor com segurança. O cenário [`examples/scenarios/bornes_emergencia.toml`](../examples/scenarios/bornes_emergencia.toml) exercita esse caminho.
+
+O intertravamento por hardware liga o contato NF físico de um contator em série com a bobina de outro. Em um cenário, declare:
+
+```toml
+[[interlocks]]
+coil = "star"
+series_nc = "delta"
+```
+
+Com isso, enquanto a bobina `delta` estiver energizada, a saída `star` não fecha mesmo que o CLP a comande. O estado para desenhar o painel de bornes é exposto por `Engine::terminal_state()` (`TerminalStripState`): tensão da fonte e de cada borne, fio energizado, contato físico fechado, intertravamento bloqueado e falha ativa, com o dispositivo e o contato de cada terminal.
 
 ---
 

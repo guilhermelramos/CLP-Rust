@@ -1,6 +1,7 @@
 //! Fixed-step virtual processes with named, profile-independent ports.
 mod free;
 mod models;
+mod terminal;
 use clp_core::{DataType, Value};
 pub use free::{ContactForm, FREE, IoElement, IoKind, IoPanel, MAX_ELEMENTS, PortSpec, intern};
 use rand_chacha::{
@@ -9,6 +10,10 @@ use rand_chacha::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+pub use terminal::{
+    FieldDevice, Interlock, SUPPLY_PLUS_V, SUPPLY_ZERO_V, TerminalFault, TerminalStripState,
+    TerminalView,
+};
 
 pub type Signals = BTreeMap<String, Value>;
 
@@ -99,13 +104,23 @@ pub enum Fault {
     StuckLow,
     StuckHigh,
     Intermittent,
+    #[serde(alias = "open_circuit", alias = "open")]
     BrokenWire,
     Unresponsive,
     Overload,
     ValveStuck,
     PowerLoss,
     /// Holds the sensor at the value it had when the fault began, digital or analog.
+    #[serde(alias = "stuck_sensor")]
     Frozen,
+    /// Shorted field terminal to +24 V: the input always reads high and analog inputs go to full scale.
+    #[serde(
+        rename = "short_to_24v",
+        alias = "short_to_24_v",
+        alias = "short",
+        alias = "curto_24v"
+    )]
+    ShortTo24V,
 }
 
 impl std::str::FromStr for Fault {
@@ -117,12 +132,13 @@ impl std::str::FromStr for Fault {
                 "stucklow" => Self::StuckLow,
                 "stuckhigh" => Self::StuckHigh,
                 "intermittent" => Self::Intermittent,
-                "brokenwire" => Self::BrokenWire,
+                "brokenwire" | "opencircuit" | "open" => Self::BrokenWire,
                 "unresponsive" => Self::Unresponsive,
                 "overload" => Self::Overload,
                 "valvestuck" => Self::ValveStuck,
                 "powerloss" => Self::PowerLoss,
-                "frozen" => Self::Frozen,
+                "frozen" | "stucksensor" | "stuck" => Self::Frozen,
+                "shortto24v" | "short24v" | "short" | "curto24v" => Self::ShortTo24V,
                 other => return Err(Error::Config(format!("Falha desconhecida: {other}"))),
             },
         )
@@ -142,6 +158,7 @@ impl Fault {
             Self::ValveStuck => "valve_stuck",
             Self::PowerLoss => "power_loss",
             Self::Frozen => "frozen",
+            Self::ShortTo24V => "short_to_24v",
         }
     }
     pub fn label(self) -> &'static str {
@@ -155,6 +172,7 @@ impl Fault {
             Self::ValveStuck => "Válvula presa",
             Self::PowerLoss => "Queda de energia",
             Self::Frozen => "Congelado no valor atual",
+            Self::ShortTo24V => "Curto a 24 V",
         }
     }
     /// The menu text for `port`: bits read "Travado em 1/0"; analog ports name the end of their scale.
@@ -174,7 +192,7 @@ impl Fault {
             Self::StuckLow | Self::StuckHigh | Self::Intermittent | Self::Frozen => {
                 port.direction != Direction::Actuator
             }
-            Self::BrokenWire => true,
+            Self::BrokenWire | Self::ShortTo24V => true,
             Self::Unresponsive => port.direction == Direction::Actuator,
             Self::Overload => port.name == "thermal" && port.direction != Direction::Actuator,
             Self::ValveStuck => matches!(port.name, "valve" | "dose_a" | "dose_b" | "drain"),
@@ -233,6 +251,7 @@ pub struct Engine {
     applied: Signals,
     faults: BTreeMap<String, Fault>,
     frozen: Signals,
+    strip: terminal::TerminalStrip,
 }
 
 fn sample(rng: &mut ChaCha8Rng) -> f64 {
@@ -244,7 +263,7 @@ impl Engine {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         let factor = 1.0 + variation.spread * sample(&mut rng);
         let model = models::create(id, factor)?;
-        Self::new(model, seed, step_ms, variation)
+        Self::assemble(model, seed, step_ms, variation, None)
     }
 
     /// Engine for a project's own free I/O panel instead of a bundled plant.
@@ -257,7 +276,7 @@ impl Engine {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         let factor = 1.0 + variation.spread * sample(&mut rng);
         let model = free::FreePlant::new(panel, factor)?;
-        Self::new(Box::new(model), seed, step_ms, variation)
+        Self::assemble(Box::new(model), seed, step_ms, variation, Some(panel))
     }
 
     pub fn new(
@@ -265,6 +284,16 @@ impl Engine {
         seed: u64,
         step_ms: u64,
         variation: Variation,
+    ) -> Result<Self, Error> {
+        Self::assemble(model, seed, step_ms, variation, None)
+    }
+
+    fn assemble(
+        model: Box<dyn Plant>,
+        seed: u64,
+        step_ms: u64,
+        variation: Variation,
+        panel: Option<&IoPanel>,
     ) -> Result<Self, Error> {
         if !(1..=1_000).contains(&step_ms)
             || !(0.0..=0.9).contains(&variation.spread)
@@ -295,6 +324,7 @@ impl Engine {
                 Direction::Sensor => {}
             }
         }
+        let strip = terminal::TerminalStrip::from_ports(&ports, panel);
         let mut engine = Self {
             model,
             ports,
@@ -307,6 +337,7 @@ impl Engine {
             applied,
             faults: BTreeMap::new(),
             frozen: Signals::new(),
+            strip,
         };
         engine.measure()?;
         Ok(engine)
@@ -360,17 +391,128 @@ impl Engine {
         Ok(())
     }
 
+    /// Injects a named terminal fault on `name` (or clears it with [`TerminalFault::Normal`]).
+    pub fn inject_terminal(&mut self, name: &str, fault: TerminalFault) -> Result<(), Error> {
+        self.inject(name, fault.to_fault())
+    }
+
+    /// Terminal-level classification of the active fault on `name`.
+    pub fn terminal_fault(&self, name: &str) -> Result<TerminalFault, Error> {
+        self.port(name)?;
+        Ok(TerminalFault::from_fault(self.faults.get(name).copied()))
+    }
+
+    /// Changes the field device/contact assigned to an input terminal, e.g. to model an NPN sensor.
+    pub fn configure_terminal(
+        &mut self,
+        name: &str,
+        device: FieldDevice,
+        contact: ContactForm,
+    ) -> Result<(), Error> {
+        self.port(name)?;
+        self.strip.configure(name, device, contact)
+    }
+
+    /// Wires the NC auxiliary contact of `series_nc` in series with the coil on `coil`.
+    pub fn add_interlock(&mut self, coil: &str, series_nc: &str) -> Result<(), Error> {
+        let coil_port = *self.port(coil)?;
+        let nc_port = *self.port(series_nc)?;
+        if coil == series_nc
+            || coil_port.direction != Direction::Actuator
+            || nc_port.direction != Direction::Actuator
+        {
+            return Err(Error::Port(format!(
+                "Intertravamento inválido: '{coil}' com NF de '{series_nc}'"
+            )));
+        }
+        self.strip.add_interlock(Interlock {
+            coil: coil.to_owned(),
+            series_nc: series_nc.to_owned(),
+        });
+        Ok(())
+    }
+
+    pub fn interlocks(&self) -> &[Interlock] {
+        self.strip.interlocks()
+    }
+
+    /// Snapshot of the 24 V terminal strip for rendering: rails, voltage per terminal, energized
+    /// wires, physical contacts and active faults.
+    pub fn terminal_state(&self) -> TerminalStripState {
+        let powered = self.powered();
+        let rails = if powered {
+            (SUPPLY_PLUS_V, SUPPLY_ZERO_V)
+        } else {
+            (0.0, SUPPLY_ZERO_V)
+        };
+        let terminals = self
+            .ports
+            .iter()
+            .map(|port| {
+                let spec = self.strip.spec(port.name);
+                let device = spec.map_or(FieldDevice::PushButton, |s| s.device);
+                let contact = spec.map_or(ContactForm::NormallyOpen, |s| s.contact);
+                let fault = self.faults.get(port.name).copied();
+                let (value, base, interlock_blocked) = if port.direction == Direction::Actuator {
+                    let value = self.applied.get(port.name).copied().unwrap_or(port.initial);
+                    (value, value, self.strip.is_blocked(port.name))
+                } else {
+                    let value = self.signal(port.name).unwrap_or(port.initial);
+                    let base = self.base_signal(port.name, port).unwrap_or(port.initial);
+                    (value, base, false)
+                };
+                let contact_closed = value_is_on(base);
+                let voltage = if !powered {
+                    0.0
+                } else if port.direction != Direction::Actuator && fault == Some(Fault::ShortTo24V)
+                {
+                    SUPPLY_PLUS_V
+                } else if port.kind() == DataType::Real {
+                    analog_voltage(port, value)
+                } else if value_is_on(value) {
+                    SUPPLY_PLUS_V
+                } else {
+                    0.0
+                };
+                TerminalView {
+                    port: port.name.to_owned(),
+                    direction: port.direction,
+                    device,
+                    contact,
+                    voltage,
+                    energized: voltage > 0.0,
+                    contact_closed,
+                    interlock_blocked,
+                    fault,
+                }
+            })
+            .collect();
+        TerminalStripState {
+            source_plus_voltage: rails.0,
+            source_zero_voltage: rails.1,
+            terminals,
+        }
+    }
+
     pub fn inject(&mut self, name: &str, fault: Option<Fault>) -> Result<(), Error> {
         self.validate_injection(name, fault)?;
         if let Some(f) = fault {
-            self.frozen.remove(name);
+            let port = self.port(name).ok().copied();
             let held = match f {
-                Fault::ValveStuck => self.applied.get(name),
-                Fault::Frozen => self.controls.get(name).or_else(|| self.raw.get(name)),
+                Fault::ValveStuck => self.applied.get(name).copied(),
+                Fault::Frozen => match &port {
+                    Some(p) => self.base_signal(name, p),
+                    None => self
+                        .controls
+                        .get(name)
+                        .or_else(|| self.raw.get(name))
+                        .copied(),
+                },
                 _ => None,
             };
+            self.frozen.remove(name);
             if let Some(v) = held {
-                self.frozen.insert(name.to_owned(), *v);
+                self.frozen.insert(name.to_owned(), v);
             }
             self.faults.insert(name.to_owned(), f);
         } else {
@@ -384,25 +526,38 @@ impl Engine {
         !self.faults.contains_key("power")
     }
 
+    fn base_signal(&self, name: &str, port: &Port) -> Option<Value> {
+        if let Some(v) = self.applied.get(name) {
+            return Some(*v);
+        }
+        if let Some(v) = self.controls.get(name) {
+            return Some(*v);
+        }
+        let value = *self.raw.get(name)?;
+        if port.direction == Direction::Sensor
+            && self.strip.inverts_sensor(port.name)
+            && let Value::Bool(b) = value
+        {
+            return Some(Value::Bool(!b));
+        }
+        Some(value)
+    }
+
     pub fn signal(&self, name: &str) -> Result<Value, Error> {
         if let Some(v) = self.applied.get(name) {
             return Ok(*v);
         }
-        let value = *self
-            .controls
-            .get(name)
-            .or_else(|| self.raw.get(name))
+        let port = *self.port(name)?;
+        let value = self
+            .base_signal(name, &port)
             .ok_or_else(|| Error::Port(name.into()))?;
         let fault = self.faults.get(name);
-        let port = self.ports.iter().find(|p| p.name == name);
         Ok(match fault {
-            Some(Fault::StuckHigh | Fault::Overload) => match (value.kind(), port) {
-                (DataType::Real, Some(p)) => Value::Real(p.high()),
-                (DataType::Real, None) => Value::Real(1.0),
-                _ => Value::Bool(true),
-            },
-            Some(Fault::StuckLow) => match (value.kind(), port) {
-                (DataType::Real, Some(p)) => Value::Real(p.low()),
+            Some(Fault::StuckHigh | Fault::Overload | Fault::ShortTo24V) => {
+                fault_high(&port, value)
+            }
+            Some(Fault::StuckLow) => match value.kind() {
+                DataType::Real => Value::Real(port.low()),
                 _ => value.kind().zero(),
             },
             Some(Fault::Frozen) => self.frozen.get(name).copied().unwrap_or(value),
@@ -412,22 +567,33 @@ impl Engine {
         })
     }
 
-    /// Apply actuator faults before the plant sees a command. Never advance time here.
+    /// Apply actuator faults and hardware interlocks before the plant sees a command. Never
+    /// advances time here.
     pub fn drive(&mut self, commands: &Signals) -> Result<(), Error> {
         let powered = self.powered();
-        for (name, value) in &mut self.applied {
+        let mut desired = self.applied.clone();
+        for port in &self.ports {
+            if port.direction != Direction::Actuator {
+                continue;
+            }
+            let current = self.applied.get(port.name).copied().unwrap_or(port.initial);
             let command = commands
-                .get(name)
+                .get(port.name)
                 .copied()
-                .unwrap_or(value.kind().zero())
-                .require(value.kind())?;
-            *value = match self.faults.get(name) {
-                Some(Fault::ValveStuck) => self.frozen.get(name).copied().unwrap_or(*value),
-                Some(Fault::BrokenWire | Fault::Unresponsive) => value.kind().zero(),
-                _ if !powered => value.kind().zero(),
-                _ => command,
+                .unwrap_or(current.kind().zero())
+                .require(current.kind())?;
+            let next = match self.faults.get(port.name) {
+                Some(Fault::ValveStuck) => self.frozen.get(port.name).copied().unwrap_or(current),
+                Some(Fault::BrokenWire | Fault::Unresponsive) => current.kind().zero(),
+                _ if !powered => current.kind().zero(),
+                Some(Fault::ShortTo24V) => fault_high(port, command),
+                Some(Fault::Frozen | Fault::StuckLow | Fault::StuckHigh) => current,
+                Some(Fault::Overload | Fault::Intermittent | Fault::PowerLoss) | None => command,
             };
+            desired.insert(port.name.to_owned(), next);
         }
+        self.strip.apply_interlocks(&mut desired, &self.ports);
+        self.applied = desired;
         Ok(())
     }
 
@@ -456,4 +622,28 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+fn value_is_on(value: Value) -> bool {
+    match value {
+        Value::Bool(v) => v,
+        Value::Real(v) => v > 0.0,
+        _ => false,
+    }
+}
+
+fn fault_high(port: &Port, value: Value) -> Value {
+    match value.kind() {
+        DataType::Real => Value::Real(port.high()),
+        _ => Value::Bool(true),
+    }
+}
+
+fn analog_voltage(port: &Port, value: Value) -> f32 {
+    let span = f64::from(port.high() - port.low());
+    if span <= 0.0 {
+        return 0.0;
+    }
+    let ratio = ((value.as_number() - f64::from(port.low())) / span).clamp(0.0, 1.0);
+    (10.0 * ratio) as f32
 }
