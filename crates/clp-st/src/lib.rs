@@ -1,0 +1,163 @@
+//! Structured Text (Texto Estruturado, IEC 61131-3) for the clpsim PLC engine.
+//!
+//! The compiler parses the subset used by the simulator and lowers it to the
+//! same [`clp_core::Program`] and instruction set that the Ladder compiler
+//! (`clp-ladder`) produces. There is no second virtual machine: every ST
+//! statement becomes ordinary `clp_core::Node`s (`NO`/`NC` contacts, coils,
+//! arithmetic, timers, counters, `CONV`, `JMP`...).
+//!
+//! # Language subset
+//!
+//! - Declarations in `VAR`, `VAR_INPUT` and `VAR_OUTPUT` blocks with `BOOL`,
+//!   `INT`, `DINT`, `REAL`, `TIME` scalars and `TON`, `TOF`, `TP`, `CTU`,
+//!   `CTD`, `R_TRIG`, `F_TRIG` instances. `AT <endereço>` is optional:
+//!   without it, the project `tags` map binds the name to an address; without
+//!   a matching tag the compiler allocates the first free address in the
+//!   bank for the type/direction, deterministically in declaration order.
+//! - Assignments `x := expr;`, `IF/ELSIF/ELSE ... END_IF;`,
+//!   `CASE ... OF ... ELSE ... END_CASE;`, calls `TON_1(IN := x, PT := T#5s);`
+//!   and output fields `TON_1.Q`, `T1.ET`, `T1.PT`, `T1.IN`, `T1.TT`,
+//!   `C0.CV`, `C0.QD`, `R_TRIG_1.Q`.
+//! - `AND`, `OR`, `XOR`, `NOT` (logical on `BOOL`, bitwise on `INT`/`DINT`),
+//!   comparisons `=`, `<>`, `<`, `<=`, `>`, `>=` (`==` and `!=` accepted too),
+//!   arithmetic `+ - * / MOD` with the usual precedence, parentheses, untyped
+//!   numeric literals that adapt to the context, and typed literals
+//!   `INT#`, `DINT#`, `REAL#`, `BOOL#`, `TIME#`/`T#` (`T#5s`, `T#250ms`).
+//! - Operands can be declared variables, project tags (`tags` map, including
+//!   `Tag` fields handled by `clp-ladder`), direct addresses accepted by the
+//!   active profile (`%IX0.0`, `I0.0`, `I:0/0`, `X0`, `T0.Q`...) and the SLC
+//!   timer bits `T4:0/EN`, `T4:0/TT`, `T4:0/DN`.
+//!
+//! # Lowering notes
+//!
+//! - A `BOOL` assignment becomes a series-parallel contact network followed
+//!   by a `COIL`; for example `Motor := (Start OR Motor) AND NOT Stop;`
+//!   produces the same network as the comparable Ladder rung.
+//! - Numeric expressions use temporaries drawn from the top of the active
+//!   profile's own banks (never colliding with tags or direct addresses in
+//!   the program); `BOOL` conditions use contacts and comparator blocks.
+//! - `IF` and `CASE` use `JMP` instructions to skip bodies that must not
+//!   execute, so a function block call inside a false branch is not executed.
+//! - `TON`/`TOF`/`TP` lower to the core `TON`/`TOF`/`TP` instructions with the
+//!   `IN` condition as network continuity; `CTU`/`CTD` lower to `CTU`/`CTD`;
+//!   `R_TRIG`/`F_TRIG` become a `P`/`N` edge contact that writes the instance
+//!   `Q` storage bit.
+//! - Arithmetic errors follow the core runtime: division or modulo by zero
+//!   writes zero and sets `$DIV0`; saturation/overflow sets `$OVERFLOW`; they
+//!   do not raise a PLC fault. See `DECISIONS.md`.
+//!
+//! # Errors
+//!
+//! Syntax and compile errors are returned as a list of [`Diagnostic`] values
+//! with 1-based `line` and `col` (column counted in characters, so it matches
+//! the egui editor cursor). Messages are in Portuguese in the same tone as
+//! the Ladder diagnostics.
+//!
+//! ```
+//! use clp_ladder::Tags;
+//! use clp_profiles::Profile;
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let profile = Profile::builtin("siemens")?;
+//! let mut tags = Tags::new();
+//! tags.insert("Start".into(), "I0.0".into());
+//! tags.insert("Stop".into(), "I0.1".into());
+//! tags.insert("Motor".into(), "Q0.0".into());
+//!
+//! let source = r#"
+//! VAR
+//!   Timer : TON;
+//!   TimerDone : BOOL;
+//! END_VAR
+//! Motor := (Start OR Motor) AND NOT Stop;
+//! Timer(IN := Motor, PT := T#5s);
+//! TimerDone := Timer.Q;
+//! "#;
+//! let compiled = clp_st::compile(source, &profile, &tags).map_err(|d| d[0].to_string())?;
+//! assert_eq!(compiled.bindings["TimerDone"].index, 0);
+//! # Ok(())
+//! # }
+//! ```
+
+mod ast;
+mod compiler;
+pub mod lexer;
+mod parser;
+
+use clp_core::{Address, Program};
+use clp_ladder::UdtDefs;
+use clp_profiles::Profile;
+use std::collections::BTreeMap;
+use std::fmt;
+
+pub use lexer::{Token, TokenKind, tokenize};
+/// Project tags: name to profile-syntax address, same map used by Ladder.
+pub type Tags = clp_ladder::Tags;
+
+/// One compiler diagnostic pointing at a character position.
+///
+/// `line` and `col` are 1-based; `col` counts characters (Unicode scalar
+/// values), not bytes. Errors are returned in `Err`; warnings, when present,
+/// use the same type in [`Compiled::warnings`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub line: u32,
+    pub col: u32,
+    pub msg: String,
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Linha {}, coluna {}: {}", self.line, self.col, self.msg)
+    }
+}
+
+impl std::error::Error for Diagnostic {}
+
+/// Output of a successful Structured Text compilation.
+pub struct Compiled {
+    /// Executable program in the same IR used by Ladder.
+    pub program: Program,
+    /// Address bound to each declared scalar or function block instance.
+    pub bindings: BTreeMap<String, Address>,
+    /// Non-blocking warnings (same diagnostic shape as errors).
+    pub warnings: Vec<Diagnostic>,
+    ir: String,
+}
+
+impl Compiled {
+    /// Canonical line-per-network listing of the generated IR (operation,
+    /// operands and targets), stable across profiles for the same logic.
+    /// Intended for documentation and equivalence tests.
+    pub fn ir_signature(&self) -> &str {
+        &self.ir
+    }
+}
+
+/// Compile Structured Text against a profile and a project tag map.
+///
+/// Returns [`Compiled`] with the `clp_core::Program` to hand to
+/// `clp_core::Plc::new`, or a list of [`Diagnostic`] errors (never empty on
+/// failure).
+pub fn compile(src: &str, profile: &Profile, tags: &Tags) -> Result<Compiled, Vec<Diagnostic>> {
+    compile_with_udts(src, profile, tags, &UdtDefs::new())
+}
+
+/// Compile Structured Text with project UDT definitions, like
+/// `clp_ladder::compile_with_udts`.
+pub fn compile_with_udts(
+    src: &str,
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    let tokens = match lexer::lex(src) {
+        Ok(tokens) => tokens,
+        Err(error) => return Err(vec![error]),
+    };
+    let ast = match parser::parse(src, &tokens) {
+        Ok(ast) => ast,
+        Err(error) => return Err(vec![error]),
+    };
+    compiler::compile(&ast, profile, tags, udts)
+}
