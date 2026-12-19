@@ -27,4 +27,11 @@ impl Instruction for Branch {
         }
         Ok(power)
     }
+    fn shift_targets(&mut self, threshold: usize, offset: usize) {
+        self.0 = match self.0 {
+            Flow::Jump(target) if target >= threshold => Flow::Jump(target + offset),
+            Flow::Call(target) if target >= threshold => Flow::Call(target + offset),
+            other => other,
+        };
+    }
 }

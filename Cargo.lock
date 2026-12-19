@@ -534,6 +534,7 @@ dependencies = [
  "clp-ladder",
  "clp-plant",
  "clp-profiles",
+ "clp-st",
  "crossbeam-channel",
  "ron",
  "roxmltree",

@@ -120,6 +120,10 @@ pub struct Compiled {
     pub program: Program,
     /// Address bound to each declared scalar or function block instance.
     pub bindings: BTreeMap<String, Address>,
+    /// Every address reserved or used by the compiled program, including tags,
+    /// direct addresses and temporaries; useful for monitoring and to avoid
+    /// collisions with another program sharing the same PLC memory.
+    pub addresses: std::collections::BTreeSet<Address>,
     /// Non-blocking warnings (same diagnostic shape as errors).
     pub warnings: Vec<Diagnostic>,
     ir: String,
@@ -151,6 +155,20 @@ pub fn compile_with_udts(
     tags: &Tags,
     udts: &UdtDefs,
 ) -> Result<Compiled, Vec<Diagnostic>> {
+    compile_with_reservations(src, profile, tags, udts, &std::collections::BTreeSet::new())
+}
+
+/// Compile Structured Text while keeping `reserved` addresses free from
+/// automatic allocation (variables, function block instances and temporaries).
+/// Use this when the ST program shares the PLC memory with a Ladder program or
+/// other code that already occupies those addresses.
+pub fn compile_with_reservations(
+    src: &str,
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+    reserved: &std::collections::BTreeSet<Address>,
+) -> Result<Compiled, Vec<Diagnostic>> {
     let tokens = match lexer::lex(src) {
         Ok(tokens) => tokens,
         Err(error) => return Err(vec![error]),
@@ -159,5 +177,5 @@ pub fn compile_with_udts(
         Ok(ast) => ast,
         Err(error) => return Err(vec![error]),
     };
-    compiler::compile(&ast, profile, tags, udts)
+    compiler::compile(&ast, profile, tags, udts, reserved)
 }

@@ -138,6 +138,7 @@ pub(crate) fn compile(
     profile: &Profile,
     tags: &Tags,
     udts: &UdtDefs,
+    reserved: &BTreeSet<Address>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
     let mut compiler = Compiler {
         profile,
@@ -146,10 +147,18 @@ pub(crate) fn compile(
         vars: BTreeMap::new(),
         bindings: BTreeMap::new(),
         reserved: BTreeMap::new(),
+        addresses: BTreeSet::new(),
         temps: Vec::new(),
         networks: Vec::new(),
         labels: Vec::new(),
     };
+    for &address in reserved {
+        compiler
+            .reserved
+            .entry(address.area)
+            .or_default()
+            .insert(address.index);
+    }
     compiler.reserve_project(ast).map_err(|error| vec![error])?;
     compiler.bind_declarations(&ast.decls)?;
     for stmt in &ast.stmts {
@@ -163,6 +172,7 @@ pub(crate) fn compile(
     Ok(Compiled {
         program,
         bindings: compiler.bindings,
+        addresses: compiler.addresses,
         warnings: Vec::new(),
         ir,
     })
@@ -325,6 +335,7 @@ struct Compiler<'a> {
     vars: BTreeMap<String, VarInfo>,
     bindings: BTreeMap<String, Address>,
     reserved: BTreeMap<Area, BTreeSet<usize>>,
+    addresses: BTreeSet<Address>,
     temps: Vec<(Area, usize)>,
     networks: Vec<Vec<IrNode>>,
     labels: Vec<Option<usize>>,
@@ -350,6 +361,7 @@ impl<'a> Compiler<'a> {
             .entry(address.area)
             .or_default()
             .insert(address.index);
+        self.addresses.insert(address);
     }
 
     fn reserve_token(&mut self, token: &str) {

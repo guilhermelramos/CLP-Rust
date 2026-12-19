@@ -48,6 +48,62 @@ pub struct Program {
     pub main_len: usize,
 }
 
+fn shift_node_targets(node: &mut Node, threshold: usize, offset: usize) {
+    match &mut node.operation {
+        Operation::Block(block) => block.shift_targets(threshold, offset),
+        Operation::Parallel(paths) => {
+            for path in paths {
+                for child in path {
+                    shift_node_targets(child, threshold, offset);
+                }
+            }
+        }
+    }
+}
+
+impl Program {
+    /// Appends `later`'s main networks to run right after this program's main
+    /// networks in the same scan. Both programs' subroutines stay out of the
+    /// main path (later's are placed before this program's), and jump/call
+    /// targets are rebased so both programs keep their control flow. Network
+    /// `source` numbers of `later` are renumbered after the highest existing
+    /// `source`, keeping breakpoints and phase reports unambiguous.
+    pub fn append_main(&mut self, mut later: Program) {
+        let first_main = self.main_len;
+        let first_total = self.networks.len();
+        let later_total = later.networks.len();
+        if later_total > 0 {
+            for network in &mut self.networks {
+                for node in &mut network.nodes {
+                    shift_node_targets(node, first_main, later_total);
+                }
+            }
+        }
+        if first_main > 0 {
+            for network in &mut later.networks {
+                for node in &mut network.nodes {
+                    shift_node_targets(node, 0, first_main);
+                }
+            }
+        }
+        let next_source = self
+            .networks
+            .iter()
+            .map(|network| network.source)
+            .max()
+            .map_or(0, |source| source.saturating_add(1));
+        for (index, network) in later.networks.iter_mut().enumerate() {
+            network.source = next_source.saturating_add(index);
+        }
+        let mut networks = Vec::with_capacity(first_total + later_total);
+        networks.extend(self.networks.drain(..first_main));
+        networks.extend(later.networks);
+        networks.append(&mut self.networks);
+        self.networks = networks;
+        self.main_len = first_main.saturating_add(later.main_len);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timing {
     pub period_ms: u64,

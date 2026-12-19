@@ -25,6 +25,8 @@ pub struct Simulation {
     pub udts: clp_ladder::UdtDefs,
     /// Hidden timers and counters owned by each used FB instance (`U1.T1`, `U1.C0`).
     pub internal_instances: InternalInstances,
+    /// Address bound to each Structured Text declaration, when the project has ST.
+    pub st_bindings: BTreeMap<String, Address>,
     pub used: BTreeSet<Address>,
     pub warnings: Vec<String>,
     pub now_ms: u64,
@@ -71,6 +73,69 @@ impl Blueprint {
     }
 }
 
+struct CompiledPrograms {
+    program: clp_core::Program,
+    internal_instances: InternalInstances,
+    addresses: BTreeSet<Address>,
+    st_bindings: BTreeMap<String, Address>,
+    warnings: Vec<String>,
+}
+
+fn st_error(diagnostics: &[clp_st::Diagnostic]) -> Error {
+    Error::St(
+        diagnostics
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" · "),
+    )
+}
+
+/// Compiles the Ladder program and, when present, the Structured Text source
+/// into one program: Ladder main networks first, then ST networks, keeping
+/// Ladder subroutines out of the main path. ST automatic allocation skips
+/// every address already used by Ladder.
+fn compile_programs(project: &Project, profile: &Profile) -> Result<CompiledPrograms> {
+    let ladder = compile_with_udts(&project.program, profile, &project.tags, &project.udts)?;
+    let mut program = ladder.program;
+    let mut addresses = ladder.addresses;
+    let mut warnings = ladder.warnings;
+    let internal_instances = ladder.internal_instances;
+    let mut st_bindings = BTreeMap::new();
+    if let Some(source) = project
+        .st
+        .as_deref()
+        .filter(|source| !source.trim().is_empty())
+    {
+        let mut reserved = addresses.clone();
+        for (address, _) in internal_instances.iter() {
+            reserved.insert(address);
+        }
+        let compiled_st = clp_st::compile_with_reservations(
+            source,
+            profile,
+            &project.tags,
+            &project.udts,
+            &reserved,
+        )
+        .map_err(|errors| st_error(&errors))?;
+        let st_program = compiled_st.program;
+        let st_addresses = compiled_st.addresses;
+        let st_warnings = compiled_st.warnings;
+        program.append_main(st_program);
+        addresses.extend(st_addresses);
+        warnings.extend(st_warnings.iter().map(ToString::to_string));
+        st_bindings = compiled_st.bindings;
+    }
+    Ok(CompiledPrograms {
+        program,
+        internal_instances,
+        addresses,
+        st_bindings,
+        warnings,
+    })
+}
+
 impl Simulation {
     pub fn new(project: &Project) -> Result<Self> {
         Self::with_plant(project, project.engine()?)
@@ -84,14 +149,16 @@ impl Simulation {
         }
         let profile = &project.profile;
         profile.validate()?;
-        let compiled = compile_with_udts(&project.program, profile, &project.tags, &project.udts)?;
-        let internal_instances = compiled.internal_instances.clone();
-        let mut plc = Plc::new(
-            &profile.memory,
-            compiled.program,
-            profile.timing(scenario.scan_ms),
-        )?;
-        let mut used = compiled.addresses;
+        let compiled = compile_programs(project, profile)?;
+        let CompiledPrograms {
+            program,
+            internal_instances,
+            addresses: compiled_addresses,
+            st_bindings,
+            warnings: compiled_warnings,
+        } = compiled;
+        let mut plc = Plc::new(&profile.memory, program, profile.timing(scenario.scan_ms))?;
+        let mut used = compiled_addresses;
         let mut occupied = BTreeSet::new();
         let mut links = BTreeMap::new();
         let mut inputs = vec![];
@@ -181,7 +248,8 @@ impl Simulation {
             tags: project.tags.clone(),
             udts: project.udts.clone(),
             internal_instances,
-            warnings: compiled.warnings,
+            st_bindings,
+            warnings: compiled_warnings,
             now_ms: 0,
             next_scan_ms: 0,
             restore_mode: Mode::Stop,
@@ -238,6 +306,9 @@ impl Simulation {
             return Ok(Variable::Powered);
         }
         if let Some(address) = self.internal_instances.resolve(name) {
+            return Ok(Variable::Address(address));
+        }
+        if let Some(&address) = self.st_bindings.get(name) {
             return Ok(Variable::Address(address));
         }
         Ok(Variable::Address(resolve_typed_with_index(
@@ -339,14 +410,10 @@ impl Simulation {
                 )));
             }
         }
-        let compiled = compile_with_udts(
-            &project.program,
-            &self.profile,
-            &project.tags,
-            &project.udts,
-        )?;
+        let compiled = compile_programs(project, &self.profile)?;
         self.plc.hot_swap(compiled.program)?;
         self.internal_instances = compiled.internal_instances;
+        self.st_bindings = compiled.st_bindings;
         self.warnings = compiled.warnings;
         self.tags = project.tags.clone();
         self.udts = project.udts.clone();

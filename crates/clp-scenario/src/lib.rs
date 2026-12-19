@@ -57,6 +57,8 @@ pub enum Error {
     Clpsim(String),
     #[error(transparent)]
     Ladder(#[from] clp_ladder::Error),
+    #[error("Texto Estruturado: {0}")]
+    St(String),
     #[error(transparent)]
     Profile(#[from] clp_profiles::Error),
     #[error(transparent)]
