@@ -1,0 +1,159 @@
+[meta]
+id = "mini_conveyor"
+titulo = "Esteira de seleção de peças"
+objetivo = "Ligar a esteira com selo, contar peças na entrada e na saída com contadores (C0 e C1) e acionar o pistão de rejeito na cadência correta quando o sensor detecta defeito."
+nivel = "basico"
+marca_padrao = "mitsubishi"
+planta = "conveyor"
+linguagem = "ladder"
+duracao = "2 min"
+aula_relacionada = "conveyor"
+
+[teoria]
+resumo = "Uma esteira transportadora com sensores de entrada, defeito e saída, além de um pistão pneumático que empurra peças defeituosas para fora da linha."
+dicas = ["Clique em Ampliar na planta se quiser ver os sensores e rótulos X/Y com mais detalhe."]
+
+[[bornes]]
+porta = "start"
+entrada = "X0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+papel = "Botão NA de partida da esteira"
+
+[[bornes]]
+porta = "stop"
+entrada = "X1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+papel = "Botão de parada, NA na planta (1 ao apertar)"
+
+[[bornes]]
+porta = "entry"
+entrada = "X2"
+simbolo = "ENTRY"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+papel = "Sensor fotoelétrico de entrada de peça"
+
+[[bornes]]
+porta = "defective"
+entrada = "X3"
+simbolo = "DEFECT"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+papel = "Sensor de peça com defeito"
+
+[[bornes]]
+porta = "exit"
+entrada = "X4"
+simbolo = "EXIT"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+papel = "Sensor fotoelétrico de saída"
+
+[[bornes]]
+porta = "thermal"
+entrada = "X5"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+papel = "Relé térmico da esteira"
+
+[[bornes]]
+porta = "belt"
+saida = "Y0"
+simbolo = "BELT"
+tipo = "bobina"
+papel = "Motor da correia transportadora"
+
+[[bornes]]
+porta = "reject"
+saida = "Y1"
+simbolo = "REJECT"
+tipo = "solenoide"
+papel = "Pistão pneumático de rejeito"
+
+[tags]
+BELT = "Y0"
+DEFECT = "X3"
+ENTRY = "X2"
+EXIT = "X4"
+REJECT = "Y1"
+START = "X0"
+STOP = "X1"
+THERMAL = "X5"
+
+[simulacao]
+seed = 42
+scan_ms = 20
+step_ms = 7
+
+[simulacao.variation]
+spread = 0.06
+
+[solucao]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(BELT) } NC(STOP) NC(THERMAL) COIL(BELT) // Acionamento da correia
+NO(ENTRY) CTU(C0, 5, STOP) // Conta peças detectadas na entrada
+NO(BELT) NO(DEFECT) TP(T0, T#250ms) COIL(REJECT) // Desvio da peça com defeito
+NO(EXIT) CTU(C1, 4, STOP) // Conta as peças aprovadas
+"""
+
+[desafio_pratico]
+titulo = "Acompanhe a contagem ao vivo"
+enunciado = "Com a esteira rodando, observe os blocos de contador no Ladder enquanto as peças passam por ENTRY (X2) e EXIT (X4), e veja o pistão REJECT (Y1) atuar nas peças rejeitadas."
+dica = "Clique em Ampliar na planta se quiser ver os sensores e rótulos X/Y com mais detalhe."
+alvo = "expand_plant"
+
+[[cenarios_teste]]
+nome = "Esteira de seleção"
+falha_msg = "Ligue a esteira com selo. Conte entradas em C0, saídas em C1 e use o sensor de defeito para rejeitar a cada terceira peça."
+duracao_ms = 11500
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "C0.CV >= 5"
+tipo = "by"
+em_ms = 10000
+mensagem = "Cheque a contagem por borda de entrada."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "state.rejected >= 1"
+tipo = "by"
+em_ms = 7500
+mensagem = "A peça defeituosa passou sem desvio."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "C1.CV >= 4 && state.accepted >= 4"
+tipo = "by"
+em_ms = 11500
+mensagem = "Não descarte peças boas."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "C1.CV <= C0.CV"
+tipo = "always"
+mensagem = "Há mais saídas do que entradas."

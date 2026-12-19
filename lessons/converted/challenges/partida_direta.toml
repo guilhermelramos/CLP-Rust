@@ -1,0 +1,382 @@
+[meta]
+id = "partida_direta"
+titulo = "Desafio · Partida direta de motor"
+objetivo = "Comande o contator KM de um motor com botão de partida (START), botão de parada (STOP), permissivo de processo (PERMIT, sempre ligado em operação normal) e relé térmico (THERMAL). Escreva o programa a partir de uma tela em branco e atenda a todos os requisitos."
+nivel = "intermediario"
+marca_padrao = "siemens"
+planta = "motor"
+linguagem = "ladder"
+aula_relacionada = "motor"
+
+[teoria]
+resumo = "Comande o contator KM de um motor com botão de partida (START), botão de parada (STOP), permissivo de processo (PERMIT, sempre ligado em operação normal) e relé térmico (THERMAL). Escreva o programa a partir de uma tela em branco e atenda a todos os requisitos."
+
+[[bornes]]
+porta = "start"
+entrada = "I0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "I0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "thermal"
+entrada = "I0.2"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "running"
+entrada = "I0.3"
+simbolo = "RUNNING"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "main"
+saida = "Q0.0"
+simbolo = "KM"
+tipo = "bobina"
+
+[[bornes]]
+porta = "permit"
+entrada = "I0.4"
+simbolo = "PERMIT"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[tags]
+KM = "Q0.0"
+PERMIT = "I0.4"
+RUNNING = "I0.3"
+RUN_LAMP = "Q0.1"
+START = "I0.0"
+STOP = "I0.1"
+THERMAL = "I0.2"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[simulacao.variation]
+spread = 0.08
+
+[solucao]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(KM) } NC(STOP) NO(PERMIT) NC(THERMAL) COIL(KM) // Selo do contator e permissivos
+"""
+
+[[cenarios_teste]]
+nome = "Um pulso em START liga o motor."
+falha_msg = "Um pulso em START liga o motor."
+duracao_ms = 600
+dicas = [
+    "O motor precisa reagir ao botão START.",
+    "A bobina de KM deve ser alimentada por um contato NA de START.",
+    "Use NO(START) COIL(KM). Ainda faltam proteções, mas é o começo.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 200
+
+[[cenarios_teste]]
+nome = "O motor continua ligado depois de soltar START (selo)."
+falha_msg = "O motor continua ligado depois de soltar START (selo)."
+duracao_ms = 1200
+dicas = [
+    "Ao soltar o botão o motor desliga cedo demais.",
+    "A bobina precisa se manter ligada sozinha depois do pulso.",
+    "Ponha NO(KM) em paralelo com NO(START): { NO(START) | NO(KM) }.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main && port.running"
+tipo = "at"
+em_ms = 900
+
+[[cenarios_teste]]
+nome = "STOP desliga o motor, mesmo com START apertado (a parada tem prioridade)."
+falha_msg = "STOP desliga o motor, mesmo com START apertado (a parada tem prioridade)."
+duracao_ms = 2500
+dicas = [
+    "O motor não obedece à parada, ou volta a ligar logo em seguida.",
+    "O contato de parada precisa estar em série, depois do ramo do selo.",
+    "Ponha NC(STOP) entre o ramo { NO(START) | NO(KM) } e a bobina.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 650
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 800
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main"
+tipo = "at"
+em_ms = 1200
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main"
+tipo = "at"
+em_ms = 2000
+
+[[cenarios_teste]]
+nome = "Sem o permissivo PERMIT o motor não parte, e perder o permissivo desliga o motor."
+falha_msg = "Sem o permissivo PERMIT o motor não parte, e perder o permissivo desliga o motor."
+duracao_ms = 2500
+dicas = [
+    "O motor ligou mesmo com o processo sem permissão.",
+    "PERMIT também precisa estar na série que alimenta a bobina.",
+    "Ponha NO(PERMIT) em série, junto de NC(STOP), antes de COIL(KM).",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 50
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "permit"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 50
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 650
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "permit"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 600
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "permit"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main"
+tipo = "at"
+em_ms = 800
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 1800
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main"
+tipo = "at"
+em_ms = 2300
+
+[[cenarios_teste]]
+nome = "A sobrecarga (THERMAL) desliga o motor e ele não religa sozinho quando a falha some."
+falha_msg = "A sobrecarga (THERMAL) desliga o motor e ele não religa sozinho quando a falha some."
+duracao_ms = 4000
+dicas = [
+    "Depois da sobrecarga o motor volta sozinho, ou nem desliga.",
+    "O térmico abre a cadeia de segurança, e o selo precisa cair junto.",
+    "Ponha NC(THERMAL) em série com a bobina, depois do ramo do selo. Só um novo START religa.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 650
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "thermal"
+falha = "overload"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 800
+
+[[cenarios_teste.passos]]
+acao = "clear"
+alvo = "thermal"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 800
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main"
+tipo = "at"
+em_ms = 1400
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main"
+tipo = "at"
+em_ms = 2500
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 3800

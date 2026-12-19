@@ -1,0 +1,198 @@
+[meta]
+id = "elevator"
+titulo = "Elevador de três andares"
+objetivo = "Memorize as chamadas e controle subida, descida e abertura no patamar. Não mova a cabine com o comando de abertura ativo."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "elevator"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Memorize as chamadas e controle subida, descida e abertura no patamar. Não mova a cabine com o comando de abertura ativo."
+
+[[bornes]]
+porta = "call1"
+entrada = "I0.0"
+simbolo = "CALL_1"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "call2"
+entrada = "I0.1"
+simbolo = "CALL_2"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "call3"
+entrada = "I0.2"
+simbolo = "CALL_3"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "floor1"
+entrada = "I0.3"
+simbolo = "FLOOR_1"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "floor2"
+entrada = "I0.4"
+simbolo = "FLOOR_2"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "floor3"
+entrada = "I0.5"
+simbolo = "FLOOR_3"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "position"
+entrada = "AI0"
+simbolo = "POSITION"
+tipo = "transmissor"
+
+[[bornes]]
+porta = "up"
+saida = "Q0.0"
+simbolo = "UP"
+tipo = "bobina"
+
+[[bornes]]
+porta = "down"
+saida = "Q0.1"
+simbolo = "DOWN"
+tipo = "bobina"
+
+[[bornes]]
+porta = "open"
+saida = "Q0.2"
+simbolo = "OPEN"
+tipo = "bobina"
+
+[tags]
+CALL_1 = "I0.0"
+CALL_2 = "I0.1"
+CALL_3 = "I0.2"
+DOWN = "Q0.1"
+ERROR = "MR0"
+FLOOR_1 = "I0.3"
+FLOOR_2 = "I0.4"
+FLOOR_3 = "I0.5"
+OPEN = "Q0.2"
+POSITION = "AI0"
+TARGET = "MR1"
+UP = "Q0.0"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[simulacao.variation]
+spread = 0.05
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = """
+NO($FIRST) MOVE(1.0, TARGET) // Inicialização no térreo
+NO(CALL_1) MOVE(1.0, TARGET)
+NO(CALL_2) MOVE(2.0, TARGET)
+NO(CALL_3) MOVE(3.0, TARGET)
+SUB(TARGET, POSITION, ERROR) // Distância até a parada
+GT(ERROR, 0.02) NC(DOWN) COIL(UP)
+LT(ERROR, -0.02) NC(UP) COIL(DOWN)
+NC(UP) NC(DOWN) { NO(FLOOR_1) | NO(FLOOR_2) | NO(FLOOR_3) } COIL(OPEN) // Abertura no patamar
+"""
+
+[[cenarios_teste]]
+nome = "Elevador de três andares"
+falha_msg = "Memorize as chamadas e controle subida, descida e abertura no patamar. Não mova a cabine com o comando de abertura ativo."
+duracao_ms = 11500
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 800
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "call3"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "call3"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 4500
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "call2"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "call2"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 2650
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "call1"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "call1"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "FLOOR_3 && OPEN"
+tipo = "at"
+em_ms = 5000
+mensagem = "Atenda a chamada do terceiro andar."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "FLOOR_2 && OPEN"
+tipo = "at"
+em_ms = 8100
+mensagem = "Pare no andar intermediário."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "FLOOR_1 && OPEN"
+tipo = "at"
+em_ms = 11000
+mensagem = "Retorne ao primeiro andar."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(UP && DOWN) && !(OPEN && (UP || DOWN)) && !state.conflict"
+tipo = "always"
+mensagem = "Revise os intertravamentos de direção e porta."

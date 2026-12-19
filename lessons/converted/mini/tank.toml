@@ -1,0 +1,182 @@
+[meta]
+id = "mini_tank"
+titulo = "Tanque com controle de nível"
+objetivo = "Encher o tanque com a bomba até atingir o sensor de nível alto (80%) e só então abrir a válvula para esvaziar até o nível baixo (20%), repetindo o ciclo com histerese enquanto estiver habilitado."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "tank"
+linguagem = "ladder"
+duracao = "2 min"
+aula_relacionada = "tank"
+
+[teoria]
+resumo = "Um reservatório com bomba de enchimento, válvula de escoamento, duas boias de nível (baixo 20% e alto 80%) e um transmissor analógico que mede o nível contínuo em porcentagem."
+dicas = ["Na histerese, a bomba não religa em 79% — ela espera o nível cair abaixo de LOW (20%)."]
+
+[[bornes]]
+porta = "start"
+entrada = "I0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+papel = "Botão NA para habilitar o ciclo"
+
+[[bornes]]
+porta = "stop"
+entrada = "I0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+papel = "Botão para parar o ciclo, NA na planta (1 ao apertar)"
+
+[[bornes]]
+porta = "low"
+entrada = "I0.2"
+simbolo = "LOW"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+papel = "Boia de nível baixo (20%)"
+
+[[bornes]]
+porta = "high"
+entrada = "I0.3"
+simbolo = "HIGH"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+papel = "Boia de nível alto (80%)"
+
+[[bornes]]
+porta = "level"
+entrada = "AI0"
+simbolo = "LEVEL"
+tipo = "transmissor"
+papel = "Transmissor analógico de nível (0 a 100%)"
+
+[[bornes]]
+porta = "pump"
+saida = "Q0.0"
+simbolo = "PUMP"
+tipo = "bobina"
+papel = "Bomba de enchimento do tanque"
+
+[[bornes]]
+porta = "valve"
+saida = "Q0.1"
+simbolo = "VALVE"
+tipo = "solenoide"
+papel = "Válvula solenoide de descarga"
+
+[[bornes]]
+porta = "speed"
+saida = "AQ0"
+simbolo = "SPEED"
+tipo = "atuador"
+papel = "Velocidade analógica da bomba (usada na aula PID)"
+
+[tags]
+AUTO = "M0.0"
+HIGH = "I0.3"
+LEVEL = "AI0"
+LEVEL_METER = "AQ1"
+LOW = "I0.2"
+PUMP = "Q0.0"
+SPEED = "AQ0"
+START = "I0.0"
+STOP = "I0.1"
+VALVE = "Q0.1"
+
+[simulacao]
+seed = 42
+scan_ms = 20
+step_ms = 5
+
+[simulacao.variation]
+spread = 0.03
+noise = 0.12
+drift_per_s = 0.002
+
+[solucao]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(AUTO) } NC(STOP) COIL(AUTO) // Habilitação geral
+NO(AUTO) NC(VALVE) NC(HIGH) COIL(PUMP) // Enche até o nível alto, a menos que esteja esvaziando
+NO(AUTO) { NO(HIGH) | NO(VALVE) } NC(LOW) COIL(VALVE) // Esvazia do nível alto até o nível baixo
+MOVE(LEVEL, LEVEL_METER) // Repete o nível no medidor analógico do painel
+MOVE(0.0, SPEED) // Inversor parado: o liga-desliga usa só o contator da bomba
+"""
+
+[desafio_pratico]
+titulo = "Veja a histerese no gráfico"
+enunciado = "Deixe o tanque completar um ciclo de subida e descida e clique no gráfico de Tendências (Ctrl+6) para voltar no tempo exatamente no instante em que HIGH (I0.3) desliga a bomba."
+dica = "Na histerese, a bomba não religa em 79% — ela espera o nível cair abaixo de LOW (20%)."
+alvo = "ladder"
+
+[[cenarios_teste]]
+nome = "Tanque liga-desliga"
+falha_msg = "Encha com a bomba de 20% a 80% e só então abra a válvula. Repita o ciclo com histerese enquanto o comando estiver habilitado."
+duracao_ms = 18000
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "state.volume >= 80.0"
+tipo = "by"
+em_ms = 6000
+mensagem = "O nível físico não chegou a 80%."
+dicas = [
+    "O tanque devia encher até o nível alto.",
+    "A bomba precisa ficar ligada desde START até o sensor HIGH.",
+    "A bomba roda com a válvula fechada e para em HIGH: NO(AUTO) NC(VALVE) NC(HIGH) COIL(PUMP).",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!PUMP && VALVE"
+tipo = "at"
+em_ms = 5500
+mensagem = "Feche a bomba e abra a válvula."
+dicas = [
+    "Com o tanque cheio, a bomba para e o tanque esvazia.",
+    "HIGH ativo desliga a bomba e a válvula abre.",
+    "A válvula pode ser NO(AUTO) NC(PUMP) COIL(VALVE).",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(PUMP && VALVE)"
+tipo = "always"
+mensagem = "Evite descarga durante o enchimento."
+dicas = [
+    "Bomba e válvula nunca devem agir juntas.",
+    "Uma saída precisa bloquear a outra.",
+    "Use NC(PUMP) na rede da válvula.",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "PUMP && !VALVE"
+tipo = "at"
+em_ms = 17300
+mensagem = "Reinicie quando o nível atingir 20%."
+dicas = [
+    "Depois de esvaziar, o ciclo deve recomeçar.",
+    "O sensor LOW deve religar a bomba.",
+    "Sele a válvula de HIGH até LOW: NO(AUTO) { NO(HIGH) | NO(VALVE) } NC(LOW) COIL(VALVE). Ao cair a 20% ela solta e a bomba religa.",
+]

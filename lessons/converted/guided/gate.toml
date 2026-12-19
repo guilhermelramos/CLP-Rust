@@ -1,0 +1,182 @@
+[meta]
+id = "gate"
+titulo = "Portão automático"
+objetivo = "Abra o portão pelo controle, feche-o sozinho depois de 3 s e reverta se o carro cortar o feixe da fotocélula. Nunca ligue os dois motores juntos nem empurre o portão contra o fim de curso."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "gate"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Abra o portão pelo controle, feche-o sozinho depois de 3 s e reverta se o carro cortar o feixe da fotocélula. Nunca ligue os dois motores juntos nem empurre o portão contra o fim de curso."
+
+[[bornes]]
+porta = "remote"
+entrada = "I0.0"
+simbolo = "REMOTE"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "car"
+entrada = "I0.1"
+simbolo = "CAR"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "closed"
+entrada = "I0.2"
+simbolo = "CLOSED"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "opened"
+entrada = "I0.3"
+simbolo = "OPENED"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "opening"
+saida = "Q0.0"
+simbolo = "OPENING"
+tipo = "bobina"
+
+[[bornes]]
+porta = "closing"
+saida = "Q0.1"
+simbolo = "CLOSING"
+tipo = "bobina"
+
+[[bornes]]
+porta = "lamp"
+saida = "Q0.2"
+simbolo = "LAMP"
+tipo = "lampada"
+
+[tags]
+CAR = "I0.1"
+CLOSED = "I0.2"
+CLOSING = "Q0.1"
+GO_CLOSE = "M0.1"
+GO_OPEN = "M0.0"
+LAMP = "Q0.2"
+OPENED = "I0.3"
+OPENING = "Q0.0"
+REMOTE = "I0.0"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[simulacao.variation]
+spread = 0.03
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = """
+{ NO(REMOTE) | NO(GO_OPEN) | NO(CAR) NO(CLOSING) } NC(OPENED) COIL(GO_OPEN) // Abre por controle ou reverte ao detectar o carro no feixe
+NO(OPENED) TON(T0, T#3s) // Tempo com o portão aberto
+{ NO(T0) | NO(GO_CLOSE) } NC(CAR) NC(CLOSED) NC(GO_OPEN) COIL(GO_CLOSE) // Fechamento automático
+NO(GO_OPEN) NC(GO_CLOSE) NC(OPENED) COIL(OPENING) // Motor de abertura
+NO(GO_CLOSE) NC(GO_OPEN) NC(CLOSED) COIL(CLOSING) // Motor de fechamento
+{ NO(OPENING) | NO(CLOSING) } COIL(LAMP) // Sinaleira acesa em movimento
+"""
+
+[[cenarios_teste]]
+nome = "Portão automático"
+falha_msg = "Abra o portão pelo controle, feche-o sozinho depois de 3 s e reverta se o carro cortar o feixe da fotocélula. Nunca ligue os dois motores juntos nem empurre o portão contra o fim de curso."
+duracao_ms = 23000
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 500
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "remote"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "remote"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 10300
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "car"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1000
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "car"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "OPENED && !CLOSING && !OPENING"
+tipo = "at"
+em_ms = 7500
+mensagem = "O controle deve abrir o portão até o fim de curso e parar o motor."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "OPENED && !LAMP"
+tipo = "at"
+em_ms = 8500
+mensagem = "Com o portão aberto a sinaleira deve apagar."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "CLOSING && LAMP && !OPENING"
+tipo = "at"
+em_ms = 10000
+mensagem = "Depois de 3 s aberto o portão deve fechar sozinho com a sinaleira acesa."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "OPENING && !CLOSING && !CLOSED"
+tipo = "at"
+em_ms = 11800
+mensagem = "Se o carro corta o feixe durante o fechamento, reverta para abrir."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "OPENED"
+tipo = "at"
+em_ms = 14000
+mensagem = "Depois da reversão o portão deve abrir por completo."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "CLOSED && !LAMP && !OPENING && !CLOSING"
+tipo = "at"
+em_ms = 22500
+mensagem = "Com o feixe livre o portão deve fechar de novo e parar no fim de curso."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(OPENING && CLOSING) && !state.conflict"
+tipo = "always"
+mensagem = "Os dois motores nunca podem ligar juntos."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "state.strain < 0.3"
+tipo = "always"
+mensagem = "Pare o motor assim que o fim de curso atuar; não force o portão contra o batente."

@@ -1,0 +1,237 @@
+[meta]
+id = "motor"
+titulo = "Partida direta"
+objetivo = "Mantenha KM ligado após soltar START. STOP, perda do permissivo ou sobrecarga devem desligar o motor. A parada tem prioridade."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "motor"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Mantenha KM ligado após soltar START. STOP, perda do permissivo ou sobrecarga devem desligar o motor. A parada tem prioridade."
+
+[[bornes]]
+porta = "start"
+entrada = "I0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "I0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "thermal"
+entrada = "I0.2"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "running"
+entrada = "I0.3"
+simbolo = "RUNNING"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "main"
+saida = "Q0.0"
+simbolo = "KM"
+tipo = "bobina"
+
+[[bornes]]
+porta = "permit"
+entrada = "I0.4"
+simbolo = "PERMIT"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[tags]
+KM = "Q0.0"
+PERMIT = "I0.4"
+RUNNING = "I0.3"
+RUN_LAMP = "Q0.1"
+START = "I0.0"
+STOP = "I0.1"
+THERMAL = "I0.2"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[simulacao.variation]
+spread = 0.08
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(KM) } NC(STOP) NO(PERMIT) NC(THERMAL) COIL(KM) // Selo do contator e permissivos
+NO(RUNNING) COIL(RUN_LAMP) // Lâmpada de motor em marcha, comandada pelo retorno de rotação
+"""
+
+[[cenarios_teste]]
+nome = "Partida direta"
+falha_msg = "Mantenha KM ligado após soltar START. STOP, perda do permissivo ou sobrecarga devem desligar o motor. A parada tem prioridade."
+duracao_ms = 5000
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1150
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 300
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 800
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "thermal"
+falha = "overload"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1000
+
+[[cenarios_teste.passos]]
+acao = "clear"
+alvo = "thermal"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = true
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "Q0.0 == true"
+tipo = "at"
+em_ms = 100
+mensagem = "Verifique o contato de partida e o permissivo."
+dicas = [
+    "O motor deveria ligar já no primeiro pulso de START.",
+    "START e PERMIT precisam estar em série com a bobina KM.",
+    "Use NO(START) e NO(PERMIT) antes de COIL(KM). O permissivo já começa ligado.",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "KM && RUNNING"
+tipo = "at"
+em_ms = 900
+mensagem = "O selo deve manter o motor após a partida."
+dicas = [
+    "Ao soltar START o motor desliga cedo demais.",
+    "A bobina precisa continuar ligada sozinha depois do pulso.",
+    "Coloque NO(KM) em paralelo com NO(START) para formar o selo.",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!KM"
+tipo = "at"
+em_ms = 1500
+mensagem = "Use contato NF para o botão de parada."
+dicas = [
+    "STOP não desliga o motor como esperado.",
+    "O botão de parada precisa cortar a bobina quando acionado.",
+    "Ponha NC(STOP) em série com a bobina. O contato NF conduz até o botão ser acionado.",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "KM"
+tipo = "at"
+em_ms = 2500
+mensagem = "O motor deve aceitar uma nova partida."
+dicas = [
+    "Depois de parar, o motor não volta a partir.",
+    "Algo mantém KM bloqueado depois do STOP.",
+    "O selo deve cair com STOP e START deve voltar a alimentar KM. Procure um SET sem RESET.",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(KM && (STOP || THERMAL || !PERMIT))"
+tipo = "always"
+mensagem = "Revise o intertravamento de KM."
+dicas = [
+    "Algum caminho liga KM mesmo com uma proteção ativa.",
+    "STOP, térmico e permissivo devem estar na mesma série do selo.",
+    "Ponha NC(STOP), NO(PERMIT) e NC(THERMAL) depois do ramo START/KM e antes de COIL(KM).",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!KM"
+tipo = "at"
+em_ms = 4000
+mensagem = "Evite a religação automática após a falha."
+dicas = [
+    "Depois da sobrecarga o motor volta sozinho.",
+    "O selo não pode sobreviver quando o térmico abre a cadeia.",
+    "Com NC(THERMAL) em série depois do ramo paralelo o selo cai na falha e só um novo START religa.",
+]

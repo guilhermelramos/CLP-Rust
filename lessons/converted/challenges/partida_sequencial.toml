@@ -1,0 +1,321 @@
+[meta]
+id = "partida_sequencial"
+titulo = "Desafio · Partida sequencial de três motores"
+objetivo = "Três motores de uma linha de transporte devem partir em sequência para não sobrecarregar a rede: START liga o motor A, três segundos depois liga o B, e mais três segundos depois liga o C. STOP é um botão normalmente fechado (lido com NO) e desliga os três de uma vez; uma nova partida recomeça a sequência do zero."
+nivel = "intermediario"
+marca_padrao = "iec"
+planta = "free"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Três motores de uma linha de transporte devem partir em sequência para não sobrecarregar a rede: START liga o motor A, três segundos depois liga o B, e mais três segundos depois liga o C. STOP é um botão normalmente fechado (lido com NO) e desliga os três de uma vez; uma nova partida recomeça a sequência do zero."
+
+[[bornes]]
+porta = "start"
+entrada = "%IX0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+travamento = false
+
+[[bornes]]
+porta = "stop"
+entrada = "%IX0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NF"
+travamento = false
+
+[[bornes]]
+porta = "motor_a"
+saida = "%QX0.0"
+simbolo = "MOTOR_A"
+tipo = "motor"
+
+[[bornes]]
+porta = "motor_b"
+saida = "%QX0.1"
+simbolo = "MOTOR_B"
+tipo = "motor"
+
+[[bornes]]
+porta = "motor_c"
+saida = "%QX0.2"
+simbolo = "MOTOR_C"
+tipo = "motor"
+
+[tags]
+MOTOR_A = "%QX0.0"
+MOTOR_B = "%QX0.1"
+MOTOR_C = "%QX0.2"
+START = "%IX0.0"
+STOP = "%IX0.1"
+
+[simulacao]
+seed = 1
+scan_ms = 10
+step_ms = 5
+
+[solucao]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(MOTOR_A) } NO(STOP) COIL(MOTOR_A) // Motor A com selo
+NO(MOTOR_A) TON(T0, T#3s) // Espera até o motor B
+NO(T0) COIL(MOTOR_B) // Motor B
+NO(T0) TON(T1, T#3s) // Espera até o motor C
+NO(T1) COIL(MOTOR_C) // Motor C
+"""
+
+[[cenarios_teste]]
+nome = "START liga só o motor A, e ele continua ligado depois de soltar o botão."
+falha_msg = "START liga só o motor A, e ele continua ligado depois de soltar o botão."
+duracao_ms = 1500
+dicas = [
+    "A partida começa por um único motor.",
+    "O motor A precisa de selo, para continuar depois do pulso.",
+    "{ NO(START) | NO(MOTOR_A) } NO(STOP) COIL(MOTOR_A).",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.motor_a && !port.motor_b && !port.motor_c"
+tipo = "at"
+em_ms = 900
+
+[[cenarios_teste]]
+nome = "O motor B liga 3 s depois do A, e o C ainda não."
+falha_msg = "O motor B liga 3 s depois do A, e o C ainda não."
+duracao_ms = 4500
+dicas = [
+    "Falta uma espera entre os motores.",
+    "Um temporizador TON de 3 s, alimentado pelo motor A, libera o motor B.",
+    "NO(MOTOR_A) TON(T0, T#3s) e NO(T0) COIL(MOTOR_B).",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.motor_a && !port.motor_b"
+tipo = "at"
+em_ms = 2500
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.motor_a && port.motor_b && !port.motor_c"
+tipo = "at"
+em_ms = 3800
+
+[[cenarios_teste]]
+nome = "O motor C liga 3 s depois do B, e os três seguem ligados."
+falha_msg = "O motor C liga 3 s depois do B, e os três seguem ligados."
+duracao_ms = 8000
+dicas = [
+    "A segunda espera nasce da primeira.",
+    "Um segundo TON de 3 s, alimentado pelo fim do primeiro, libera o motor C.",
+    "NO(T0) TON(T1, T#3s) e NO(T1) COIL(MOTOR_C).",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.motor_a && port.motor_b && !port.motor_c"
+tipo = "at"
+em_ms = 5000
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.motor_a && port.motor_b && port.motor_c"
+tipo = "at"
+em_ms = 7000
+
+[[cenarios_teste]]
+nome = "STOP desliga os três motores de uma vez, em qualquer momento da sequência."
+falha_msg = "STOP desliga os três motores de uma vez, em qualquer momento da sequência."
+duracao_ms = 5000
+dicas = [
+    "Os motores não param todos juntos.",
+    "Os motores B e C dependem do A: se A cair, os temporizadores zeram.",
+    "Ponha NO(STOP) em série com a rede do motor A. Sem A, T0 e T1 zeram e B e C caem.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 3650
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.motor_a && port.motor_b"
+tipo = "at"
+em_ms = 3800
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.motor_a && !port.motor_b && !port.motor_c"
+tipo = "at"
+em_ms = 4300
+
+[[cenarios_teste]]
+nome = "Depois de parar, uma nova partida recomeça a sequência: só o A liga de início."
+falha_msg = "Depois de parar, uma nova partida recomeça a sequência: só o A liga de início."
+duracao_ms = 9000
+dicas = [
+    "Depois do STOP a sequência deve zerar.",
+    "Os temporizadores só zeram quando o motor A cai.",
+    "A rede de B e C deve depender de T0 e T1, que dependem de MOTOR_A.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 3650
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 750
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.motor_a"
+tipo = "at"
+em_ms = 4600
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.motor_a && !port.motor_b && !port.motor_c"
+tipo = "at"
+em_ms = 5800
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.motor_a && port.motor_b && !port.motor_c"
+tipo = "at"
+em_ms = 8500

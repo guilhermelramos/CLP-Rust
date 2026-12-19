@@ -1,0 +1,196 @@
+[meta]
+id = "bornes_emergencia"
+titulo = "Bancada · emergência NF e fio rompido nos bornes"
+objetivo = "A botoeira de emergência tem contato físico NF ligado entre +24 V e o borne do CLP, por isso o Ladder usa contato NA. Romper o fio do borne derruba a entrada, desliga o motor e acende o sinaleiro de falha; religar o fio não faz o motor partir sozinho."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "panel"
+linguagem = "ladder"
+
+[teoria]
+resumo = "A botoeira de emergência tem contato físico NF ligado entre +24 V e o borne do CLP, por isso o Ladder usa contato NA. Romper o fio do borne derruba a entrada, desliga o motor e acende o sinaleiro de falha; religar o fio não faz o motor partir sozinho."
+
+[[bornes]]
+porta = "start"
+entrada = "I0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "I0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "sel_manual"
+entrada = "I0.2"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "sel_auto"
+entrada = "I0.3"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "estop"
+entrada = "I0.4"
+simbolo = "ESTOP"
+tipo = "trava"
+contato_fisico = "NF"
+
+[[bornes]]
+porta = "thermal"
+entrada = "I0.5"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "running"
+entrada = "I0.6"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "main"
+saida = "Q0.0"
+simbolo = "KM"
+tipo = "bobina"
+
+[[bornes]]
+porta = "lamp_run"
+saida = "Q0.1"
+tipo = "lampada"
+
+[[bornes]]
+porta = "lamp_fault"
+saida = "Q0.2"
+simbolo = "LAMP_FAULT"
+tipo = "lampada"
+
+[[bornes]]
+porta = "lamp_manual"
+saida = "Q0.3"
+tipo = "lampada"
+
+[[bornes]]
+porta = "horn"
+saida = "Q0.4"
+tipo = "buzina"
+
+[tags]
+ESTOP = "I0.4"
+KM = "Q0.0"
+LAMP_FAULT = "Q0.2"
+START = "I0.0"
+STOP = "I0.1"
+THERMAL = "I0.5"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(KM) } NC(STOP) NO(ESTOP) NC(THERMAL) COIL(KM) // Emergência NF física: lida com contato NA no Ladder
+NC(ESTOP) COIL(LAMP_FAULT) // Sinaleiro de falha quando a emergência abre o contato NF
+"""
+
+[[cenarios_teste]]
+nome = "Bancada · emergência NF e fio rompido nos bornes"
+falha_msg = "A botoeira de emergência tem contato físico NF ligado entre +24 V e o borne do CLP, por isso o Ladder usa contato NA. Romper o fio do borne derruba a entrada, desliga o motor e acende o sinaleiro de falha; religar o fio não faz o motor partir sozinho."
+duracao_ms = 4500
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 650
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "estop"
+falha = "broken_wire"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1000
+
+[[cenarios_teste.passos]]
+acao = "clear"
+alvo = "estop"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1000
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "KM && ESTOP && !LAMP_FAULT"
+tipo = "at"
+em_ms = 800
+mensagem = "Com a emergência NF em repouso, ESTOP vale 1 e o selo mantém KM ligado."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!KM && !ESTOP && LAMP_FAULT"
+tipo = "at"
+em_ms = 1400
+mensagem = "O fio rompido no borne da emergência NF derruba ESTOP e desliga KM."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(KM && !ESTOP)"
+tipo = "always"
+mensagem = "Nunca deixe KM ligado sem o contato NA de ESTOP fechado no Ladder."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!KM && ESTOP && !LAMP_FAULT"
+tipo = "at"
+em_ms = 2500
+mensagem = "Religar o fio restaura ESTOP, mas o motor não pode partir sozinho."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "KM && ESTOP"
+tipo = "at"
+em_ms = 3800
+mensagem = "Depois de restaurar o borne, uma nova partida deve funcionar."

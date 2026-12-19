@@ -1,0 +1,63 @@
+# Aulas declarativas (F5)
+
+Cada arquivo `.toml` descreve uma aula autocontida: metadados estáveis, bornes/planta, teoria e dicas em níveis, código inicial/solução e cenários de teste com asserções e `falha_msg`. O formato é lido por `clp_scenario::lesson::LessonSpec`; os passos dos cenários são compilados para o mesmo `Scenario` de eventos e asserções do runner, no relógio virtual.
+
+```toml
+[meta]
+id = "01-partida-direta-selo"
+titulo = "Partida direta com selo"
+objetivo = "Ligar e manter o motor com um pulso em START."
+nivel = "basico"
+marca_padrao = "iec"
+planta = "free"
+linguagem = "ladder"
+
+[teoria]
+resumo = "O contato de selo mantém a bobina ligada depois de soltar o botão."
+dicas = ["Observe o que acontece após soltar START.", "O contato do próprio contator deve ficar em paralelo com START."]
+
+[[bornes]]
+porta = "start"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "main"
+simbolo = "KM"
+tipo = "motor"
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = "NO(START) COIL(KM)"
+
+[solucao]
+formato = "ladder"
+conteudo = "{ NO(START) | NO(KM) } COIL(KM)"
+
+[[cenarios_teste]]
+nome = "Selo mantém KM"
+falha_msg = "KM desligou ao soltar START; falta o ramo de selo."
+duracao_ms = 1000
+dicas = ["Veja se KM continua ligado depois de soltar o botão.", "Coloque NO(KM) em paralelo com NO(START)."]
+passos = [
+  { acao = "pressionar", alvo = "start", duracao_ms = 200 },
+  { acao = "soltar", alvo = "start" },
+  { acao = "avancar_tempo", ms = 300 },
+  { assercao = "expressao", expr = "KM", tipo = "at", em_ms = 800 },
+]
+```
+
+## Campos
+
+- `[meta]`: `id` estável, `titulo`, `objetivo`, `nivel`, `marca_padrao` (perfil embutido), `planta` (`free` ou uma das plantas), `linguagem` (`ladder` ou `st`), opcionais `duracao` e `aula_relacionada`.
+- `[teoria]`: `resumo` e `dicas` (lista em níveis, da mais vaga para a mais específica).
+- `[[bornes]]`: dispositivos de campo. `porta` é a porta da planta (ou o nome do dispositivo no painel livre), `entrada`/`saida` é o endereço no perfil, `simbolo` é a tag, `tipo` é o dispositivo (`pulsante`, `trava`, `chave`, `seletora`, `sensor_pnp`, `sensor_npn`, `fim_de_curso`, `rele_termico`, `contator_auxiliar`, `transmissor`, `bobina`, `lampada`, `buzina`, `motor`, `solenoide`, `display`, `cilindro`, `atuador`), `contato_fisico` é `NA`/`NF`, `posicoes`/`travamento` valem para seletora/botoeira e `papel` é a descrição didática. Em plantas prontas, o borne liga a porta ao endereço; no painel livre, `tipo` cria o dispositivo e o endereço é alocado pelo perfil (se informado, é conferido/reaplicado). `[tags]` acrescenta etiquetas internas.
+- `[simulacao]`: `seed`, `scan_ms`, `step_ms` e `variation` (`spread`, `noise`, `drift_per_s`), compartilhados pelos cenários de teste.
+- `[codigo_inicial]` e `[solucao]`: `formato = "ladder"` com o texto `.ld` ou `"st"` com o fonte de Texto Estruturado. Sem `[codigo_inicial]` o aluno começa com o programa em branco; sem `[solucao]` a solução é o próprio código inicial.
+- `[[cenarios_teste]]`: `nome`, `falha_msg` obrigatória, `duracao_ms` (opcional se os passos a determinarem), `dicas` e `passos`.
+- `passos`: cada item tem `acao` ou `assercao`.
+  - Ações: `avancar_tempo` (`ms`), `pressionar`/`soltar` (`alvo`, opcional `duracao_ms`), `set`/`force` (`alvo`, `valor`), `release`, `fault` (`alvo` ou `borne`, `falha`) e `clear`. Nomes em inglês (`set`, `force`, `release`, `fault`, `clear`, `advance`) também são aceitos. Falhas usam nomes do `Fault` ou atalhos em português (`fio_rompido`, `curto_24v`, `sensor_travado`, `sobrecarga`, `falta_de_energia`).
+  - Asserções: `assercao = "expressao"` com `expr` (linguagem de asserções do runner), `tipo` (`at`, `always`, `by`), `em_ms`/`at_ms`, `mensagem` e `dicas`; ou `assercao = "saida_igual"` com `alvo` e `esperado` (booleano, inteiro ou real). Sem `tipo`/`em_ms`, a asserção vale no instante acumulado pelos passos anteriores.
+
+Os arquivos convertidos ficam em `lessons/converted/guided/` (18 aulas), `lessons/converted/challenges/` (8 desafios) e `lessons/converted/mini/` (15 mini-aulas por planta). A trilha nova fica na raiz de `lessons/`.

@@ -1,0 +1,189 @@
+[meta]
+id = "mini_filling"
+titulo = "Linha de envase de garrafas"
+objetivo = "Rodar a esteira até a garrafa parar sob o bico (PRESENT), fechar a esteira e abrir a válvula até FILLED acender, liberar a esteira novamente e contar lotes de 4 garrafas."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "filling"
+linguagem = "ladder"
+duracao = "2 min"
+aula_relacionada = "filling"
+
+[teoria]
+resumo = "Uma esteira de engarrafamento com bico de envase, sensor de garrafa posicionada sob o bico, sensor de garrafa cheia e sinaleiro que avisa quando um lote de 4 garrafas termina."
+dicas = ["Abrir a válvula sem garrafa sob o bico ou com a esteira andando desperdiça produto."]
+
+[[bornes]]
+porta = "start"
+entrada = "I0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+papel = "Botão NA de início da linha"
+
+[[bornes]]
+porta = "stop"
+entrada = "I0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+papel = "Botão de parada, NA na planta (1 ao apertar)"
+
+[[bornes]]
+porta = "present"
+entrada = "I0.2"
+simbolo = "PRESENT"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+papel = "Sensor de garrafa parada sob o bico"
+
+[[bornes]]
+porta = "filled"
+entrada = "I0.3"
+simbolo = "FILLED"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+papel = "Sensor de nível de garrafa cheia"
+
+[[bornes]]
+porta = "belt"
+saida = "Q0.0"
+simbolo = "BELT"
+tipo = "bobina"
+papel = "Motor da esteira de garrafas"
+
+[[bornes]]
+porta = "valve"
+saida = "Q0.1"
+simbolo = "VALVE"
+tipo = "solenoide"
+papel = "Válvula solenoide de envase"
+
+[[bornes]]
+porta = "batch"
+saida = "Q0.2"
+simbolo = "BATCH"
+tipo = "lampada"
+papel = "Lâmpada de lote de 4 garrafas completo"
+
+[tags]
+BATCH = "Q0.2"
+BELT = "Q0.0"
+FILLED = "I0.3"
+PRESENT = "I0.2"
+RUN = "M0.0"
+START = "I0.0"
+STOP = "I0.1"
+VALVE = "Q0.1"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[simulacao.variation]
+spread = 0.03
+
+[solucao]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(RUN) } NC(STOP) NC(C0) COIL(RUN) // Liga a linha e para ao fechar o lote
+NO(RUN) { NC(PRESENT) | NO(FILLED) } COIL(BELT) // A esteira anda, mas para sob o bico até encher
+NO(RUN) NO(PRESENT) NC(FILLED) COIL(VALVE) // Enche a garrafa sob o bico
+P(FILLED) CTUD(C0, 4, $OFF, STOP) // Conta garrafas cheias; STOP zera o lote
+NO(C0) COIL(BATCH) // Lote completo
+"""
+
+[desafio_pratico]
+titulo = "Confira o envasamento sem derramar"
+enunciado = "Inicie a linha e verifique na planta que VALVE (Q0.1) só abre quando BELT (Q0.0) está parado e PRESENT (I0.2) está em 1."
+dica = "Abrir a válvula sem garrafa sob o bico ou com a esteira andando desperdiça produto."
+alvo = "plant"
+
+[[cenarios_teste]]
+nome = "Envase de garrafas"
+falha_msg = "Pare a esteira sob o bico, abra a válvula até a garrafa encher, solte a esteira e conte um lote de quatro garrafas."
+duracao_ms = 40000
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 500
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 29300
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "PRESENT && VALVE && !BELT && !FILLED"
+tipo = "at"
+em_ms = 4000
+mensagem = "Com a garrafa sob o bico, pare a esteira e abra a válvula até ela encher."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "BELT && !VALVE && !PRESENT && C0.CV == 1"
+tipo = "at"
+em_ms = 7500
+mensagem = "Garrafa cheia: feche a válvula, solte a esteira e conte uma garrafa."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "VALVE && !BELT && C0.CV == 2"
+tipo = "at"
+em_ms = 15000
+mensagem = "A terceira garrafa deve parar sob o bico e encher com duas já contadas."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "BATCH && !BELT && !VALVE && C0.CV == 4"
+tipo = "at"
+em_ms = 23000
+mensagem = "Com quatro garrafas cheias acenda LOTE e pare a linha."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!BATCH && C0.CV == 0 && !RUN"
+tipo = "at"
+em_ms = 31000
+mensagem = "STOP deve desligar a linha e zerar o lote."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!state.spill && !state.overflow"
+tipo = "always"
+mensagem = "A válvula só pode abrir com garrafa sob o bico e fechar antes de transbordar."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "state.empty == 0"
+tipo = "always"
+mensagem = "Nenhuma garrafa pode sair da esteira sem estar cheia."

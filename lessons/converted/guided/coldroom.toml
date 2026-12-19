@@ -1,0 +1,154 @@
+[meta]
+id = "coldroom"
+titulo = "Câmara fria"
+objetivo = "Mantenha a câmara entre 2 e 6 °C, proteja o compressor, faça o degelo quando a serpentina congelar e dê alarme se a temperatura ficar alta com a porta fechada."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "coldroom"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Mantenha a câmara entre 2 e 6 °C, proteja o compressor, faça o degelo quando a serpentina congelar e dê alarme se a temperatura ficar alta com a porta fechada."
+
+[[bornes]]
+porta = "temp"
+entrada = "AI0"
+simbolo = "TEMP"
+tipo = "transmissor"
+
+[[bornes]]
+porta = "door"
+entrada = "I0.0"
+simbolo = "DOOR"
+tipo = "fim_de_curso"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "ice"
+entrada = "I0.1"
+simbolo = "ICE"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "compressor"
+saida = "Q0.0"
+simbolo = "COMP"
+tipo = "bobina"
+
+[[bornes]]
+porta = "heater"
+saida = "Q0.1"
+simbolo = "HEATER"
+tipo = "bobina"
+
+[[bornes]]
+porta = "warning"
+saida = "Q0.2"
+simbolo = "ALARM"
+tipo = "lampada"
+
+[tags]
+ALARM = "Q0.2"
+COMP = "Q0.0"
+COOL = "M0.0"
+DEFROST = "M0.1"
+DOOR = "I0.0"
+HEATER = "Q0.1"
+ICE = "I0.1"
+TEMP = "AI0"
+
+[simulacao]
+seed = 42
+scan_ms = 50
+step_ms = 10
+
+[simulacao.variation]
+spread = 0.03
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = """
+{ GT(TEMP, 6.0) | NO(COOL) } GT(TEMP, 2.0) COIL(COOL) // Pede frio entre 2 e 6 °C
+NO(ICE) COIL(DEFROST) // Degelo enquanto houver gelo na serpentina
+NC(COMP) TON(T1, T#5s) // Tempo mínimo desligado do compressor
+NO(COOL) NC(DEFROST) { NO(T1) | NO(COMP) } COIL(COMP) // Compressor com selo e sem degelo
+NO(DEFROST) COIL(HEATER) // Resistência de degelo
+GT(TEMP, 10.0) NC(DOOR) TON(T0, T#10s) COIL(ALARM) // Alarme de temperatura alta com porta fechada
+"""
+
+[[cenarios_teste]]
+nome = "Câmara fria"
+falha_msg = "Mantenha a câmara entre 2 e 6 °C, proteja o compressor, faça o degelo quando a serpentina congelar e dê alarme se a temperatura ficar alta com a porta fechada."
+duracao_ms = 240000
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 180000
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "compressor"
+falha = "unresponsive"
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "TEMP < 3.0"
+tipo = "by"
+em_ms = 30000
+mensagem = "A câmara não baixou até 3 °C no prazo."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "COMP && !HEATER && !ALARM"
+tipo = "at"
+em_ms = 20000
+mensagem = "Com a câmara quente o compressor deve ligar, sem degelo e sem alarme."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!COMP && TEMP > 1.5 && TEMP < 4.0"
+tipo = "at"
+em_ms = 33000
+mensagem = "Abaixo de 2 °C o compressor deve desligar e a temperatura ficar na faixa."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "ICE && HEATER && !COMP"
+tipo = "at"
+em_ms = 66000
+mensagem = "Com gelo na serpentina faça o degelo: resistência ligada e compressor desligado."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!ICE && !HEATER && COMP"
+tipo = "at"
+em_ms = 76000
+mensagem = "Sem gelo a resistência desliga e o compressor volta a resfriar."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "state.peak < 9.0"
+tipo = "at"
+em_ms = 175000
+mensagem = "A câmara passou de 9 °C no funcionamento normal."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(COMP && HEATER)"
+tipo = "always"
+mensagem = "Nunca ligue o compressor e a resistência de degelo juntos."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "DOOR && !ALARM"
+tipo = "at"
+em_ms = 206000
+mensagem = "Com a porta aberta não deve haver alarme de temperatura."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "ALARM && !DOOR"
+tipo = "at"
+em_ms = 235000
+mensagem = "Com a porta fechada e mais de 10 °C por 10 s, acione o alarme."
