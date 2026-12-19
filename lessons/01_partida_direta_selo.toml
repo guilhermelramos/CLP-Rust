@@ -1,0 +1,190 @@
+[meta]
+id = "01_partida_direta_selo"
+titulo = "Partida direta com selo"
+objetivo = "Ligar e manter o contator KM após um pulso em START; STOP desliga o motor."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "motor"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Um pulso em START liga KM; o contato auxiliar NO(KM) em paralelo mantém a bobina depois de soltar o botão. STOP abre a cadeia."
+dicas = [
+    "Repare que KM desliga assim que você solta START.",
+    "A bobina precisa de um caminho paralelo que a mantenha energizada depois do pulso.",
+    "Coloque NO(KM) em paralelo com NO(START) no ramo de partida.",
+]
+
+[[bornes]]
+porta = "start"
+entrada = "I0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "I0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "thermal"
+entrada = "I0.2"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "running"
+entrada = "I0.3"
+simbolo = "RUNNING"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "main"
+saida = "Q0.0"
+simbolo = "KM"
+tipo = "bobina"
+
+[[bornes]]
+porta = "permit"
+entrada = "I0.4"
+simbolo = "PERMIT"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[tags]
+KM = "Q0.0"
+PERMIT = "I0.4"
+RUNNING = "I0.3"
+RUN_LAMP = "Q0.1"
+START = "I0.0"
+STOP = "I0.1"
+THERMAL = "I0.2"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[simulacao.variation]
+spread = 0.08
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = "NO(START) COIL(KM)"
+
+[solucao]
+formato = "ladder"
+conteudo = "{ NO(START) | NO(KM) } NC(STOP) COIL(KM)"
+
+[[cenarios_teste]]
+nome = "Selo mantém KM após soltar START"
+falha_msg = "KM desligou ao soltar START: falta o contato de selo em paralelo com START."
+duracao_ms = 1200
+dicas = [
+    "Veja se KM continua ligado depois de soltar START.",
+    "O contato do próprio contator deve formar um segundo caminho até a bobina.",
+    "Use NO(KM) em paralelo com NO(START) antes de COIL(KM).",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "saida_igual"
+alvo = "port.main"
+esperado = false
+tipo = "at"
+em_ms = 50
+
+[[cenarios_teste.passos]]
+assercao = "saida_igual"
+alvo = "port.main"
+esperado = true
+tipo = "at"
+em_ms = 900
+
+[[cenarios_teste]]
+nome = "STOP desliga o motor selado"
+falha_msg = "STOP deve cortar a bobina e desligar o motor mesmo depois do selo."
+duracao_ms = 1600
+dicas = [
+    "O motor precisa ficar ligado antes da parada e desligar depois.",
+    "STOP deve estar em série no caminho da bobina.",
+    "Ponha NC(STOP) entre o ramo de partida/selo e COIL(KM).",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 500
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 150
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 600
+mensagem = "KM deve estar selado antes do STOP."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main"
+tipo = "at"
+em_ms = 1300
+mensagem = "STOP deve desligar KM."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(port.main && STOP)"
+tipo = "always"
+mensagem = "STOP precisa ter prioridade sobre o selo."
