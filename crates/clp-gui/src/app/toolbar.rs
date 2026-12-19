@@ -291,13 +291,19 @@ impl Workbench {
         };
         let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::click());
         let hot = response.hovered() || response.has_focus();
-        let active_fill = self
-            .look
-            .accent(ui.visuals().dark_mode)
-            .unwrap_or(BUTTON_ON);
+        let hc = palette(ui) == HIGH_CONTRAST;
+        let active_fill = if hc {
+            Color32::from_rgb(0, 79, 145)
+        } else {
+            self.look
+                .accent(ui.visuals().dark_mode)
+                .unwrap_or(BUTTON_ON)
+        };
         let fill = match (btn.selected, hot) {
             (true, _) => active_fill,
+            (false, true) if hc => Color32::from_rgb(28, 58, 84),
             (false, true) => BUTTON_HOVER,
+            (false, false) if hc => Color32::from_rgb(16, 28, 40),
             (false, false) => BUTTON_FILL,
         };
         let ink = if btn.enabled {
@@ -315,6 +321,21 @@ impl Workbench {
                 BUTTON_FILL.gamma_multiply(0.6)
             },
         );
+        if hc && btn.enabled {
+            painter.rect_stroke(
+                rect,
+                5,
+                egui::Stroke::new(
+                    2.0,
+                    if btn.selected || hot {
+                        HIGH_CONTRAST.blue
+                    } else {
+                        HIGH_CONTRAST.line
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+        }
         let center = if compact {
             rect.center()
         } else {
@@ -350,11 +371,20 @@ impl Workbench {
     /// PLC-style selector: three positions, the active one lit.
     fn mode_switch(&mut self, ui: &mut Ui) {
         let current = self.sim.plc.mode();
-        let segments = [
-            (Mode::Program, "PROG", Tool::Program, AMBER),
-            (Mode::Stop, "STOP", Tool::Stop, RED),
-            (Mode::Run, "RUN", Tool::Run, LIVE),
-        ];
+        let hc = palette(ui) == HIGH_CONTRAST;
+        let segments = if hc {
+            [
+                (Mode::Program, "PROG", Tool::Program, HIGH_CONTRAST.amber),
+                (Mode::Stop, "STOP", Tool::Stop, HIGH_CONTRAST.red),
+                (Mode::Run, "RUN", Tool::Run, HIGH_CONTRAST.live),
+            ]
+        } else {
+            [
+                (Mode::Program, "PROG", Tool::Program, AMBER),
+                (Mode::Stop, "STOP", Tool::Stop, RED),
+                (Mode::Run, "RUN", Tool::Run, LIVE),
+            ]
+        };
         let mut chosen = None;
         let previous_gap = ui.spacing().item_spacing.x;
         ui.spacing_mut().item_spacing.x = 1.0;
@@ -378,21 +408,51 @@ impl Workbench {
                 },
                 _ => CornerRadius::ZERO,
             };
-            let fill = if active {
+            let active_fill = if hc {
+                match mode {
+                    Mode::Program => Color32::from_rgb(94, 62, 0),
+                    Mode::Stop => Color32::from_rgb(122, 22, 42),
+                    Mode::Run => Color32::from_rgb(0, 86, 64),
+                }
+            } else {
                 color
+            };
+            let fill = if active {
+                active_fill
+            } else if hc && response.hovered() {
+                Color32::from_rgb(28, 58, 84)
             } else if response.hovered() {
                 BUTTON_HOVER
+            } else if hc {
+                Color32::from_rgb(16, 28, 40)
             } else {
                 SWITCH_OFF
             };
             let painter = ui.painter();
             painter.rect_filled(rect, radius, fill);
+            if hc {
+                painter.rect_stroke(
+                    rect,
+                    radius,
+                    egui::Stroke::new(
+                        2.0,
+                        if active {
+                            HIGH_CONTRAST.ink
+                        } else {
+                            HIGH_CONTRAST.line
+                        },
+                    ),
+                    egui::StrokeKind::Inside,
+                );
+            }
             let led = pos2(rect.left() + 12.0, rect.center().y);
             painter.circle_filled(
                 led,
                 4.0,
                 if active {
-                    WHITE
+                    if hc { color } else { WHITE }
+                } else if hc {
+                    color.gamma_multiply(0.7)
                 } else {
                     color.gamma_multiply(0.55)
                 },
@@ -402,7 +462,9 @@ impl Workbench {
                 Align2::LEFT_CENTER,
                 text,
                 FontId::proportional(14.5),
-                if active {
+                if hc {
+                    HIGH_CONTRAST.ink
+                } else if active {
                     WHITE
                 } else {
                     Color32::from_rgb(170, 192, 207)

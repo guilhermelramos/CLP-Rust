@@ -92,9 +92,9 @@ fn write_gif(
     let mut renderer = Renderer::new(width, height, dark)?;
     let mut app = Workbench::new(project.clone())?;
     app.theme = if dark {
-        egui::ThemePreference::Dark
+        crate::style::AppTheme::Dark
     } else {
-        egui::ThemePreference::Light
+        crate::style::AppTheme::Light
     };
     app.page = Page::Ladder;
     app.reveal(Pane::Plant);

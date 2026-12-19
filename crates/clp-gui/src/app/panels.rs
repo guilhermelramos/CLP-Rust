@@ -873,7 +873,7 @@ impl Behavior<Pane> for Host<'_> {
     }
 
     fn tab_bar_color(&self, visuals: &egui::Visuals) -> egui::Color32 {
-        if visuals.dark_mode { DARK } else { LIGHT }.pale
+        palette_from_visuals(visuals).pale
     }
 
     fn tab_bg_color(
@@ -883,7 +883,7 @@ impl Behavior<Pane> for Host<'_> {
         _tile_id: TileId,
         state: &egui_tiles::TabState,
     ) -> egui::Color32 {
-        let p = if visuals.dark_mode { DARK } else { LIGHT };
+        let p = palette_from_visuals(visuals);
         if state.active {
             p.surface
         } else {
@@ -898,7 +898,7 @@ impl Behavior<Pane> for Host<'_> {
         _tile_id: TileId,
         state: &egui_tiles::TabState,
     ) -> Stroke {
-        let p = if visuals.dark_mode { DARK } else { LIGHT };
+        let p = palette_from_visuals(visuals);
         if state.active {
             let color = self.app.look.accent(visuals.dark_mode).unwrap_or(p.line);
             Stroke::new(if self.app.look.industrial() { 1.6 } else { 1.0 }, color)
@@ -908,7 +908,7 @@ impl Behavior<Pane> for Host<'_> {
     }
 
     fn tab_bar_hline_stroke(&self, visuals: &egui::Visuals) -> Stroke {
-        let p = if visuals.dark_mode { DARK } else { LIGHT };
+        let p = palette_from_visuals(visuals);
         Stroke::new(1.0, p.line)
     }
 
@@ -919,7 +919,7 @@ impl Behavior<Pane> for Host<'_> {
         _tile_id: TileId,
         state: &egui_tiles::TabState,
     ) -> egui::Color32 {
-        let p = if visuals.dark_mode { DARK } else { LIGHT };
+        let p = palette_from_visuals(visuals);
         let active = self.app.look.accent(visuals.dark_mode).unwrap_or(p.blue);
         if state.active { active } else { p.sub }
     }

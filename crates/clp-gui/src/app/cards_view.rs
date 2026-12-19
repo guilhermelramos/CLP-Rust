@@ -2817,7 +2817,7 @@ impl Workbench {
             return;
         };
         let dark = ctx.theme() == egui::Theme::Dark;
-        let p = if dark { DARK } else { LIGHT };
+        let p = palette_ctx(ctx);
         let accent = category_color(CategoryKey::Feature, p, dark);
         let painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,

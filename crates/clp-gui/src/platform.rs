@@ -30,7 +30,7 @@ pub enum Kind {
 
 pub type Selection = std::sync::mpsc::Receiver<Result<Import, String>>;
 
-use eframe::egui::ThemePreference;
+use crate::style::AppTheme;
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -520,13 +520,13 @@ pub fn clear_autosave() {
     eframe::web::storage::local_storage_remove(web::DRAFT_KEY);
 }
 
-pub fn save_theme(pref: ThemePreference) {
+pub fn save_theme(theme: AppTheme) {
     if let Some(config) = config_dir() {
-        save_theme_in(&config, pref);
+        save_theme_in(&config, theme);
     }
 }
 
-pub fn load_theme() -> Option<ThemePreference> {
+pub fn load_theme() -> Option<AppTheme> {
     let config = config_dir()?;
     load_theme_in(&config)
 }
@@ -715,32 +715,23 @@ pub(crate) fn clear_autosave_in(data: &Path) {
     clear_legacy_autosave_in(data);
 }
 
-fn save_theme_in(config: &Path, pref: ThemePreference) {
+fn save_theme_in(config: &Path, theme: AppTheme) {
     if fs::create_dir_all(config).is_err() {
         return;
     }
-    let _ = fs::write(config.join("theme"), theme_tag(pref));
+    let _ = fs::write(config.join("theme"), theme_tag(theme));
 }
 
-pub(crate) fn theme_tag(pref: ThemePreference) -> &'static str {
-    match pref {
-        ThemePreference::Light => "light",
-        ThemePreference::Dark => "dark",
-        ThemePreference::System => "system",
-    }
+pub(crate) fn theme_tag(theme: AppTheme) -> &'static str {
+    theme.tag()
 }
 
-fn load_theme_in(config: &Path) -> Option<ThemePreference> {
+fn load_theme_in(config: &Path) -> Option<AppTheme> {
     parse_theme(&fs::read_to_string(config.join("theme")).ok()?)
 }
 
-pub(crate) fn parse_theme(tag: &str) -> Option<ThemePreference> {
-    match tag.trim() {
-        "light" => Some(ThemePreference::Light),
-        "dark" => Some(ThemePreference::Dark),
-        "system" => Some(ThemePreference::System),
-        _ => None,
-    }
+pub(crate) fn parse_theme(tag: &str) -> Option<AppTheme> {
+    AppTheme::parse(tag)
 }
 
 pub fn tutorial_seen() -> bool {
@@ -904,10 +895,12 @@ mod tests {
         clear_autosave_in(&dir);
         assert_eq!(load_autosave_in(&dir), None);
 
-        save_theme_in(&dir, ThemePreference::Dark);
-        assert_eq!(load_theme_in(&dir), Some(ThemePreference::Dark));
-        save_theme_in(&dir, ThemePreference::System);
-        assert_eq!(load_theme_in(&dir), Some(ThemePreference::System));
+        save_theme_in(&dir, AppTheme::Dark);
+        assert_eq!(load_theme_in(&dir), Some(AppTheme::Dark));
+        save_theme_in(&dir, AppTheme::HighContrast);
+        assert_eq!(load_theme_in(&dir), Some(AppTheme::HighContrast));
+        save_theme_in(&dir, AppTheme::System);
+        assert_eq!(load_theme_in(&dir), Some(AppTheme::System));
         let _ = fs::remove_dir_all(&dir);
         Ok(())
     }
