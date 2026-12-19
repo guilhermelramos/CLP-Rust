@@ -7773,7 +7773,13 @@ fn rendered_text_rect(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Op
 
 #[test]
 fn watch_table_degrades_with_scroll_below_600x400() -> TestResult {
-    for (w, h) in [(600usize, 400usize), (590, 390), (560, 360)] {
+    for (w, h) in [
+        (600usize, 400usize),
+        (590, 390),
+        (560, 360),
+        (480, 320),
+        (420, 300),
+    ] {
         let mut app = Workbench::from_lesson("tank")?;
         let ctx = Context::default();
         Workbench::configure(&ctx);
@@ -7790,6 +7796,20 @@ fn watch_table_degrades_with_scroll_below_600x400() -> TestResult {
             has_text(&shapes, "Limpar todos"),
             "{w}x{h}: watch clear button missing"
         );
+        if w <= 480 {
+            let rect = app
+                .tutorial_anchors
+                .watch_panel
+                .ok_or_else(|| format!("{w}x{h}: missing watch panel rect"))?;
+            assert!(
+                rect.height() >= 100.0,
+                "{w}x{h}: watch panel must keep a usable height, got {rect:?}"
+            );
+            assert!(
+                rect.top() >= 0.0 && rect.bottom() <= h as f32,
+                "{w}x{h}: expanded watch panel outside viewport: {rect:?}"
+            );
+        }
         // In a very short panel the table sits below the search row inside the same scroll:
         // rolling the panel brings the columns into view instead of hiding them for good.
         let mut found = None;

@@ -650,7 +650,23 @@ impl Workbench {
 
     fn pane_content(&mut self, ui: &mut Ui, pane: Pane) {
         let p = palette(ui);
-        let rect = ui.max_rect();
+        let mut rect = ui.max_rect();
+        // Em janelas muito baixas a divisória pode espremer o painel monitor até altura zero.
+        // Reserva uma área mínima acima da barra de status para o conteúdo continuar alcançável.
+        if pane.is_monitor() && rect.height() < 24.0 {
+            let screen = ui.ctx().content_rect();
+            let bottom = rect.bottom().max(rect.top() + 1.0).min(screen.bottom());
+            let top = (bottom - 150.0).max(screen.top());
+            if bottom - top > rect.height() + 0.5 {
+                rect = Rect::from_min_max(
+                    egui::pos2(rect.left(), top),
+                    egui::pos2(rect.right(), bottom),
+                );
+                ui.painter().rect_filled(rect.expand(1.0), 0.0, p.line);
+                ui.painter().rect_filled(rect, 0.0, p.surface);
+                ui.set_clip_rect(rect.intersect(ui.ctx().content_rect()));
+            }
+        }
         let (fill, margin) = match pane {
             Pane::Editor => (p.paper, vec2(0.0, 0.0)),
             Pane::Instructions => (
