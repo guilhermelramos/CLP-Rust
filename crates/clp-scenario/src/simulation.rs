@@ -368,6 +368,11 @@ impl Simulation {
         self.write_outputs()
     }
 
+    /// Real scan measurements, separate from the deterministic virtual clock.
+    pub fn metrics(&self) -> clp_core::ScanMetrics {
+        self.plc.metrics()
+    }
+
     /// Active input and output forces in stable address order.
     pub fn active_forces(&self) -> Vec<(Address, Value)> {
         self.plc.memory.active_forces()

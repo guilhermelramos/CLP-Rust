@@ -1,7 +1,7 @@
 use crate::snapshot::{apply_program, capture_network, validate_program};
 use crate::{
     Address, Area, Clock, Context, Error, Flow, Instruction, Layout, Memory, Mode, ProcessImage,
-    Snapshot, Value,
+    ScanMetrics, Snapshot, Value, WallClock,
 };
 use std::collections::BTreeSet;
 
@@ -140,6 +140,23 @@ pub struct Plc {
     stack: Vec<usize>,
     cost: u64,
     generation: u64,
+    pub metrics: ScanMetrics,
+    wall_clock: Option<WallClock>,
+    previous_scan_us: Option<u64>,
+    scan_timing_us: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn native_wall_clock() -> Option<WallClock> {
+    let base = std::time::Instant::now();
+    Some(Box::new(move || {
+        u64::try_from(base.elapsed().as_micros()).unwrap_or(u64::MAX)
+    }))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn native_wall_clock() -> Option<WallClock> {
+    None
 }
 
 fn layout_with_internal(layout: &Layout, program: &Program) -> Layout {
@@ -198,7 +215,73 @@ impl Plc {
             cost: 0,
             last_cost_us: 0,
             generation: 0,
+            metrics: ScanMetrics::default(),
+            wall_clock: native_wall_clock(),
+            previous_scan_us: None,
+            scan_timing_us: 0,
         })
+    }
+
+    /// Current real scan measurements. The deterministic [`Snapshot`] does
+    /// not carry them.
+    pub fn metrics(&self) -> ScanMetrics {
+        self.metrics
+    }
+
+    /// Whether a wall clock is configured for real scan measurements.
+    pub fn metrics_enabled(&self) -> bool {
+        self.wall_clock.is_some()
+    }
+
+    /// Replaces or disables the wall clock used only for [`ScanMetrics`].
+    /// Passing a browser-compatible clock enables measurement on wasm.
+    pub fn set_wall_clock(&mut self, clock: Option<WallClock>) {
+        self.wall_clock = clock;
+        self.previous_scan_us = None;
+        self.scan_timing_us = 0;
+    }
+
+    /// Clears the accumulated real scan measurements and any partial scan timing.
+    pub fn reset_metrics(&mut self) {
+        self.metrics = ScanMetrics::default();
+        self.previous_scan_us = None;
+        self.scan_timing_us = 0;
+    }
+
+    fn timing_start(&self) -> Option<u64> {
+        self.wall_clock.as_ref().map(|clock| clock())
+    }
+
+    fn add_scan_timing(&mut self, started: Option<u64>) {
+        let (Some(started), Some(clock)) = (started, self.wall_clock.as_ref()) else {
+            return;
+        };
+        let elapsed = clock().saturating_sub(started);
+        self.scan_timing_us = self.scan_timing_us.saturating_add(elapsed);
+    }
+
+    fn record_scan_metrics(&mut self) {
+        if self.wall_clock.is_none() {
+            return;
+        }
+        let elapsed = std::mem::take(&mut self.scan_timing_us);
+        let period_us = self.timing.period_ms.saturating_mul(1_000);
+        self.metrics.last_scan_us = elapsed;
+        self.metrics.max_scan_us = self.metrics.max_scan_us.max(elapsed);
+        self.metrics.jitter_us = self
+            .previous_scan_us
+            .map_or(0, |previous| elapsed.abs_diff(previous));
+        self.previous_scan_us = Some(elapsed);
+        if elapsed > period_us {
+            self.metrics.overrun_count = self.metrics.overrun_count.saturating_add(1);
+        }
+    }
+
+    fn finish_scan_timing(&mut self, started: Option<u64>, outcome: &Result<Outcome, Error>) {
+        self.add_scan_timing(started);
+        if matches!(outcome, Ok(Outcome::Complete) | Err(_)) {
+            self.record_scan_metrics();
+        }
     }
 
     pub fn mode(&self) -> Mode {
@@ -249,9 +332,11 @@ impl Plc {
             self.phase_active = false;
             self.last_phase = None;
             self.stack.clear();
+            self.scan_timing_us = 0;
             self.memory.publish(false);
         } else if self.mode != Mode::Run {
             self.first = true;
+            self.scan_timing_us = 0;
         }
         self.mode = mode;
         self.paused = false;
@@ -303,6 +388,7 @@ impl Plc {
         self.cost = snapshot.cost;
         self.last_cost_us = snapshot.last_cost_us;
         self.generation = snapshot.generation;
+        self.scan_timing_us = 0;
         Ok(())
     }
 
@@ -318,6 +404,7 @@ impl Plc {
         self.clock = Clock::default();
         self.last_cost_us = 0;
         self.stack.clear();
+        self.reset_metrics();
         self.memory.reset(cold);
         for network in &mut self.program.networks {
             network.powered = false;
@@ -339,6 +426,7 @@ impl Plc {
         self.last_phase = None;
         self.first = true;
         self.stack.clear();
+        self.scan_timing_us = 0;
         self.memory.warm_start();
         for network in &mut self.program.networks {
             network.powered = false;
@@ -353,7 +441,10 @@ impl Plc {
         if self.mode != Mode::Run || self.paused {
             return Ok(Outcome::Idle);
         }
-        self.execute(false)
+        let started = self.timing_start();
+        let result = self.execute(false);
+        self.finish_scan_timing(started, &result);
+        result
     }
 
     pub fn step(&mut self) -> Result<Outcome, Error> {
@@ -363,8 +454,10 @@ impl Plc {
             ));
         }
         self.set_mode(Mode::Run)?;
+        let started = self.timing_start();
         let result = self.execute(true);
         self.paused = true;
+        self.finish_scan_timing(started, &result);
         result
     }
 
@@ -373,6 +466,7 @@ impl Plc {
     /// outputs and advances the clock. Between phases the PLC stays paused;
     /// an explicit step or mode change may also resume the same scan.
     pub fn step_phase(&mut self) -> Result<PhaseOutcome, Error> {
+        let started = self.timing_start();
         let result = self.advance_phase();
         if let Err(error) = &result {
             self.last_cost_us = self.cost;
@@ -382,6 +476,15 @@ impl Plc {
             self.phase_active = false;
             self.last_phase = None;
             self.memory.publish(false);
+        }
+        if !matches!(&result, Ok(PhaseOutcome::Idle)) {
+            self.add_scan_timing(started);
+            if matches!(
+                &result,
+                Ok(PhaseOutcome::Phase(ScanPhase::WriteOutputs)) | Err(_)
+            ) {
+                self.record_scan_metrics();
+            }
         }
         result
     }
