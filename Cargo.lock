@@ -552,6 +552,7 @@ dependencies = [
  "clp-core",
  "clp-ladder",
  "clp-profiles",
+ "proptest",
 ]
 
 [[package]]

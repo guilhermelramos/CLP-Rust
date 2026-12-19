@@ -369,6 +369,26 @@ fn without_declarations_project_tags_and_direct_addresses_work() -> Result {
 }
 
 #[test]
+fn accented_identifiers_tokenize_and_compile_like_ladder() -> Result {
+    for name in ["Térmico", "Ação", "_Sinal", "Nível2", "Ωmega"] {
+        let tokens = tokenize(name);
+        assert_eq!(tokens.len(), 1, "{name}");
+        assert_eq!(tokens[0].kind, TokenKind::Identifier, "{name}");
+        assert_eq!((tokens[0].start, tokens[0].end), (0, name.len()), "{name}");
+    }
+    let src = "VAR Térmico : BOOL; Ação : BOOL; Nível2 : INT; END_VAR\n\
+               Térmico := TRUE;\nAção := Térmico;\nNível2 := 7;";
+    let (profile, mut plc) = run("siemens", src, &[])?;
+    assert_eq!(plc.scan()?, Outcome::Complete);
+    assert_eq!(read(&profile, &plc, "M0.0")?, Value::Bool(true));
+    assert_eq!(read(&profile, &plc, "M0.1")?, Value::Bool(true));
+    assert_eq!(read(&profile, &plc, "MW0")?, Value::Int(7));
+    let e = errors("siemens", "Motor := Térmico;", &[])?;
+    assert!(e[0].msg.contains("não declarada"), "{e:?}");
+    Ok(())
+}
+
+#[test]
 fn tags_and_at_mismatch_are_reported_once() -> Result {
     let e = errors("siemens", "VAR X AT Q0.0 : BOOL; END_VAR", &[("X", "Q0.1")])?;
     assert_eq!(e.len(), 1);

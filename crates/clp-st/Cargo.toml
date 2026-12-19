@@ -11,3 +11,6 @@ workspace = true
 clp-core.workspace = true
 clp-ladder.workspace = true
 clp-profiles.workspace = true
+
+[dev-dependencies]
+proptest = { version = "1.11", default-features = false, features = ["std"] }

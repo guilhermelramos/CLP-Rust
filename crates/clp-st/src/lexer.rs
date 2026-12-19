@@ -88,6 +88,16 @@ pub(crate) fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
     }
 }
 
+/// Same identifier rule as the Ladder compiler and the editor highlighter:
+/// Unicode letters and digits plus `_`, starting with a letter or `_`.
+fn is_identifier_start(c: char) -> bool {
+    c.is_alphabetic() || c == '_'
+}
+
+fn is_identifier_continue(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
 fn scan(src: &str) -> (Vec<Token>, Option<Diagnostic>) {
     let mut lexer = Lexer {
         src,
@@ -199,7 +209,7 @@ impl Lexer<'_> {
                 self.push(kind, start, line, col);
                 continue;
             }
-            if c.is_ascii_alphabetic() || c == '_' || c == '%' || c == '$' {
+            if is_identifier_start(c) || c == '%' || c == '$' {
                 let kind = self.word(start);
                 self.push(kind, start, line, col);
                 continue;
@@ -304,10 +314,10 @@ impl Lexer<'_> {
 
     fn word(&mut self, start: usize) -> TokenKind {
         let first = self.peek();
-        if matches!(first, Some(c) if c.is_ascii_alphabetic() || c == '_') {
+        if matches!(first, Some(c) if is_identifier_start(c)) {
             self.bump();
             while let Some(c) = self.peek() {
-                if c.is_ascii_alphanumeric() || c == '_' {
+                if is_identifier_continue(c) {
                     self.bump();
                 } else {
                     break;
@@ -339,12 +349,12 @@ impl Lexer<'_> {
         let mut has_colon = false;
         loop {
             match self.peek() {
-                Some(c) if c.is_ascii_alphanumeric() || c == '_' => {
+                Some(c) if is_identifier_continue(c) => {
                     self.bump();
                 }
                 Some('.') => {
                     let next = self.peek_nth(1);
-                    if next.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    if next.is_some_and(is_identifier_continue) {
                         self.bump();
                     } else {
                         break;

@@ -120,6 +120,98 @@ fn observed(plc: &Plc) -> Result<Vec<Value>> {
 }
 
 #[test]
+fn accented_ladder_tag_compiles_and_matches_in_st() -> Result {
+    let profile = Profile::builtin("siemens")?;
+    let tags = tag_map(&[("Térmico", "I0.0"), ("Saída", "Q0.0")]);
+    let diagram: clp_ladder::Diagram = "NO(Térmico) COIL(Saída)".parse()?;
+    let ladder = clp_ladder::compile(&diagram, &profile, &tags)?;
+    let st = compile_stripped("Saída := Térmico;", &profile, &tags)?;
+    let mut ladder_plc = plc_from(&profile, ladder.program)?;
+    let mut st_plc = plc_from(&profile, st.program)?;
+    let input = Address::new(Area::Input, 0);
+    let output = Address::new(Area::Output, 0);
+    for scan in 0..6usize {
+        let on = scan % 2 == 0;
+        ladder_plc.memory.set_input(input, Value::Bool(on))?;
+        st_plc.memory.set_input(input, Value::Bool(on))?;
+        assert_eq!(ladder_plc.scan()?, Outcome::Complete, "Ladder {scan}");
+        assert_eq!(st_plc.scan()?, Outcome::Complete, "ST {scan}");
+        assert_eq!(
+            ladder_plc.memory.read(output)?,
+            Value::Bool(on),
+            "Ladder {scan}"
+        );
+        assert_eq!(st_plc.memory.read(output)?, Value::Bool(on), "ST {scan}");
+    }
+    Ok(())
+}
+
+mod properties {
+    use super::*;
+    use clp_st::{TokenKind, tokenize};
+    use proptest::prelude::*;
+    use proptest::test_runner::TestCaseError;
+
+    fn failure(error: impl std::fmt::Display) -> TestCaseError {
+        TestCaseError::fail(error.to_string())
+    }
+
+    fn unicode_identifier() -> impl Strategy<Value = String> {
+        let first = prop::sample::select(vec!['_', 'é', 'ç', 'ã', 'É', 'ô', 'Ω', 'λ', 'Ж']);
+        let rest = prop::collection::vec(
+            prop::sample::select(vec!['a', 'B', '0', '7', '_', 'é', 'ç', 'ã', 'ü', 'Ω']),
+            0..8,
+        );
+        (first, rest).prop_map(|(first, rest)| {
+            let mut name = String::new();
+            name.push(first);
+            name.extend(rest);
+            name
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn unicode_identifiers_match_between_ladder_and_st(name in unicode_identifier()) {
+            let profile = Profile::builtin("siemens").map_err(failure)?;
+            let tokens = tokenize(&name);
+            prop_assert_eq!(tokens.len(), 1, "tokens: {:?}", tokens);
+            prop_assert_eq!(tokens[0].kind, TokenKind::Identifier);
+            prop_assert_eq!((tokens[0].start, tokens[0].end), (0, name.len()));
+
+            let tags = Tags::from([
+                (name.clone(), "I0.0".to_string()),
+                ("Saída".to_string(), "Q0.0".to_string()),
+            ]);
+            let source = format!("NO({name}) COIL(Saída)");
+            let diagram = source.parse::<clp_ladder::Diagram>().map_err(failure)?;
+            let ladder = clp_ladder::compile(&diagram, &profile, &tags).map_err(failure)?;
+            let st = compile_stripped(&format!("Saída := {name};"), &profile, &tags)
+                .map_err(failure)?;
+            let mut ladder_plc = plc_from(&profile, ladder.program).map_err(failure)?;
+            let mut st_plc = plc_from(&profile, st.program).map_err(failure)?;
+            let input = Address::new(Area::Input, 0);
+            let output = Address::new(Area::Output, 0);
+            for on in [false, true] {
+                for plc in [&mut ladder_plc, &mut st_plc] {
+                    plc.memory.set_input(input, Value::Bool(on)).map_err(failure)?;
+                }
+                prop_assert_eq!(ladder_plc.scan().map_err(failure)?, Outcome::Complete);
+                prop_assert_eq!(st_plc.scan().map_err(failure)?, Outcome::Complete);
+                prop_assert_eq!(
+                    ladder_plc.memory.read(output).map_err(failure)?,
+                    Value::Bool(on)
+                );
+                prop_assert_eq!(
+                    st_plc.memory.read(output).map_err(failure)?,
+                    Value::Bool(on)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn ladder_and_st_seal_ton_match_scan_by_scan_in_all_profiles() -> Result {
     for id in PROFILES {
         let profile = Profile::builtin(id)?;
