@@ -12,7 +12,8 @@
 //! 3000+ for analog outputs).
 use super::backend::{PlcRuntimeBackend, unsupported};
 use super::{Error, FrameSnapshot, Result};
-use crate::{Event, Project, Simulation};
+use crate::diagnostics::DiagnosticOrigin;
+use crate::{DiagnosticCode, Event, Project, Simulation};
 use clp_core::{Address, Area, Clock, Mode, Outcome, PhaseOutcome, Value};
 use clp_plant::Fault;
 use std::{
@@ -96,6 +97,12 @@ impl OpenPlcModbusConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModbusAddress {
+    Coil(u16),
+    HoldingRegister(u16),
+}
+
 #[derive(Debug, Clone, Copy)]
 struct FieldCounts {
     digital_inputs: usize,
@@ -143,9 +150,10 @@ impl OpenPlcModbusBackend {
     /// connection is opened lazily on the first tick and re-opened after a
     /// communication failure.
     pub fn new(project: &Project, config: OpenPlcModbusConfig) -> Result<Self> {
-        let sim = Simulation::new(project)?;
+        let mut sim = Simulation::new(project)?;
         let counts = FieldCounts::from_profile(&sim.profile);
         validate_config(&config, counts)?;
+        sim.switch_backend(&format!("OpenPLC Modbus ({})", config.address));
         Ok(Self {
             sim,
             config,
@@ -182,37 +190,71 @@ impl OpenPlcModbusBackend {
     fn roundtrip(&mut self, inputs: &[(Address, Value)]) -> Result<(Vec<bool>, Vec<u16>)> {
         let (coils_in, words_in) = encode_inputs(self.counts, inputs)?;
         if self.client.is_none() {
-            let client = tcp::connect_slave_with_timeout(
+            match tcp::connect_slave_with_timeout(
                 self.config.address,
                 Slave(self.config.unit_id),
                 Some(self.config.timeout),
-            )
-            .map_err(|error| modbus_error("conectar", &error))?;
-            self.client = Some(client);
+            ) {
+                Ok(client) => self.client = Some(client),
+                Err(error) => {
+                    let error = modbus_error("conectar", &error);
+                    self.record_modbus_failure(&error);
+                    return Err(error);
+                }
+            }
         }
         let config = self.config.clone();
         let counts = self.counts;
-        let refused_coils = &mut self.refused_coils;
-        let refused_registers = &mut self.refused_registers;
-        let exchange = {
-            let client = self
-                .client
-                .as_mut()
-                .ok_or_else(|| Error::Invalid("OpenPLC Modbus: cliente ausente".into()))?;
-            exchange(
+        let mut refusals = Vec::new();
+        let exchange_result = match self.client.as_mut() {
+            Some(client) => exchange(
                 client,
                 &config,
                 counts,
                 &coils_in,
                 &words_in,
-                refused_coils,
-                refused_registers,
-            )
+                Refusals {
+                    coils: &mut self.refused_coils,
+                    registers: &mut self.refused_registers,
+                    events: &mut refusals,
+                },
+            ),
+            None => Err(Error::Invalid("OpenPLC Modbus: cliente ausente".into())),
         };
-        if exchange.is_err() {
-            self.client = None;
+        for refusal in refusals {
+            let (label, message) = match refusal {
+                ModbusAddress::Coil(address) => (
+                    format!("coil {address}"),
+                    format!(
+                        "Modbus recusou o coil {address} (IllegalDataAddress); endereço ignorado nos próximos scans"
+                    ),
+                ),
+                ModbusAddress::HoldingRegister(address) => (
+                    format!("holding register {address}"),
+                    format!(
+                        "Modbus recusou o holding register {address} (IllegalDataAddress); endereço ignorado nos próximos scans"
+                    ),
+                ),
+            };
+            self.sim.record_diagnostic(
+                DiagnosticCode::ModbusRefused,
+                message,
+                DiagnosticOrigin::address(label),
+            );
         }
-        exchange
+        if let Err(error) = &exchange_result {
+            self.client = None;
+            self.record_modbus_failure(error);
+        }
+        exchange_result
+    }
+
+    fn record_modbus_failure(&mut self, error: &Error) {
+        self.sim.record_diagnostic(
+            DiagnosticCode::ModbusError,
+            format!("Erro de comunicação Modbus: {error}"),
+            DiagnosticOrigin::address(self.config.address.to_string()),
+        );
     }
 
     fn decode_outputs(&self, coils: &[bool], words: &[u16]) -> Result<Vec<(Address, Value)>> {
@@ -251,7 +293,7 @@ impl PlcRuntimeBackend for OpenPlcModbusBackend {
     }
 
     fn pause(&mut self) {
-        self.sim.plc.pause();
+        self.sim.pause();
     }
 
     fn paused(&self) -> bool {
@@ -274,24 +316,31 @@ impl PlcRuntimeBackend for OpenPlcModbusBackend {
         if !self.sim.plant.powered() {
             return Ok(Outcome::Idle);
         }
-        let mode = self.sim.plc.mode();
+        let previous_mode = self.sim.plc.mode();
         if single_step {
-            if mode == Mode::Stop && self.sim.plc.fault().is_none() {
+            if previous_mode == Mode::Stop && self.sim.plc.fault().is_none() {
                 self.sim.mode(Mode::Run)?;
-            } else if mode != Mode::Run {
+            } else if previous_mode != Mode::Run {
                 return Err(Error::Invalid(
                     "OpenPLC Modbus: passo exige RUN ou STOP sem falha".into(),
                 ));
             }
-        } else if mode != Mode::Run || self.sim.plc.paused() {
+        } else if previous_mode != Mode::Run || self.sim.plc.paused() {
             return Ok(Outcome::Idle);
         }
+        let overruns = self.sim.plc.metrics.overrun_count;
         let started = Instant::now();
         let t = self.sim.next_scan_ms;
         self.sim.advance_to(t)?;
         let inputs = self.sim.external_inputs()?;
         let (coils, words) = self.roundtrip(&inputs)?;
-        let outputs = self.decode_outputs(&coils, &words)?;
+        let outputs = match self.decode_outputs(&coils, &words) {
+            Ok(outputs) => outputs,
+            Err(error) => {
+                self.record_modbus_failure(&error);
+                return Err(error);
+            }
+        };
         let period_ms = self.sim.plc.timing.period_ms;
         let clock = Clock {
             scans: self.sim.plc.clock.scans.saturating_add(1),
@@ -303,6 +352,10 @@ impl PlcRuntimeBackend for OpenPlcModbusBackend {
             self.sim.plc.pause();
         }
         self.record_metrics(started.elapsed(), period_ms);
+        if single_step {
+            self.sim.note_step(previous_mode);
+        }
+        self.sim.record_scan_overrun_since(overruns);
         Ok(Outcome::Complete)
     }
 
@@ -344,7 +397,11 @@ impl PlcRuntimeBackend for OpenPlcModbusBackend {
     }
 
     fn hot_swap(&mut self, _project: &Project) -> Result<()> {
-        unsupported("hot-swap de programa no OpenPLC externo")
+        let result: Result<()> = unsupported("hot-swap de programa no OpenPLC externo");
+        if let Err(error) = &result {
+            self.sim.record_hot_swap_refused(&error.to_string());
+        }
+        result
     }
 
     fn set_breakpoints(&mut self, _breakpoints: BTreeSet<usize>) -> Result<()> {
@@ -471,17 +528,33 @@ fn encode_inputs(
     Ok((digital, words))
 }
 
+struct Refusals<'a> {
+    coils: &'a mut BTreeSet<usize>,
+    registers: &'a mut BTreeSet<usize>,
+    events: &'a mut Vec<ModbusAddress>,
+}
+
 fn exchange(
     client: &mut Context,
     config: &OpenPlcModbusConfig,
     counts: FieldCounts,
     coils_in: &[bool],
     words_in: &[u16],
-    refused_coils: &mut BTreeSet<usize>,
-    refused_registers: &mut BTreeSet<usize>,
+    refusals: Refusals<'_>,
 ) -> Result<(Vec<bool>, Vec<u16>)> {
-    write_coils(client, config.input_coils, coils_in, refused_coils)?;
-    write_registers(client, config.input_registers, words_in, refused_registers)?;
+    let Refusals {
+        coils: refused_coils,
+        registers: refused_registers,
+        events,
+    } = refusals;
+    write_coils(client, config.input_coils, coils_in, refused_coils, events)?;
+    write_registers(
+        client,
+        config.input_registers,
+        words_in,
+        refused_registers,
+        events,
+    )?;
     let coils = read_coils(client, config.output_coils, counts.digital_outputs)?;
     let words = read_registers(client, config.output_registers, counts.output_words())?;
     Ok((coils, words))
@@ -570,6 +643,7 @@ fn write_coils(
     base: u16,
     coils: &[bool],
     refused: &mut BTreeSet<usize>,
+    refusals: &mut Vec<ModbusAddress>,
 ) -> Result<()> {
     let mut start = 0;
     while start < coils.len() {
@@ -581,7 +655,7 @@ fn write_coils(
         while end < coils.len() && end - start < MAX_WRITE_COILS && !refused.contains(&end) {
             end += 1;
         }
-        write_coil_block(client, base, coils, refused, start, end)?;
+        write_coil_block(client, base, coils, refused, refusals, start, end)?;
         start = end;
     }
     Ok(())
@@ -592,6 +666,7 @@ fn write_coil_block(
     base: u16,
     coils: &[bool],
     refused: &mut BTreeSet<usize>,
+    refusals: &mut Vec<ModbusAddress>,
     start: usize,
     end: usize,
 ) -> Result<()> {
@@ -603,11 +678,13 @@ fn write_coil_block(
         Reply::Ok(()) => Ok(()),
         Reply::Exception(ExceptionCode::IllegalDataAddress) if end - start > 1 => {
             let middle = start + (end - start) / 2;
-            write_coil_block(client, base, coils, refused, start, middle)?;
-            write_coil_block(client, base, coils, refused, middle, end)
+            write_coil_block(client, base, coils, refused, refusals, start, middle)?;
+            write_coil_block(client, base, coils, refused, refusals, middle, end)
         }
         Reply::Exception(ExceptionCode::IllegalDataAddress) => {
-            refused.insert(start);
+            if refused.insert(start) {
+                refusals.push(ModbusAddress::Coil(address));
+            }
             Ok(())
         }
         Reply::Exception(code) => Err(exception("escrever coils", code)),
@@ -619,6 +696,7 @@ fn write_registers(
     base: u16,
     words: &[u16],
     refused: &mut BTreeSet<usize>,
+    refusals: &mut Vec<ModbusAddress>,
 ) -> Result<()> {
     if !words.len().is_multiple_of(2) {
         return Err(Error::Invalid(
@@ -636,7 +714,7 @@ fn write_registers(
         while end < slots && end - start < MAX_WRITE_ANALOG_INPUTS && !refused.contains(&end) {
             end += 1;
         }
-        write_register_block(client, base, words, refused, start, end)?;
+        write_register_block(client, base, words, refused, refusals, start, end)?;
         start = end;
     }
     Ok(())
@@ -647,6 +725,7 @@ fn write_register_block(
     base: u16,
     words: &[u16],
     refused: &mut BTreeSet<usize>,
+    refusals: &mut Vec<ModbusAddress>,
     start: usize,
     end: usize,
 ) -> Result<()> {
@@ -658,11 +737,13 @@ fn write_register_block(
         Reply::Ok(()) => Ok(()),
         Reply::Exception(ExceptionCode::IllegalDataAddress) if end - start > 1 => {
             let middle = start + (end - start) / 2;
-            write_register_block(client, base, words, refused, start, middle)?;
-            write_register_block(client, base, words, refused, middle, end)
+            write_register_block(client, base, words, refused, refusals, start, middle)?;
+            write_register_block(client, base, words, refused, refusals, middle, end)
         }
         Reply::Exception(ExceptionCode::IllegalDataAddress) => {
-            refused.insert(start);
+            if refused.insert(start) {
+                refusals.push(ModbusAddress::HoldingRegister(address));
+            }
             Ok(())
         }
         Reply::Exception(code) => Err(exception("escrever holding registers", code)),

@@ -1,4 +1,5 @@
 use super::{Action, Error, Event, Project, Result, parse_initial_value};
+use crate::diagnostics::{DiagnosticBuffer, DiagnosticCode, DiagnosticOrigin, DiagnosticSnapshot};
 use clp_core::{Address, Area, Mode, Outcome, Plc, ProcessImage, Value};
 use clp_ladder::{
     InternalInstances, Tags, compile_with_udts, resolve_typed, resolve_typed_with_index,
@@ -44,6 +45,42 @@ pub struct Simulation {
     restore_paused: bool,
     /// How to build the plant again at the start of the scenario (see `restart`).
     blueprint: Blueprint,
+    diagnostics: DiagnosticBuffer,
+    backend: String,
+    /// Last observed `$OVERFLOW` and `$DIV0` system bits, to log rising edges.
+    math_faults: [bool; 2],
+}
+
+fn mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Program => "PROGRAM",
+        Mode::Stop => "STOP",
+        Mode::Run => "RUN",
+    }
+}
+
+fn st_origin(message: &str) -> DiagnosticOrigin {
+    message
+        .strip_prefix("Linha ")
+        .and_then(|rest| {
+            let digits: String = rest
+                .chars()
+                .take_while(|character| character.is_ascii_digit())
+                .collect();
+            digits.parse::<usize>().ok()
+        })
+        .map_or_else(DiagnosticOrigin::default, DiagnosticOrigin::line)
+}
+
+fn hot_swap_origin(error: &Error) -> DiagnosticOrigin {
+    match error {
+        Error::Ladder(clp_ladder::Error::Compile { rung, .. }) => {
+            DiagnosticOrigin::network(rung.saturating_sub(1))
+        }
+        Error::Ladder(clp_ladder::Error::Syntax { line, .. }) => DiagnosticOrigin::line(*line),
+        Error::St(message) => st_origin(message),
+        _ => DiagnosticOrigin::default(),
+    }
 }
 
 /// What `Project::engine` used to build the plant, kept to rebuild it on restart.
@@ -261,6 +298,9 @@ impl Simulation {
                 variation: scenario.variation,
                 interlocks: scenario.interlocks.clone(),
             },
+            diagnostics: DiagnosticBuffer::default(),
+            backend: "Rust embarcado".into(),
+            math_faults: [false; 2],
         };
         sim.apply_initials(true)?;
         sim.read_inputs()?;
@@ -289,6 +329,71 @@ impl Simulation {
             }
         }
         Ok(())
+    }
+
+    /// Copy of the CPU diagnostic circular buffer, oldest first. Reading it
+    /// never waits for a scan; on the desktop the same snapshot travels in
+    /// [`crate::runtime::FrameSnapshot`].
+    pub fn diagnostics(&self) -> DiagnosticSnapshot {
+        self.diagnostics.snapshot()
+    }
+
+    /// Empties the CPU diagnostic buffer without touching the PLC state.
+    pub fn clear_diagnostics(&mut self) {
+        self.diagnostics.clear();
+    }
+
+    pub fn diagnostic_capacity(&self) -> usize {
+        self.diagnostics.capacity()
+    }
+
+    pub fn diagnostic_count(&self) -> usize {
+        self.diagnostics.len()
+    }
+
+    /// Name of the active execution backend (`Rust embarcado` by default).
+    pub fn backend_name(&self) -> &str {
+        &self.backend
+    }
+
+    /// Records a backend switch in the CPU diagnostic buffer. Backends call
+    /// this when they replace the default in-process engine; repeating the
+    /// same name is a no-op.
+    pub fn switch_backend(&mut self, name: &str) {
+        let next = name.trim();
+        if next.is_empty() || next == self.backend {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.backend, next.to_owned());
+        self.record_diagnostic(
+            DiagnosticCode::BackendChanged,
+            format!("Backend alterado de {previous} para {next}"),
+            DiagnosticOrigin::default(),
+        );
+    }
+
+    /// Records an online-edit refusal detected before `hot_swap` (for example
+    /// a draft that does not compile while the PLC keeps the last valid program).
+    pub fn record_hot_swap_refused(&mut self, reason: &str) {
+        self.record_diagnostic(
+            DiagnosticCode::HotSwapRefused,
+            format!("Online edit recusado: {reason}"),
+            DiagnosticOrigin::default(),
+        );
+    }
+
+    pub fn clock(&self) -> clp_core::Clock {
+        self.plc.clock
+    }
+
+    pub(crate) fn record_diagnostic(
+        &mut self,
+        code: DiagnosticCode,
+        message: impl Into<String>,
+        origin: DiagnosticOrigin,
+    ) {
+        let clock = self.plc.clock;
+        self.diagnostics.record(code, message, clock, origin);
     }
 
     pub fn variable(&self, name: &str) -> Result<Variable> {
@@ -345,13 +450,40 @@ impl Simulation {
             self.restore_paused = false;
             return Ok(());
         }
-        let starting = mode == Mode::Run && self.plc.mode() != Mode::Run;
+        let previous = self.plc.mode();
+        let was_paused = self.plc.paused();
+        let starting = mode == Mode::Run && previous != Mode::Run;
         self.plc.set_mode(mode)?;
+        if previous != mode || (mode == Mode::Run && was_paused) {
+            let message = if mode == Mode::Run && previous == Mode::Run {
+                "Execução retomada em RUN (PAUSE → RUN)".to_owned()
+            } else {
+                format!(
+                    "Modo alterado de {} para {}",
+                    mode_name(previous),
+                    mode_name(mode)
+                )
+            };
+            self.record_diagnostic(DiagnosticCode::Mode, message, DiagnosticOrigin::default());
+        }
         if starting {
             self.warm_start()?;
             self.read_inputs()?;
         }
         self.write_outputs()
+    }
+
+    /// Pauses automatic scans in RUN and records the PAUSE event.
+    pub fn pause(&mut self) {
+        let was_paused = self.plc.paused();
+        self.plc.pause();
+        if !was_paused && self.plc.mode() == Mode::Run {
+            self.record_diagnostic(
+                DiagnosticCode::Pause,
+                "Execução pausada (PAUSE)",
+                DiagnosticOrigin::default(),
+            );
+        }
     }
 
     /// STOP to RUN is a warm start: what is not retentive begins again, the process goes on.
@@ -365,6 +497,12 @@ impl Simulation {
     /// A warm start keeps the retained memory; a cold start does not. Faults already
     /// injected stay, because restarting a PLC does not repair a broken sensor.
     pub fn restart(&mut self, cold: bool) -> Result<()> {
+        let previous_mode = self.plc.mode();
+        let cleared_forces = if cold {
+            self.plc.memory.active_forces().len()
+        } else {
+            0
+        };
         let mut plant = self.blueprint.build(self.panel.as_ref())?;
         for (name, fault) in self.plant.faults() {
             plant.inject(name, Some(*fault))?;
@@ -375,6 +513,25 @@ impl Simulation {
         self.now_ms = 0;
         self.next_scan_ms = 0;
         self.plc.restart(cold);
+        self.math_faults = [false; 2];
+        if previous_mode != Mode::Stop {
+            let kind = if cold { "frio" } else { "quente" };
+            self.record_diagnostic(
+                DiagnosticCode::Mode,
+                format!(
+                    "Modo alterado de {} para STOP (reinício {kind})",
+                    mode_name(previous_mode)
+                ),
+                DiagnosticOrigin::default(),
+            );
+        }
+        if cleared_forces > 0 {
+            self.record_diagnostic(
+                DiagnosticCode::ForcesCleared,
+                format!("Forçamentos limpos pelo reinício frio ({cleared_forces} removido(s))"),
+                DiagnosticOrigin::default(),
+            );
+        }
         self.apply_initials(cold)?;
         self.read_inputs()?;
         self.restore_mode = Mode::Stop;
@@ -386,7 +543,29 @@ impl Simulation {
     /// plant, wiring, process image, forces, clock and retained values. Only
     /// the program (and symbol declarations used by it) may differ; a changed
     /// profile, plant or wiring is refused so the live process stays the same.
+    /// Every accepted or refused online edit is recorded in the CPU buffer.
     pub fn hot_swap(&mut self, project: &Project) -> Result<()> {
+        match self.hot_swap_inner(project) {
+            Ok(()) => {
+                self.record_diagnostic(
+                    DiagnosticCode::HotSwapAccepted,
+                    "Online edit aceito: programa trocado entre scans",
+                    DiagnosticOrigin::default(),
+                );
+                Ok(())
+            }
+            Err(error) => {
+                self.record_diagnostic(
+                    DiagnosticCode::HotSwapRefused,
+                    format!("Online edit recusado: {error}"),
+                    hot_swap_origin(&error),
+                );
+                Err(error)
+            }
+        }
+    }
+
+    fn hot_swap_inner(&mut self, project: &Project) -> Result<()> {
         if project.profile != self.profile {
             return Err(Error::Invalid(
                 "Hot-swap exige o mesmo perfil do CLP".into(),
@@ -480,6 +659,20 @@ impl Simulation {
     /// in the field and plant; releasing it drives the output to zero.
     pub fn force(&mut self, address: Address, value: Option<Value>) -> Result<()> {
         self.plc.memory.force(address, value)?;
+        let label = self.profile.format(address);
+        let origin = DiagnosticOrigin::address(label.clone());
+        match value {
+            Some(value) => self.record_diagnostic(
+                DiagnosticCode::ForceOn,
+                format!("Forçamento ligado em {label} = {value}"),
+                origin,
+            ),
+            None => self.record_diagnostic(
+                DiagnosticCode::ForceOff,
+                format!("Forçamento desligado em {label}"),
+                origin,
+            ),
+        }
         self.write_outputs()
     }
 
@@ -500,7 +693,15 @@ impl Simulation {
 
     /// Releases every active force and sends the resulting outputs to the plant.
     pub fn clear_forces(&mut self) -> Result<()> {
+        let removed = self.plc.memory.active_forces().len();
         self.plc.memory.clear_forces();
+        if removed > 0 {
+            self.record_diagnostic(
+                DiagnosticCode::ForcesCleared,
+                format!("Todos os forçamentos limpos ({removed} removido(s))"),
+                DiagnosticOrigin::default(),
+            );
+        }
         self.write_outputs()
     }
 
@@ -511,6 +712,7 @@ impl Simulation {
             self.restore_mode = self.plc.mode();
             self.restore_paused = self.plc.mode() == Mode::Run && self.plc.paused();
             self.plc.restart(false);
+            self.math_faults = [false; 2];
         } else if !before && self.plant.powered() {
             // Power coming back is a warm start in every mode, not only RUN: what is not
             // retentive begins again with the initial values of the tags, and no scan runs.
@@ -702,6 +904,7 @@ impl Simulation {
     /// entering RUN first, advancing the plant and sampling inputs before a
     /// new scan, and driving the outputs when the last phase finishes.
     pub fn step_phase(&mut self) -> Result<clp_core::PhaseOutcome> {
+        let overruns = self.plc.metrics.overrun_count;
         if self.plc.mode() != Mode::Run {
             self.mode(Mode::Run)?;
         }
@@ -713,14 +916,32 @@ impl Simulation {
             self.advance_to(t)?;
             self.read_inputs()?;
         }
-        let outcome = self.plc.step_phase()?;
+        let outcome = match self.plc.step_phase() {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                let error = Error::from(error);
+                self.record_execution_fault(&error);
+                self.observe_arithmetic_flags(false);
+                self.record_scan_overrun_since(overruns);
+                return Err(error);
+            }
+        };
+        self.observe_arithmetic_flags(true);
         if matches!(
             outcome,
             clp_core::PhaseOutcome::Phase(clp_core::ScanPhase::WriteOutputs)
         ) {
-            self.write_outputs()?;
+            let write_result = self.write_outputs();
+            if let Err(error) = &write_result {
+                self.record_execution_fault(error);
+            }
+            if let Err(error) = write_result {
+                self.record_scan_overrun_since(overruns);
+                return Err(error);
+            }
             self.next_scan_ms = self.next_scan_ms.saturating_add(self.plc.timing.period_ms);
         }
+        self.record_scan_overrun_since(overruns);
         Ok(outcome)
     }
 
@@ -733,6 +954,8 @@ impl Simulation {
         {
             return Ok(Outcome::Idle);
         }
+        let overruns = self.plc.metrics.overrun_count;
+        let previous_mode = self.plc.mode();
         self.advance_to(self.next_scan_ms)?;
         self.read_inputs()?;
         let result = if !self.plant.powered() {
@@ -742,16 +965,112 @@ impl Simulation {
             if self.plc.mode() == Mode::Stop && self.plc.fault().is_none() {
                 self.warm_start()?;
             }
-            self.plc.step()
+            self.plc.step().map_err(Error::from)
         } else {
-            self.plc.scan()
+            self.plc.scan().map_err(Error::from)
         };
-        self.write_outputs()?;
-        let outcome = result?;
+        let failed = result.is_err();
+        if let Err(error) = &result {
+            self.record_execution_fault(error);
+        }
+        let write_result = self.write_outputs();
+        if let Err(error) = &write_result
+            && !failed
+        {
+            self.record_execution_fault(error);
+        }
+        if let Err(error) = write_result {
+            self.observe_arithmetic_flags(false);
+            self.record_scan_overrun_since(overruns);
+            return Err(error);
+        }
+        self.observe_arithmetic_flags(!failed);
+        let outcome = match result {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                self.record_scan_overrun_since(overruns);
+                return Err(error);
+            }
+        };
+        if single_step && matches!(outcome, Outcome::Complete) {
+            if previous_mode != Mode::Run && self.plc.mode() == Mode::Run {
+                self.record_diagnostic(
+                    DiagnosticCode::Mode,
+                    format!(
+                        "Modo alterado de {} para RUN (passo único)",
+                        mode_name(previous_mode)
+                    ),
+                    DiagnosticOrigin::default(),
+                );
+            }
+            self.note_step(previous_mode);
+        }
         if !matches!(outcome, Outcome::Breakpoint(_)) {
             self.next_scan_ms = self.next_scan_ms.saturating_add(self.plc.timing.period_ms);
         }
+        self.record_scan_overrun_since(overruns);
         Ok(outcome)
+    }
+
+    fn record_execution_fault(&mut self, error: &Error) {
+        let (code, origin) = match error {
+            Error::Plc(clp_core::Error::Watchdog { rung, .. }) => (
+                DiagnosticCode::Watchdog,
+                DiagnosticOrigin::network(rung.saturating_sub(1)),
+            ),
+            Error::Plc(clp_core::Error::Arithmetic(_)) => {
+                (DiagnosticCode::ArithmeticFault, DiagnosticOrigin::default())
+            }
+            _ => (DiagnosticCode::ScanFault, DiagnosticOrigin::default()),
+        };
+        self.record_diagnostic(code, error.to_string(), origin);
+    }
+
+    pub(crate) fn record_scan_overrun_since(&mut self, before: u64) {
+        let metrics = self.plc.metrics();
+        if metrics.overrun_count > before {
+            let duration_us = metrics.last_scan_us;
+            let period_ms = self.plc.timing.period_ms;
+            self.record_diagnostic(
+                DiagnosticCode::ScanOverrun,
+                format!("Estouro de scan: {duration_us} µs excederam o ciclo de {period_ms} ms"),
+                DiagnosticOrigin::default(),
+            );
+        }
+    }
+
+    fn observe_arithmetic_flags(&mut self, warn: bool) {
+        for (index, address) in [clp_core::OVERFLOW, clp_core::DIV_ZERO]
+            .into_iter()
+            .enumerate()
+        {
+            let active = matches!(self.plc.memory.read(address), Ok(Value::Bool(true)));
+            if active && !self.math_faults[index] && warn {
+                let message = if index == 0 {
+                    "Estouro aritmético sinalizado ($OVERFLOW)"
+                } else {
+                    "Divisão ou MOD por zero sinalizado ($DIV0)"
+                };
+                self.record_diagnostic(
+                    DiagnosticCode::ArithmeticWarning,
+                    message,
+                    DiagnosticOrigin::default(),
+                );
+            }
+            self.math_faults[index] = active;
+        }
+    }
+
+    pub(crate) fn note_step(&mut self, previous_mode: Mode) {
+        let message = if previous_mode != Mode::Run {
+            format!(
+                "Passo único executado (STEP, {} → RUN)",
+                mode_name(previous_mode)
+            )
+        } else {
+            "Passo único executado (STEP)".to_owned()
+        };
+        self.record_diagnostic(DiagnosticCode::Step, message, DiagnosticOrigin::default());
     }
 
     pub fn monitored(&self) -> BTreeSet<Address> {
