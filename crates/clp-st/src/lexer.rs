@@ -38,6 +38,8 @@ const KEYWORDS: &[&str] = &[
     "VAR",
     "VAR_INPUT",
     "VAR_OUTPUT",
+    "VAR_IN_OUT",
+    "VAR_TEMP",
     "END_VAR",
     "AT",
     "IF",
@@ -216,6 +218,11 @@ impl Lexer<'_> {
             }
             let kind = match c {
                 ':' if self.peek_nth(1) == Some('=') => {
+                    self.bump();
+                    self.bump();
+                    TokenKind::Operator
+                }
+                '=' if self.peek_nth(1) == Some('>') => {
                     self.bump();
                     self.bump();
                     TokenKind::Operator

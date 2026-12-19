@@ -18,9 +18,11 @@ pub enum Section {
     Var,
     VarInput,
     VarOutput,
+    VarInOut,
+    VarTemp,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeclType {
     Bool,
     Int,
@@ -34,10 +36,12 @@ pub enum DeclType {
     Ctd,
     RTrig,
     FTrig,
+    /// A user FB type or an unknown type name resolved by the compiler.
+    Named(String),
 }
 
 impl DeclType {
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> &str {
         match self {
             Self::Bool => "BOOL",
             Self::Int => "INT",
@@ -51,6 +55,7 @@ impl DeclType {
             Self::Ctd => "CTD",
             Self::RTrig => "R_TRIG",
             Self::FTrig => "F_TRIG",
+            Self::Named(name) => name.as_str(),
         }
     }
 }
@@ -60,6 +65,7 @@ pub struct Decl {
     pub section: Section,
     pub name: String,
     pub span: Span,
+    pub type_span: Span,
     pub at: Option<(String, Span)>,
     pub ty: DeclType,
 }
@@ -194,6 +200,22 @@ pub enum Stmt {
     Call {
         instance: String,
         instance_span: Span,
-        args: Vec<(String, Span, Expr)>,
+        args: Vec<CallArg>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArgKind {
+    /// `Pin := expr` (input or in-out actual).
+    Input,
+    /// `Pin => destination` (output actual bound after the call).
+    Output,
+}
+
+#[derive(Debug, Clone)]
+pub struct CallArg {
+    pub name: String,
+    pub span: Span,
+    pub kind: ArgKind,
+    pub value: Expr,
 }

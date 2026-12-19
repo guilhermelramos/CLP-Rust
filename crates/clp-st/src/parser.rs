@@ -150,25 +150,16 @@ impl<'a> Parser<'a> {
         ))
     }
 
-    fn expect_operator(&mut self, expected: &str) -> PResult<Token> {
-        if let Some(token) = self.token()
-            && token.kind == TokenKind::Operator
-            && self.text(token) == expected
-        {
-            self.pos += 1;
-            return Ok(token);
-        }
-        Err(self.diag(
-            self.here(),
-            format!("Esperado '{expected}', encontrado {}.", self.found()),
-        ))
-    }
-
     fn program(&mut self) -> PResult<Ast> {
         let mut decls = Vec::new();
         let mut stmts = Vec::new();
         loop {
-            if self.word_is("VAR") || self.word_is("VAR_INPUT") || self.word_is("VAR_OUTPUT") {
+            if self.word_is("VAR")
+                || self.word_is("VAR_INPUT")
+                || self.word_is("VAR_OUTPUT")
+                || self.word_is("VAR_IN_OUT")
+                || self.word_is("VAR_TEMP")
+            {
                 self.var_block(&mut decls)?;
             } else {
                 break;
@@ -195,6 +186,10 @@ impl<'a> Parser<'a> {
             Section::VarInput
         } else if keyword.eq_ignore_ascii_case("VAR_OUTPUT") {
             Section::VarOutput
+        } else if keyword.eq_ignore_ascii_case("VAR_IN_OUT") {
+            Section::VarInOut
+        } else if keyword.eq_ignore_ascii_case("VAR_TEMP") {
+            Section::VarTemp
         } else {
             Section::Var
         };
@@ -253,7 +248,9 @@ impl<'a> Parser<'a> {
                     format!("Esperado tipo após ':' na declaração de '{name}'."),
                 )
             })?;
-            let ty = match self.text(type_token).to_ascii_uppercase().as_str() {
+            let type_span = self.span(type_token);
+            let type_text = self.text(type_token);
+            let ty = match type_text.to_ascii_uppercase().as_str() {
                 "BOOL" => DeclType::Bool,
                 "INT" => DeclType::Int,
                 "DINT" => DeclType::DInt,
@@ -266,12 +263,14 @@ impl<'a> Parser<'a> {
                 "CTD" => DeclType::Ctd,
                 "R_TRIG" => DeclType::RTrig,
                 "F_TRIG" => DeclType::FTrig,
+                _ if Self::is_word_kind(type_token) || type_token.kind == TokenKind::Type => {
+                    DeclType::Named(type_text.to_string())
+                }
                 _ => {
                     return Err(self.diag(
-                        self.span(type_token),
+                        type_span,
                         format!(
-                            "Tipo desconhecido '{}' para '{name}'. Use BOOL, INT, DINT, REAL, TIME ou TON/TOF/TP/CTU/CTD/R_TRIG/F_TRIG.",
-                            self.text(type_token)
+                            "Tipo desconhecido '{type_text}' para '{name}'. Use BOOL, INT, DINT, REAL, TIME ou TON/TOF/TP/CTU/CTD/R_TRIG/F_TRIG."
                         ),
                     ));
                 }
@@ -282,6 +281,7 @@ impl<'a> Parser<'a> {
                 section,
                 name,
                 span: name_span,
+                type_span,
                 at,
                 ty,
             });
@@ -304,7 +304,7 @@ impl<'a> Parser<'a> {
             match upper.as_str() {
                 "IF" => return self.if_statement().map(Some),
                 "CASE" => return self.case_statement().map(Some),
-                "VAR" | "VAR_INPUT" | "VAR_OUTPUT" => {
+                "VAR" | "VAR_INPUT" | "VAR_OUTPUT" | "VAR_IN_OUT" | "VAR_TEMP" => {
                     return Err(self.diag(
                         span,
                         "Declarações VAR devem vir antes das instruções do programa.",
@@ -380,19 +380,37 @@ impl<'a> Parser<'a> {
                         self.pos += 1;
                         let arg_name = self.text(arg_token).to_string();
                         let arg_span = self.span(arg_token);
-                        if let Some(op) = self.token()
-                            && !(op.kind == TokenKind::Operator && self.text(op) == ":=")
+                        let operator = self.token().ok_or_else(|| {
+                            self.diag(
+                                self.here(),
+                                format!(
+                                    "Argumento '{arg_name}' precisa usar ':=' ou '=>' na chamada de '{target}'."
+                                ),
+                            )
+                        })?;
+                        if operator.kind != TokenKind::Operator
+                            || !matches!(self.text(operator), ":=" | "=>")
                         {
                             return Err(self.diag(
-                                self.span(op),
+                                self.span(operator),
                                 format!(
-                                    "Argumento '{arg_name}' precisa usar ':=' (ex.: {arg_name} := ...)."
+                                    "Argumento '{arg_name}' precisa usar ':=' (entrada) ou '=>' (saída) na chamada de '{target}'."
                                 ),
                             ));
                         }
-                        self.expect_operator(":=")?;
+                        let kind = if self.text(operator) == ":=" {
+                            ArgKind::Input
+                        } else {
+                            ArgKind::Output
+                        };
+                        self.pos += 1;
                         let value = self.expression()?;
-                        args.push((arg_name, arg_span, value));
+                        args.push(CallArg {
+                            name: arg_name,
+                            span: arg_span,
+                            kind,
+                            value,
+                        });
                         if self.eat_punct(",") {
                             continue;
                         }

@@ -88,8 +88,9 @@ mod parser;
 
 use clp_core::{Address, Program};
 use clp_ladder::UdtDefs;
+use clp_ladder::pou::{PouBindings, PouCallHost, PouInterface};
 use clp_profiles::Profile;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub use lexer::{Token, TokenKind, tokenize};
@@ -171,13 +172,58 @@ pub fn compile_with_reservations(
     udts: &UdtDefs,
     reserved: &std::collections::BTreeSet<Address>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
+    let ast = parse_source(src)?;
+    compiler::compile(&ast, profile, tags, udts, reserved)
+}
+
+fn parse_source(src: &str) -> Result<ast::Ast, Vec<Diagnostic>> {
     let tokens = match lexer::lex(src) {
         Ok(tokens) => tokens,
         Err(error) => return Err(vec![error]),
     };
-    let ast = match parser::parse(src, &tokens) {
-        Ok(ast) => ast,
-        Err(error) => return Err(vec![error]),
-    };
-    compiler::compile(&ast, profile, tags, udts, reserved)
+    match parser::parse(src, &tokens) {
+        Ok(ast) => Ok(ast),
+        Err(error) => Err(vec![error]),
+    }
+}
+
+/// Compile a standalone Main Structured Text program with user POUs resolved
+/// through `host`.
+///
+/// Declarations accept `VAR`, `VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT` and
+/// `VAR_TEMP`; a local declared with a user FB type (`Inst : MyFB;`) is
+/// registered through [`PouCallHost::declare_fb_instance`]. Calls to user FB
+/// instances and user functions are lowered through the host into the same IR.
+pub fn compile_with_host(
+    src: &str,
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+    reserved: &BTreeSet<Address>,
+    host: &mut dyn PouCallHost,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    let ast = parse_source(src)?;
+    compiler::compile_with_host(&ast, profile, tags, udts, reserved, host)
+}
+
+/// Compile the Structured Text body of a project POU.
+///
+/// The body contains statements only; interface variables come from
+/// `interface` and their PLC addresses and FB instance DBs come from
+/// `bindings`. Calls to user FBs and FCs are lowered through `host`.
+#[allow(clippy::too_many_arguments)]
+pub fn compile_pou_body_with_host(
+    source: &str,
+    interface: &PouInterface,
+    bindings: &PouBindings,
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+    reserved: &BTreeSet<Address>,
+    host: &mut dyn PouCallHost,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    let ast = parse_source(source)?;
+    compiler::compile_pou_body(
+        &ast, interface, bindings, profile, tags, udts, reserved, host,
+    )
 }
