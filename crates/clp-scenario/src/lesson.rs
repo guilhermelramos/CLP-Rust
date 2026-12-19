@@ -394,6 +394,19 @@ pub struct CompiledScenario {
     pub duration_ms: u64,
 }
 
+/// One failed assertion of a test scenario.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScenarioFailure {
+    /// Assertion message declared by the lesson step, when present.
+    pub mensagem: String,
+    /// Expected condition (the compiled assertion expression).
+    pub esperado: String,
+    /// Values observed by the runner when the assertion failed.
+    pub observado: Vec<String>,
+    /// Virtual time of the failed assertion, in milliseconds.
+    pub em_ms: u64,
+}
+
 /// Result of one test scenario validated on the virtual clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScenarioResult {
@@ -409,6 +422,10 @@ pub struct ScenarioResult {
     pub failed_at_ms: Option<u64>,
     /// Values observed by the failed assertions.
     pub observed: Vec<String>,
+    /// Structured details of each failed assertion.
+    pub failures: Vec<ScenarioFailure>,
+    /// Scenario-level hints declared by the lesson (`[[cenarios_teste]].dicas`).
+    pub dicas: Vec<String>,
 }
 
 /// Result of running every test scenario of a lesson against a project.
@@ -1231,6 +1248,17 @@ impl LessonSpec {
         self.starter()?.converted(profile)
     }
 
+    /// Practice project: same plant/panel/wiring/tags/profile as [`Self::starter`]
+    /// but with a blank program (no `[codigo_inicial]`).
+    pub fn practice_starter(&self) -> Result<Project> {
+        self.build(None)
+    }
+
+    /// Practice project converted to another built-in or loaded profile.
+    pub fn practice_starter_in(&self, profile: Profile) -> Result<Project> {
+        self.practice_starter()?.converted(profile)
+    }
+
     /// Reference solution project (`solucao`, falling back to `codigo_inicial`).
     pub fn solution(&self) -> Result<Project> {
         self.build(self.solucao.as_ref().or(self.codigo_inicial.as_ref()))
@@ -1325,11 +1353,20 @@ impl LessonSpec {
                         .filter(|check| !check.passed)
                         .map(|check| check.time_ms)
                         .min();
-                    let observed = report
+                    let failures: Vec<ScenarioFailure> = report
                         .checks
                         .iter()
                         .filter(|check| !check.passed)
-                        .flat_map(|check| check.observed.iter().cloned())
+                        .map(|check| ScenarioFailure {
+                            mensagem: check.assertion.message.clone(),
+                            esperado: check.assertion.expr.clone(),
+                            observado: check.observed.clone(),
+                            em_ms: check.time_ms,
+                        })
+                        .collect();
+                    let observed = failures
+                        .iter()
+                        .flat_map(|failure| failure.observado.iter().cloned())
                         .collect();
                     let nota = ((passed_count * 100 + total / 2)
                         .checked_div(total)
@@ -1344,6 +1381,8 @@ impl LessonSpec {
                         checks_total: to_u32(total),
                         failed_at_ms,
                         observed,
+                        failures,
+                        dicas: test.dicas.clone(),
                     });
                 }
                 Err(err) => {
@@ -1360,6 +1399,8 @@ impl LessonSpec {
                         checks_total: 0,
                         failed_at_ms: None,
                         observed: vec![message],
+                        failures: Vec::new(),
+                        dicas: test.dicas.clone(),
                     });
                 }
             }
