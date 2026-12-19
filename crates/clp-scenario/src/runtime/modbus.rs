@@ -21,6 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio_modbus::{
+    ExceptionCode,
     client::sync::{Context, Reader, Writer, tcp},
     prelude::Slave,
 };
@@ -29,6 +30,7 @@ const MAX_READ_COILS: usize = 2000;
 const MAX_READ_REGISTERS: usize = 125;
 const MAX_WRITE_COILS: usize = 1968;
 const MAX_WRITE_REGISTERS: usize = 123;
+const MAX_WRITE_ANALOG_INPUTS: usize = MAX_WRITE_REGISTERS / 2;
 
 /// Modbus TCP mapping for [`OpenPlcModbusBackend`].
 ///
@@ -129,6 +131,11 @@ pub struct OpenPlcModbusBackend {
     counts: FieldCounts,
     client: Option<Context>,
     previous_scan_us: Option<u64>,
+    /// Input slots refused with `IllegalDataAddress` by the remote server.
+    /// They are left to the remote PLC (for example derived plant sensors in
+    /// the `clp-cli serve` map) and omitted from later writes.
+    refused_coils: BTreeSet<usize>,
+    refused_registers: BTreeSet<usize>,
 }
 
 impl OpenPlcModbusBackend {
@@ -145,6 +152,8 @@ impl OpenPlcModbusBackend {
             counts,
             client: None,
             previous_scan_us: None,
+            refused_coils: BTreeSet::new(),
+            refused_registers: BTreeSet::new(),
         })
     }
 
@@ -183,12 +192,22 @@ impl OpenPlcModbusBackend {
         }
         let config = self.config.clone();
         let counts = self.counts;
+        let refused_coils = &mut self.refused_coils;
+        let refused_registers = &mut self.refused_registers;
         let exchange = {
             let client = self
                 .client
                 .as_mut()
                 .ok_or_else(|| Error::Invalid("OpenPLC Modbus: cliente ausente".into()))?;
-            exchange(client, &config, counts, &coils_in, &words_in)
+            exchange(
+                client,
+                &config,
+                counts,
+                &coils_in,
+                &words_in,
+                refused_coils,
+                refused_registers,
+            )
         };
         if exchange.is_err() {
             self.client = None;
@@ -458,9 +477,11 @@ fn exchange(
     counts: FieldCounts,
     coils_in: &[bool],
     words_in: &[u16],
+    refused_coils: &mut BTreeSet<usize>,
+    refused_registers: &mut BTreeSet<usize>,
 ) -> Result<(Vec<bool>, Vec<u16>)> {
-    write_coils(client, config.input_coils, coils_in)?;
-    write_registers(client, config.input_registers, words_in)?;
+    write_coils(client, config.input_coils, coils_in, refused_coils)?;
+    write_registers(client, config.input_registers, words_in, refused_registers)?;
     let coils = read_coils(client, config.output_coils, counts.digital_outputs)?;
     let words = read_registers(client, config.output_registers, counts.output_words())?;
     Ok((coils, words))
@@ -473,13 +494,27 @@ fn chunk_address(base: u16, offset: usize) -> Result<u16> {
         .ok_or_else(|| Error::Invalid("OpenPLC Modbus: endereço excede 65535".into()))
 }
 
-fn call<T>(action: &str, result: tokio_modbus::Result<T>) -> Result<T> {
+enum Reply<T> {
+    Ok(T),
+    Exception(ExceptionCode),
+}
+
+fn reply<T>(action: &str, result: tokio_modbus::Result<T>) -> Result<Reply<T>> {
     match result {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(code)) => Err(Error::Invalid(format!(
-            "OpenPLC Modbus ({action}): exceção {code:?}"
-        ))),
+        Ok(Ok(value)) => Ok(Reply::Ok(value)),
+        Ok(Err(code)) => Ok(Reply::Exception(code)),
         Err(error) => Err(modbus_error(action, &error)),
+    }
+}
+
+fn exception(action: &str, code: ExceptionCode) -> Error {
+    Error::Invalid(format!("OpenPLC Modbus ({action}): exceção {code:?}"))
+}
+
+fn call<T>(action: &str, result: tokio_modbus::Result<T>) -> Result<T> {
+    match reply(action, result)? {
+        Reply::Ok(value) => Ok(value),
+        Reply::Exception(code) => Err(exception(action, code)),
     }
 }
 
@@ -530,34 +565,108 @@ fn read_registers(client: &mut Context, base: u16, count: usize) -> Result<Vec<u
     Ok(out)
 }
 
-fn write_coils(client: &mut Context, base: u16, coils: &[bool]) -> Result<()> {
-    let mut offset = 0;
-    while offset < coils.len() {
-        let qty = (coils.len() - offset).min(MAX_WRITE_COILS);
-        let address = chunk_address(base, offset)?;
-        let end = offset + qty;
-        call(
-            "escrever coils",
-            client.write_multiple_coils(address, &coils[offset..end]),
-        )?;
-        offset = end;
+fn write_coils(
+    client: &mut Context,
+    base: u16,
+    coils: &[bool],
+    refused: &mut BTreeSet<usize>,
+) -> Result<()> {
+    let mut start = 0;
+    while start < coils.len() {
+        if refused.contains(&start) {
+            start += 1;
+            continue;
+        }
+        let mut end = start + 1;
+        while end < coils.len() && end - start < MAX_WRITE_COILS && !refused.contains(&end) {
+            end += 1;
+        }
+        write_coil_block(client, base, coils, refused, start, end)?;
+        start = end;
     }
     Ok(())
 }
 
-fn write_registers(client: &mut Context, base: u16, words: &[u16]) -> Result<()> {
-    let mut offset = 0;
-    while offset < words.len() {
-        let qty = (words.len() - offset).min(MAX_WRITE_REGISTERS);
-        let address = chunk_address(base, offset)?;
-        let end = offset + qty;
-        call(
-            "escrever holding registers",
-            client.write_multiple_registers(address, &words[offset..end]),
-        )?;
-        offset = end;
+fn write_coil_block(
+    client: &mut Context,
+    base: u16,
+    coils: &[bool],
+    refused: &mut BTreeSet<usize>,
+    start: usize,
+    end: usize,
+) -> Result<()> {
+    let address = chunk_address(base, start)?;
+    match reply(
+        "escrever coils",
+        client.write_multiple_coils(address, &coils[start..end]),
+    )? {
+        Reply::Ok(()) => Ok(()),
+        Reply::Exception(ExceptionCode::IllegalDataAddress) if end - start > 1 => {
+            let middle = start + (end - start) / 2;
+            write_coil_block(client, base, coils, refused, start, middle)?;
+            write_coil_block(client, base, coils, refused, middle, end)
+        }
+        Reply::Exception(ExceptionCode::IllegalDataAddress) => {
+            refused.insert(start);
+            Ok(())
+        }
+        Reply::Exception(code) => Err(exception("escrever coils", code)),
+    }
+}
+
+fn write_registers(
+    client: &mut Context,
+    base: u16,
+    words: &[u16],
+    refused: &mut BTreeSet<usize>,
+) -> Result<()> {
+    if !words.len().is_multiple_of(2) {
+        return Err(Error::Invalid(
+            "OpenPLC Modbus: quantidade ímpar de palavras de entrada analógica".into(),
+        ));
+    }
+    let slots = words.len() / 2;
+    let mut start = 0;
+    while start < slots {
+        if refused.contains(&start) {
+            start += 1;
+            continue;
+        }
+        let mut end = start + 1;
+        while end < slots && end - start < MAX_WRITE_ANALOG_INPUTS && !refused.contains(&end) {
+            end += 1;
+        }
+        write_register_block(client, base, words, refused, start, end)?;
+        start = end;
     }
     Ok(())
+}
+
+fn write_register_block(
+    client: &mut Context,
+    base: u16,
+    words: &[u16],
+    refused: &mut BTreeSet<usize>,
+    start: usize,
+    end: usize,
+) -> Result<()> {
+    let address = chunk_address(base, start * 2)?;
+    match reply(
+        "escrever holding registers",
+        client.write_multiple_registers(address, &words[start * 2..end * 2]),
+    )? {
+        Reply::Ok(()) => Ok(()),
+        Reply::Exception(ExceptionCode::IllegalDataAddress) if end - start > 1 => {
+            let middle = start + (end - start) / 2;
+            write_register_block(client, base, words, refused, start, middle)?;
+            write_register_block(client, base, words, refused, middle, end)
+        }
+        Reply::Exception(ExceptionCode::IllegalDataAddress) => {
+            refused.insert(start);
+            Ok(())
+        }
+        Reply::Exception(code) => Err(exception("escrever holding registers", code)),
+    }
 }
 
 #[cfg(test)]

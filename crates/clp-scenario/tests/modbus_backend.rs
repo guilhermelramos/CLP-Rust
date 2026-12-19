@@ -8,6 +8,7 @@ use clp_scenario::runtime::{
 };
 use clp_scenario::{LESSONS, Project};
 use std::{
+    collections::BTreeSet,
     error::Error,
     future::{Ready, ready},
     net::SocketAddr,
@@ -26,6 +27,17 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 struct FakeMemory {
     coils: Vec<bool>,
     holding: Vec<u16>,
+    rejected_coils: BTreeSet<usize>,
+}
+
+impl FakeMemory {
+    fn new(coils: usize, holding: usize) -> Self {
+        Self {
+            coils: vec![false; coils],
+            holding: vec![0; holding],
+            rejected_coils: BTreeSet::new(),
+        }
+    }
 }
 
 struct FakeService {
@@ -64,12 +76,17 @@ impl Service for FakeService {
                 }
             }
             Request::WriteSingleCoil(address, value) => {
-                match memory.coils.get_mut(usize::from(address)) {
-                    Some(slot) => {
-                        *slot = value;
-                        Ok(Response::WriteSingleCoil(address, value))
+                let index = usize::from(address);
+                if memory.rejected_coils.contains(&index) {
+                    Err(ExceptionCode::IllegalDataAddress)
+                } else {
+                    match memory.coils.get_mut(index) {
+                        Some(slot) => {
+                            *slot = value;
+                            Ok(Response::WriteSingleCoil(address, value))
+                        }
+                        None => Err(ExceptionCode::IllegalDataAddress),
                     }
-                    None => Err(ExceptionCode::IllegalDataAddress),
                 }
             }
             Request::WriteSingleRegister(address, value) => {
@@ -84,6 +101,9 @@ impl Service for FakeService {
             Request::WriteMultipleCoils(address, values) => {
                 let start = usize::from(address);
                 let end = start + values.len();
+                if memory.rejected_coils.range(start..end).next().is_some() {
+                    return ready(Err(ExceptionCode::IllegalDataAddress));
+                }
                 match memory.coils.get_mut(start..end) {
                     Some(slots) => {
                         slots.copy_from_slice(&values);
@@ -224,10 +244,7 @@ fn modbus_backend_exchanges_digital_and_analog_field_signals() -> Result<()> {
     let pump = probe.profile.address("Q0.0")?;
     let speed = probe.profile.address("AQ0")?;
 
-    let memory = Arc::new(Mutex::new(FakeMemory {
-        coils: vec![false; 256],
-        holding: vec![0; 448],
-    }));
+    let memory = Arc::new(Mutex::new(FakeMemory::new(256, 448)));
     {
         let mut memory = memory.lock().unwrap_or_else(|e| e.into_inner());
         memory.coils[0] = true; // remote %QX0.0 = pump
@@ -345,10 +362,7 @@ fn modbus_backend_rejects_bad_ranges_and_reports_remote_errors() -> Result<()> {
     let overlap = OpenPlcModbusConfig::new(addr, 0, 0);
     assert!(OpenPlcModbusBackend::new(&project, overlap).is_err());
 
-    let memory = Arc::new(Mutex::new(FakeMemory {
-        coils: vec![false; 256],
-        holding: vec![0; 448],
-    }));
+    let memory = Arc::new(Mutex::new(FakeMemory::new(256, 448)));
     let server = FakeServer::start(Arc::clone(&memory))?;
     let config = OpenPlcModbusConfig::new(server.address, 100, 200);
     let backend = OpenPlcModbusBackend::new(&project, config)?;
@@ -370,6 +384,63 @@ fn modbus_backend_rejects_bad_ranges_and_reports_remote_errors() -> Result<()> {
         other => return Err(format!("unexpected event: {other:?}").into()),
     }
     assert_eq!(runtime.latest().clock.scans, 0);
+    runtime.send(RuntimeCommand::Shutdown)?;
+    Ok(())
+}
+
+#[test]
+fn clpsim_serve_skips_refused_sensor_coils_and_keeps_scanning() -> Result<()> {
+    let project = LESSONS
+        .iter()
+        .find(|lesson| lesson.id == "motor")
+        .ok_or("motor lesson")?
+        .project()?;
+    let probe = clp_scenario::Simulation::new(&project)?;
+    let running = probe.profile.address("I0.3")?;
+    let running_coil = 1000 + running.index;
+
+    let mut memory = FakeMemory::new(1032, 4016);
+    memory.rejected_coils.insert(running_coil);
+    memory.coils[0] = true; // remote %QX0.0 = main contactor
+    memory.coils[1031] = true; // must be overwritten by the last input coil
+    let memory = Arc::new(Mutex::new(memory));
+    let server = FakeServer::start(Arc::clone(&memory))?;
+    let config = OpenPlcModbusConfig::clpsim_serve(server.address);
+    let backend = OpenPlcModbusBackend::new(&project, config)?;
+    let runtime = RuntimeHandle::spawn_backend(Box::new(backend))?;
+    runtime.send(RuntimeCommand::SetSpeed(Speed::Paused))?;
+    runtime.send(RuntimeCommand::SetMode(Mode::Run))?;
+    wait_for(&runtime, |frame| frame.mode == Mode::Run)?;
+
+    runtime.send(RuntimeCommand::Step)?;
+    let frame = wait_for(&runtime, |frame| frame.clock.scans >= 1)?;
+    assert_eq!(frame.mode, Mode::Run);
+    assert_eq!(frame.signal("main")?, Value::Bool(true));
+    {
+        let memory = memory.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!memory.coils[running_coil]);
+        assert!(
+            !memory.coils[1031],
+            "coils after the refused one must still be written"
+        );
+    }
+
+    // The next scan can change a writable control coil without an error.
+    runtime.send(RuntimeCommand::SetControl(
+        "start".into(),
+        Value::Bool(true),
+    ))?;
+    runtime.send(RuntimeCommand::Step)?;
+    let frame = wait_for(&runtime, |frame| frame.clock.scans >= 2)?;
+    assert_eq!(frame.signal("start")?, Value::Bool(true));
+    {
+        let memory = memory.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(memory.coils[1000], "writable START coil must be written");
+        assert!(
+            !memory.coils[running_coil],
+            "refused derived sensor coil must stay untouched"
+        );
+    }
     runtime.send(RuntimeCommand::Shutdown)?;
     Ok(())
 }
