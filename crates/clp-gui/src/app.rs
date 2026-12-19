@@ -217,17 +217,41 @@ pub struct Workbench {
     experience_prompt: bool,
 }
 
+/// Creates the live simulation and, on the web, enables the wall clock used
+/// by [`clp_scenario::Simulation::metrics`]; native builds already measure
+/// with `Instant` inside `clp-core`.
+fn new_simulation(project: &Project) -> clp_scenario::Result<Simulation> {
+    let mut sim = Simulation::new(project)?;
+    enable_wall_clock(&mut sim);
+    Ok(sim)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn enable_wall_clock(sim: &mut Simulation) {
+    if sim.plc.metrics_enabled() {
+        return;
+    }
+    sim.plc.set_wall_clock(Some(Box::new(|| {
+        eframe::web_sys::window()
+            .and_then(|window| window.performance())
+            .map_or(0, |performance| (performance.now() * 1000.0) as u64)
+    })));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn enable_wall_clock(_sim: &mut Simulation) {}
+
 impl Workbench {
     pub fn new(project: Project) -> clp_scenario::Result<Self> {
         let project = challenge::adopt_legacy(project);
-        let (mut sim, problem) = match Simulation::new(&project) {
+        let (mut sim, problem) = match new_simulation(&project) {
             Ok(sim) => (sim, None),
             // A saved draft can contain a branch awaiting its second contact.
             // Keep the editable program intact and inhibit execution until it compiles.
             Err(clp_scenario::Error::Ladder(e)) => {
                 let mut draft = project.clone();
                 draft.program = Diagram::default();
-                (Simulation::new(&draft)?, Some(e.to_string()))
+                (new_simulation(&draft)?, Some(e.to_string()))
             }
             Err(e) => return Err(e),
         };
@@ -732,7 +756,7 @@ impl Workbench {
             return false;
         }
         let Ok(mut sim) =
-            Simulation::new(&self.editor.project).map_err(|e| self.log(e.to_string(), true))
+            new_simulation(&self.editor.project).map_err(|e| self.log(e.to_string(), true))
         else {
             return false;
         };

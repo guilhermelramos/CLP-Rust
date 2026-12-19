@@ -5143,14 +5143,14 @@ fn status_bar_warns_about_active_forces() -> TestResult {
     }
     assert_eq!(app.forced_count(), 0);
     let shapes = frame(&mut app, &ctx, vec![]);
-    assert!(!has_text(&shapes, "Forçamentos ativos"));
+    assert!(!has_text(&shapes, "Force ativo"));
     let start = *app.sim.links.get("start").ok_or("missing start link")?;
     app.force(start, Some(Value::Bool(true)));
     assert_eq!(app.forced_count(), 1);
     let shapes = frame(&mut app, &ctx, vec![]);
-    assert!(has_text(&shapes, "Forçamentos ativos (1)"));
+    assert!(has_text(&shapes, "Force ativo (1)"));
     // A click on the warning opens the force panel.
-    let pos = text_center(&shapes, "Forçamentos ativos (1)").ok_or("missing warning")?;
+    let pos = text_center(&shapes, "Force ativo (1)").ok_or("missing warning")?;
     app.hide_panel(Pane::Watch);
     click_at(&mut app, &ctx, pos);
     assert!(app.is_pane_active(Pane::Watch));
@@ -5312,6 +5312,71 @@ fn watch_table_shows_physical_effective_force_and_clears_all() -> TestResult {
     assert!(app.sim.active_forces().is_empty());
     assert_eq!(app.sim.plc.memory.physical(address)?, Value::Bool(false));
     assert_eq!(app.sim.plc.memory.effective(address)?, Value::Bool(false));
+    Ok(())
+}
+
+#[test]
+fn status_bar_shows_real_scan_metrics() -> TestResult {
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    // A controllable wall clock keeps the displayed metrics deterministic.
+    let step = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(120));
+    let current = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let step_for_clock = step.clone();
+    app.sim.plc.set_wall_clock(Some(Box::new(move || {
+        current.fetch_add(
+            step_for_clock.load(std::sync::atomic::Ordering::SeqCst),
+            std::sync::atomic::Ordering::SeqCst,
+        )
+    })));
+    app.sim.plc.reset_metrics();
+    app.scan(false);
+    assert_eq!(
+        app.sim.metrics(),
+        clp_core::ScanMetrics {
+            last_scan_us: 120,
+            max_scan_us: 120,
+            jitter_us: 0,
+            overrun_count: 0,
+        }
+    );
+    let period_ms = app.sim.plc.timing.period_ms;
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Atual: 120 µs"));
+    assert!(has_text(&shapes, "Máx: 120 µs"));
+    assert!(has_text(&shapes, "Jitter: 0 µs"));
+    assert!(
+        has_text(&shapes, &format!("Ciclo: {period_ms} ms")),
+        "missing cycle: {:?}",
+        app.sim.plc.timing.period_ms
+    );
+    assert!(has_text(&shapes, "Estouros: 0"));
+
+    // A scan longer than the configured cycle counts as an overrun and updates current, max and jitter.
+    let long = period_ms * 1_000 + 5_000;
+    step.store(long, std::sync::atomic::Ordering::SeqCst);
+    app.scan(false);
+    assert_eq!(
+        app.sim.metrics(),
+        clp_core::ScanMetrics {
+            last_scan_us: long,
+            max_scan_us: long,
+            jitter_us: long - 120,
+            overrun_count: 1,
+        }
+    );
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, &format!("Atual: {long} µs")));
+    assert!(has_text(&shapes, &format!("Máx: {long} µs")));
+    assert!(has_text(&shapes, &format!("Jitter: {} µs", long - 120)));
+    assert!(has_text(&shapes, "Estouros: 1"));
+
+    // Without a wall clock the bar says so instead of pretending the scan took zero microseconds.
+    app.sim.plc.set_wall_clock(None);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Atual: —"));
+    assert!(has_text(&shapes, "Estouros: —"));
     Ok(())
 }
 
@@ -7202,13 +7267,13 @@ fn status_bar_never_overlaps_with_forces_scenario_or_notice() -> TestResult {
             for _ in 0..4 {
                 frame_at(&mut app, &ctx, width, height);
             }
-            let mut must: Vec<&str> = vec!["Custo"];
+            let mut must: Vec<&str> = vec!["Atual:", "Ciclo:"];
             match scenario {
                 0 => {}
                 1 => {
                     let start = *app.sim.links.get("start").ok_or("missing start link")?;
                     app.force(start, Some(Value::Bool(true)));
-                    must.push("Forçamentos ativos (1)");
+                    must.push("Force ativo (1)");
                 }
                 2 => {
                     app.play_lesson();
@@ -7219,7 +7284,7 @@ fn status_bar_never_overlaps_with_forces_scenario_or_notice() -> TestResult {
                     app.play_lesson();
                     let start = *app.sim.links.get("start").ok_or("missing start link")?;
                     app.force(start, Some(Value::Bool(true)));
-                    must.push("Forçamentos ativos (1)");
+                    must.push("Force ativo (1)");
                     must.push("Cenário");
                     must.push("Encerrar");
                 }
@@ -7231,7 +7296,7 @@ fn status_bar_never_overlaps_with_forces_scenario_or_notice() -> TestResult {
                         "Aviso longo de teste: falha ao salvar o projeto porque o armazenamento do navegador está cheio e precisa de espaço livre."
                             .to_owned(),
                     );
-                    must.push("Forçamentos ativos (1)");
+                    must.push("Force ativo (1)");
                     must.push("Encerrar");
                     must.push("×");
                     must.push("Aviso longo de teste");

@@ -27,9 +27,9 @@ hint = "Use Ctrl+1 a Ctrl+9 para mostrar ou ocultar os painéis principais. Ctrl
 
 [[tour.steps]]
 title = "Barra de status"
-body = "Aqui embaixo ficam o modo atual (RUN, STOP ou PROGRAM), o perfil do CLP, o número do scan, a contagem de erros/avisos e o tempo gasto por ciclo."
+body = "Aqui embaixo ficam o modo atual (RUN, STOP ou PROGRAM), o perfil do CLP, a contagem de scans, o alerta âmbar Force ativo, a contagem de erros/avisos e as métricas reais do scan: Atual, Máx, Jitter, Ciclo e Estouros."
 target = "status_bar"
-hint = "Clique em Erros/Avisos na barra de status para abrir os diagnósticos; ali clique no item para saltar até a rede ou linha."
+hint = "Clique em Erros/Avisos na barra de status para abrir os diagnósticos e em Force ativo para abrir Observação e força."
 
 [[tour]]
 id = "primeiro_programa"

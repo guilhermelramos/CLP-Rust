@@ -773,12 +773,12 @@ impl Workbench {
     }
     pub(super) fn status(&mut self, ui: &mut Ui) {
         let p = palette(ui);
-        // Wide status bars keep the cost right-aligned on one line while they only show the base
-        // readouts. Narrow windows and any extra readout (active forces, scenario controls, a
-        // share job or an autosave label) use two rows, so the right-hand cost/notice can never
-        // paint over the readouts on the left. A notice or pending-changes text alone stays on
-        // the right of the single row, truncated before the cost, so it appears in the same
-        // frame (the bottom panel only learns a taller height for the next frame).
+        // Wide status bars keep the scan metrics right-aligned on one line next to the base
+        // readouts. Narrower windows and any extra readout (active forces, scenario controls, a
+        // share job or an autosave label) use two rows, so the right-hand metrics/notice can
+        // never paint over the readouts on the left. A notice or pending-changes text alone
+        // stays on the right of the single row, truncated before the metrics, so it appears in
+        // the same frame (the bottom panel only learns a taller height for the next frame).
         let has_share = {
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -798,7 +798,7 @@ impl Workbench {
             ui.horizontal_wrapped(|ui| self.status_readouts(ui, p));
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    self.status_cost(ui, p);
+                    self.status_metrics(ui, p);
                     self.status_issue(ui, p);
                 });
             });
@@ -806,7 +806,7 @@ impl Workbench {
             ui.horizontal(|ui| {
                 self.status_readouts(ui, p);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    self.status_cost(ui, p);
+                    self.status_metrics(ui, p);
                     self.status_issue(ui, p);
                 });
             });
@@ -843,17 +843,14 @@ impl Workbench {
         .on_hover_text(format!("Perfil do CLP · {brand_name}. Clique para trocar"));
         ui.separator();
         ui.label(
-            RichText::new(format!(
-                "Scan {}   /   {} ms",
-                self.sim.plc.clock.scans, self.sim.plc.timing.period_ms
-            ))
-            .color(p.sub)
-            .size(13.0),
+            RichText::new(format!("Scan {}", self.sim.plc.clock.scans))
+                .color(p.sub)
+                .size(13.0),
         );
         ui.separator();
         let forced = self.forced_count();
         if forced > 0 {
-            let text = format!("Forçamentos ativos ({forced})");
+            let text = format!("Force ativo ({forced})");
             let response = Frame::NONE
                 .fill(p.amber.gamma_multiply(0.2))
                 .stroke(Stroke::new(1.0, p.amber))
@@ -920,15 +917,45 @@ impl Workbench {
         }
     }
 
-    fn status_cost(&self, ui: &mut Ui, p: Palette) {
-        ui.label(
+    fn status_metrics(&self, ui: &mut Ui, p: Palette) {
+        let metrics = self.sim.metrics();
+        let enabled = self.sim.plc.metrics_enabled();
+        let period_ms = self.sim.plc.timing.period_ms;
+        let value = |v: u64| {
+            if enabled {
+                format!("{v} µs")
+            } else {
+                "—".to_owned()
+            }
+        };
+        let overruns = if enabled {
+            metrics.overrun_count.to_string()
+        } else {
+            "—".to_owned()
+        };
+        let overrunning = enabled && metrics.overrun_count > 0;
+        let response = ui.label(
             RichText::new(format!(
-                "Custo {} µs   /   limite {} µs",
-                self.sim.plc.last_cost_us, self.sim.plc.timing.watchdog_us
+                "Atual: {} · Máx: {} · Jitter: {} · Ciclo: {period_ms} ms · Estouros: {overruns}",
+                value(metrics.last_scan_us),
+                value(metrics.max_scan_us),
+                value(metrics.jitter_us),
             ))
-            .color(p.sub)
+            .color(if overrunning { p.amber } else { p.sub })
             .size(13.0),
         );
+        let clock_note = if enabled {
+            format!(
+                "Estouros de ciclo desde o início: {}",
+                metrics.overrun_count
+            )
+        } else {
+            "Relógio de parede indisponível neste ambiente: métricas reais desativadas.".to_owned()
+        };
+        response.on_hover_text(format!(
+            "Tempo real de parede dos scans, fora do tempo virtual.\nCusto simulado do último scan: {} µs · limite do watchdog: {} µs\n{clock_note}",
+            self.sim.plc.last_cost_us, self.sim.plc.timing.watchdog_us,
+        ));
     }
 
     fn status_issue(&mut self, ui: &mut Ui, p: Palette) {

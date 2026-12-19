@@ -114,7 +114,7 @@ id = "liberar_forcas"
 name = "Liberar todas as forças"
 category = "Depurar"
 summary = "Solta todos os forçamentos de E/S ativos de uma vez."
-description = "Remove todos os forçamentos de entradas e saídas que estiverem ativos no CLP, pelo menu Depurar > Liberar todas as forças, pela paleta ou pelo botão Limpar todos do painel Observação e força. A liberação é registrada no painel Eventos e o aviso Forçamentos ativos some da barra de status. O comando fica desabilitado quando não há nenhum sinal forçado. Ele não mexe no programa nem nas falhas injetadas na planta."
+description = "Remove todos os forçamentos de entradas e saídas que estiverem ativos no CLP, pelo menu Depurar > Liberar todas as forças, pela paleta ou pelo botão Limpar todos do painel Observação e força. A liberação é registrada no painel Eventos e o aviso Force ativo some da barra de status. O comando fica desabilitado quando não há nenhum sinal forçado. Ele não mexe no programa nem nas falhas injetadas na planta."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Use Depurar > Liberar todas as forças, o botão Limpar todos no painel Observação e força ou a paleta Ctrl+K." },
 ]

@@ -103,8 +103,8 @@ fn overlap(a: egui::Rect, b: egui::Rect) -> (f32, f32) {
 }
 
 /// T-51: below the documented 920x620 minimum, the status bar keeps the "Cenário / Encerrar"
-/// controls and the execution-cost label at fixed positions, so "Encerrar" is painted over
-/// "Custo 22 µs / limite 50000 µs" and neither is readable.
+/// controls and the scan metrics label at fixed positions, so "Encerrar" is not painted over
+/// the metrics (Atual, Máx, Jitter, Ciclo, Estouros) and both stay readable.
 #[test]
 fn status_bar_controls_do_not_overlap_at_narrow_widths() -> Result {
     let ctx = egui::Context::default();
@@ -114,17 +114,17 @@ fn status_bar_controls_do_not_overlap_at_narrow_widths() -> Result {
         let mut app = Workbench::from_lesson("tank")?;
         start_demo(&mut app, &ctx, width, 600.0);
         let shapes = frame(&mut app, &ctx, width, 600.0, vec![]);
-        let (Some(end), Some(cost)) = (
+        let (Some(end), Some(metrics)) = (
             rect_for(&shapes, "Encerrar"),
-            rect_starting_with(&shapes, "Custo "),
+            rect_starting_with(&shapes, "Atual: "),
         ) else {
             failures.push(format!("{width:.0}: missing status-bar labels"));
             continue;
         };
-        let (overlap_x, overlap_y) = overlap(end, cost);
+        let (overlap_x, overlap_y) = overlap(end, metrics);
         if overlap_x > 0.5 && overlap_y > 0.5 {
             failures.push(format!(
-                "{width:.0}px: 'Encerrar' {end:?} overlaps the cost label {cost:?} by {overlap_x:.0}x{overlap_y:.0}px"
+                "{width:.0}px: 'Encerrar' {end:?} overlaps the metrics label {metrics:?} by {overlap_x:.0}x{overlap_y:.0}px"
             ));
         }
     }
