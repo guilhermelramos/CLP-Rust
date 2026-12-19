@@ -7,7 +7,7 @@ use clp_core::{
     Address, Area, ArrayAccess, ArrayIndex, DataType, Network, Node, Operand, Operation, Program,
     Registry, Value,
 };
-use clp_profiles::Profile;
+use clp_profiles::{Profile, TimerBit};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Compiled {
@@ -1043,28 +1043,60 @@ impl Compiler<'_> {
         if depth > 32 {
             return Err(self.error("Profundidade de ramos excedida"));
         }
-        elements
-            .iter()
-            .map(|el| {
-                let op = match el {
-                    Element::Parallel(paths) => {
-                        if paths.len() < 2 || paths.iter().any(Vec::is_empty) {
-                            return Err(
-                                self.error("São necessários pelo menos dois ramos preenchidos")
-                            );
-                        }
-                        Operation::Parallel(
-                            paths
-                                .iter()
-                                .map(|p| self.series(p, depth + 1))
-                                .collect::<Result<_, Error>>()?,
-                        )
+        let mut nodes = Vec::with_capacity(elements.len());
+        for element in elements {
+            match element {
+                Element::Parallel(paths) => {
+                    if paths.len() < 2 || paths.iter().any(Vec::is_empty) {
+                        return Err(self.error("São necessários pelo menos dois ramos preenchidos"));
                     }
-                    Element::Block { op, args } => self.block(op, args)?,
-                };
-                Ok(Node::new(op))
-            })
-            .collect()
+                    let branches = paths
+                        .iter()
+                        .map(|path| self.series(path, depth + 1))
+                        .collect::<Result<Vec<_>, Error>>()?;
+                    nodes.push(Node::new(Operation::Parallel(branches)));
+                }
+                Element::Block { op, args }
+                    if matches!(op.as_str(), "NO" | "NC") && args.len() == 1 =>
+                {
+                    let timing = self
+                        .profile
+                        .timer_bit(&args[0])
+                        .filter(|(_, bit)| *bit == TimerBit::Timing)
+                        .map(|(instance, _)| instance);
+                    let Some(instance) = timing else {
+                        nodes.push(Node::new(self.block(op, args)?));
+                        continue;
+                    };
+                    // SLC `TT` has no storage bit: synthesize IN && !Q from the
+                    // timer status words. A negated contact is !IN || Q.
+                    let timer_in = Address::new(Area::TimerIn, instance.index);
+                    let timer_q = Address::new(Area::TimerQ, instance.index);
+                    if op == "NO" {
+                        nodes.push(Node::new(self.contact("NO", timer_in)?));
+                        nodes.push(Node::new(self.contact("NC", timer_q)?));
+                    } else {
+                        let branches = vec![
+                            vec![Node::new(self.contact("NC", timer_in)?)],
+                            vec![Node::new(self.contact("NO", timer_q)?)],
+                        ];
+                        nodes.push(Node::new(Operation::Parallel(branches)));
+                    }
+                }
+                Element::Block { op, args } => nodes.push(Node::new(self.block(op, args)?)),
+            }
+        }
+        Ok(nodes)
+    }
+
+    fn contact(&mut self, op: &str, address: Address) -> Result<Operation, Error> {
+        let block = self
+            .registry
+            .create(op, &[Operand::Ref(address)])
+            .map_err(|error| self.error(format!("{op}: {error}")))?;
+        self.addresses.insert(address);
+        self.references.insert(address, self.rung - 1, Access::Read);
+        Ok(Operation::Block(block))
     }
 
     fn block(&mut self, op: &str, args: &[String]) -> Result<Operation, Error> {
@@ -1183,6 +1215,15 @@ impl Compiler<'_> {
         }
         if let Some(tag) = undeclared_tag_name(self.profile, token) {
             return Err(self.error(undeclared_tag_message(tag)));
+        }
+        if self
+            .profile
+            .timer_bit(token)
+            .is_some_and(|(_, bit)| bit == TimerBit::Timing)
+        {
+            return Err(self.error(
+                "O bit TT do timer é calculado (IN e não Q) e só pode ser lido em contato NO ou NC",
+            ));
         }
         self.profile.address(token).map_err(|e| self.error(e))
     }

@@ -25,7 +25,7 @@ pub enum Syntax {
 }
 
 mod address;
-pub use address::{AddressAssist, AddressStatus};
+pub use address::{AddressAssist, AddressStatus, TimerBit};
 use clp_core::{Area, Timing};
 use std::{fs, path::Path};
 

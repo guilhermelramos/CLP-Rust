@@ -98,16 +98,30 @@ const BASES: [Area; 11] = [
     CounterQ,
 ];
 
-fn field_area(base: Area, suffix: &str) -> Option<Area> {
-    match (base, suffix) {
-        (TimerQ, "Q") => Some(TimerQ),
-        (TimerQ, "IN") => Some(TimerIn),
-        (TimerQ, "ET") => Some(TimerEt),
-        (TimerQ, "PT") => Some(TimerPt),
-        (CounterQ, "Q" | "QU") => Some(CounterQ),
-        (CounterQ, "CV") => Some(CounterCv),
-        (CounterQ, "QD") => Some(CounterDown),
-        _ => None,
+/// Status bit of a timer instance in vendor bit syntax (SLC `T4:0/EN`, `/TT`, `/DN`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimerBit {
+    /// Rung enabled: the timer input is true (`EN`, same storage as `.IN`).
+    Enable,
+    /// Timing: input true and not done yet (`TT`, `IN && !Q`).
+    Timing,
+    /// Done: the timer output is true (`DN`, same storage as `.Q`).
+    Done,
+}
+
+impl TimerBit {
+    /// Storage address of the bit for bits stored directly in the image.
+    /// `Timing` is computed from `TimerIn` and `TimerQ` and returns `None`.
+    pub fn address(self, instance: Address) -> Option<Address> {
+        let base = match instance.area {
+            TimerQ => instance.index,
+            _ => return None,
+        };
+        match self {
+            Self::Enable => Some(Address::new(TimerIn, base)),
+            Self::Done => Some(Address::new(TimerQ, base)),
+            Self::Timing => None,
+        }
     }
 }
 
@@ -138,6 +152,23 @@ impl Syntax {
 }
 
 impl Profile {
+    fn field_area(&self, base: Area, suffix: &str) -> Option<Area> {
+        match (base, suffix) {
+            (TimerQ, "Q") => Some(TimerQ),
+            (TimerQ, "IN") => Some(TimerIn),
+            (TimerQ, "ET") => Some(TimerEt),
+            (TimerQ, "PT") => Some(TimerPt),
+            (TimerQ, "EN") if self.syntax == Syntax::Slc => Some(TimerIn),
+            (TimerQ, "DN") if self.syntax == Syntax::Slc => Some(TimerQ),
+            (TimerQ, "ACC") if self.syntax == Syntax::Slc => Some(TimerEt),
+            (TimerQ, "PRE") if self.syntax == Syntax::Slc => Some(TimerPt),
+            (CounterQ, "Q" | "QU") => Some(CounterQ),
+            (CounterQ, "CV") => Some(CounterCv),
+            (CounterQ, "QD") => Some(CounterDown),
+            _ => None,
+        }
+    }
+
     fn parse_address_token(&self, text: &str) -> Option<(Area, usize)> {
         let token = text.to_ascii_uppercase();
         if let Some(index) = SYSTEM_BITS.iter().position(|&name| name == token) {
@@ -151,11 +182,22 @@ impl Profile {
                 continue;
             };
             let (area, digits) = match base {
+                TimerQ if self.syntax == Syntax::Slc && digits.contains('/') => {
+                    let Some((digits, suffix)) = digits.split_once('/') else {
+                        continue;
+                    };
+                    let area = match suffix {
+                        "EN" => TimerIn,
+                        "DN" => TimerQ,
+                        _ => continue,
+                    };
+                    (area, digits)
+                }
                 TimerQ | CounterQ if digits.contains('.') => {
                     let Some((digits, suffix)) = digits.split_once('.') else {
                         continue;
                     };
-                    let Some(area) = field_area(base, suffix) else {
+                    let Some(area) = self.field_area(base, suffix) else {
                         continue;
                     };
                     (area, digits)
@@ -167,6 +209,31 @@ impl Profile {
             }
         }
         None
+    }
+
+    /// Recognise an SLC-style timer status bit operand such as `T4:0/EN`,
+    /// `T4:0/TT` or `T4:0/DN`. The returned address is the timer instance
+    /// (`TimerQ`); use [`TimerBit::address`] for directly stored bits and
+    /// compute `Timing` as `TimerIn && !TimerQ`.
+    pub fn timer_bit(&self, text: &str) -> Option<(Address, TimerBit)> {
+        if self.syntax != Syntax::Slc {
+            return None;
+        }
+        let token = text.trim().to_ascii_uppercase();
+        let (prefix, _numbering) = self.syntax.prefix(TimerQ)?;
+        let rest = token.strip_prefix(prefix)?;
+        let (digits, suffix) = rest.split_once('/').or_else(|| rest.split_once('.'))?;
+        let bit = match suffix {
+            "EN" => TimerBit::Enable,
+            "TT" => TimerBit::Timing,
+            "DN" => TimerBit::Done,
+            _ => return None,
+        };
+        let index = Numbering::Decimal.parse(digits)?;
+        if index >= self.memory.count(TimerQ) {
+            return None;
+        }
+        Some((Address::new(TimerQ, index), bit))
     }
 
     pub fn address(&self, text: &str) -> Result<Address, Error> {
@@ -182,6 +249,15 @@ impl Profile {
     }
 
     fn matches_address_shape(&self, token: &str) -> bool {
+        if let Some((prefix, numbering)) = self.syntax.prefix(TimerQ)
+            && let Some(rest) = token.strip_prefix(prefix)
+            && let Some((digits, suffix)) = rest.split_once('/')
+            && self.syntax == Syntax::Slc
+            && matches!(suffix, "EN" | "TT" | "DN")
+            && numbering.matches_shape(digits)
+        {
+            return true;
+        }
         BASES.iter().any(|&base| {
             let Some((prefix, numbering)) = self.syntax.prefix(base) else {
                 return false;
@@ -195,7 +271,7 @@ impl Profile {
             if matches!(base, TimerQ | CounterQ)
                 && let Some((digits, suffix)) = rest.split_once('.')
             {
-                return field_area(base, suffix).is_some() && numbering.matches_shape(digits);
+                return self.field_area(base, suffix).is_some() && numbering.matches_shape(digits);
             }
             false
         })
@@ -395,6 +471,48 @@ mod tests {
         ] {
             assert!(Profile::builtin(id)?.address(text).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn slc_timer_status_bits() -> Result<(), Error> {
+        let slc = Profile::builtin("slc")?;
+        assert_eq!(slc.address("T4:0/EN")?, Address::new(TimerIn, 0));
+        assert_eq!(slc.address("T4:0/DN")?, Address::new(TimerQ, 0));
+        assert_eq!(slc.address("t4:3/dn")?, Address::new(TimerQ, 3));
+        assert_eq!(slc.address("T4:2.ACC")?, Address::new(TimerEt, 2));
+        assert_eq!(slc.address("T4:2.PRE")?, Address::new(TimerPt, 2));
+        assert_eq!(
+            slc.timer_bit("T4:0/EN"),
+            Some((Address::new(TimerQ, 0), TimerBit::Enable))
+        );
+        assert_eq!(
+            slc.timer_bit("T4:0/TT"),
+            Some((Address::new(TimerQ, 0), TimerBit::Timing))
+        );
+        assert_eq!(
+            slc.timer_bit("T4:0/DN"),
+            Some((Address::new(TimerQ, 0), TimerBit::Done))
+        );
+        assert_eq!(TimerBit::Timing.address(Address::new(TimerQ, 0)), None);
+        assert_eq!(
+            TimerBit::Enable.address(Address::new(TimerQ, 0)),
+            Some(Address::new(TimerIn, 0))
+        );
+        assert_eq!(
+            TimerBit::Done.address(Address::new(TimerQ, 0)),
+            Some(Address::new(TimerQ, 0))
+        );
+        assert!(slc.address("T4:0/TT").is_err());
+        assert!(slc.is_address_like("T4:0/TT"));
+        assert!(slc.is_address_like("T4:0/EN"));
+        assert!(!slc.is_address_like("T4:0/XX"));
+        assert!(slc.timer_bit("T4:64/TT").is_none());
+        assert!(slc.address("T4:0/XX").is_err());
+        let siemens = Profile::builtin("siemens")?;
+        assert!(siemens.timer_bit("T0/TT").is_none());
+        assert!(siemens.address("T0/EN").is_err());
+        assert!(siemens.address("T0.DN").is_err());
         Ok(())
     }
 
