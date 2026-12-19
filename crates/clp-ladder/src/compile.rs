@@ -1,11 +1,13 @@
 use crate::arrays::{ArrayDecl, Symbols, indexed_parts, parse_const_index, symbols};
+use crate::control::HiddenSlots;
 use crate::diagnostics::{Diagnostic, semantic_diagnostics, sort};
 use crate::metrics::{ProgramMetrics, compute};
+use crate::pou::{BoundVar, PouType};
 use crate::udts::{UdtDecl, UdtDefs};
 use crate::{Access, CrossReference, Diagram, Element, Error, InternalInstances, Tags};
 use clp_core::{
-    Address, Area, ArrayAccess, ArrayIndex, DataType, Network, Node, Operand, Operation, Program,
-    Registry, Value,
+    Address, Area, ArrayAccess, ArrayIndex, DataType, Layout, Network, Node, Operand, Operation,
+    Program, Registry, Value,
 };
 use clp_profiles::{Profile, TimerBit};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +29,9 @@ pub struct Compiled {
     pub udts: BTreeMap<String, UdtDecl>,
     /// Hidden timer/counter instances owned by used function blocks, keyed by readable labels.
     pub internal_instances: InternalInstances,
+    /// Memory layout needed by the compiled program, expanded for hidden POU
+    /// instance data and scratch cells when present.
+    pub layout: Layout,
 }
 
 fn undeclared_tag_message(tag: &str) -> String {
@@ -156,6 +161,51 @@ pub fn resolve_typed_with_index(
     resolve_with_symbols(profile, tags, &symbols, token, read)
 }
 
+fn bound_address(
+    bounds: &BTreeMap<String, BoundVar>,
+    token: &str,
+) -> Result<Option<Address>, Error> {
+    if let Some(var) = bounds.get(token) {
+        return Ok(Some(var.address));
+    }
+    let Some((base, field)) = token.split_once('.') else {
+        return Ok(None);
+    };
+    let Some(var) = bounds.get(base) else {
+        return Ok(None);
+    };
+    let suffix = field.to_ascii_uppercase();
+    let area = match &var.ty {
+        ty if ty.is_timer() => match suffix.as_str() {
+            "Q" => Some(Area::TimerQ),
+            "IN" | "EN" => Some(Area::TimerIn),
+            "PT" | "PRE" => Some(Area::TimerPt),
+            "ET" | "ACC" => Some(Area::TimerEt),
+            "DN" => Some(Area::TimerQ),
+            _ => None,
+        },
+        ty if ty.is_counter() => match suffix.as_str() {
+            "Q" | "QU" => Some(Area::CounterQ),
+            "CV" => Some(Area::CounterCv),
+            "QD" => Some(Area::CounterDown),
+            _ => None,
+        },
+        ty if ty.is_edge() => match suffix.as_str() {
+            "Q" => Some(var.address.area),
+            _ => None,
+        },
+        _ => None,
+    };
+    match area {
+        Some(area) => Ok(Some(Address::new(area, var.address.index))),
+        None if matches!(var.ty, PouType::Named(_)) => Ok(None),
+        None => Err(Error::Invalid(format!(
+            "Variável '{}' ({}) não tem o campo '{}'",
+            base, var.ty, field
+        ))),
+    }
+}
+
 pub fn literal(token: &str) -> Option<Value> {
     let upper = token.to_ascii_uppercase();
     let (prefix, value) = upper.split_once('#').unwrap_or(("", &upper));
@@ -225,6 +275,30 @@ fn compile_full(
     udts: &UdtDefs,
     registry: &Registry,
 ) -> Result<Compiled, Error> {
+    let mut slots = HiddenSlots::new(profile);
+    compile_with_context(
+        diagram,
+        profile,
+        tags,
+        udts,
+        registry,
+        &mut slots,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compile_with_context(
+    diagram: &Diagram,
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+    registry: &Registry,
+    slots: &mut HiddenSlots,
+    bounds: &BTreeMap<String, BoundVar>,
+    tokens: &BTreeMap<String, Address>,
+) -> Result<Compiled, Error> {
     let symbols = symbols(profile, tags, udts)?;
     let metrics = compute(diagram, profile, tags, &symbols);
     let mut compiler = Compiler {
@@ -242,6 +316,8 @@ fn compile_full(
         target: None,
         instances: BTreeSet::new(),
         internal: InternalInstances::default(),
+        bounds: bounds.clone(),
+        tokens: tokens.clone(),
     };
     for (name, text) in tags {
         if !identifier(name) || literal(name).is_some() || profile.address(name).is_ok() {
@@ -264,7 +340,7 @@ fn compile_full(
                 })?);
         }
     }
-    let plan = crate::control::Plan::build(diagram, profile)?;
+    let plan = crate::control::Plan::build_with_slots(diagram, profile, slots)?;
     let internal_instances = plan.internal.clone();
     compiler.internal = internal_instances.clone();
     for block in &plan.unused_blocks {
@@ -306,6 +382,7 @@ fn compile_full(
         arrays: compiler.arrays,
         udts: compiler.udts,
         internal_instances,
+        layout: profile.memory.clone(),
     })
 }
 
@@ -329,6 +406,8 @@ struct Compiler<'a> {
     target: Option<usize>,
     instances: BTreeSet<Address>,
     internal: InternalInstances,
+    bounds: BTreeMap<String, BoundVar>,
+    tokens: BTreeMap<String, Address>,
 }
 
 const DEFAULT_ORDER: [Area; 7] = [
@@ -721,6 +800,8 @@ impl Compiler<'_> {
             target: None,
             instances: BTreeSet::new(),
             internal: self.internal.clone(),
+            bounds: self.bounds.clone(),
+            tokens: self.tokens.clone(),
         }
     }
 
@@ -1180,6 +1261,12 @@ impl Compiler<'_> {
     }
 
     fn scalar(&self, token: &str) -> Result<Address, Error> {
+        if let Some(&address) = self.tokens.get(token) {
+            return Ok(address);
+        }
+        if let Some(address) = bound_address(&self.bounds, token)? {
+            return Ok(address);
+        }
         if let Some(address) = self.internal.resolve_compiled(token) {
             return Ok(address);
         }

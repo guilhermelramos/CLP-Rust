@@ -76,9 +76,15 @@ impl InternalInstances {
         self.resolve_label(token)
     }
 
-    pub(crate) fn resolve_compiled(&self, token: &str) -> Option<Address> {
+    pub fn resolve_compiled(&self, token: &str) -> Option<Address> {
         let label = token.strip_prefix('@')?;
         self.resolve_label(label)
+    }
+
+    pub(crate) fn merge(&mut self, other: &InternalInstances) {
+        for (address, label) in other.iter() {
+            self.define(address, label.to_owned());
+        }
     }
 
     fn resolve_label(&self, token: &str) -> Option<Address> {
@@ -137,6 +143,23 @@ pub(super) struct Plan {
 }
 
 const MAX_BANK: usize = 65_536;
+
+/// Shared allocator for hidden timer and counter slots, spanning the main
+/// program and every POU body/instance compiled in one project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HiddenSlots {
+    pub next_timer: usize,
+    pub next_counter: usize,
+}
+
+impl HiddenSlots {
+    pub(crate) fn new(profile: &Profile) -> Self {
+        Self {
+            next_timer: profile.memory.timers,
+            next_counter: profile.memory.counters,
+        }
+    }
+}
 
 fn is_timer(op: &str) -> bool {
     matches!(op, "TON" | "TOF" | "TP" | "RTO" | "TONR")
@@ -254,6 +277,12 @@ fn error(source: usize, reason: impl Into<String>) -> Error {
     }
 }
 
+fn is_pou_call_token(token: &str) -> bool {
+    token
+        .strip_prefix("@pou:")
+        .is_some_and(|id| id.parse::<usize>().is_ok())
+}
+
 fn validate(
     source: usize,
     elements: &[Element],
@@ -286,7 +315,8 @@ fn validate(
                     ));
                 }
                 if matches!(op.as_str(), "LABEL" | "JMP" | "CALL" | "SUBROUTINE")
-                    && (args.len() != 1 || !identifier(&args[0]))
+                    && (args.len() != 1
+                        || !(identifier(&args[0]) || (op == "CALL" && is_pou_call_token(&args[0]))))
                 {
                     return Err(error(source, format!("{op} precisa de um nome")));
                 }
@@ -350,7 +380,11 @@ fn substitute(
 }
 
 impl Plan {
-    pub fn build(diagram: &Diagram, profile: &Profile) -> Result<Self, Error> {
+    pub fn build_with_slots(
+        diagram: &Diagram,
+        profile: &Profile,
+        slots: &mut HiddenSlots,
+    ) -> Result<Self, Error> {
         let mut main = Body::default();
         let mut routines = BTreeMap::new();
         let mut blocks = BTreeMap::new();
@@ -440,8 +474,6 @@ impl Plan {
         let mut instances = BTreeMap::new();
         let mut used_blocks = BTreeSet::new();
         let mut internal = InternalInstances::default();
-        let mut next_timer = profile.memory.timers;
-        let mut next_counter = profile.memory.counters;
         for body in std::iter::once(&mut main).chain(routines.values_mut()) {
             for row in &mut body.rows {
                 if let Some(Element::Block { op, args }) = row.elements.last_mut()
@@ -476,9 +508,9 @@ impl Plan {
                     let mut internals = BTreeMap::new();
                     for address in bases {
                         let hidden_index = if address.area == Area::TimerQ {
-                            next_timer
+                            slots.next_timer
                         } else {
-                            next_counter
+                            slots.next_counter
                         };
                         if hidden_index >= MAX_BANK {
                             return Err(error(
@@ -487,9 +519,9 @@ impl Plan {
                             ));
                         }
                         if address.area == Area::TimerQ {
-                            next_timer += 1;
+                            slots.next_timer += 1;
                         } else {
-                            next_counter += 1;
+                            slots.next_counter += 1;
                         }
                         let label = format!("{instance}.{}", profile.format(address));
                         let hidden = Address::new(address.area, hidden_index);
@@ -554,10 +586,22 @@ impl Plan {
                 if let Some(Element::Block { op, args }) = row.elements.last_mut() {
                     match op.as_str() {
                         "JMP" | "CALL" => {
-                            let names = if op == "JMP" { &labels } else { &starts };
-                            row.target = Some(*names.get(&args[0]).ok_or_else(|| {
-                                error(row.source, format!("Destino inexistente: {}", args[0]))
-                            })?);
+                            let direct = if op == "CALL" {
+                                args.first()
+                                    .and_then(|arg| arg.strip_prefix("@pou:"))
+                                    .and_then(|id| id.parse::<usize>().ok())
+                                    .map(crate::pou::pou_call_target)
+                            } else {
+                                None
+                            };
+                            if let Some(target) = direct {
+                                row.target = Some(target);
+                            } else {
+                                let names = if op == "JMP" { &labels } else { &starts };
+                                row.target = Some(*names.get(&args[0]).ok_or_else(|| {
+                                    error(row.source, format!("Destino inexistente: {}", args[0]))
+                                })?);
+                            }
                             args.clear();
                         }
                         "LABEL" => args.clear(),
