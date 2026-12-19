@@ -585,6 +585,32 @@ impl Simulation {
         Ok(())
     }
 
+    /// Advances one observable phase of a scan, matching the headless GUI:
+    /// entering RUN first, advancing the plant and sampling inputs before a
+    /// new scan, and driving the outputs when the last phase finishes.
+    pub fn step_phase(&mut self) -> Result<clp_core::PhaseOutcome> {
+        if self.plc.mode() != Mode::Run {
+            self.mode(Mode::Run)?;
+        }
+        if !self.plant.powered() {
+            return Ok(clp_core::PhaseOutcome::Idle);
+        }
+        if !self.plc.phase_active() {
+            let t = self.next_scan_ms;
+            self.advance_to(t)?;
+            self.read_inputs()?;
+        }
+        let outcome = self.plc.step_phase()?;
+        if matches!(
+            outcome,
+            clp_core::PhaseOutcome::Phase(clp_core::ScanPhase::WriteOutputs)
+        ) {
+            self.write_outputs()?;
+            self.next_scan_ms = self.next_scan_ms.saturating_add(self.plc.timing.period_ms);
+        }
+        Ok(outcome)
+    }
+
     /// Advance to the next PLC tick. A breakpoint keeps the same timestamp
     /// until the suspended scan commits, even if controls change meanwhile.
     pub fn tick(&mut self, single_step: bool) -> Result<Outcome> {

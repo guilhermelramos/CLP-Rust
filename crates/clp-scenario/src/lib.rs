@@ -10,6 +10,8 @@ pub mod hunt;
 mod panel;
 mod ron_error;
 mod runner;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod runtime;
 mod schematic;
 mod simulation;
 mod storage;

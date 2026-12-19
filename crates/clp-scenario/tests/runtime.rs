@@ -1,0 +1,283 @@
+//! F1: dedicated desktop runtime thread, commands, latest-frame buffer and live pacing.
+#![cfg(not(target_arch = "wasm32"))]
+use clp_core::{Address, Area, Mode, ScanMetrics, ScanPhase, Speed, Value};
+use clp_scenario::runtime::{
+    FrameSnapshot, RuntimeCommand, RuntimeError, RuntimeEvent, RuntimeHandle,
+};
+use clp_scenario::{ContactForm, IoElement, IoKind, Project, Simulation};
+use std::{
+    error::Error,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
+
+const START: IoKind = IoKind::Button {
+    form: ContactForm::NormallyOpen,
+    latching: false,
+};
+
+fn project() -> Result<Project> {
+    let mut project = Project::free("Runtime", "siemens")?;
+    project.add_io(IoElement::new("start", START))?;
+    project.add_io(IoElement::new("lamp0", IoKind::Lamp))?;
+    project.add_io(IoElement::new("lamp1", IoKind::Lamp))?;
+    project.program = "NO(START) COIL(LAMP0)".parse()?;
+    Ok(project)
+}
+
+fn wait_for(
+    runtime: &RuntimeHandle,
+    mut done: impl FnMut(&FrameSnapshot) -> bool,
+) -> Result<Arc<FrameSnapshot>> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let frame = runtime.latest();
+        if done(&frame) {
+            return Ok(frame);
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "timeout waiting for the runtime: seq {} mode {:?} scans {} phase {:?}",
+                frame.sequence, frame.mode, frame.clock.scans, frame.phase
+            )
+            .into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn runtime_commands_publish_forces_metrics_and_hot_swap() -> Result<()> {
+    let project = project()?;
+    let runtime = RuntimeHandle::spawn(&project)?;
+    let probe = Simulation::new(&project)?;
+    let start = probe.profile.address("I0.0")?;
+    let lamp0 = probe.profile.address("Q0.0")?;
+    let lamp1 = probe.profile.address("Q0.1")?;
+
+    let initial = runtime.latest();
+    assert_eq!(initial.sequence, 0);
+    assert_eq!(initial.mode, Mode::Stop);
+    assert_eq!(initial.metrics, ScanMetrics::default());
+    assert_eq!(initial.period_ms, 10);
+    assert!(initial.powered);
+    assert_eq!(initial.forced_count(), 0);
+    assert_eq!(initial.signal("lamp0")?, Value::Bool(false));
+    assert_eq!(initial.snapshot.clock().scans, 0);
+
+    runtime.send(RuntimeCommand::SetSpeed(Speed::Paused))?;
+    runtime.send(RuntimeCommand::SetMode(Mode::Run))?;
+    let frame = wait_for(&runtime, |frame| frame.mode == Mode::Run)?;
+    assert_eq!(frame.clock.scans, 0);
+
+    // An output force overrides the field and the plant before any scan.
+    runtime.send(RuntimeCommand::Force(lamp0, Some(Value::Bool(true))))?;
+    let frame = wait_for(&runtime, |frame| {
+        frame.forced(lamp0) == Some(Value::Bool(true))
+    })?;
+    assert_eq!(frame.effective(lamp0)?, Value::Bool(true));
+    assert_eq!(frame.signal("lamp0")?, Value::Bool(true));
+    assert_eq!(frame.forced_count(), 1);
+    assert_eq!(frame.active_forces(), vec![(lamp0, Value::Bool(true))]);
+    assert_eq!(frame.clock.scans, 0);
+
+    // A forced input feeds the IR; the output force stays in the field.
+    runtime.send(RuntimeCommand::Force(start, Some(Value::Bool(true))))?;
+    wait_for(&runtime, |frame| {
+        frame.forced(start) == Some(Value::Bool(true))
+    })?;
+    runtime.send(RuntimeCommand::Step)?;
+    let frame = wait_for(&runtime, |frame| frame.clock.scans == 1)?;
+    assert_eq!(frame.snapshot.memory().image(lamp0)?, Value::Bool(true));
+    assert!(frame.metrics.last_scan_us > 0);
+    assert!(frame.metrics.max_scan_us >= frame.metrics.last_scan_us);
+    assert_eq!(frame.metrics.jitter_us, 0);
+    assert_eq!(frame.next_scan_ms, 10);
+
+    runtime.send(RuntimeCommand::ClearForces)?;
+    let frame = wait_for(&runtime, |frame| frame.forced_count() == 0)?;
+    assert!(frame.active_forces().is_empty());
+    runtime.send(RuntimeCommand::Step)?;
+    let frame = wait_for(&runtime, |frame| frame.clock.scans == 2)?;
+    assert_eq!(frame.snapshot.memory().image(lamp0)?, Value::Bool(false));
+    assert_eq!(frame.signal("lamp0")?, Value::Bool(false));
+
+    // Hot-swap keeps the plant and takes effect on the next scan.
+    let mut updated = project.clone();
+    updated.program = "NO(START) COIL(LAMP1)".parse()?;
+    runtime.send(RuntimeCommand::HotSwap(Box::new(updated)))?;
+    runtime.send(RuntimeCommand::Force(start, Some(Value::Bool(true))))?;
+    runtime.send(RuntimeCommand::Step)?;
+    let frame = wait_for(&runtime, |frame| frame.clock.scans == 3)?;
+    assert_eq!(frame.snapshot.memory().image(lamp1)?, Value::Bool(true));
+    assert_eq!(frame.signal("lamp1")?, Value::Bool(true));
+
+    // Invalid commands are reported without touching the engine state.
+    runtime.send(RuntimeCommand::Force(
+        Address::new(Area::Marker, 0),
+        Some(Value::Bool(true)),
+    ))?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut events = Vec::new();
+    while events.is_empty() && Instant::now() < deadline {
+        events = runtime.drain_events();
+        if events.is_empty() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    assert!(
+        matches!(events.first(), Some(RuntimeEvent::Error(_))),
+        "{events:?}"
+    );
+    assert_eq!(runtime.latest().clock.scans, 3);
+    Ok(())
+}
+
+#[test]
+fn runtime_step_phase_and_restart_keep_force_semantics() -> Result<()> {
+    let project = project()?;
+    let runtime = RuntimeHandle::spawn(&project)?;
+    let probe = Simulation::new(&project)?;
+    let lamp0 = probe.profile.address("Q0.0")?;
+
+    runtime.send(RuntimeCommand::SetSpeed(Speed::Paused))?;
+
+    // Phase stepping enters RUN from STOP by itself.
+    runtime.send(RuntimeCommand::StepPhase)?;
+    let frame = wait_for(&runtime, |frame| frame.phase == Some(ScanPhase::ReadInputs))?;
+    assert!(frame.phase_active);
+    assert_eq!(frame.clock.scans, 0);
+    assert_eq!(frame.next_scan_ms, 0);
+
+    runtime.send(RuntimeCommand::StepPhase)?;
+    let frame = wait_for(&runtime, |frame| {
+        frame.phase == Some(ScanPhase::ExecuteRung(0))
+    })?;
+    assert_eq!(frame.clock.scans, 0);
+
+    runtime.send(RuntimeCommand::StepPhase)?;
+    let frame = wait_for(&runtime, |frame| {
+        frame.phase == Some(ScanPhase::WriteOutputs)
+    })?;
+    assert!(!frame.phase_active);
+    assert_eq!(frame.clock.scans, 1);
+    assert_eq!(frame.clock.now_ms, 10);
+    assert_eq!(frame.next_scan_ms, 10);
+    assert!(frame.metrics.last_scan_us > 0);
+
+    runtime.send(RuntimeCommand::Force(lamp0, Some(Value::Bool(true))))?;
+    wait_for(&runtime, |frame| frame.forced(lamp0).is_some())?;
+    runtime.send(RuntimeCommand::Restart { cold: false })?;
+    let frame = wait_for(&runtime, |frame| {
+        frame.mode == Mode::Stop && frame.clock.scans == 0
+    })?;
+    assert_eq!(frame.forced(lamp0), Some(Value::Bool(true)));
+    assert_eq!(frame.now_ms, 0);
+    assert_eq!(frame.next_scan_ms, 0);
+
+    runtime.send(RuntimeCommand::Restart { cold: true })?;
+    let frame = wait_for(&runtime, |frame| frame.forced(lamp0).is_none())?;
+    assert_eq!(frame.forced_count(), 0);
+    assert_eq!(frame.mode, Mode::Stop);
+    Ok(())
+}
+
+#[test]
+fn runtime_live_mode_keeps_the_scan_period_with_metrics_and_forces() -> Result<()> {
+    let project = project()?;
+    let runtime = RuntimeHandle::spawn(&project)?;
+    let probe = Simulation::new(&project)?;
+    let lamp0 = probe.profile.address("Q0.0")?;
+
+    let started = Instant::now();
+    runtime.send(RuntimeCommand::SetMode(Mode::Run))?;
+    wait_for(&runtime, |frame| frame.clock.scans >= 5)?;
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_millis(25),
+        "5 scans at 10 ms took only {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "live scans stalled: {elapsed:?}"
+    );
+
+    runtime.send(RuntimeCommand::Force(lamp0, Some(Value::Bool(true))))?;
+    let frame = wait_for(&runtime, |frame| {
+        frame.forced(lamp0) == Some(Value::Bool(true))
+            && frame.signal("lamp0").ok() == Some(Value::Bool(true))
+    })?;
+    let scans = frame.clock.scans;
+    let frame = wait_for(&runtime, |frame| frame.clock.scans > scans)?;
+    assert_eq!(frame.signal("lamp0")?, Value::Bool(true));
+    assert!(frame.metrics.last_scan_us > 0);
+    assert!(frame.metrics.max_scan_us >= frame.metrics.last_scan_us);
+
+    runtime.send(RuntimeCommand::SetSpeed(Speed::Paused))?;
+    std::thread::sleep(Duration::from_millis(30));
+    let first = runtime.latest();
+    std::thread::sleep(Duration::from_millis(40));
+    let second = runtime.latest();
+    assert_eq!(first.clock.scans, second.clock.scans);
+    assert_eq!(second.signal("lamp0")?, Value::Bool(true));
+
+    runtime.send(RuntimeCommand::ClearForces)?;
+    let frame = wait_for(&runtime, |frame| frame.forced_count() == 0)?;
+    assert_eq!(frame.signal("lamp0")?, Value::Bool(false));
+    Ok(())
+}
+
+#[test]
+fn runtime_breakpoint_pauses_automatic_scans_until_resumed() -> Result<()> {
+    let mut project = project()?;
+    project.program = "NO(START) COIL(LAMP0)\nNO(START) COIL(LAMP1)".parse()?;
+    let runtime = RuntimeHandle::spawn(&project)?;
+    let probe = Simulation::new(&project)?;
+    let start = probe.profile.address("I0.0")?;
+    let lamp1 = probe.profile.address("Q0.1")?;
+
+    runtime.send(RuntimeCommand::Force(start, Some(Value::Bool(true))))?;
+    runtime.send(RuntimeCommand::SetBreakpoints([1].into_iter().collect()))?;
+    runtime.send(RuntimeCommand::SetMode(Mode::Run))?;
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut events = Vec::new();
+    while events.is_empty() && Instant::now() < deadline {
+        events = runtime.drain_events();
+        if events.is_empty() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    assert!(
+        matches!(events.first(), Some(RuntimeEvent::Breakpoint(1))),
+        "{events:?}"
+    );
+    let paused = runtime.latest();
+    assert_eq!(paused.clock.scans, 0);
+    assert_eq!(paused.mode, Mode::Run);
+
+    runtime.send(RuntimeCommand::SetMode(Mode::Run))?;
+    let frame = wait_for(&runtime, |frame| frame.clock.scans >= 1)?;
+    assert_eq!(frame.snapshot.memory().image(lamp1)?, Value::Bool(true));
+    assert_eq!(frame.signal("lamp1")?, Value::Bool(true));
+    Ok(())
+}
+
+#[test]
+fn runtime_refuses_commands_after_shutdown() -> Result<()> {
+    let project = project()?;
+    let runtime = RuntimeHandle::spawn(&project)?;
+    runtime.send(RuntimeCommand::Shutdown)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match runtime.send(RuntimeCommand::SetSpeed(Speed::Paused)) {
+            Err(RuntimeError::Closed) => break,
+            Ok(()) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
+            other => return Err(format!("unexpected send result: {other:?}").into()),
+        }
+    }
+    assert_eq!(runtime.latest().mode, Mode::Stop);
+    Ok(())
+}
