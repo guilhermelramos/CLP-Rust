@@ -35,10 +35,7 @@ fn slc_tt_en_and_dn_bits_read_correctly() -> Result {
     let profile = Profile::builtin("slc")?;
     let compiled = compile("slc", TIMING_RUNGS)?;
     assert!(
-        compiled
-            .diagnostics
-            .iter()
-            .all(|diagnostic| diagnostic.severity != clp_ladder::Severity::Error),
+        compiled.diagnostics.is_empty(),
         "{:?}",
         compiled.diagnostics
     );
