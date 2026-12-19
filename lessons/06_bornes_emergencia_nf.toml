@@ -1,0 +1,215 @@
+[meta]
+id = "06_bornes_emergencia_nf"
+titulo = "Bornes 24 V: emergência NF"
+objetivo = "Usar a emergência NF de 24 V com o Ladder lendo NO(ESTOP) e tratar o fio rompido."
+nivel = "intermediario"
+marca_padrao = "siemens"
+planta = "panel"
+linguagem = "ladder"
+
+[teoria]
+resumo = "A emergência usa um contato físico NF entre +24 V e o borne I0.4: em repouso o borne fica em 24 V (ESTOP=1) e, pressionada ou com o fio rompido, cai a 0 V. O Ladder lê a emergência com NO(ESTOP) e desliga KM quando o contato abre."
+dicas = [
+    "Veja na régua de bornes que a emergência em repouso está fechada e energizada.",
+    "O Ladder deve usar NO(ESTOP), pois o sinal em repouso vale 1; um fio rompido derruba o sinal.",
+    "Coloque NO(ESTOP) na série de KM e use NC(ESTOP) para acender LAMP_FAULT.",
+]
+
+[[bornes]]
+porta = "start"
+entrada = "I0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "I0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "sel_manual"
+entrada = "I0.2"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "sel_auto"
+entrada = "I0.3"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "estop"
+entrada = "I0.4"
+simbolo = "ESTOP"
+tipo = "trava"
+contato_fisico = "NF"
+
+[[bornes]]
+porta = "thermal"
+entrada = "I0.5"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "running"
+entrada = "I0.6"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "main"
+saida = "Q0.0"
+simbolo = "KM"
+tipo = "bobina"
+
+[[bornes]]
+porta = "lamp_run"
+saida = "Q0.1"
+tipo = "lampada"
+
+[[bornes]]
+porta = "lamp_fault"
+saida = "Q0.2"
+simbolo = "LAMP_FAULT"
+tipo = "lampada"
+
+[[bornes]]
+porta = "lamp_manual"
+saida = "Q0.3"
+tipo = "lampada"
+
+[[bornes]]
+porta = "horn"
+saida = "Q0.4"
+tipo = "buzina"
+
+[tags]
+ESTOP = "I0.4"
+KM = "Q0.0"
+LAMP_FAULT = "Q0.2"
+START = "I0.0"
+STOP = "I0.1"
+THERMAL = "I0.5"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = "NO(START) COIL(KM)"
+
+[solucao]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(KM) } NC(STOP) NO(ESTOP) NC(THERMAL) COIL(KM) // Emergência NF física: lida com contato NA no Ladder
+NC(ESTOP) COIL(LAMP_FAULT) // Sinaleiro de falha quando a emergência abre o contato NF
+"""
+
+[[cenarios_teste]]
+nome = "Emergência NF, fio rompido e nova partida"
+falha_msg = "A cadeia de segurança com a emergência NF não desligou KM ou não sinalizou o fio rompido."
+duracao_ms = 4500
+dicas = [
+    "Com o borne em 24 V o motor deve selar; ao cair para 0 V, KM desliga.",
+    "O fio rompido no borne da emergência é uma abertura do contato NF.",
+    "Use NO(ESTOP) em série com o selo e NC(ESTOP) no sinaleiro de falha.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 650
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "estop"
+falha = "broken_wire"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1000
+
+[[cenarios_teste.passos]]
+acao = "clear"
+alvo = "estop"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1000
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main && port.estop && !port.lamp_fault"
+tipo = "at"
+em_ms = 800
+mensagem = "Com a emergência NF em repouso, o selo deve manter o motor ligado."
+dicas = ["Em repouso o contato NF conduz e ESTOP vale 1."]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main && !port.estop && port.lamp_fault"
+tipo = "at"
+em_ms = 1400
+mensagem = "O fio rompido no borne da emergência NF deve derrubar ESTOP e desligar o motor."
+dicas = ["Romper o fio do borne NF derruba a entrada para 0."]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(port.main && !port.estop)"
+tipo = "always"
+mensagem = "Nunca deixe KM ligado sem o contato de emergência fechado no borne e no Ladder."
+dicas = ["Use NO(ESTOP) na série de KM, não NC(ESTOP)."]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main && port.estop && !port.lamp_fault"
+tipo = "at"
+em_ms = 2500
+mensagem = "Religar o borne restaura ESTOP, mas o motor não pode partir sozinho."
+dicas = ["Depois de restaurar o fio, o selo deve ter caído."]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main && port.estop"
+tipo = "at"
+em_ms = 3800
+mensagem = "Depois de restaurar o borne, uma nova partida deve funcionar."
+dicas = ["Pressione START novamente após o fio ser religado."]

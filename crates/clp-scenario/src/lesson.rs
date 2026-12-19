@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 /// Pedagogical level of a lesson.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 pub enum LessonLevel {
     #[serde(rename = "basico", alias = "basic")]
     #[default]
@@ -1670,7 +1670,48 @@ pub const MINI_LESSONS: &[BundledLesson] = &[
 ];
 
 /// The new F5 progression track (populated as track files are added).
-pub const TRACK_LESSONS: &[BundledLesson] = &[];
+pub const TRACK_LESSONS: &[BundledLesson] = &[
+    BundledLesson {
+        id: "01_partida_direta_selo",
+        category: LessonCategory::Track,
+        source: include_str!("../../../lessons/01_partida_direta_selo.toml"),
+    },
+    BundledLesson {
+        id: "02_partida_direta_protecoes",
+        category: LessonCategory::Track,
+        source: include_str!("../../../lessons/02_partida_direta_protecoes.toml"),
+    },
+    BundledLesson {
+        id: "03_estrela_triangulo",
+        category: LessonCategory::Track,
+        source: include_str!("../../../lessons/03_estrela_triangulo.toml"),
+    },
+    BundledLesson {
+        id: "04_semaforo_temporizadores",
+        category: LessonCategory::Track,
+        source: include_str!("../../../lessons/04_semaforo_temporizadores.toml"),
+    },
+    BundledLesson {
+        id: "05_contador_esteira",
+        category: LessonCategory::Track,
+        source: include_str!("../../../lessons/05_contador_esteira.toml"),
+    },
+    BundledLesson {
+        id: "06_bornes_emergencia_nf",
+        category: LessonCategory::Track,
+        source: include_str!("../../../lessons/06_bornes_emergencia_nf.toml"),
+    },
+    BundledLesson {
+        id: "07_caca_falhas_bornes",
+        category: LessonCategory::Track,
+        source: include_str!("../../../lessons/07_caca_falhas_bornes.toml"),
+    },
+    BundledLesson {
+        id: "08_texto_estruturado",
+        category: LessonCategory::Track,
+        source: include_str!("../../../lessons/08_texto_estruturado.toml"),
+    },
+];
 
 /// Every bundled lesson in catalog order: track first, then legacy groups.
 pub fn all() -> impl Iterator<Item = &'static BundledLesson> {
