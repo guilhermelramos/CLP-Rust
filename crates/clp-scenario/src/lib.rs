@@ -8,6 +8,7 @@ pub mod features;
 pub mod grade;
 pub mod hunt;
 mod panel;
+pub mod progress;
 mod ron_error;
 mod runner;
 #[cfg(not(target_arch = "wasm32"))]
@@ -55,6 +56,8 @@ pub enum Error {
     Project(String),
     #[error("Projeto .clpsim inválido: {0}")]
     Clpsim(String),
+    #[error("Progresso inválido: {0}")]
+    Progress(String),
     #[error(transparent)]
     Ladder(#[from] clp_ladder::Error),
     #[error("Texto Estruturado: {0}")]

@@ -1,6 +1,7 @@
 //! Native dialogs, app directories, and lightweight session persistence.
 use clp_profiles::Profile;
 use clp_scenario::Project;
+use clp_scenario::progress::{AttemptResult, ProgressEntry, ProgressStore, StudentProgress};
 #[cfg(not(target_arch = "wasm32"))]
 use directories::ProjectDirs;
 
@@ -49,6 +50,9 @@ pub struct SessionDraft {
 }
 
 /// Saved student progress across lessons (best stars 1..=3) and fault-hunt high score.
+/// This is the compatibility view for the current screens; the versioned
+/// [`StudentProgress`] model is the storage format and supports attempts, dates
+/// and hints.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Progress {
     pub stars: BTreeMap<String, u8>,
@@ -105,89 +109,269 @@ impl Progress {
     }
 }
 
-pub fn load_progress() -> Progress {
+impl From<&StudentProgress> for Progress {
+    fn from(student: &StudentProgress) -> Self {
+        let stars = student
+            .lessons
+            .iter()
+            .filter_map(|(id, entry)| {
+                entry
+                    .best_result
+                    .filter(|result| result.passed && result.stars > 0)
+                    .map(|result| (id.clone(), result.stars))
+            })
+            .collect();
+        let challenges = student
+            .challenges
+            .iter()
+            .filter_map(|(id, entry)| {
+                entry
+                    .best_result
+                    .filter(|result| result.passed && result.stars > 0)
+                    .map(|result| (id.clone(), result.stars))
+            })
+            .collect();
+        Self {
+            stars,
+            challenges,
+            hunt_best: student.hunt_best,
+        }
+    }
+}
+
+impl From<&Progress> for StudentProgress {
+    fn from(progress: &Progress) -> Self {
+        let mut student = Self {
+            hunt_best: progress.hunt_best,
+            ..Self::default()
+        };
+        for (id, &stars) in &progress.stars {
+            if stars > 0 {
+                student.lessons.insert(
+                    id.clone(),
+                    ProgressEntry {
+                        attempts: 1,
+                        best_result: Some(AttemptResult::from_legacy_stars(stars)),
+                        last_attempt_ms: None,
+                        completed_at_ms: None,
+                        hints_used: 0,
+                    },
+                );
+            }
+        }
+        for (id, &stars) in &progress.challenges {
+            if stars > 0 {
+                student.challenges.insert(
+                    id.clone(),
+                    ProgressEntry {
+                        attempts: 1,
+                        best_result: Some(AttemptResult::from_legacy_stars(stars)),
+                        last_attempt_ms: None,
+                        completed_at_ms: None,
+                        hints_used: 0,
+                    },
+                );
+            }
+        }
+        student
+    }
+}
+
+fn merge_legacy_entry(entries: &mut BTreeMap<String, ProgressEntry>, id: &str, stars: u8) {
+    if stars == 0 {
+        return;
+    }
+    let entry = entries.entry(id.to_owned()).or_default();
+    let current = entry
+        .best_result
+        .filter(|result| result.passed)
+        .map_or(0, |result| result.stars);
+    if stars > current {
+        if entry.attempts == 0 {
+            entry.attempts = 1;
+        } else if entry.best_result.is_some() {
+            entry.attempts = entry.attempts.saturating_add(1);
+        } else {
+            entry.attempts = entry.attempts.max(1);
+        }
+        entry.best_result = Some(AttemptResult::from_legacy_stars(stars));
+        entry.hints_used = 0;
+    } else if entry.attempts == 0 {
+        entry.attempts = 1;
+        entry.best_result = Some(AttemptResult::from_legacy_stars(stars));
+    }
+}
+
+/// Merges the old stars view without erasing richer attempts/dates/hints when
+/// the stars did not change.
+fn merge_legacy_view(student: &mut StudentProgress, legacy: &Progress) {
+    for (id, &stars) in &legacy.stars {
+        merge_legacy_entry(&mut student.lessons, id, stars);
+    }
+    for (id, &stars) in &legacy.challenges {
+        merge_legacy_entry(&mut student.challenges, id, stars);
+    }
+    student.hunt_best = student.hunt_best.max(legacy.hunt_best);
+}
+
+/// Desktop file slot: `progress.txt` in the user's data directory. The same
+/// slot held the legacy text format, so loading migrates it in memory and the
+/// next save writes the versioned format.
+struct DataDirProgressStore<'a> {
+    dir: &'a Path,
+}
+
+impl ProgressStore for DataDirProgressStore<'_> {
+    fn load(&self) -> clp_scenario::Result<Option<String>> {
+        let path = self.dir.join("progress.txt");
+        match fs::read_to_string(&path) {
+            Ok(text) => Ok(Some(text)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let backup = sibling_with_suffix(&path, ".bak");
+                match fs::read_to_string(&backup) {
+                    Ok(text) => Ok(Some(text)),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                    Err(source) => Err(clp_scenario::Error::File {
+                        path: backup,
+                        source,
+                    }),
+                }
+            }
+            Err(source) => Err(clp_scenario::Error::File { path, source }),
+        }
+    }
+
+    fn save(&mut self, encoded: &str) -> clp_scenario::Result<()> {
+        fs::create_dir_all(self.dir).map_err(|source| clp_scenario::Error::File {
+            path: self.dir.to_owned(),
+            source,
+        })?;
+        let path = self.dir.join("progress.txt");
+        write_atomic(&path, encoded).map_err(|source| clp_scenario::Error::File { path, source })
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+struct WebProgressStore;
+
+#[cfg(target_arch = "wasm32")]
+impl ProgressStore for WebProgressStore {
+    fn load(&self) -> clp_scenario::Result<Option<String>> {
+        Ok(web::read(web::PROGRESS_KEY))
+    }
+
+    fn save(&mut self, encoded: &str) -> clp_scenario::Result<()> {
+        web::write(web::PROGRESS_KEY, encoded).map_err(|source| {
+            clp_scenario::Error::Progress(format!(
+                "não foi possível salvar o progresso no navegador: {source}"
+            ))
+        })
+    }
+}
+
+/// Versioned student progress in the user's data directory (desktop) or
+/// `localStorage` (wasm). Returns a clear error for corrupt or future files.
+pub fn load_student_progress() -> clp_scenario::Result<StudentProgress> {
     if let Some(dir) = data_dir() {
-        return load_progress_in(&dir);
+        return load_student_progress_in(&dir);
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let saved = web::read(web::PROGRESS_KEY).unwrap_or_default();
-        merge_progress(Progress::default(), &saved)
+        StudentProgress::load_from(&WebProgressStore)
     }
     #[cfg(not(target_arch = "wasm32"))]
-    Progress::default()
+    {
+        Ok(StudentProgress::default())
+    }
+}
+
+pub fn save_student_progress(progress: &StudentProgress) -> clp_scenario::Result<()> {
+    if let Some(dir) = data_dir() {
+        return save_student_progress_in(&dir, progress);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        // Another tab may have improved other lessons since this tab loaded.
+        let mut store = WebProgressStore;
+        let mut merged = StudentProgress::load_from(&store)?;
+        merged.merge_best(progress);
+        merged.save_to(&mut store)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Ok(())
+    }
+}
+
+pub(crate) fn load_student_progress_in(dir: &Path) -> clp_scenario::Result<StudentProgress> {
+    StudentProgress::load_from(&DataDirProgressStore { dir })
+}
+
+pub(crate) fn save_student_progress_in(
+    dir: &Path,
+    progress: &StudentProgress,
+) -> clp_scenario::Result<()> {
+    let store = DataDirProgressStore { dir };
+    if store.load()?.is_some() {
+        // Never overwrite a corrupt or future-version file on save.
+        StudentProgress::load_from(&store)?;
+    }
+    let mut store = DataDirProgressStore { dir };
+    progress.save_to(&mut store)
+}
+
+pub fn load_progress() -> Progress {
+    let student = load_student_progress().unwrap_or_default();
+    Progress::from(&student)
 }
 
 pub fn save_progress(progress: &Progress) -> io::Result<()> {
-    if let Some(dir) = data_dir() {
-        return save_progress_in(&dir, progress);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        // A second tab may have improved a different score since this one loaded.
-        let stored = web::read(web::PROGRESS_KEY).unwrap_or_default();
-        let best = merge_progress(progress.clone(), &stored);
-        web::write(web::PROGRESS_KEY, &encode_progress(&best))?;
-    }
-    Ok(())
+    let mut student =
+        load_student_progress().map_err(|error| io::Error::other(error.to_string()))?;
+    merge_legacy_view(&mut student, progress);
+    save_student_progress(&student).map_err(|error| io::Error::other(error.to_string()))
 }
 
+#[cfg(test)]
 pub(crate) fn load_progress_in(dir: &Path) -> Progress {
-    let Some(text) = read_with_backup(&dir.join("progress.txt")) else {
-        return Progress::default();
-    };
-    merge_progress(Progress::default(), &text)
+    let student = load_student_progress_in(dir).unwrap_or_default();
+    Progress::from(&student)
+}
+
+#[cfg(test)]
+pub(crate) fn save_progress_in(dir: &Path, progress: &Progress) -> std::io::Result<()> {
+    let mut student =
+        load_student_progress_in(dir).map_err(|error| io::Error::other(error.to_string()))?;
+    merge_legacy_view(&mut student, progress);
+    save_student_progress_in(dir, &student).map_err(|error| io::Error::other(error.to_string()))
+}
+
+#[cfg(test)]
+fn encode_progress(progress: &Progress) -> String {
+    StudentProgress::from(progress).to_ron().unwrap_or_default()
 }
 
 /// A fresh load starts from zero. A running tab keeps the best results from both sessions.
+#[cfg(test)]
 fn merge_progress(mut progress: Progress, text: &str) -> Progress {
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        if let Some(rest) = line.strip_prefix("lesson:")
-            && let Some((id, raw)) = rest.split_once('=')
-            && let Ok(stars) = raw.trim().parse::<u8>()
-        {
-            progress.record_stars(id.trim(), stars);
-        } else if let Some(rest) = line.strip_prefix("challenge:")
-            && let Some((id, raw)) = rest.split_once('=')
-            && let Ok(stars) = raw.trim().parse::<u8>()
-        {
-            progress.record_challenge(id.trim(), stars);
-        } else if let Some(raw) = line.strip_prefix("hunt_best=")
-            && let Ok(score) = raw.trim().parse::<u32>()
-        {
-            progress.record_hunt(score);
-        }
+    let Ok(student) = StudentProgress::parse(text) else {
+        return progress;
+    };
+    let other = Progress::from(&student);
+    for (id, stars) in other.stars {
+        progress.record_stars(&id, stars);
     }
+    for (id, stars) in other.challenges {
+        progress.record_challenge(&id, stars);
+    }
+    progress.record_hunt(other.hunt_best);
     progress
-}
-
-pub(crate) fn save_progress_in(dir: &Path, progress: &Progress) -> std::io::Result<()> {
-    fs::create_dir_all(dir)?;
-    write_atomic(&dir.join("progress.txt"), encode_progress(progress))
-}
-
-fn encode_progress(progress: &Progress) -> String {
-    let mut out = String::new();
-    for (id, stars) in &progress.stars {
-        out.push_str(&format!("lesson:{id}={stars}\n"));
-    }
-    for (id, stars) in &progress.challenges {
-        out.push_str(&format!("challenge:{id}={stars}\n"));
-    }
-    out.push_str(&format!("hunt_best={}\n", progress.hunt_best));
-    out
 }
 
 fn sibling_with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut os = path.as_os_str().to_os_string();
     os.push(suffix);
     PathBuf::from(os)
-}
-
-fn read_with_backup(path: &Path) -> Option<String> {
-    fs::read_to_string(path)
-        .or_else(|_| fs::read_to_string(sibling_with_suffix(path, ".bak")))
-        .ok()
 }
 
 fn remove_with_backup(path: &Path) {
@@ -585,6 +769,57 @@ mod tests {
             std::env::temp_dir().join(format!("clpsim-{name}-{}-{stamp}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn student_progress_file_migrates_legacy_and_rejects_future_version()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp_dir("student-progress");
+        fs::write(
+            dir.join("progress.txt"),
+            "lesson:motor=3\nchallenge:reversao=2\nhunt_best=850\n",
+        )?;
+        let mut progress = load_student_progress_in(&dir)?;
+        assert!(progress.lesson_status("motor").completed);
+        assert_eq!(
+            progress
+                .challenge_status("reversao")
+                .best_result
+                .map(|r| r.stars),
+            Some(2)
+        );
+        assert_eq!(progress.hunt_best, 850);
+        assert!(progress.complete_lesson("tank", 2, 1, 100)?);
+        save_student_progress_in(&dir, &progress)?;
+        let text = fs::read_to_string(dir.join("progress.txt"))?;
+        assert!(text.contains("format_version: 1"), "{text}");
+        assert_eq!(load_student_progress_in(&dir)?, progress);
+
+        // The current trail/challenge screens keep working through the same file.
+        let mut legacy = load_progress_in(&dir);
+        assert_eq!(legacy.stars.get("motor"), Some(&3));
+        assert_eq!(legacy.stars.get("tank"), Some(&2));
+        assert!(legacy.record_stars("gate", 3));
+        save_progress_in(&dir, &legacy)?;
+        let merged = load_student_progress_in(&dir)?;
+        assert!(merged.lesson_status("gate").completed);
+        let tank = merged.lesson_status("tank");
+        assert_eq!(tank.attempts, 1);
+        assert_eq!(tank.completed_at_ms, Some(100));
+        assert_eq!(tank.hints_used, 1);
+
+        // A future version is rejected clearly and must not be overwritten.
+        let saved = fs::read_to_string(dir.join("progress.txt"))?;
+        let future = saved.replace("format_version: 1", "format_version: 99");
+        fs::write(dir.join("progress.txt"), &future)?;
+        let error = load_student_progress_in(&dir)
+            .err()
+            .ok_or("expected future version error")?;
+        assert!(error.to_string().contains("mais novo"), "{error}");
+        assert!(save_student_progress_in(&dir, &merged).is_err());
+        assert_eq!(fs::read_to_string(dir.join("progress.txt"))?, future);
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
