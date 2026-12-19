@@ -7,11 +7,17 @@
 //! reader and the worker never contend for the same `Mutex`. The wasm build
 //! keeps using [`Simulation`] synchronously.
 use super::{Error, Event, Project, Result, Simulation};
+mod backend;
+#[cfg(feature = "modbus-backend")]
+mod modbus;
+pub use backend::{EmbeddedRustBackend, PlcRuntimeBackend};
 use clp_core::{
     Address, Clock, Mode, Outcome, PhaseOutcome, ScanMetrics, ScanPhase, Snapshot, Speed, Value,
 };
 use clp_plant::{Fault, Signals};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError, bounded};
+#[cfg(feature = "modbus-backend")]
+pub use modbus::{OpenPlcModbusBackend, OpenPlcModbusConfig};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -170,16 +176,21 @@ impl RuntimeHandle {
     /// Validates the project and starts the engine thread in STOP, with
     /// normal-speed automatic pacing ready for [`RuntimeCommand::SetMode`].
     pub fn spawn(project: &Project) -> Result<Self> {
-        Self::spawn_simulation(Simulation::new(project)?)
+        Self::spawn_backend(Box::new(EmbeddedRustBackend::new(project)?))
     }
 
     /// Starts the engine thread around an already prepared simulation.
     pub fn spawn_simulation(sim: Simulation) -> Result<Self> {
-        let initial = Arc::new(FrameSnapshot::capture(&sim, 0));
+        Self::spawn_backend(Box::new(EmbeddedRustBackend::from_simulation(sim)))
+    }
+
+    /// Starts the engine thread around an explicit backend implementation.
+    pub fn spawn_backend(backend: Box<dyn PlcRuntimeBackend>) -> Result<Self> {
+        let initial = Arc::new(backend.frame(0));
         let buffer = Arc::new(TripleBuffer::new());
         let (commands, command_rx) = bounded(COMMAND_CAPACITY);
         let (event_tx, events) = bounded(EVENT_CAPACITY);
-        let worker = Worker::new(sim, event_tx, Arc::clone(&buffer));
+        let worker = Worker::new(backend, event_tx, Arc::clone(&buffer));
         let join = thread::Builder::new()
             .name("clp-runtime".into())
             .spawn(move || worker.run(&command_rx))
@@ -233,7 +244,7 @@ impl Drop for RuntimeHandle {
 }
 
 struct Worker {
-    sim: Simulation,
+    backend: Box<dyn PlcRuntimeBackend>,
     speed: Speed,
     halted: bool,
     due: Option<Instant>,
@@ -244,12 +255,12 @@ struct Worker {
 
 impl Worker {
     fn new(
-        sim: Simulation,
+        backend: Box<dyn PlcRuntimeBackend>,
         events: Sender<RuntimeEvent>,
         buffer: Arc<TripleBuffer<FrameSnapshot>>,
     ) -> Self {
         Self {
-            sim,
+            backend,
             speed: Speed::Normal,
             halted: false,
             due: None,
@@ -307,7 +318,7 @@ impl Worker {
 
     fn publish(&mut self) {
         self.sequence = self.sequence.saturating_add(1);
-        let frame = FrameSnapshot::capture(&self.sim, self.sequence);
+        let frame = self.backend.frame(self.sequence);
         self.buffer.publish(self.sequence, frame);
     }
 
@@ -328,14 +339,14 @@ impl Worker {
     fn auto_active(&self) -> bool {
         !self.halted
             && self.speed != Speed::Paused
-            && self.sim.plc.mode() == Mode::Run
-            && !self.sim.plc.paused()
-            && !self.sim.plc.phase_active()
-            && self.sim.plant.powered()
+            && self.backend.mode() == Mode::Run
+            && !self.backend.paused()
+            && !self.backend.phase_active()
+            && self.backend.powered()
     }
 
     fn scan_once(&mut self, single_step: bool) -> bool {
-        match self.sim.tick(single_step) {
+        match self.backend.tick(single_step) {
             Ok(Outcome::Complete) => true,
             Ok(Outcome::Idle) => false,
             Ok(Outcome::Breakpoint(rung)) => {
@@ -375,7 +386,7 @@ impl Worker {
                 self.scan_once(false);
                 self.publish();
                 if self.auto_active() {
-                    let interval = scan_interval(&self.sim, self.speed);
+                    let interval = scan_interval(self.backend.period_ms(), self.speed);
                     let next = due
                         .checked_add(interval)
                         .filter(|next| *next > now)
@@ -392,7 +403,7 @@ impl Worker {
         match command {
             RuntimeCommand::Shutdown => return false,
             RuntimeCommand::SetMode(mode) => {
-                match self.sim.mode(mode) {
+                match self.backend.set_mode(mode) {
                     Ok(()) if mode == Mode::Run => self.halted = false,
                     Ok(()) => {}
                     Err(error) => self.error(error.to_string()),
@@ -400,7 +411,7 @@ impl Worker {
                 self.due = None;
             }
             RuntimeCommand::Pause => {
-                self.sim.plc.pause();
+                self.backend.pause();
                 self.due = None;
             }
             RuntimeCommand::SetSpeed(speed) => {
@@ -415,7 +426,7 @@ impl Worker {
             RuntimeCommand::StepPhase => {
                 self.halted = false;
                 self.due = None;
-                match self.sim.step_phase() {
+                match self.backend.step_phase() {
                     Ok(PhaseOutcome::Breakpoint(rung)) => {
                         self.halted = true;
                         self.emit(RuntimeEvent::Breakpoint(rung));
@@ -425,52 +436,53 @@ impl Worker {
                 }
             }
             RuntimeCommand::Force(address, value) => {
-                if let Err(error) = self.sim.force(address, value) {
+                if let Err(error) = self.backend.force(address, value) {
                     self.error(error.to_string());
                 }
             }
             RuntimeCommand::ClearForces => {
-                if let Err(error) = self.sim.clear_forces() {
+                if let Err(error) = self.backend.clear_forces() {
                     self.error(error.to_string());
                 }
             }
             RuntimeCommand::Input(address, value) => {
-                if let Err(error) = self.sim.input(address, value) {
+                if let Err(error) = self.backend.input(address, value) {
                     self.error(error.to_string());
                 }
             }
             RuntimeCommand::SetControl(name, value) => {
-                if let Err(error) = self.sim.set_control(&name, value) {
+                if let Err(error) = self.backend.set_control(&name, value) {
                     self.error(error.to_string());
                 }
             }
             RuntimeCommand::Inject { name, fault } => {
-                if let Err(error) = self.sim.inject(&name, fault) {
+                if let Err(error) = self.backend.inject(&name, fault) {
                     self.error(error.to_string());
                 }
             }
             RuntimeCommand::Event(event) => {
-                if let Err(error) = self.sim.event(&event) {
+                if let Err(error) = self.backend.event(&event) {
                     self.error(error.to_string());
                 }
             }
             RuntimeCommand::ScheduledEvent(event) => {
-                if let Err(error) = self.sim.scheduled_event(&event) {
+                if let Err(error) = self.backend.scheduled_event(&event) {
                     self.error(error.to_string());
                 }
             }
             RuntimeCommand::Restart { cold } => {
                 self.halted = false;
                 self.due = None;
-                let result = self.sim.restart(cold);
+                let result = self.backend.restart(cold);
                 self.report(result);
             }
             RuntimeCommand::HotSwap(project) => {
-                let result = self.sim.hot_swap(&project);
+                let result = self.backend.hot_swap(&project);
                 self.report(result);
             }
             RuntimeCommand::SetBreakpoints(breakpoints) => {
-                self.sim.plc.breakpoints = breakpoints;
+                let result = self.backend.set_breakpoints(breakpoints);
+                self.report(result);
             }
         }
         self.publish();
@@ -478,8 +490,8 @@ impl Worker {
     }
 }
 
-fn scan_interval(sim: &Simulation, speed: Speed) -> Duration {
-    let period_ns = u128::from(sim.plc.timing.period_ms) * 1_000_000;
+fn scan_interval(period_ms: u64, speed: Speed) -> Duration {
+    let period_ns = u128::from(period_ms) * 1_000_000;
     let tenths = u128::from(speed.tenths().unwrap_or(10).max(1));
     let nanos = (period_ns * 10 / tenths).max(1);
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))

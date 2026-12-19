@@ -7,6 +7,9 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[features]
+modbus-backend = ["dep:tokio-modbus"]
+
 [dependencies]
 tempfile = "3"
 serde.workspace = true
@@ -20,6 +23,9 @@ thiserror.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 crossbeam-channel.workspace = true
+tokio-modbus = { version = "0.16.1", default-features = false, features = ["tcp-sync"], optional = true }
 
 [dev-dependencies]
 roxmltree = "0.21"
+tokio = { version = "1", features = ["rt", "net", "macros", "time", "sync"] }
+tokio-modbus = { version = "0.16.1", default-features = false, features = ["tcp-server"] }
