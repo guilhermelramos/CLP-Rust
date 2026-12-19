@@ -88,14 +88,14 @@ value = false
 at_ms = 3000
 action = "set"
 target = "estop"
-value = false
+value = true
 
 # Soltar o cogumelo não religa o motor.
 [[events]]
 at_ms = 5000
 action = "set"
 target = "estop"
-value = true
+value = false
 
 # Nova partida em Automático.
 [[events]]

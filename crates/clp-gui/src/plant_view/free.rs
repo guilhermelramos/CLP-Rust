@@ -164,17 +164,17 @@ impl Scene<'_> {
     }
 
     fn dev_button(&self, name: &'static str, cell: Cell, form: ContactForm, latching: bool) {
-        let rest = form == ContactForm::NormallyClosed;
         let kind = IoKind::Button { form, latching };
         let r = self.icon_zone(name, cell, Sense::click(), tip(kind));
-        let current = self.control_bool(name);
-        let pressed = current != rest;
+        // The control value is the device position: true while pressed/operated, whatever the
+        // contact form; the terminal strip turns that position into the field signal.
+        let pressed = self.control_bool(name);
         if latching {
             if r.clicked() {
-                self.push(Touch::Set(name, Value::Bool(!current)));
+                self.push(Touch::Set(name, Value::Bool(!pressed)));
             }
         } else {
-            self.momentary(name, &r, rest, current);
+            self.momentary(name, &r, pressed);
         }
         let radius = (cell.unit() * 0.3).clamp(7.0, 17.0);
         let contact = match form {
@@ -201,15 +201,14 @@ impl Scene<'_> {
     /// Hold the contact while the pointer is down; release after the minimum hold time. Only the
     /// view that took the press releases it, so a second view of the same panel (the sidebar next
     /// to the enlarged plant) cannot cut a hold short while the button is still down.
-    fn momentary(&self, name: &'static str, r: &Response, rest: bool, current: bool) {
-        let operated = current != rest;
+    fn momentary(&self, name: &'static str, r: &Response, operated: bool) {
         let id = Id::unique(("free_hold", name));
         let now = (self.sim.now_ms, self.ui.input(|i| i.time));
         if r.is_pointer_button_down_on() {
             if !operated {
                 self.ctx
                     .data_mut(|d| d.insert_temp(id, (now.0, now.1, r.id)));
-                self.push(Touch::Set(name, Value::Bool(!rest)));
+                self.push(Touch::Set(name, Value::Bool(true)));
             }
         } else if operated {
             let (since_ms, since_s, owner) = self
@@ -221,7 +220,7 @@ impl Scene<'_> {
                 return;
             }
             if now.0.saturating_sub(since_ms) >= MIN_HOLD_MS || now.1 - since_s >= MAX_HOLD_S {
-                self.push(Touch::Set(name, Value::Bool(rest)));
+                self.push(Touch::Set(name, Value::Bool(false)));
             } else {
                 self.ctx.request_repaint();
             }
@@ -502,10 +501,7 @@ mod tests {
 
     #[test]
     fn a_pushbutton_holds_while_pressed_and_lets_go_after_a_short_hold() -> Result {
-        for (form, rest) in [
-            (ContactForm::NormallyOpen, false),
-            (ContactForm::NormallyClosed, true),
-        ] {
+        for form in [ContactForm::NormallyOpen, ContactForm::NormallyClosed] {
             let mut sim = sim_with(IoKind::Button {
                 form,
                 latching: false,
@@ -513,12 +509,12 @@ mod tests {
             let ctx = Context::default();
             frame(&ctx, &sim, 0.0, vec![Event::PointerMoved(MIDDLE)]);
             let touches = frame(&ctx, &sim, 0.05, vec![button(MIDDLE, true)]);
-            assert_eq!(touches, [Touch::Set("dev", Value::Bool(!rest))], "{form:?}");
+            assert_eq!(touches, [Touch::Set("dev", Value::Bool(true))], "{form:?}");
             apply(&mut sim, &touches)?;
             let touches = frame(&ctx, &sim, 0.10, vec![button(MIDDLE, false)]);
             assert!(touches.is_empty(), "too soon to let go: {touches:?}");
             let touches = frame(&ctx, &sim, 1.5, vec![]);
-            assert_eq!(touches, [Touch::Set("dev", Value::Bool(rest))], "{form:?}");
+            assert_eq!(touches, [Touch::Set("dev", Value::Bool(false))], "{form:?}");
         }
         Ok(())
     }
@@ -528,6 +524,10 @@ mod tests {
         for kind in [
             IoKind::Button {
                 form: ContactForm::NormallyOpen,
+                latching: true,
+            },
+            IoKind::Button {
+                form: ContactForm::NormallyClosed,
                 latching: true,
             },
             IoKind::Switch,

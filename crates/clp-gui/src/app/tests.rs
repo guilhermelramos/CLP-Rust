@@ -1118,7 +1118,7 @@ fn a_normally_closed_button_opens_when_it_is_actuated() -> TestResult {
     };
     let (closed, wire) = draw(&mut app)?;
     assert!(closed && wire == LIT, "rests closed with the signal at 1");
-    app.control("estop", Value::Bool(false));
+    app.control("estop", Value::Bool(true));
     let (closed, wire) = draw(&mut app)?;
     assert!(!closed && wire != LIT, "actuated: contact open, wire dark");
     Ok(())
@@ -1130,11 +1130,16 @@ fn held_controls_toggle_from_physical_state_and_selector_is_exclusive() -> TestR
     let on = |app: &Workbench, name: &str| {
         app.sim.plant.controls().get(name) == Some(&Value::Bool(true))
     };
+    // The emergency stop control is its physical position (pressed), while the NC contact
+    // rests closed and energizes the input at 1.
+    assert!(!on(&app, "estop"));
+    assert_eq!(app.sim.plant.signal("estop")?, Value::Bool(true));
+    app.toggle_control("estop");
     assert!(on(&app, "estop"));
+    assert_eq!(app.sim.plant.signal("estop")?, Value::Bool(false));
     app.toggle_control("estop");
     assert!(!on(&app, "estop"));
-    app.toggle_control("estop");
-    assert!(on(&app, "estop"));
+    assert_eq!(app.sim.plant.signal("estop")?, Value::Bool(true));
 
     app.toggle_control("sel_auto");
     assert!(on(&app, "sel_auto"));
@@ -5509,6 +5514,17 @@ fn terminals_panel_shows_bornes_contacts_and_faults() -> TestResult {
         frame(&mut app, &ctx, vec![]);
     }
     assert_eq!(start_contact(&app), Some(ContactForm::NormallyClosed));
+    // The NF contact now rests closed and energizes the terminal at 24 V; pressing it opens.
+    let state = app.sim.plant.terminal_state();
+    let start = state.terminal("start").ok_or("missing start terminal")?;
+    assert_eq!(start.voltage, 24.0);
+    assert!(start.energized && start.contact_closed);
+    app.control("start", Value::Bool(true));
+    let state = app.sim.plant.terminal_state();
+    let start = state.terminal("start").ok_or("missing start terminal")?;
+    assert_eq!(start.voltage, 0.0);
+    assert!(!start.energized && !start.contact_closed);
+    app.control("start", Value::Bool(false));
 
     // The first fault combo belongs to the same card; picking Fio rompido injects the terminal fault.
     click(&mut app, &ctx, "Normal")?;

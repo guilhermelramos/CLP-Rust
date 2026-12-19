@@ -53,7 +53,8 @@ fn start_stop_station_works_on_every_profile() -> Result<(), Error> {
         run_ticks(&mut sim, 4000)?;
         assert!(speed(&sim) > 95.0, "{id}: seal-in keeps the motor running");
         assert_eq!(sim.plant.signal("lamp")?, Value::Bool(true), "{id}");
-        sim.plant.set_control("stop", Value::Bool(false))?;
+        // The NF stop button is actuated with true, which opens its contact.
+        sim.plant.set_control("stop", Value::Bool(true))?;
         run_ticks(&mut sim, 6000)?;
         assert!(
             speed(&sim) < 1.0,

@@ -110,7 +110,8 @@ pub struct PortSpec {
     pub name: String,
     pub direction: Direction,
     pub kind: DataType,
-    /// Value at power-up: the rest position for commands, the off state for outputs.
+    /// Electrical value at power-up: the rest signal for a contact command (an NA contact
+    /// rests at 0 and an NF contact at 1) and the off state for outputs.
     pub initial: Value,
 }
 

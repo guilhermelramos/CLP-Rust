@@ -949,10 +949,10 @@ mod tests {
         );
         assert_eq!(report.inspected, Some("estop"));
         assert!(report.touches.is_empty());
-        sim.plant.set_control("estop", Bool(false))?;
+        sim.plant.set_control("estop", Bool(true))?;
         assert_eq!(
             click(&Context::default(), &sim, "panel", mushroom),
-            vec![Touch::Set("estop", Bool(true))]
+            vec![Touch::Set("estop", Bool(false))]
         );
         for (x, manual, auto) in [
             (325.0, true, false),

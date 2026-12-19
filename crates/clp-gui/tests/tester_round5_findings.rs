@@ -110,12 +110,7 @@ fn click_scene(scene_x: f32, scene_y: f32) -> Result<Vec<String>> {
 fn drawn_panel_controls_respond_to_clicks_like_the_sidebar_buttons() -> Result<()> {
     // Scene coordinates from plant_view/panel.rs: mushroom (258, 70), start (258, 152), stop (302, 152).
     let cases = [
-        (
-            258.0,
-            70.0,
-            "Emergência solta (NF) = 0",
-            "cogumelo de emergência",
-        ),
+        (258.0, 70.0, "Emergência (NF) = 1", "cogumelo de emergência"),
         (258.0, 152.0, "Partida = 1", "botão Partida"),
         (302.0, 152.0, "Parada = 1", "botão Parada"),
     ];

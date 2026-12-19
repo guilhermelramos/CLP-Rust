@@ -305,8 +305,6 @@ impl Engine {
             ));
         }
         let ports = model.ports();
-        let mut controls = Signals::new();
-        let mut applied = Signals::new();
         for (i, p) in ports.iter().enumerate() {
             if p.name.is_empty()
                 || ports[..i].iter().any(|o| o.name == p.name)
@@ -314,9 +312,28 @@ impl Engine {
             {
                 return Err(Error::Port(p.name.into()));
             }
+        }
+        let strip = terminal::TerminalStrip::from_ports(&ports, panel);
+        let mut controls = Signals::new();
+        let mut applied = Signals::new();
+        for p in &ports {
             match p.direction {
                 Direction::Control => {
-                    controls.insert(p.name.into(), p.initial);
+                    // Digital control values are the device position (false = rest, true =
+                    // actuated). The contact form turns that position into the field signal:
+                    // a normally closed contact is energized at rest and opens when actuated.
+                    // A maintained switch that powers up at 1 starts already actuated.
+                    let value = if p.kind() == DataType::Bool
+                        && let Value::Bool(initial) = p.initial
+                    {
+                        let normally_closed = strip
+                            .spec(p.name)
+                            .is_some_and(|s| s.contact == ContactForm::NormallyClosed);
+                        Value::Bool(if normally_closed { !initial } else { initial })
+                    } else {
+                        p.initial
+                    };
+                    controls.insert(p.name.into(), value);
                 }
                 Direction::Actuator => {
                     applied.insert(p.name.into(), p.initial);
@@ -324,7 +341,6 @@ impl Engine {
                 Direction::Sensor => {}
             }
         }
-        let strip = terminal::TerminalStrip::from_ports(&ports, panel);
         let mut engine = Self {
             model,
             ports,
@@ -365,6 +381,9 @@ impl Engine {
         self.model.state()
     }
 
+    /// Sets a command or the position of a field contact. For a digital contact input `true`
+    /// means the device is actuated (pressed, tripped or switched on); the terminal contact form
+    /// (NA/NF) maps that position to the terminal voltage and to [`Self::signal`].
     pub fn set_control(&mut self, name: &str, value: Value) -> Result<(), Error> {
         let control = self
             .controls
@@ -531,6 +550,15 @@ impl Engine {
             return Some(*v);
         }
         if let Some(v) = self.controls.get(name) {
+            if port.direction == Direction::Control
+                && let Value::Bool(operated) = *v
+                && self
+                    .strip
+                    .spec(name)
+                    .is_some_and(|s| s.contact == ContactForm::NormallyClosed)
+            {
+                return Some(Value::Bool(!operated));
+            }
             return Some(*v);
         }
         let value = *self.raw.get(name)?;

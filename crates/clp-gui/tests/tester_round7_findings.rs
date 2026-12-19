@@ -185,15 +185,15 @@ fn has_log(lines: &[String], expected: &str) -> bool {
 fn electrical_view_held_controls_follow_the_plant_and_selector_is_exclusive() -> Result<()> {
     let mut failures = Vec::new();
 
-    // 1. Em STOP, a emergência NF (solta = 1) deve travar em 0 e destravar em 1 a cada clique.
+    // 1. Em STOP, a emergência NF (solta = 0) deve travar em 1 e destravar em 0 a cada clique.
     {
         let (mut app, ctx) = open_electrical("panel")?;
         tap(&mut app, &ctx, egui::Key::F6, egui::Modifiers::NONE);
         click_device(&mut app, &ctx, "· ESTOP")?;
         let after_first = current_texts(&mut app, &ctx);
-        if !has_log(&after_first, "Emergência solta (NF) = 0") {
+        if !has_log(&after_first, "Emergência (NF) = 1") {
             failures.push(format!(
-                "STOP: primeiro clique na emergência (NF) não registrou 'Emergência solta (NF) = 0' (logs: {:?})",
+                "STOP: primeiro clique na emergência (NF) não registrou 'Emergência (NF) = 1' (logs: {:?})",
                 after_first
                     .iter()
                     .filter(|line| line.contains("Emergência"))
@@ -202,9 +202,9 @@ fn electrical_view_held_controls_follow_the_plant_and_selector_is_exclusive() ->
         }
         click_device(&mut app, &ctx, "· ESTOP")?;
         let after_second = current_texts(&mut app, &ctx);
-        if !has_log(&after_second, "Emergência solta (NF) = 1") {
+        if !has_log(&after_second, "Emergência (NF) = 0") {
             failures.push(
-                "STOP: segundo clique na emergência (NF) não a destravou de volta para 1"
+                "STOP: segundo clique na emergência (NF) não a destravou de volta para 0"
                     .to_owned(),
             );
         }
