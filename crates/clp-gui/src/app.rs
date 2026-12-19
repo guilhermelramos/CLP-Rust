@@ -162,6 +162,8 @@ pub struct Workbench {
     scope_level: f64,
     scope_armed: bool,
     scope_capture: Option<f64>,
+    /// Snapshot of the channel histories taken at the trigger, redrawn while frozen.
+    scope_frozen: BTreeMap<Address, VecDeque<[f64; 2]>>,
     release_at: BTreeMap<String, (u64, Value)>,
     demonstration: Option<VecDeque<Event>>,
     exercise: Option<(Project, Option<PathBuf>)>,
@@ -342,6 +344,7 @@ impl Workbench {
             scope_level: 0.5,
             scope_armed: false,
             scope_capture: None,
+            scope_frozen: BTreeMap::new(),
             release_at: BTreeMap::new(),
             logs: VecDeque::new(),
             last_notice: None,

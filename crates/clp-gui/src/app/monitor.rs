@@ -71,12 +71,17 @@ impl Workbench {
         {
             self.scope_source = None;
             self.scope_capture = None;
+            self.scope_frozen.clear();
             self.scope_armed = false;
         }
         if !keep_history {
             self.scope_capture = None;
+            self.scope_frozen.clear();
             self.scope_armed =
                 self.scope_trigger != ScopeTrigger::Free && self.scope_source.is_some();
+        } else {
+            self.scope_frozen
+                .retain(|address, _| watch.contains(address));
         }
         self.plotted.retain(|a| watch.contains(a));
         if self.plotted.is_empty() {
@@ -130,8 +135,10 @@ impl Workbench {
                 {
                     let threshold = if address.area.kind() == DataType::Bool {
                         0.5
-                    } else {
+                    } else if level.is_finite() {
                         level
+                    } else {
+                        0.5
                     };
                     fired |= trigger.crossing(previous, value, threshold);
                 }
@@ -140,10 +147,23 @@ impl Workbench {
         if fired {
             self.scope_armed = false;
             self.scope_capture = Some(t);
+            // Freeze a snapshot of the trace: live sampling keeps rolling the ring buffer,
+            // but the captured window must stay intact until Rearmar/Limpar traço.
+            self.scope_frozen = self.history.clone();
             self.log(
                 format!("Disparo do osciloscópio capturado em {t:.3} s"),
                 false,
             );
+        }
+    }
+
+    /// Data source drawn for a channel: the frozen snapshot while a trigger is held, else
+    /// the live history buffer.
+    pub(super) fn scope_history(&self, address: Address) -> Option<&VecDeque<[f64; 2]>> {
+        if self.scope_capture.is_some() {
+            self.scope_frozen.get(&address)
+        } else {
+            self.history.get(&address)
         }
     }
 
@@ -161,6 +181,7 @@ impl Workbench {
 
     fn arm_scope(&mut self) {
         self.scope_capture = None;
+        self.scope_frozen.clear();
         self.scope_armed = self.scope_trigger != ScopeTrigger::Free && self.scope_source.is_some();
     }
 
@@ -213,7 +234,10 @@ impl Workbench {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Osciloscópio").strong().color(p.ink));
             ui.separator();
-            ui.label(RichText::new("Janela").size(12.0).color(p.sub));
+            ui.label(RichText::new("Janela").size(12.0).color(p.sub))
+                .on_hover_text(
+                    "O buffer guarda até 1.500 amostras por canal; em scans muito rápidos, a janela efetiva fica limitada a esse histórico.",
+                );
             ComboBox::from_id_salt("scope-window")
                 .selected_text(format!("{:.0} s", self.scope_window_s))
                 .width(62.0)
@@ -281,8 +305,12 @@ impl Workbench {
                     ui.add(
                         egui::DragValue::new(&mut self.scope_level)
                             .speed(0.1)
-                            .max_decimals(2),
+                            .max_decimals(2)
+                            .range(-1.0e6..=1.0e6),
                     );
+                    if !self.scope_level.is_finite() {
+                        self.scope_level = 0.5;
+                    }
                 }
                 match (self.scope_source, self.scope_capture) {
                     (None, _) => {
@@ -357,7 +385,7 @@ impl Workbench {
                     .hovered_address
                     .is_some_and(|h| self.plotted.iter().any(|&a| grid::same_instance(a, h)));
                 for (i, a) in self.plotted.iter().enumerate() {
-                    if let Some(data) = self.history.get(a) {
+                    if let Some(data) = self.scope_history(*a) {
                         let points =
                             scope_points(data, left, right, a.area.kind() == DataType::Bool);
                         if points.len() < 2 {
