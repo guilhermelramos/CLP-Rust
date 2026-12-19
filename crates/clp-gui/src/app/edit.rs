@@ -105,13 +105,12 @@ impl Workbench {
                     for (page, title) in [
                         (Page::Ladder, self.look.term("Ladder")),
                         (Page::Text, self.look.term("Texto")),
+                        (Page::St, self.look.term("Texto Estruturado")),
                     ] {
                         if crate::style::tab_with(ui, self.page == page, title, accent)
                             && self.page != page
-                            && self.commit_text()
                         {
-                            self.page = page;
-                            self.source = formatted_program(&self.editor.project);
+                            self.switch_page(page);
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -332,6 +331,7 @@ impl Workbench {
                     }
                 });
             }
+            Page::St => self.st_page(ui),
         }
     }
 
@@ -561,11 +561,15 @@ impl Workbench {
         self.inspector
             .restore_tag_form(&self.editor.project, target);
         self.editor.history(undo);
+        // Undo/Redo can restore project.st from any tab; keep the ST buffer,
+        // compiler verdict and diagnostics on the restored text.
+        self.sync_st_from_project();
         self.sync_properties();
         self.refresh_profile();
         // Undo/Redo can change the wiring without changing the profile; the open
         // wiring window must show the restored addresses instead of the undone ones.
         self.wiring_edit.clone_from(&self.editor.project.wiring);
+        self.refresh_diagnostics_now();
     }
 
     /// The status bar, grid and watches all read the compiled profile. A profile change

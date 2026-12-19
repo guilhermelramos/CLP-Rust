@@ -476,6 +476,7 @@ dependencies = [
  "clp-plant",
  "clp-profiles",
  "clp-scenario",
+ "clp-st",
  "directories",
  "eframe",
  "egui_plot",

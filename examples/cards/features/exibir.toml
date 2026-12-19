@@ -43,6 +43,28 @@ common_errors = [
 ]
 
 [[cards]]
+id = "editor_texto_estruturado"
+name = "Editor Texto Estruturado (ST)"
+category = "Exibir"
+summary = "Mostra o editor de Texto Estruturado IEC 61131-3 com compilação ao editar."
+description = "Troca a área principal para a aba Texto Estruturado, onde você escreve o programa ST do projeto. O código é compilado enquanto você edita e os erros aparecem sublinhados por linha e coluna, também listados acima do editor. O programa ST roda no mesmo scan do Ladder, depois dele e na mesma imagem de E/S; use RUN e STOP como no Ladder. O texto fica salvo no campo st do arquivo .clpsim do projeto."
+inputs = [
+  { name = "Editar código ST", kind = "Ação", description = "Digite na aba Texto Estruturado ou abra Exibir > Editor Texto Estruturado (ST)." },
+  { name = "Executar", kind = "Ação", description = "Use RUN (F5) para compilar Ladder e ST juntos e iniciar a execução." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O editor destaca a sintaxe, mostra erros com linha e coluna e o CLP executa os dois programas no mesmo scan." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu e aba", description = "Menu Exibir, aba Texto Estruturado e paleta Ctrl+K." },
+]
+common_errors = [
+  "Executar em RUN com erro de compilação no ST: o CLP fica em PROGRAM e o erro aparece no editor e no log.",
+  "Escrever uma variável sem declarar nem usar uma tag existente: o compilador aponta a linha e a coluna.",
+  "Achar que o ST substitui o Ladder: os dois rodam no mesmo scan, Ladder primeiro e ST depois.",
+]
+
+[[cards]]
 id = "minimapa"
 name = "Minimapa"
 category = "Exibir"

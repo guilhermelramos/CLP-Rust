@@ -10,8 +10,12 @@ struct Issue {
     severity: Severity,
     /// 0-based rung index in the current diagram.
     rung: Option<usize>,
-    /// 1-based line in the Ladder text source.
+    /// 1-based line in the Ladder/ST text source.
     line: Option<usize>,
+    /// 1-based character column in Structured Text.
+    column: Option<u32>,
+    /// True when the diagnostic comes from the Structured Text compiler.
+    st: bool,
     message: String,
 }
 
@@ -43,6 +47,13 @@ impl DiagnosticsState {
         (self.errors, self.warnings)
     }
 
+    #[cfg(test)]
+    pub(super) fn has_st_issue_at(&self, line: usize) -> bool {
+        self.issues
+            .iter()
+            .any(|issue| issue.st && issue.line == Some(line) && issue.column.is_some())
+    }
+
     fn apply(&mut self, key: Key, issues: Vec<Issue>) {
         self.errors = issues
             .iter()
@@ -71,11 +82,51 @@ impl Workbench {
         }
     }
 
+    fn st_issues(&self) -> Vec<Issue> {
+        if self.page == Page::St && self.st_source.trim().is_empty() {
+            return Vec::new();
+        }
+        if self
+            .editor
+            .project
+            .st
+            .as_deref()
+            .is_none_or(|source| source.trim().is_empty())
+        {
+            return Vec::new();
+        }
+        match self.st_compile() {
+            Ok(compiled) => compiled
+                .warnings
+                .iter()
+                .map(|diagnostic| Issue {
+                    severity: Severity::Warning,
+                    rung: None,
+                    line: Some(diagnostic.line as usize),
+                    column: Some(diagnostic.col),
+                    st: true,
+                    message: diagnostic.msg.clone(),
+                })
+                .collect(),
+            Err(errors) => errors
+                .iter()
+                .map(|error| Issue {
+                    severity: Severity::Error,
+                    rung: None,
+                    line: Some(error.line as usize),
+                    column: Some(error.col),
+                    st: true,
+                    message: error.msg.clone(),
+                })
+                .collect(),
+        }
+    }
+
     fn compute_issues(&self) -> Vec<Issue> {
         let profile = &self.editor.project.profile;
         let tags = &self.editor.project.tags;
         let udts = &self.editor.project.udts;
-        if self.page == Page::Text {
+        let mut issues = if self.page == Page::Text {
             match Diagram::parse_for_profile(&self.source, profile) {
                 Ok(diagram) => {
                     issues_from_diagram(&diagram, profile, tags, udts, Some(&self.source))
@@ -84,18 +135,24 @@ impl Workbench {
                     severity: Severity::Error,
                     rung: None,
                     line: Some(line.max(1)),
+                    column: None,
+                    st: false,
                     message: reason,
                 }],
                 Err(error) => vec![Issue {
                     severity: Severity::Error,
                     rung: None,
                     line: None,
+                    column: None,
+                    st: false,
                     message: error.to_string(),
                 }],
             }
         } else {
             issues_from_diagram(&self.editor.project.program, profile, tags, udts, None)
-        }
+        };
+        issues.extend(self.st_issues());
+        issues
     }
 
     /// Recompute diagnostics immediately, bypassing the idle debounce, for
@@ -166,6 +223,14 @@ impl Workbench {
             return;
         };
         self.diagnostics.selected = Some(index);
+        if issue.st {
+            self.reveal(Pane::Editor);
+            if self.page != Page::St && self.commit_text() {
+                self.page = Page::St;
+                self.sync_st_from_project();
+            }
+            return;
+        }
         if self.page == Page::Text {
             let Some(line) = issue.line.or_else(|| {
                 issue
@@ -343,6 +408,8 @@ fn issue_from_diagnostic(diagnostic: LadderDiagnostic, source: Option<&str>) -> 
         severity: diagnostic.severity,
         rung: diagnostic.rung,
         line,
+        column: None,
+        st: false,
         message: diagnostic.message,
     }
 }
@@ -372,6 +439,12 @@ fn line_start_char(source: &str, line: usize) -> usize {
 
 fn location_label(issue: &Issue, text_mode: bool, look: Look) -> Option<String> {
     let line = look.term("Linha");
+    if issue.st {
+        return issue.line.map(|source_line| {
+            let column = issue.column.unwrap_or(1);
+            format!("{line} {source_line}, coluna {column}")
+        });
+    }
     let rung = |index: usize| {
         if look.industrial() {
             look.network_label(index)

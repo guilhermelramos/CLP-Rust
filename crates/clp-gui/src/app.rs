@@ -37,6 +37,7 @@ mod scenario_editor;
 #[cfg(not(target_arch = "wasm32"))]
 mod share;
 mod shortcuts;
+mod st;
 mod structured;
 mod terminals;
 mod toolbar;
@@ -52,6 +53,7 @@ use tutorial::{TutorialAnchors, TutorialStep};
 enum Page {
     Ladder,
     Text,
+    St,
 }
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 enum ExerciseTab {
@@ -142,6 +144,9 @@ pub struct Workbench {
     comment: Option<(usize, String)>,
     block: Option<BlockDialog>,
     source: String,
+    st_source: String,
+    st_diagnostics: Vec<crate::st_editor::StDiagnostic>,
+    st_diag_key: Option<(u64, u64)>,
     source_id: Option<egui::Id>,
     wiring_edit: BTreeMap<String, String>,
     wiring_open: bool,
@@ -254,7 +259,30 @@ impl Workbench {
             Err(clp_scenario::Error::Ladder(e)) => {
                 let mut draft = project.clone();
                 draft.program = Diagram::default();
-                (new_simulation(&draft)?, Some(e.to_string()))
+                let sim = match new_simulation(&draft) {
+                    Ok(sim) => sim,
+                    Err(clp_scenario::Error::St(_)) => {
+                        draft.st = None;
+                        new_simulation(&draft)?
+                    }
+                    Err(error) => return Err(error),
+                };
+                (sim, Some(e.to_string()))
+            }
+            // An invalid optional ST source keeps the editor open with diagnostics;
+            // execution waits until the text compiles.
+            Err(clp_scenario::Error::St(e)) => {
+                let mut draft = project.clone();
+                draft.st = None;
+                let sim = match new_simulation(&draft) {
+                    Ok(sim) => sim,
+                    Err(clp_scenario::Error::Ladder(_)) => {
+                        draft.program = Diagram::default();
+                        new_simulation(&draft)?
+                    }
+                    Err(error) => return Err(error),
+                };
+                (sim, Some(e))
             }
             Err(e) => return Err(e),
         };
@@ -262,6 +290,7 @@ impl Workbench {
         sim.mode(if ready { Mode::Run } else { Mode::Program })?;
         let wiring_edit = project.wiring.clone();
         let source = formatted_program(&project);
+        let st_source = project.st.clone().unwrap_or_default();
         let references = build_references(&project);
         let mut timeline = VecDeque::with_capacity(TIMELINE_CAPACITY);
         timeline.push_back(TimelineEntry {
@@ -289,6 +318,9 @@ impl Workbench {
             comment: None,
             block: None,
             source,
+            st_source,
+            st_diagnostics: Vec::new(),
+            st_diag_key: None,
             source_id: None,
             wiring_edit,
             wiring_open: false,
@@ -368,6 +400,7 @@ impl Workbench {
         };
         app.sync_brand();
         app.prepare_monitor();
+        app.refresh_st_diagnostics();
         if let Some(error) = problem {
             app.log(format!("Rascunho em PROGRAM · {error}"), true);
         } else {
@@ -788,14 +821,15 @@ impl Workbench {
     /// Whether the project program has no compilation error.
     fn program_compiles(&self) -> bool {
         let project = &self.editor.project;
-        !clp_ladder::diagnose_with_udts(
+        let ladder_ok = !clp_ladder::diagnose_with_udts(
             &project.program,
             &project.profile,
             &project.tags,
             &project.udts,
         )
         .iter()
-        .any(|d| d.severity == clp_ladder::Severity::Error)
+        .any(|d| d.severity == clp_ladder::Severity::Error);
+        ladder_ok && self.st_compile().is_ok()
     }
 
     /// Online edit is possible while the PLC runs normally: not in slow phases, pause holds a

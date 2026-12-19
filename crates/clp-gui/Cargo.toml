@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 clp-ladder.workspace = true
+clp-st.workspace = true
 clp-core.workspace = true
 clp-plant.workspace = true
 clp-profiles.workspace = true
