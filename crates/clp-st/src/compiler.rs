@@ -2007,7 +2007,7 @@ impl<'a> Compiler<'a> {
     }
 
     fn build_program(&self, labels: &[usize]) -> PResult<Program> {
-        let registry = Registry::standard();
+        let registry = Registry::standard_with_arithmetic_faults();
         let mut networks = Vec::with_capacity(self.networks.len());
         for (source, nodes) in self.networks.iter().enumerate() {
             let converted = nodes

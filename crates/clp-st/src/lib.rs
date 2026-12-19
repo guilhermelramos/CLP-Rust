@@ -42,9 +42,11 @@
 //!   `IN` condition as network continuity; `CTU`/`CTD` lower to `CTU`/`CTD`;
 //!   `R_TRIG`/`F_TRIG` become a `P`/`N` edge contact that writes the instance
 //!   `Q` storage bit.
-//! - Arithmetic errors follow the core runtime: division or modulo by zero
-//!   writes zero and sets `$DIV0`; saturation/overflow sets `$OVERFLOW`; they
-//!   do not raise a PLC fault. See `DECISIONS.md`.
+//! - Arithmetic errors abort the scan with a clear
+//!   [`clp_core::Error::Arithmetic`] message: division or modulo by zero and
+//!   overflow saturating INT/DINT or producing a non-finite REAL put the PLC
+//!   in Fault, also setting `$DIV0`/`$OVERFLOW`. Ladder keeps its flag-only
+//!   behavior. See `DECISIONS.md`.
 //!
 //! # Errors
 //!
