@@ -698,3 +698,161 @@ fn legacy_subroutines_keep_targets_with_pou_and_st() -> Result {
     assert_eq!(output(4)?, Value::Bool(true), "Ladder main runs");
     Ok(())
 }
+
+#[test]
+fn st_pou_body_runs_with_instance_db_initial_and_reset_temps() -> Result {
+    let interface = PouInterface {
+        inputs: vec![PouVar::new("IN", PouType::Bool)],
+        outputs: vec![PouVar::new("OUT", PouType::Bool)],
+        inouts: vec![],
+        locals: vec![PouVar::new("Count", PouType::Int).with_initial("2")],
+        temps: vec![PouVar::new("Scratch", PouType::Int)],
+    };
+    let body = "IF IN THEN Count := Count + 1; END_IF;\nScratch := Count;\nOUT := Scratch >= 5;";
+    let fb = Pou::function_block("StCounter", interface, PouBody::St(body.into()));
+    let mut project = Project::free("ST POU", "siemens")?;
+    project.program = "USE(U1, StCounter, I0.0, Q0.0)\nUSE(U2, StCounter, I0.1, Q0.1)".parse()?;
+    project.pous = vec![fb];
+    let mut sim = Simulation::new(&project)?;
+    let u1 = sim
+        .instance_dbs
+        .resolve("U1.Count")
+        .ok_or("missing U1.Count")?;
+    let u2 = sim
+        .instance_dbs
+        .resolve("U2.Count")
+        .ok_or("missing U2.Count")?;
+    assert_eq!(sim.plc.memory.read(u1)?, Value::Int(2));
+    sim.mode(Mode::Run)?;
+    let input = Address::new(Area::Input, 0);
+    for _ in 0..3 {
+        sim.plc.memory.set_input(input, Value::Bool(true))?;
+        sim.tick(false)?;
+    }
+    assert_eq!(sim.plc.memory.read(u1)?, Value::Int(5));
+    assert_eq!(sim.plc.memory.read(u2)?, Value::Int(2));
+    assert_eq!(
+        sim.plc.memory.read(Address::new(Area::Output, 0))?,
+        Value::Bool(true)
+    );
+    assert_eq!(
+        sim.plc.memory.read(Address::new(Area::Output, 1))?,
+        Value::Bool(false)
+    );
+    Ok(())
+}
+
+#[test]
+fn st_main_calls_user_fb_and_fc_through_host() -> Result {
+    let fb_interface = PouInterface {
+        inputs: vec![PouVar::new("IN", PouType::Bool)],
+        outputs: vec![PouVar::new("OUT", PouType::Bool)],
+        inouts: vec![],
+        locals: vec![PouVar::new("Count", PouType::Int)],
+        temps: vec![],
+    };
+    let latch = Pou::function_block(
+        "Latch",
+        fb_interface,
+        PouBody::Ladder("NO(IN) ADD(Count, 1, Count)\nGT(Count, 0) COIL(OUT)".parse()?),
+    );
+    let fc_interface = PouInterface {
+        inputs: vec![
+            PouVar::new("A", PouType::Int),
+            PouVar::new("B", PouType::Int),
+        ],
+        outputs: vec![PouVar::new("Y", PouType::Int)],
+        inouts: vec![],
+        locals: vec![],
+        temps: vec![],
+    };
+    let soma = Pou::function(
+        "Soma",
+        fc_interface,
+        PouBody::Ladder("ADD(A, B, Y)".parse()?),
+    );
+    let mut project = Project::free("ST Main", "siemens")?;
+    project.program = Diagram::default();
+    project.st = Some(
+        "\
+        VAR Inst : Latch; END_VAR
+        Inst(IN := I0.0, OUT => Q0.0);
+        Soma(A := MW0, B := 2, Y => MW1);
+        "
+        .into(),
+    );
+    project.pous = vec![latch, soma];
+    let mut sim = Simulation::new(&project)?;
+    let count = sim
+        .instance_dbs
+        .resolve("Inst.Count")
+        .ok_or("missing Inst.Count")?;
+    let mw0 = sim.profile.address("MW0")?;
+    let mw1 = sim.profile.address("MW1")?;
+    sim.mode(Mode::Run)?;
+    sim.plc.memory.write(mw0, Value::Int(10))?;
+    sim.plc
+        .memory
+        .set_input(Address::new(Area::Input, 0), Value::Bool(true))?;
+    sim.tick(false)?;
+    assert_eq!(sim.plc.memory.read(count)?, Value::Int(1));
+    assert_eq!(
+        sim.plc.memory.read(Address::new(Area::Output, 0))?,
+        Value::Bool(true)
+    );
+    assert_eq!(sim.plc.memory.read(mw1)?, Value::Int(12));
+    Ok(())
+}
+
+#[test]
+fn st_pou_body_can_call_nested_fb_instance() -> Result {
+    let inner_interface = PouInterface {
+        inputs: vec![PouVar::new("IN", PouType::Bool)],
+        outputs: vec![PouVar::new("OUT", PouType::Bool)],
+        inouts: vec![],
+        locals: vec![PouVar::new("Count", PouType::Int)],
+        temps: vec![],
+    };
+    let inner = Pou::function_block(
+        "Inner",
+        inner_interface,
+        PouBody::St("IF IN THEN Count := Count + 1; END_IF;\nOUT := Count >= 2;".into()),
+    );
+    let outer_interface = PouInterface {
+        inputs: vec![PouVar::new("IN", PouType::Bool)],
+        outputs: vec![PouVar::new("OUT", PouType::Bool)],
+        inouts: vec![],
+        locals: vec![PouVar::new("Child", PouType::Named("Inner".into()))],
+        temps: vec![],
+    };
+    let outer = Pou::function_block(
+        "Outer",
+        outer_interface,
+        PouBody::St("Child(IN := IN, OUT => OUT);".into()),
+    );
+    let mut project = Project::free("Nested ST", "siemens")?;
+    project.program = "USE(U1, Outer, I0.0, Q0.0)".parse()?;
+    project.pous = vec![inner, outer];
+    let mut sim = Simulation::new(&project)?;
+    let count = sim
+        .instance_dbs
+        .resolve("U1.Child.Count")
+        .ok_or("missing U1.Child.Count")?;
+    sim.mode(Mode::Run)?;
+    let input = Address::new(Area::Input, 0);
+    sim.plc.memory.set_input(input, Value::Bool(true))?;
+    sim.tick(false)?;
+    assert_eq!(sim.plc.memory.read(count)?, Value::Int(1));
+    assert_eq!(
+        sim.plc.memory.read(Address::new(Area::Output, 0))?,
+        Value::Bool(false)
+    );
+    sim.plc.memory.set_input(input, Value::Bool(true))?;
+    sim.tick(false)?;
+    assert_eq!(sim.plc.memory.read(count)?, Value::Int(2));
+    assert_eq!(
+        sim.plc.memory.read(Address::new(Area::Output, 0))?,
+        Value::Bool(true)
+    );
+    Ok(())
+}
