@@ -183,12 +183,12 @@ value = false
 at_ms = 1000
 action = "set"
 target = "stop"
-value = false
+value = true
 [[requirements.events]]
 at_ms = 1250
 action = "set"
 target = "stop"
-value = true
+value = false
 [[requirements.events]]
 at_ms = 3000
 action = "set"

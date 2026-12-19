@@ -70,7 +70,7 @@ impl Scene<'_> {
     fn mushroom(&self, x: f32, y: f32) {
         let k = self.ease(
             "estop",
-            if self.held_control("estop") { 0.0 } else { 1.0 },
+            if self.held_control("estop") { 1.0 } else { 0.0 },
             0.14,
         );
         self.dot(x, y, 29.0, INK);
@@ -205,7 +205,7 @@ mod tests {
         let mut sim = Simulation::new(&lesson.project()?)?;
         sim.mode(Mode::Run)?;
         let quiet = shapes(&sim);
-        sim.plant.set_control("estop", Value::Bool(false))?;
+        sim.plant.set_control("estop", Value::Bool(true))?;
         for _ in 0..50 {
             sim.tick(false)?;
         }

@@ -26,7 +26,7 @@ Quando você escolhe **Painel de E/S livre**, a aba **Planta** exibe uma bancada
 
 | Dispositivo | Direção | Sinais e comportamento |
 | --- | --- | --- |
-| **Botão NA / NF** | Entrada digital | Momentâneo (segura enquanto pressionado, com pulso mínimo de 120 ms) ou com retenção. O botão NF repousa em `true` e abre ao clicar, portanto é lido no Ladder como contato `NO` (examinar se fechado), como em campo. |
+| **Botão NA / NF** | Entrada digital | Momentâneo (segura enquanto pressionado, com pulso mínimo de 120 ms) ou com retenção. O sinal do botão NF repousa em `true` e abre ao clicar, portanto é lido no Ladder como contato `NO` (examinar se fechado), como em campo. |
 | **Chave** | Entrada digital | Alterna ligado/desligado a cada clique. |
 | **Seletora** | Entradas digitais | De 2 a 6 posições (`nome_1`..`nome_n`), com exatamente um contato fechado por vez. |
 | **Potenciômetro** | Entrada analógica (`AI`) | Controle deslizante contínuo em `REAL`. |
@@ -144,6 +144,8 @@ cargo run -p clp-cli -- challenge partida_direta --profile slc --program solucao
 ## Bornes 24 V e intertravamento por hardware
 
 Cada planta do `clp-plant` passa por uma régua de bornes 24 V entre o processo e o CLP. A régua tem fonte `+24 V` e retorno `0 V`; cada entrada tem um dispositivo de campo com contato físico NA ou NF (botoeira pulsante, emergência com trava NF, seletora, fim de curso, sensor PNP ou NPN, contato auxiliar de contator ou relé térmico). Cada saída energiza uma bobina, sinaleiro, buzina, solenoide ou atuador analógico.
+
+Nas entradas de contato, o valor de comando da planta é a posição do dispositivo (repouso/acionado); a régua converte essa posição no estado elétrico conforme o contato físico. Um contato NF em repouso fecha e energiza o borne com 24 V e, acionado, abre e cai a 0 V. Trocar o contato NA/NF com `Engine::configure_terminal` inverte o campo na mesma posição do dispositivo.
 
 As falhas de borne podem ser injetadas por `Engine::inject_terminal` ou pelo cenário com os nomes `open_circuit` (fio rompido, também aceito como `broken_wire`), `short_to_24v` e `stuck_sensor` (também aceito como `frozen`); `normal` limpa a falha. Elas reaproveitam o sistema de falhas existente (`Fault::ShortTo24V` foi adicionado sem mudar os nomes antigos). Em particular, a emergência NF fica em 24 V em repouso e o Ladder usa contato **NA**; romper o fio do borne derruba a entrada e desliga o motor com segurança. O cenário [`examples/scenarios/bornes_emergencia.toml`](../examples/scenarios/bornes_emergencia.toml) exercita esse caminho.
 

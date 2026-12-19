@@ -122,12 +122,12 @@ value = false
 at_ms = 4000
 action = "set"
 target = "stop"
-value = false
+value = true
 [[requirements.events]]
 at_ms = 4250
 action = "set"
 target = "stop"
-value = true
+value = false
 [[requirements.assertions]]
 kind = "at"
 at_ms = 3800
@@ -159,12 +159,12 @@ value = false
 at_ms = 4000
 action = "set"
 target = "stop"
-value = false
+value = true
 [[requirements.events]]
 at_ms = 4250
 action = "set"
 target = "stop"
-value = true
+value = false
 [[requirements.events]]
 at_ms = 5000
 action = "set"

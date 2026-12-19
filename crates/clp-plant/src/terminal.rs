@@ -301,8 +301,10 @@ fn device_for(port: &Port) -> FieldDevice {
 
 fn contact_for(port: &Port) -> ContactForm {
     match port.direction {
+        // Only the emergency stop is a normally closed field contact. A maintained command
+        // that powers up at 1 (`permit`, `automatic`) is a switch already operated at rest.
         Direction::Control => {
-            if port.name == "estop" || port.initial == Value::Bool(true) {
+            if port.name == "estop" {
                 ContactForm::NormallyClosed
             } else {
                 ContactForm::NormallyOpen
@@ -331,15 +333,12 @@ fn panel_specs(panel: &IoPanel) -> BTreeMap<String, (FieldDevice, ContactForm)> 
                 );
             }
             IoKind::Selector { positions } => {
+                // One contact per position: the contact closes in the selected position. The
+                // first position starts operated (closed), so its signal rests at 1.
                 for n in 1..=positions {
-                    let contact = if n == 1 {
-                        ContactForm::NormallyClosed
-                    } else {
-                        ContactForm::NormallyOpen
-                    };
                     map.insert(
                         format!("{}_{n}", element.name),
-                        (FieldDevice::Selector, contact),
+                        (FieldDevice::Selector, ContactForm::NormallyOpen),
                     );
                 }
             }

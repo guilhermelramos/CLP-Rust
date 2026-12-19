@@ -234,7 +234,7 @@ fn panel_horn_blinks_only_while_the_emergency_is_latched() -> Result<(), Error> 
         sim.tick(false)?;
         assert!(!horn(&sim), "silent while the mushroom is released");
     }
-    sim.plant.set_control("estop", Value::Bool(false))?;
+    sim.plant.set_control("estop", Value::Bool(true))?;
     for _ in 0..100 {
         sim.tick(false)?;
         if horn(&sim) {
@@ -244,7 +244,7 @@ fn panel_horn_blinks_only_while_the_emergency_is_latched() -> Result<(), Error> 
         }
     }
     assert!(high && low, "the horn must blink");
-    sim.plant.set_control("estop", Value::Bool(true))?;
+    sim.plant.set_control("estop", Value::Bool(false))?;
     for _ in 0..5 {
         sim.tick(false)?;
     }

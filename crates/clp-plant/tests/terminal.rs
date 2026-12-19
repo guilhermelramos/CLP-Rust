@@ -14,6 +14,13 @@ fn view<'a>(
         .ok_or_else(|| clp_plant::Error::Port(port.into()))
 }
 
+fn terminal(e: &Engine, port: &str) -> Result<clp_plant::TerminalView, clp_plant::Error> {
+    e.terminal_state()
+        .terminal(port)
+        .cloned()
+        .ok_or_else(|| clp_plant::Error::Port(port.into()))
+}
+
 #[test]
 fn catalog_plants_are_wired_to_the_terminal_strip() -> Result<(), clp_plant::Error> {
     for id in ["motor", "panel", "traffic", "tank", "conveyor"] {
@@ -56,15 +63,26 @@ fn catalog_plants_are_wired_to_the_terminal_strip() -> Result<(), clp_plant::Err
 #[test]
 fn emergency_contact_and_wire_faults_change_terminal_voltage() -> Result<(), clp_plant::Error> {
     let mut e = engine("panel")?;
-    e.set_control("estop", Bool(false))?;
+    // Released: the NC emergency contact rests closed and the terminal is energized.
+    assert_eq!(e.signal("estop")?, Bool(true));
+    let rest = e.terminal_state();
+    let estop = view(&rest, "estop")?;
+    assert_eq!(estop.voltage, 24.0);
+    assert!(estop.energized && estop.contact_closed);
+
+    // Latching the mushroom operates the NC contact: it opens and the input drops to 0 V.
+    e.set_control("estop", Bool(true))?;
     let pressed = e.terminal_state();
     let estop = view(&pressed, "estop")?;
     assert_eq!(estop.voltage, 0.0);
     assert!(!estop.energized && !estop.contact_closed);
     assert_eq!(e.signal("estop")?, Bool(false));
 
-    e.set_control("estop", Bool(true))?;
+    // Releasing closes the contact again.
+    e.set_control("estop", Bool(false))?;
     assert_eq!(e.signal("estop")?, Bool(true));
+
+    // Broken wire on a closed NC contact: physical contact remains closed, input drops to 0.
     e.inject_terminal("estop", TerminalFault::OpenCircuit)?;
     assert_eq!(e.signal("estop")?, Bool(false));
     assert_eq!(e.terminal_fault("estop")?, TerminalFault::OpenCircuit);
@@ -78,7 +96,9 @@ fn emergency_contact_and_wire_faults_change_terminal_voltage() -> Result<(), clp
     );
     assert_eq!(estop.fault, Some(Fault::BrokenWire));
 
-    e.set_control("estop", Bool(false))?;
+    // Short to 24 V while the contact is open: terminal reads 1, contact stays open.
+    e.inject_terminal("estop", TerminalFault::Normal)?;
+    e.set_control("estop", Bool(true))?;
     e.inject_terminal("estop", TerminalFault::ShortTo24V)?;
     assert_eq!(e.signal("estop")?, Bool(true));
     let shorted = e.terminal_state();
@@ -95,6 +115,198 @@ fn emergency_contact_and_wire_faults_change_terminal_voltage() -> Result<(), clp
     let estop = view(&clear, "estop")?;
     assert_eq!(estop.voltage, 0.0);
     assert_eq!(estop.fault, None);
+    Ok(())
+}
+
+#[test]
+fn pushbutton_contact_form_inverts_the_field_for_the_same_position() -> Result<(), clp_plant::Error>
+{
+    let mut e = engine("panel")?;
+    // NA at rest: contact open, 0 V, the PLC reads 0.
+    let start = terminal(&e, "start")?;
+    assert_eq!(start.device, FieldDevice::PushButton);
+    assert_eq!(start.contact, ContactForm::NormallyOpen);
+    assert_eq!(start.voltage, 0.0);
+    assert!(!start.energized && !start.contact_closed);
+    assert_eq!(e.signal("start")?, Bool(false));
+
+    // NA pressed: contact closes, 24 V, the PLC reads 1.
+    e.set_control("start", Bool(true))?;
+    let start = terminal(&e, "start")?;
+    assert_eq!(start.voltage, 24.0);
+    assert!(start.energized && start.contact_closed);
+    assert_eq!(e.signal("start")?, Bool(true));
+    e.set_control("start", Bool(false))?;
+
+    // Changing only the physical contact to NF flips the field at the same rest position:
+    // the NC contact is closed and energizes the terminal at 24 V.
+    e.configure_terminal(
+        "start",
+        FieldDevice::PushButton,
+        ContactForm::NormallyClosed,
+    )?;
+    let start = terminal(&e, "start")?;
+    assert_eq!(start.contact, ContactForm::NormallyClosed);
+    assert_eq!(start.voltage, 24.0);
+    assert!(start.energized && start.contact_closed);
+    assert_eq!(e.signal("start")?, Bool(true));
+
+    // NF pressed: the NC contact opens and the terminal drops to 0 V.
+    e.set_control("start", Bool(true))?;
+    let start = terminal(&e, "start")?;
+    assert_eq!(start.voltage, 0.0);
+    assert!(!start.energized && !start.contact_closed);
+    assert_eq!(e.signal("start")?, Bool(false));
+
+    // Back to NA, the pressed position closes the contact again.
+    e.configure_terminal("start", FieldDevice::PushButton, ContactForm::NormallyOpen)?;
+    let start = terminal(&e, "start")?;
+    assert_eq!(start.voltage, 24.0);
+    assert!(start.energized && start.contact_closed);
+    assert_eq!(e.signal("start")?, Bool(true));
+    Ok(())
+}
+
+#[test]
+fn emergency_stop_contact_form_also_follows_the_field() -> Result<(), clp_plant::Error> {
+    let mut e = engine("panel")?;
+    let rest = terminal(&e, "estop")?;
+    assert_eq!(rest.device, FieldDevice::EmergencyStop);
+    assert_eq!(rest.contact, ContactForm::NormallyClosed);
+    assert_eq!(rest.voltage, 24.0);
+    assert!(rest.energized && rest.contact_closed);
+
+    // The same rest position with an NA contact is open and at 0 V.
+    e.configure_terminal(
+        "estop",
+        FieldDevice::EmergencyStop,
+        ContactForm::NormallyOpen,
+    )?;
+    let rest = terminal(&e, "estop")?;
+    assert_eq!(rest.contact, ContactForm::NormallyOpen);
+    assert_eq!(rest.voltage, 0.0);
+    assert!(!rest.energized && !rest.contact_closed);
+    assert_eq!(e.signal("estop")?, Bool(false));
+
+    // Actuating the NA contact closes it at 24 V.
+    e.set_control("estop", Bool(true))?;
+    let pressed = terminal(&e, "estop")?;
+    assert_eq!(pressed.voltage, 24.0);
+    assert!(pressed.energized && pressed.contact_closed);
+    assert_eq!(e.signal("estop")?, Bool(true));
+    Ok(())
+}
+
+#[test]
+fn pnp_and_npn_sensors_follow_contact_form_at_rest_and_when_detected()
+-> Result<(), clp_plant::Error> {
+    for (device, contact, rest_on, detected_on) in [
+        (
+            FieldDevice::PnpSensor,
+            ContactForm::NormallyOpen,
+            false,
+            true,
+        ),
+        (
+            FieldDevice::PnpSensor,
+            ContactForm::NormallyClosed,
+            true,
+            false,
+        ),
+        (
+            FieldDevice::NpnSensor,
+            ContactForm::NormallyOpen,
+            true,
+            false,
+        ),
+        (
+            FieldDevice::NpnSensor,
+            ContactForm::NormallyClosed,
+            false,
+            true,
+        ),
+    ] {
+        let mut e = engine("tank")?;
+        e.configure_terminal("high", device, contact)?;
+        let rest = terminal(&e, "high")?;
+        assert_eq!(rest.device, device);
+        assert_eq!(rest.contact, contact);
+        assert_eq!(rest.voltage, if rest_on { 24.0 } else { 0.0 });
+        assert_eq!(rest.energized, rest_on);
+        assert_eq!(e.signal("high")?, Bool(rest_on));
+
+        // Fill the tank until the high level sensor reports a detection.
+        let pump = Signals::from([("pump".into(), Bool(true))]);
+        while e.signal("high")? != Bool(detected_on) && e.time_ms < 30_000 {
+            e.drive(&pump)?;
+            e.step()?;
+        }
+        assert_eq!(
+            e.signal("high")?,
+            Bool(detected_on),
+            "{device:?}/{contact:?}"
+        );
+        let detected = terminal(&e, "high")?;
+        assert_eq!(detected.contact, contact);
+        assert_eq!(
+            detected.voltage,
+            if detected_on { 24.0 } else { 0.0 },
+            "{device:?}/{contact:?}"
+        );
+        assert_eq!(detected.energized, detected_on, "{device:?}/{contact:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn normally_closed_inputs_keep_faults_and_interlocks_correct() -> Result<(), clp_plant::Error> {
+    let mut e = engine("panel")?;
+    e.configure_terminal(
+        "start",
+        FieldDevice::PushButton,
+        ContactForm::NormallyClosed,
+    )?;
+    // Rest: NC start is closed and at 24 V. An open circuit drops the input while the
+    // physical contact remains closed.
+    assert_eq!(e.signal("start")?, Bool(true));
+    e.inject_terminal("start", TerminalFault::OpenCircuit)?;
+    assert_eq!(e.signal("start")?, Bool(false));
+    let broken = terminal(&e, "start")?;
+    assert_eq!(broken.voltage, 0.0);
+    assert!(!broken.energized);
+    assert!(broken.contact_closed);
+    assert_eq!(broken.fault, Some(Fault::BrokenWire));
+
+    e.inject_terminal("start", TerminalFault::Normal)?;
+    assert_eq!(e.signal("start")?, Bool(true));
+    e.set_control("start", Bool(true))?;
+    // Short to 24 V bypasses the open NC contact and reads 1.
+    e.inject_terminal("start", TerminalFault::ShortTo24V)?;
+    assert_eq!(e.signal("start")?, Bool(true));
+    let shorted = terminal(&e, "start")?;
+    assert_eq!(shorted.voltage, 24.0);
+    assert!(shorted.energized);
+    assert!(!shorted.contact_closed);
+    assert_eq!(shorted.fault, Some(Fault::ShortTo24V));
+
+    let mut e = engine("star_delta")?;
+    e.configure_terminal(
+        "start",
+        FieldDevice::PushButton,
+        ContactForm::NormallyClosed,
+    )?;
+    e.add_interlock("star", "delta")?;
+    let commands = Signals::from([("delta".into(), Bool(true))]);
+    e.drive(&commands)?;
+    assert_eq!(e.signal("start")?, Bool(true), "NC start rests at 24 V");
+    assert_eq!(e.signal("delta")?, Bool(true));
+    assert_eq!(e.signal("star")?, Bool(false));
+    let state = e.terminal_state();
+    let star = view(&state, "star")?;
+    let delta = view(&state, "delta")?;
+    assert!(star.interlock_blocked);
+    assert_eq!(star.voltage, 0.0);
+    assert!(delta.energized);
     Ok(())
 }
 
