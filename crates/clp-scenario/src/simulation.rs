@@ -156,12 +156,13 @@ fn compile_pou_programs(project: &Project, profile: &Profile) -> Result<Compiled
         .filter(|source| !source.trim().is_empty())
     {
         let reserved = compiler.reserved_addresses();
-        let compiled_st = clp_st::compile_with_reservations(
+        let compiled_st = clp_st::compile_with_host(
             source,
             profile,
             &project.tags,
             &project.udts,
             &reserved,
+            &mut compiler,
         )
         .map_err(|errors| st_error(&errors))?;
         compiler.append_st_main(
@@ -178,11 +179,31 @@ fn compile_pou_programs(project: &Project, profile: &Profile) -> Result<Compiled
     while let Some(job) = compiler.next_job() {
         match &job.body {
             PouBody::Ladder(_) => compiler.compile_ladder_job(&job)?,
-            PouBody::St(_) => {
-                return Err(Error::St(format!(
-                    "Corpo Structured Text da POU '{}' ainda depende do contexto de POU no clp-st",
-                    job.pou_name
-                )));
+            PouBody::St(source) => {
+                let reserved = compiler.reserved_addresses();
+                let compiled_st = compiler.with_body_scope(&job, |host| {
+                    clp_st::compile_pou_body_with_host(
+                        source,
+                        &job.interface,
+                        &job.bindings,
+                        profile,
+                        &project.tags,
+                        &project.udts,
+                        &reserved,
+                        host,
+                    )
+                });
+                let compiled_st = compiled_st.map_err(|errors| st_error(&errors))?;
+                compiler.add_st_job(
+                    &job,
+                    compiled_st.program,
+                    compiled_st.addresses,
+                    compiled_st
+                        .warnings
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect(),
+                )?;
             }
         }
     }
