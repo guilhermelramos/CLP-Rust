@@ -34,4 +34,11 @@ impl Instruction for Branch {
             other => other,
         };
     }
+    fn remap_targets(&mut self, map: &mut dyn FnMut(usize) -> usize) {
+        self.0 = match self.0 {
+            Flow::Jump(target) => Flow::Jump(map(target)),
+            Flow::Call(target) => Flow::Call(map(target)),
+            other => other,
+        };
+    }
 }

@@ -1,7 +1,9 @@
 use super::{Action, Error, Event, Project, Result, parse_initial_value};
-use clp_core::{Address, Area, Mode, Outcome, Plc, ProcessImage, Value};
+use clp_core::{Address, Area, Layout, Mode, Outcome, Plc, ProcessImage, Value};
+use clp_ladder::pou::{InstanceDbs, PouBody};
 use clp_ladder::{
-    InternalInstances, Tags, compile_with_udts, resolve_typed, resolve_typed_with_index,
+    InternalInstances, PouCompiler, Tags, compile_with_udts, resolve_typed,
+    resolve_typed_with_index,
 };
 use clp_plant::{
     Direction, Engine, Fault, Interlock, IoKind, IoPanel, Signals, TerminalFault, Variation,
@@ -25,6 +27,8 @@ pub struct Simulation {
     pub udts: clp_ladder::UdtDefs,
     /// Hidden timers and counters owned by each used FB instance (`U1.T1`, `U1.C0`).
     pub internal_instances: InternalInstances,
+    /// Instance DB metadata and field labels of user FB calls.
+    pub instance_dbs: InstanceDbs,
     /// Address bound to each Structured Text declaration, when the project has ST.
     pub st_bindings: BTreeMap<String, Address>,
     pub used: BTreeSet<Address>,
@@ -75,7 +79,9 @@ impl Blueprint {
 
 struct CompiledPrograms {
     program: clp_core::Program,
+    layout: Layout,
     internal_instances: InternalInstances,
+    instance_dbs: InstanceDbs,
     addresses: BTreeSet<Address>,
     st_bindings: BTreeMap<String, Address>,
     warnings: Vec<String>,
@@ -96,6 +102,9 @@ fn st_error(diagnostics: &[clp_st::Diagnostic]) -> Error {
 /// Ladder subroutines out of the main path. ST automatic allocation skips
 /// every address already used by Ladder.
 fn compile_programs(project: &Project, profile: &Profile) -> Result<CompiledPrograms> {
+    if !project.pous.is_empty() {
+        return compile_pou_programs(project, profile);
+    }
     let ladder = compile_with_udts(&project.program, profile, &project.tags, &project.udts)?;
     let mut program = ladder.program;
     let mut addresses = ladder.addresses;
@@ -129,10 +138,63 @@ fn compile_programs(project: &Project, profile: &Profile) -> Result<CompiledProg
     }
     Ok(CompiledPrograms {
         program,
+        layout: profile.memory.clone(),
         internal_instances,
+        instance_dbs: InstanceDbs::default(),
         addresses,
         st_bindings,
         warnings,
+    })
+}
+
+fn compile_pou_programs(project: &Project, profile: &Profile) -> Result<CompiledPrograms> {
+    let mut compiler = PouCompiler::new(profile, &project.tags, &project.udts, &project.pous)?;
+    compiler.compile_main_ladder(&project.program)?;
+    if let Some(source) = project
+        .st
+        .as_deref()
+        .filter(|source| !source.trim().is_empty())
+    {
+        let reserved = compiler.reserved_addresses();
+        let compiled_st = clp_st::compile_with_reservations(
+            source,
+            profile,
+            &project.tags,
+            &project.udts,
+            &reserved,
+        )
+        .map_err(|errors| st_error(&errors))?;
+        compiler.append_st_main(
+            compiled_st.program,
+            compiled_st.addresses,
+            compiled_st.bindings,
+            compiled_st
+                .warnings
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+        )?;
+    }
+    while let Some(job) = compiler.next_job() {
+        match &job.body {
+            PouBody::Ladder(_) => compiler.compile_ladder_job(&job)?,
+            PouBody::St(_) => {
+                return Err(Error::St(format!(
+                    "Corpo Structured Text da POU '{}' ainda depende do contexto de POU no clp-st",
+                    job.pou_name
+                )));
+            }
+        }
+    }
+    let linked = compiler.finish()?;
+    Ok(CompiledPrograms {
+        program: linked.program,
+        layout: linked.layout,
+        internal_instances: linked.internal_instances,
+        instance_dbs: linked.instance_dbs,
+        addresses: linked.addresses,
+        st_bindings: linked.st_bindings,
+        warnings: linked.warnings,
     })
 }
 
@@ -152,12 +214,14 @@ impl Simulation {
         let compiled = compile_programs(project, profile)?;
         let CompiledPrograms {
             program,
+            layout,
             internal_instances,
+            instance_dbs,
             addresses: compiled_addresses,
             st_bindings,
             warnings: compiled_warnings,
         } = compiled;
-        let mut plc = Plc::new(&profile.memory, program, profile.timing(scenario.scan_ms))?;
+        let mut plc = Plc::new(&layout, program, profile.timing(scenario.scan_ms))?;
         let mut used = compiled_addresses;
         let mut occupied = BTreeSet::new();
         let mut links = BTreeMap::new();
@@ -195,14 +259,26 @@ impl Simulation {
         }
         let mut retained = BTreeSet::new();
         for token in &scenario.retain {
-            let address = if let Some(address) = internal_instances.resolve(token) {
-                address
+            let mut targets = Vec::new();
+            if let Some(address) = internal_instances.resolve(token) {
+                targets.push(address);
+            } else if let Some(address) = instance_dbs.resolve(token) {
+                targets.push(address);
+            } else if let Some(instance) = instance_dbs.resolve_instance(token) {
+                targets.extend(instance.fields.values().map(|field| field.address));
+                for label in instance.timers.iter().chain(instance.counters.iter()) {
+                    if let Some(address) = internal_instances.resolve(label) {
+                        targets.push(address);
+                    }
+                }
             } else {
-                resolve_typed(profile, &project.tags, &project.udts, token)?
-            };
-            plc.memory.retain(address, true)?;
-            retained.insert(address);
-            used.insert(address);
+                targets.push(resolve_typed(profile, &project.tags, &project.udts, token)?);
+            }
+            for address in targets {
+                plc.memory.retain(address, true)?;
+                retained.insert(address);
+                used.insert(address);
+            }
         }
         let mut initials = Vec::new();
         for (name, meta) in &project.tag_meta {
@@ -231,6 +307,15 @@ impl Simulation {
             initials.push((address, value));
             used.insert(address);
         }
+        for field in instance_dbs.fields() {
+            if !initials
+                .iter()
+                .any(|(address, _)| *address == field.address)
+            {
+                initials.push((field.address, field.initial));
+            }
+            used.insert(field.address);
+        }
         let state = plant.state();
         let commands = plant.applied().clone();
         let mut sim = Self {
@@ -248,6 +333,7 @@ impl Simulation {
             tags: project.tags.clone(),
             udts: project.udts.clone(),
             internal_instances,
+            instance_dbs,
             st_bindings,
             warnings: compiled_warnings,
             now_ms: 0,
@@ -308,6 +394,9 @@ impl Simulation {
         if let Some(address) = self.internal_instances.resolve(name) {
             return Ok(Variable::Address(address));
         }
+        if let Some(address) = self.instance_dbs.resolve(name) {
+            return Ok(Variable::Address(address));
+        }
         if let Some(&address) = self.st_bindings.get(name) {
             return Ok(Variable::Address(address));
         }
@@ -320,10 +409,12 @@ impl Simulation {
         )?))
     }
 
-    /// Readable label for monitoring: internal FB instances (`U1.T1`) or the profile address.
+    /// Readable label for monitoring: internal FB instances (`U1.T1`), instance
+    /// DB fields (`DB1.DBX0.0` on Siemens, `U1.Count` elsewhere) or the profile address.
     pub fn label(&self, address: Address) -> String {
         self.internal_instances
             .label(address)
+            .or_else(|| self.instance_dbs.label(address, &self.profile))
             .unwrap_or_else(|| self.profile.format(address))
     }
 
@@ -413,6 +504,7 @@ impl Simulation {
         let compiled = compile_programs(project, &self.profile)?;
         self.plc.hot_swap(compiled.program)?;
         self.internal_instances = compiled.internal_instances;
+        self.instance_dbs = compiled.instance_dbs;
         self.st_bindings = compiled.st_bindings;
         self.warnings = compiled.warnings;
         self.tags = project.tags.clone();
@@ -539,6 +631,8 @@ impl Simulation {
         if let Some(a) = self.links.get(token) {
             Ok(*a)
         } else if let Some(a) = self.internal_instances.resolve(token) {
+            Ok(a)
+        } else if let Some(a) = self.instance_dbs.resolve(token) {
             Ok(a)
         } else {
             Ok(resolve_typed(&self.profile, &self.tags, &self.udts, token)?)

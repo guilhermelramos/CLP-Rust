@@ -1,6 +1,7 @@
 //! Translate by area and index, never by textual substitution of prefixes.
 use crate::{Action, Error, Project, Result, Simulation, assertions::Expr};
 use clp_ladder::Element;
+use clp_ladder::pou::PouBody;
 use clp_profiles::{Profile, Syntax};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -122,6 +123,14 @@ impl Project {
             }
             mapping.elements(&mut rung.elements, &pins)?;
         }
+        for pou in &mut next.pous {
+            if let PouBody::Ladder(diagram) = &mut pou.body {
+                let pins = BTreeSet::new();
+                for rung in &mut diagram.rungs {
+                    mapping.elements(&mut rung.elements, &pins)?;
+                }
+            }
+        }
         let old_symbols = clp_ladder::symbols(&self.profile, &self.tags, &self.udts)?;
         for (name, value) in &mut next.tags {
             if let Some(decl) = old_symbols.arrays.get(name) {
@@ -204,6 +213,9 @@ impl Project {
     pub fn rename_tag(&mut self, old: &str, new: &str) -> Result<()> {
         let mut next = self.clone();
         clp_ladder::rename_tag(&mut next.program, &mut next.tags, &self.profile, old, new)?;
+        for pou in &mut next.pous {
+            clp_ladder::rename_pou_tag(pou, old, new, &self.profile);
+        }
         next.tag_meta = self
             .tag_meta
             .iter()

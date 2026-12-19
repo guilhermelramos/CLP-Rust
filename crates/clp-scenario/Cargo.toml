@@ -28,5 +28,6 @@ tokio-modbus = { version = "0.16.1", default-features = false, features = ["tcp-
 
 [dev-dependencies]
 roxmltree = "0.21"
+proptest = { version = "1.11", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["rt", "net", "macros", "time", "sync"] }
 tokio-modbus = { version = "0.16.1", default-features = false, features = ["tcp-server"] }
