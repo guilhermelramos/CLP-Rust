@@ -1167,7 +1167,7 @@ impl Workbench {
                     let save = ui
                         .add(button(
                             if platform::DOWNLOADS {
-                                "Baixar .ron"
+                                "Baixar .clpsim"
                             } else {
                                 "Salvar"
                             },

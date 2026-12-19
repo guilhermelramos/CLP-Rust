@@ -344,7 +344,7 @@ impl Workbench {
         }
         ui.separator();
         let save_label = if platform::DOWNLOADS {
-            "Baixar projeto .ron"
+            "Baixar projeto .clpsim"
         } else {
             "Salvar projeto"
         };

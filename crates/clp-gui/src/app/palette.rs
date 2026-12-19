@@ -578,7 +578,7 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
             "Arquivo",
             "Abrir projeto ou cenário…",
             "Ctrl+O",
-            "abrir arquivo ron toml",
+            "abrir arquivo clpsim ron toml",
             CommandAction::Open,
         ),
         item(

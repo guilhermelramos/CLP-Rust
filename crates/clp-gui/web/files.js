@@ -2,7 +2,10 @@ export function pick(extension) {
     return new Promise((resolve, reject) => {
         const input = document.createElement("input");
         input.type = "file";
-        input.accept = "." + extension;
+        input.accept = extension
+            .split(",")
+            .map((ext) => "." + ext.trim())
+            .join(",");
         input.oncancel = () => resolve(null);
         input.onchange = async () => {
             const file = input.files[0];
