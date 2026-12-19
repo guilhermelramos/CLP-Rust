@@ -129,7 +129,20 @@ impl Workbench {
                     self.io_rows(ui, false);
                 }
                 Pane::Io => {
-                    ui.label(label(self.look.pane_title(Pane::Io), 16.0, p.ink));
+                    ui.horizontal(|ui| {
+                        ui.label(label(self.look.pane_title(Pane::Io), 16.0, p.ink));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui
+                                .small_button("Bornes 24 V")
+                                .on_hover_text(
+                                    "Abre a régua de bornes 24 V com LEDs, contatos NA/NF e falhas por borne",
+                                )
+                                .clicked()
+                            {
+                                self.reveal(Pane::Terminals);
+                            }
+                        });
+                    });
                     // The pulse buttons live in the Planta panel; here the held controls (switches and sliders) stay.
                     self.io_rows(ui, true);
                     ui.collapsing("Outras entradas", |ui| {

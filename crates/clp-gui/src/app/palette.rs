@@ -513,6 +513,13 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
         ),
         item(
             "Visão",
+            "Painel: Bornes 24 V",
+            "",
+            "bornes 24 v regua terminal borne fio rompido curto sensor travado contato nafn entrada saida",
+            CommandAction::Panel(Pane::Terminals),
+        ),
+        item(
+            "Visão",
             "Restaurar layout padrão dos painéis",
             "",
             "layout paineis restaurar padrao resetar docas",

@@ -138,6 +138,14 @@ Passar o mouse num dispositivo acende a mesma tag no Ladder e nas outras vistas.
 ![Diagrama de comando equivalente ao Ladder (escuro)](images/eletrica-comando-escuro.png)
 ![Circuito de força da partida estrela-triângulo (claro)](images/eletrica-forca-claro.png)
 
+## Bornes 24 V
+
+O painel **Bornes 24 V** mostra a régua entre a planta e o CLP a partir do estado elétrico da planta (`Engine::terminal_state()`). Abra por **Exibir → Painéis → Bornes 24 V**, pelo botão **Bornes 24 V** do painel E/S ou por `Ctrl+K` (*Painel: Bornes 24 V*). Como a Visão elétrica, o painel nasce oculto e é acoplável.
+
+No topo, a faixa do barramento **+24 V** acende em âmbar quando a fonte está energizada e mostra a tensão da fonte; no rodapé fica o **retorno 0 V**. Entre as duas ficam os cartões das **entradas** e das **saídas** ligadas à planta. Cada cartão traz o LED do fio energizado, o nome e o endereço do CLP, o dispositivo de campo (botoeira, emergência com trava, seletor, sensor PNP/NPN, fim de curso, relé térmico, bobina, sinaleiro, buzina, solenoide ou atuador analógico), o contato físico **NA/NF** com o estado aberto/fechado, a tensão e, quando houver, a falha ativa e o aviso **Intertravamento aberto** (o contato NF físico em série impede a bobina de energizar mesmo com o CLP comandando).
+
+Nas entradas, os botões **NA** e **NF** mudam o contato físico do borne; em sensores PNP/NPN isso inverte a leitura do campo no próximo scan. O menu **Falha do borne** injeta **Fio rompido**, **Curto a 24 V** ou **Sensor travado** nas entradas (nas saídas, **Fio rompido** e **Curto a 24 V**); **Normal** retira a falha. Cada injeção ou retirada entra no painel **Eventos** e a falha ativa aparece em vermelho no cartão e na barra de estado. Durante o **Caça-falhas**, o painel mostra apenas o aviso de que a falha oculta está protegida, como o painel Falhas.
+
 ## Modo da interface: Educativo ou Industrial
 
 A primeira vez que o app abre ele pergunta como você quer começar; a escolha fica guardada e muda a qualquer hora em **Exibir → Modo da interface** ou por `Ctrl+K` (*Modo Educativo*, *Modo Industrial*). Os dois modos têm os mesmos comandos, painéis, atalhos e programas; muda só o quanto a tela explica.

@@ -87,6 +87,7 @@ pub(super) fn pane_min_tile_size(pane: Pane) -> Vec2 {
         Pane::Properties => vec2(230.0, 150.0),
         Pane::Xref => vec2(200.0, 120.0),
         Pane::Electrical => vec2(240.0, 160.0),
+        Pane::Terminals => vec2(240.0, 170.0),
         Pane::Trend => vec2(260.0, 140.0),
         Pane::Bits => vec2(260.0, 130.0),
         Pane::Watch => vec2(220.0, 140.0),

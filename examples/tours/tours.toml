@@ -21,7 +21,7 @@ hint = "Experimente apertar os botões Liga e Desliga desenhados na planta."
 
 [[tour.steps]]
 title = "Abas e painéis de apoio"
-body = "As abas ao redor trazem Tags, Propriedades, E/S, Falhas, Tendências, Diagrama de bits, Observação e força, Eventos e Exercício. Você pode alternar, arrastar ou esconder qualquer uma."
+body = "As abas ao redor trazem Tags, Propriedades, E/S, Falhas, Tendências, Diagrama de bits, Observação e força, Eventos e Exercício. Os painéis Bornes 24 V e Visão elétrica ficam em Exibir > Painéis e no Ctrl+K, e você pode alternar, arrastar ou esconder qualquer um."
 target = "panel_tabs"
 hint = "Use Ctrl+1 a Ctrl+9 para mostrar ou ocultar os painéis principais. Ctrl+2 alterna a Paleta de instruções e Ctrl+8 alterna Diagnósticos."
 
