@@ -1,0 +1,188 @@
+[meta]
+id = "03_estrela_triangulo"
+titulo = "Partida estrela-triângulo"
+objetivo = "Partir em estrela por 2 s, aguardar 300 ms sem contatores e fechar o triângulo com intertravamento."
+nivel = "intermediario"
+marca_padrao = "iec"
+planta = "star_delta"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Na partida, MAIN e STAR fecham juntos por 2 s. Depois STAR abre e o motor espera 300 ms sem STAR nem DELTA antes de DELTA fechar. STOP e o térmico desligam todos os contatores."
+dicas = [
+    "Acompanhe a ordem MAIN, STAR, pausa e DELTA no diagrama de bits.",
+    "Use um TON de 2 s para a estrela e outro TON de 300 ms para a pausa.",
+    "Intertravamento: NC(DELTA) em STAR e NC(STAR) em DELTA; DELTA só depois de NO(T1).",
+]
+
+[[bornes]]
+porta = "start"
+entrada = "%IX0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "%IX0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "thermal"
+entrada = "%IX0.2"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "running"
+entrada = "%IX0.3"
+simbolo = "RUNNING"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "main"
+saida = "%QX0.0"
+simbolo = "MAIN"
+tipo = "bobina"
+
+[[bornes]]
+porta = "star"
+saida = "%QX0.1"
+simbolo = "STAR"
+tipo = "bobina"
+
+[[bornes]]
+porta = "delta"
+saida = "%QX0.2"
+simbolo = "DELTA"
+tipo = "bobina"
+
+[tags]
+DELTA = "%QX0.2"
+MAIN = "%QX0.0"
+RUNNING = "%IX0.3"
+RUN_LAMP = "%QX0.3"
+STAR = "%QX0.1"
+START = "%IX0.0"
+STOP = "%IX0.1"
+THERMAL = "%IX0.2"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = "NO(START) COIL(MAIN)"
+
+[solucao]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(MAIN) } NC(STOP) NC(THERMAL) COIL(MAIN) // Comando geral
+NO(MAIN) TON(T0, T#2s) // Aceleração em estrela
+NO(MAIN) NC(T0) NC(DELTA) COIL(STAR) // Contator estrela
+NO(MAIN) NO(T0) TON(T1, T#300ms) // Intervalo de transição
+NO(MAIN) NO(T1) NC(STAR) COIL(DELTA) // Fechamento em triângulo
+NO(RUNNING) COIL(RUN_LAMP) // Lâmpada de motor em marcha, comandada pelo retorno de rotação
+"""
+
+[[cenarios_teste]]
+nome = "Estrela, pausa de 300 ms e triângulo"
+falha_msg = "A comutação não seguiu o tempo pedido ou faltou o intervalo entre estrela e triângulo."
+duracao_ms = 5000
+dicas = [
+    "Em estrela o motor deve ter MAIN e STAR ligados; depois só DELTA com MAIN.",
+    "O segundo temporizador conta os 300 ms em que os dois comutadores ficam abertos.",
+    "Use TON(T0, T#2s) para STAR e TON(T1, T#300ms) para liberar DELTA.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 4150
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "stop"
+valor = true
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(port.star && port.delta) && !state.conflict"
+tipo = "always"
+mensagem = "STAR e DELTA nunca podem fechar juntos."
+dicas = [
+    "Dois contatores de comutação fecharam ao mesmo tempo.",
+    "Cada contator deve impedir o outro.",
+    "Ponha NC(DELTA) na rede de STAR e NC(STAR) na rede de DELTA.",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main && port.star && !port.delta"
+tipo = "at"
+em_ms = 1000
+mensagem = "A partida deve começar em estrela."
+dicas = [
+    "No início o motor acelera com ligação reduzida.",
+    "STAR fecha junto com MAIN depois de START.",
+    "Use NO(MAIN) NC(T0) NC(DELTA) COIL(STAR) com TON(T0, T#2s).",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main && !port.star && !port.delta"
+tipo = "at"
+em_ms = 2250
+mensagem = "Entre estrela e triângulo deve haver 300 ms sem comutação."
+dicas = [
+    "Entre a estrela e o triângulo há uma pausa curta.",
+    "Nesses 300 ms nenhum dos comutadores fica fechado.",
+    "Use um TON de 300 ms ligado quando o primeiro termina.",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main && port.delta && port.running"
+tipo = "at"
+em_ms = 3000
+mensagem = "O triângulo deve fechar depois da pausa."
+dicas = [
+    "Passado o intervalo, o motor vai para a ligação definitiva.",
+    "DELTA fecha depois do segundo timer com STAR aberto.",
+    "Use NO(MAIN) NO(T1) NC(STAR) COIL(DELTA).",
+]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main && !port.star && !port.delta"
+tipo = "at"
+em_ms = 4500
+mensagem = "STOP deve desligar os três contatores."
+dicas = [
+    "STOP precisa desligar tudo, não só um contator.",
+    "STAR e DELTA dependem de MAIN.",
+    "Ponha NC(STOP) na rede de MAIN e NO(MAIN) nas redes de STAR e DELTA.",
+]

@@ -1,0 +1,262 @@
+[meta]
+id = "02_partida_direta_protecoes"
+titulo = "Proteções da partida direta"
+objetivo = "Somar o permissivo e o relé térmico à partida com selo, sem religação automática."
+nivel = "basico"
+marca_padrao = "siemens"
+planta = "motor"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Além do selo, a bobina KM depende do permissivo PERMIT (contato NO) e do relé térmico THERMAL (contato NC). Perder qualquer proteção desliga o motor e uma nova partida precisa de START."
+dicas = [
+    "Compare o comportamento quando o permissivo cai ou o térmico dispara.",
+    "As proteções precisam estar em série com o selo, antes da bobina.",
+    "Acrescente NO(PERMIT) e NC(THERMAL) junto de NC(STOP) antes de COIL(KM).",
+]
+
+[[bornes]]
+porta = "start"
+entrada = "I0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "I0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "thermal"
+entrada = "I0.2"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "running"
+entrada = "I0.3"
+simbolo = "RUNNING"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "main"
+saida = "Q0.0"
+simbolo = "KM"
+tipo = "bobina"
+
+[[bornes]]
+porta = "permit"
+entrada = "I0.4"
+simbolo = "PERMIT"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[tags]
+KM = "Q0.0"
+PERMIT = "I0.4"
+RUNNING = "I0.3"
+RUN_LAMP = "Q0.1"
+START = "I0.0"
+STOP = "I0.1"
+THERMAL = "I0.2"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[simulacao.variation]
+spread = 0.08
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = "{ NO(START) | NO(KM) } NC(STOP) COIL(KM)"
+
+[solucao]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(KM) } NC(STOP) NO(PERMIT) NC(THERMAL) COIL(KM) // Selo do contator e permissivos
+NO(RUNNING) COIL(RUN_LAMP) // Lâmpada de motor em marcha, comandada pelo retorno de rotação
+"""
+
+[[cenarios_teste]]
+nome = "Perda do permissivo desliga e bloqueia nova partida"
+falha_msg = "O motor não deveria partir sem PERMIT nem continuar ligado quando ele cai."
+duracao_ms = 2200
+dicas = [
+    "Veja se KM obedece ao permissivo antes e depois da partida.",
+    "PERMIT é um contato NO em série com o selo.",
+    "Coloque NO(PERMIT) entre NC(STOP) e COIL(KM).",
+]
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "permit"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 600
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "permit"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 300
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main"
+tipo = "at"
+em_ms = 700
+mensagem = "Sem PERMIT o motor não deve ligar."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(port.main && !PERMIT)"
+tipo = "always"
+mensagem = "KM não pode ficar energizado sem o permissivo."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 1800
+mensagem = "Com o permissivo de volta, um novo START liga o motor."
+
+[[cenarios_teste]]
+nome = "Sobrecarga térmica desliga e exige nova partida"
+falha_msg = "O térmico precisa derrubar o selo e impedir a religação automática ao esfriar."
+duracao_ms = 2800
+dicas = [
+    "Observe KM antes, durante e depois da sobrecarga.",
+    "THERMAL é um contato NC em série com o selo.",
+    "Coloque NC(THERMAL) junto de NC(STOP) antes de COIL(KM).",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 600
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "thermal"
+falha = "overload"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 800
+
+[[cenarios_teste.passos]]
+acao = "clear"
+alvo = "thermal"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 400
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 600
+mensagem = "O motor deve estar ligado antes da falha."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main"
+tipo = "at"
+em_ms = 1300
+mensagem = "A sobrecarga térmica deve desligar KM."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(port.main && THERMAL)"
+tipo = "always"
+mensagem = "KM não pode ficar ligado com o relé térmico disparado."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main"
+tipo = "at"
+em_ms = 1900
+mensagem = "Limpar o térmico não pode religar o motor sozinho."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 2600
+mensagem = "Um novo START deve religar o motor após a falha."

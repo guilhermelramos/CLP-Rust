@@ -1,0 +1,160 @@
+[meta]
+id = "05_contador_esteira"
+titulo = "Contador e esteira seletora"
+objetivo = "Ligar a esteira com selo, contar peças e desviar as defeituosas sem descartar as boas."
+nivel = "intermediario"
+marca_padrao = "mitsubishi"
+planta = "conveyor"
+linguagem = "ladder"
+
+[teoria]
+resumo = "A esteira parte com selo. O sensor DEFECT aciona o pistão REJECT na peça defeituosa; os contadores C0 contam entradas e C1 contam as peças boas que passam por EXIT. Há pelo menos uma peça rejeitada e quatro aceitas."
+dicas = [
+    "Verifique se a esteira fica ligada depois do pulso em START.",
+    "Use CTU para contar as passagens e ligue REJECT pelo sensor de defeito.",
+    "NO(START)|NO(BELT) com NC(STOP) e NC(THERMAL) forma o selo; NO(DEFECT) COIL(REJECT) e CTU(C1, 4, STOP) contam as boas.",
+]
+
+[[bornes]]
+porta = "start"
+entrada = "X0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "X1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "entry"
+entrada = "X2"
+simbolo = "ENTRY"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "defective"
+entrada = "X3"
+simbolo = "DEFECT"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "exit"
+entrada = "X4"
+simbolo = "EXIT"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "thermal"
+entrada = "X5"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "belt"
+saida = "Y0"
+simbolo = "BELT"
+tipo = "bobina"
+
+[[bornes]]
+porta = "reject"
+saida = "Y1"
+simbolo = "REJECT"
+tipo = "solenoide"
+
+[tags]
+BELT = "Y0"
+DEFECT = "X3"
+ENTRY = "X2"
+EXIT = "X4"
+REJECT = "Y1"
+START = "X0"
+STOP = "X1"
+THERMAL = "X5"
+
+[simulacao]
+seed = 42
+scan_ms = 20
+step_ms = 7
+
+[simulacao.variation]
+spread = 0.06
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = "NO(START) COIL(BELT)"
+
+[solucao]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(BELT) } NC(STOP) NC(THERMAL) COIL(BELT) // Acionamento da correia
+NO(ENTRY) CTU(C0, 5, STOP) // Conta peças detectadas na entrada
+NO(BELT) NO(DEFECT) TP(T0, T#250ms) COIL(REJECT) // Desvio da peça com defeito
+NO(EXIT) CTU(C1, 4, STOP) // Conta as peças aprovadas
+"""
+
+[[cenarios_teste]]
+nome = "Esteira com contagem e rejeito"
+falha_msg = "A esteira não permaneceu ligada, não contou as peças ou não desviou a defeituosa."
+duracao_ms = 11500
+dicas = [
+    "A esteira deve continuar ligada depois de soltar START.",
+    "Conte as passagens e desvie a peça pelo sensor de defeito.",
+    "Use selo em BELT, NO(DEFECT) COIL(REJECT) e CTU nos sensores de entrada e saída.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 250
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "C0.CV >= 5"
+tipo = "by"
+em_ms = 10000
+mensagem = "O contador de entrada C0 deve registrar as peças."
+dicas = ["Conte cada peça que passa pelo sensor de entrada."]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "state.rejected >= 1"
+tipo = "by"
+em_ms = 7500
+mensagem = "Uma peça defeituosa deve ser desviada para fora da esteira."
+dicas = ["Ligue o pistão REJECT quando o sensor DEFECT enxergar a peça."]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "C1.CV >= 4 && state.accepted >= 4"
+tipo = "by"
+em_ms = 11500
+mensagem = "As peças boas devem chegar ao fim e ser contadas em C1."
+dicas = ["Não desvie peças boas e conte as que passam por EXIT."]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "C1.CV <= C0.CV"
+tipo = "always"
+mensagem = "Há mais peças contadas na saída do que na entrada."
+dicas = ["A contagem de saída não pode passar da contagem de entrada."]

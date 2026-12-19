@@ -60,7 +60,22 @@ passos = [
   - Ações: `avancar_tempo` (`ms`), `pressionar`/`soltar` (`alvo`, opcional `duracao_ms`), `set`/`force` (`alvo`, `valor`), `release`, `fault` (`alvo` ou `borne`, `falha`) e `clear`. Nomes em inglês (`set`, `force`, `release`, `fault`, `clear`, `advance`) também são aceitos. Falhas usam nomes do `Fault` ou atalhos em português (`fio_rompido`, `curto_24v`, `sensor_travado`, `sobrecarga`, `falta_de_energia`).
   - Asserções: `assercao = "expressao"` com `expr` (linguagem de asserções do runner), `tipo` (`at`, `always`, `by`), `em_ms`/`at_ms`, `mensagem` e `dicas`; ou `assercao = "saida_igual"` com `alvo` e `esperado` (booleano, inteiro ou real). Sem `tipo`/`em_ms`, a asserção vale no instante acumulado pelos passos anteriores.
 
-Os arquivos convertidos ficam em `lessons/converted/guided/` (18 aulas), `lessons/converted/challenges/` (8 desafios) e `lessons/converted/mini/` (15 mini-aulas por planta). A trilha nova fica na raiz de `lessons/`.
+Os arquivos convertidos ficam em `lessons/converted/guided/` (18 aulas), `lessons/converted/challenges/` (8 desafios) e `lessons/converted/mini/` (15 mini-aulas por planta).
+
+## Trilha F5 (`TRACK_LESSONS`)
+
+A trilha nova fica na raiz de `lessons/`, em ordem crescente de nível e de id estável:
+
+1. `01_partida_direta_selo` — partida direta e contato de selo (`motor`, Ladder).
+2. `02_partida_direta_protecoes` — permissivo, relé térmico e nova partida (`motor`, Ladder).
+3. `03_estrela_triangulo` — TON de 2 s, pausa de 300 ms e intertravamento (`star_delta`, Ladder).
+4. `04_semaforo_temporizadores` — ciclo com timers e travessia de pedestre memorizada (`traffic`, Ladder).
+5. `05_contador_esteira` — contadores na esteira e rejeito de peças defeituosas (`conveyor`, Ladder).
+6. `06_bornes_emergencia_nf` — emergência NF em 24 V, fio rompido e nova partida (`panel`, Ladder).
+7. `07_caca_falhas_bornes` — diagnosticar e corrigir a cadeia de segurança nas falhas de campo (`panel`, Ladder).
+8. `08_texto_estruturado` — selo e proteções da partida direta em Texto Estruturado (`motor`, ST).
+
+Todas têm `teoria.dicas` em níveis, `falha_msg`, código inicial que falha pelo menos um cenário, solução de referência e cenários executados no relógio virtual. `lesson::TRACK_LESSONS` é o catálogo embutido usado pela API e pelos testes.
 
 ## Validar Solução
 

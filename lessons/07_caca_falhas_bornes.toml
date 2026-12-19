@@ -1,0 +1,382 @@
+[meta]
+id = "07_caca_falhas_bornes"
+titulo = "Caça-falhas nos bornes 24 V"
+objetivo = "Diagnosticar por que o motor não desliga na emergência e na sobrecarga e corrigir a cadeia de segurança."
+nivel = "avancado"
+marca_padrao = "siemens"
+planta = "panel"
+linguagem = "ladder"
+
+[teoria]
+resumo = "O painel já parte e para, mas em falha de campo o motor continua ligado: a cadeia de segurança SAFE (emergência NF e relé térmico) não está sendo usada em Automático e Manual. Investigue os bornes, o sinaleiro de falha e a buzina e corrija o programa."
+dicas = [
+    "Force a emergência e o térmico e veja que KM continua ligado apesar do alarme.",
+    "A cadeia NO(ESTOP) NC(THERMAL) COIL(SAFE) precisa bloquear AUTO_RUN e JOG.",
+    "Acrescente NO(SAFE) em série nas redes de AUTO_RUN e JOG e mantenha o restante do painel.",
+]
+
+[[bornes]]
+porta = "start"
+entrada = "I0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "I0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "sel_manual"
+entrada = "I0.2"
+simbolo = "SEL_MANUAL"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "sel_auto"
+entrada = "I0.3"
+simbolo = "SEL_AUTO"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "estop"
+entrada = "I0.4"
+simbolo = "ESTOP"
+tipo = "trava"
+contato_fisico = "NF"
+
+[[bornes]]
+porta = "thermal"
+entrada = "I0.5"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "running"
+entrada = "I0.6"
+simbolo = "RUNNING"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "main"
+saida = "Q0.0"
+simbolo = "KM"
+tipo = "bobina"
+
+[[bornes]]
+porta = "lamp_run"
+saida = "Q0.1"
+simbolo = "LAMP_RUN"
+tipo = "lampada"
+
+[[bornes]]
+porta = "lamp_fault"
+saida = "Q0.2"
+simbolo = "LAMP_FAULT"
+tipo = "lampada"
+
+[[bornes]]
+porta = "lamp_manual"
+saida = "Q0.3"
+simbolo = "LAMP_MANUAL"
+tipo = "lampada"
+
+[[bornes]]
+porta = "horn"
+saida = "Q0.4"
+simbolo = "HORN"
+tipo = "buzina"
+
+[tags]
+AUTO_RUN = "M0.1"
+ESTOP = "I0.4"
+HORN = "Q0.4"
+JOG = "M0.2"
+KM = "Q0.0"
+LAMP_FAULT = "Q0.2"
+LAMP_MANUAL = "Q0.3"
+LAMP_RUN = "Q0.1"
+RUNNING = "I0.6"
+SAFE = "M0.0"
+SEL_AUTO = "I0.3"
+SEL_MANUAL = "I0.2"
+START = "I0.0"
+STOP = "I0.1"
+THERMAL = "I0.5"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = """
+{ NO(START) | NO(AUTO_RUN) } NO(SEL_AUTO) NC(STOP) COIL(AUTO_RUN) // Automático sem a cadeia de segurança
+NO(START) NO(SEL_MANUAL) NC(STOP) COIL(JOG) // Manual sem a cadeia de segurança
+{ NO(AUTO_RUN) | NO(JOG) } COIL(KM) // Contator principal
+NO(RUNNING) COIL(LAMP_RUN) // Sinaleiro verde
+NO(SEL_MANUAL) COIL(LAMP_MANUAL) // Sinaleiro âmbar
+{ NC(ESTOP) | NO(THERMAL) } COIL(LAMP_FAULT) // Sinaleiro vermelho
+NC(ESTOP) NO($CLK2) COIL(HORN) // Buzina intermitente na emergência"""
+
+[solucao]
+formato = "ladder"
+conteudo = """
+NO(ESTOP) NC(THERMAL) COIL(SAFE) // Cadeia de segurança: emergência solta e sem sobrecarga
+{ NO(START) | NO(AUTO_RUN) } NO(SEL_AUTO) NC(STOP) NO(SAFE) COIL(AUTO_RUN) // Automático: partida com selo
+NO(START) NO(SEL_MANUAL) NC(STOP) NO(SAFE) COIL(JOG) // Manual: o motor só gira com o botão pressionado
+{ NO(AUTO_RUN) | NO(JOG) } COIL(KM) // Contator principal
+NO(RUNNING) COIL(LAMP_RUN) // Sinaleiro verde
+NO(SEL_MANUAL) COIL(LAMP_MANUAL) // Sinaleiro âmbar
+{ NC(ESTOP) | NO(THERMAL) } COIL(LAMP_FAULT) // Sinaleiro vermelho
+NC(ESTOP) NO($CLK2) COIL(HORN) // Buzina intermitente na emergência
+"""
+
+[[cenarios_teste]]
+nome = "Automático com selo"
+falha_msg = "O painel deve partir em Automático com um pulso em START e manter KM ligado."
+duracao_ms = 1600
+dicas = ["Selecione Automático e dê um pulso em START."]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "sel_auto"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 150
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 600
+mensagem = "KM deve ligar em Automático."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 1200
+mensagem = "KM deve continuar ligado pelo selo."
+
+[[cenarios_teste]]
+nome = "Fio rompido na emergência NF desliga tudo"
+falha_msg = "Com o fio da emergência rompido, KM precisa desligar e LAMP_FAULT acender; ao religar, o motor não pode voltar sozinho."
+duracao_ms = 2600
+dicas = [
+    "Rompa o fio do borne da emergência e observe KM e LAMP_FAULT.",
+    "O contato NF em repouso vale 1; sem o fio, o borne cai para 0.",
+    "Use a cadeia SAFE com NO(ESTOP) NC(THERMAL) e bloqueie AUTO_RUN e JOG com NO(SAFE).",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "sel_auto"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 150
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 650
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "estop"
+falha = "open_circuit"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 800
+
+[[cenarios_teste.passos]]
+acao = "clear"
+alvo = "estop"
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 700
+mensagem = "KM deve estar ligado antes da falha."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main && port.lamp_fault"
+tipo = "at"
+em_ms = 1400
+mensagem = "O fio rompido na emergência NF deve desligar KM e acender LAMP_FAULT."
+dicas = ["Sem o fio, a entrada NF da emergência cai para 0 V."]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(port.main && port.lamp_fault)"
+tipo = "always"
+mensagem = "KM nunca pode ficar ligado com o sinaleiro de falha aceso."
+dicas = ["Use NO(SAFE) em série em AUTO_RUN e JOG."]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main && !port.lamp_fault"
+tipo = "at"
+em_ms = 2300
+mensagem = "Religar o borne não pode religar o motor sozinho."
+dicas = ["A abertura de SAFE deve derrubar o selo de AUTO_RUN."]
+
+[[cenarios_teste]]
+nome = "Sobrecarga térmica em regime"
+falha_msg = "O relé térmico deve desligar KM, acender LAMP_FAULT e exigir novo START depois de limpo."
+duracao_ms = 3200
+dicas = [
+    "Simule a sobrecarga no relé térmico e acompanhe KM e LAMP_FAULT.",
+    "THERMAL vale 1 em sobrecarga e abre a cadeia SAFE pelo contato NC.",
+    "Use SAFE em NO(SAFE) nas redes de AUTO_RUN e JOG.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "sel_auto"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 100
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 150
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 650
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "thermal"
+falha = "overload"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 800
+
+[[cenarios_teste.passos]]
+acao = "clear"
+alvo = "thermal"
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 400
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = true
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "set"
+alvo = "start"
+valor = false
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main"
+tipo = "at"
+em_ms = 700
+mensagem = "KM deve estar ligado antes da sobrecarga."
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main && port.lamp_fault"
+tipo = "at"
+em_ms = 1400
+mensagem = "A sobrecarga deve desligar KM e acender LAMP_FAULT."
+dicas = ["O térmico abre a cadeia de segurança."]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!(port.main && port.lamp_fault)"
+tipo = "always"
+mensagem = "KM não pode continuar ligado durante a falha."
+dicas = ["A cadeia SAFE precisa estar em série com AUTO_RUN e JOG."]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "!port.main && !port.lamp_fault"
+tipo = "at"
+em_ms = 2000
+mensagem = "Limpar o térmico não pode religar o motor sozinho."
+dicas = ["O selo de AUTO_RUN deve cair quando SAFE abre."]
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = "port.main && !port.lamp_fault"
+tipo = "at"
+em_ms = 2900
+mensagem = "Um novo START deve partir o motor depois da falha limpa."
+dicas = ["Dê um novo pulso em START."]
