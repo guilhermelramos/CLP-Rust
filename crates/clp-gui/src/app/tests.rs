@@ -1492,6 +1492,15 @@ fn online_edit_in_run_keeps_clock_forces_and_retained_state() -> TestResult {
         app.scan(false);
     }
     assert_eq!(app.sim.plc.memory.effective(km)?, Value::Bool(true));
+    let retained = Address::new(Area::Marker, 0);
+    app.sim.plc.memory.retain(retained, true)?;
+    app.sim.plc.memory.write(retained, Value::Bool(true))?;
+    let observed = *app.history.keys().next().ok_or("missing watched signal")?;
+    let samples = app.history[&observed].len();
+    assert!(
+        samples > 0,
+        "monitor history must have samples before the swap"
+    );
     let scans = app.sim.plc.clock.scans;
     let now = app.sim.now_ms;
     assert!(scans > 0 && now > 0);
@@ -1509,6 +1518,16 @@ fn online_edit_in_run_keeps_clock_forces_and_retained_state() -> TestResult {
         app.sim.active_forces(),
         vec![(start, Value::Bool(true))],
         "active force kept"
+    );
+    assert_eq!(
+        app.sim.plc.memory.effective(retained)?,
+        Value::Bool(true),
+        "retained value kept"
+    );
+    assert_eq!(
+        app.history.get(&observed).map(VecDeque::len),
+        Some(samples),
+        "monitor history preserved across the online edit"
     );
     assert_eq!(app.sim.plc.program.networks.len(), 2);
     app.scan(false);
@@ -1546,6 +1565,99 @@ fn online_edit_in_run_keeps_clock_forces_and_retained_state() -> TestResult {
     assert_eq!(app.sim.plc.mode(), Mode::Run);
     assert_eq!(app.sim.plc.clock.scans, scans + 1);
     assert_eq!(app.sim.now_ms, now + 2 * app.sim.plc.timing.period_ms);
+    Ok(())
+}
+
+#[test]
+fn online_edit_pause_structural_fallback_and_apply_commands() -> TestResult {
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+
+    // Paused RUN does not hot-swap: editing falls back to PROGRAM as before.
+    let mut app = Workbench::from_lesson("motor")?;
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let start = *app.sim.links.get("start").ok_or("missing start link")?;
+    app.force(start, Some(Value::Bool(true)));
+    app.scan(false);
+    app.execute_command(&ctx, palette::CommandAction::Pause);
+    assert!(app.sim.plc.paused());
+    let paused_program: Diagram = "NO(START) COIL(KM)".parse()?;
+    app.editor.change(|p, _| p.program = paused_program.clone());
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.sim.plc.mode(), Mode::Program);
+    assert!(!app.playing);
+    assert!(!app.sim.plc.paused());
+    assert_ne!(app.compiled, Some(app.editor.revision));
+
+    // Explicit Validate and Run commands pass through apply_edits: in RUN they swap online.
+    let mut app = Workbench::from_lesson("motor")?;
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let start = *app.sim.links.get("start").ok_or("missing start link")?;
+    app.force(start, Some(Value::Bool(true)));
+    app.scan(false);
+    let scans = app.sim.plc.clock.scans;
+    let now = app.sim.now_ms;
+    let validated: Diagram = "NO(START) COIL(KM)".parse()?;
+    app.editor.change(|p, _| p.program = validated.clone());
+    app.execute_command(&ctx, palette::CommandAction::Validate);
+    assert_eq!(app.compiled, Some(app.editor.revision));
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    assert_eq!(app.sim.plc.clock.scans, scans);
+    assert_eq!(app.sim.now_ms, now);
+
+    let executed: Diagram = "NO(START) COIL(KM)\nNO(KM) COIL(RUN_LAMP)".parse()?;
+    app.editor.change(|p, _| p.program = executed.clone());
+    app.execute_command(&ctx, palette::CommandAction::Run);
+    assert_eq!(app.compiled, Some(app.editor.revision));
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    assert_eq!(app.sim.plc.clock.scans, scans);
+
+    // Structural change (wiring) is refused by hot-swap and falls back to a full recompile.
+    let mut app = Workbench::from_lesson("motor")?;
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let start = *app.sim.links.get("start").ok_or("missing start link")?;
+    app.force(start, Some(Value::Bool(true)));
+    app.scan(false);
+    let original = app
+        .editor
+        .project
+        .wiring
+        .get("start")
+        .cloned()
+        .ok_or("missing start wiring")?;
+    let used: BTreeSet<String> = app.editor.project.wiring.values().cloned().collect();
+    let moved = (0..64)
+        .map(|index| app.sim.profile.format(Address::new(Area::Input, index)))
+        .find(|token| *token != original && !used.contains(token))
+        .ok_or("no free input address to rewire start")?;
+    app.editor.change(|p, _| {
+        p.wiring.insert("start".into(), moved.clone());
+    });
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.sim.plc.mode(), Mode::Program);
+    assert!(!app.playing);
+    assert_ne!(app.compiled, Some(app.editor.revision));
+    assert!(
+        app.logs
+            .iter()
+            .any(|entry| entry.text.contains("Online edit recusado")),
+        "structural refusal must be logged"
+    );
+    // Returning to RUN rebuilds the simulation with the new wiring.
+    app.mode(Mode::Run);
+    assert_eq!(
+        app.compiled,
+        Some(app.editor.revision),
+        "logs: {:?}",
+        app.logs.iter().map(|e| &e.text).collect::<Vec<_>>()
+    );
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
     Ok(())
 }
 
@@ -7661,7 +7773,13 @@ fn rendered_text_rect(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Op
 
 #[test]
 fn watch_table_degrades_with_scroll_below_600x400() -> TestResult {
-    for (w, h) in [(600usize, 400usize), (590, 390), (560, 360)] {
+    for (w, h) in [
+        (600usize, 400usize),
+        (590, 390),
+        (560, 360),
+        (480, 320),
+        (420, 300),
+    ] {
         let mut app = Workbench::from_lesson("tank")?;
         let ctx = Context::default();
         Workbench::configure(&ctx);
@@ -7678,6 +7796,20 @@ fn watch_table_degrades_with_scroll_below_600x400() -> TestResult {
             has_text(&shapes, "Limpar todos"),
             "{w}x{h}: watch clear button missing"
         );
+        if w <= 480 {
+            let rect = app
+                .tutorial_anchors
+                .watch_panel
+                .ok_or_else(|| format!("{w}x{h}: missing watch panel rect"))?;
+            assert!(
+                rect.height() >= 100.0,
+                "{w}x{h}: watch panel must keep a usable height, got {rect:?}"
+            );
+            assert!(
+                rect.top() >= 0.0 && rect.bottom() <= h as f32,
+                "{w}x{h}: expanded watch panel outside viewport: {rect:?}"
+            );
+        }
         // In a very short panel the table sits below the search row inside the same scroll:
         // rolling the panel brings the columns into view instead of hiding them for good.
         let mut found = None;
