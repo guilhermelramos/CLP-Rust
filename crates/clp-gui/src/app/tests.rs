@@ -7708,3 +7708,204 @@ fn watch_table_degrades_with_scroll_below_600x400() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn oscilloscope_has_time_base_trigger_capture_and_clear_trace() -> TestResult {
+    use super::monitor::ScopeTrigger;
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.reveal(Pane::Trend);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame_at(&mut app, &ctx, 920, 620);
+    for needle in ["Osciloscópio", "Janela", "Disparo", "Limpar traço", "Livre"] {
+        assert!(
+            has_text(&shapes, needle),
+            "missing {needle:?} in oscilloscope toolbar"
+        );
+    }
+
+    // Toolbar controls work through real clicks: time base and trigger mode.
+    click(&mut app, &ctx, "5 s")?;
+    click(&mut app, &ctx, "2 s")?;
+    assert_eq!(app.scope_window_s, 2.0);
+    click(&mut app, &ctx, "Livre")?;
+    click(&mut app, &ctx, "Subida (0→1)")?;
+    assert_eq!(app.scope_trigger, ScopeTrigger::Rising);
+    assert!(app.scope_source.is_some());
+    let shapes = frame_at(&mut app, &ctx, 920, 620);
+    assert!(has_text(&shapes, "Canal"));
+    assert!(has_text(&shapes, "Aguardando disparo"));
+
+    // Time base: a fixed window follows virtual time.
+    for _ in 0..10 {
+        app.scan(false);
+    }
+    let (left, right, end) = app.scope_bounds();
+    assert!((right - left - 2.0).abs() < 1e-6);
+    assert!(left <= end + 1e-9 && end <= right + 1e-9);
+
+    // Rising-edge trigger on START captures the first 0 -> 1.
+    let start = *app.sim.links.get("start").ok_or("missing start link")?;
+    app.scope_trigger = ScopeTrigger::Rising;
+    app.scope_source = Some(start);
+    app.scope_armed = true;
+    app.control("start", Value::Bool(false));
+    app.scan(false);
+    assert!(app.scope_armed && app.scope_capture.is_none());
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Aguardando disparo"));
+    app.control("start", Value::Bool(true));
+    app.scan(false);
+    let captured = app.scope_capture.ok_or("rising edge did not trigger")?;
+    assert!(!app.scope_armed);
+
+    // The trace freezes at the capture while the PLC keeps scanning.
+    let scans = app.sim.plc.clock.scans;
+    app.scan(false);
+    assert_eq!(app.sim.plc.clock.scans, scans + 1);
+    assert_eq!(app.scope_capture, Some(captured));
+    let (left, right, _) = app.scope_bounds();
+    assert!(left <= captured && captured <= right);
+    assert!((right - left - 2.0).abs() < 1e-6);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Disparado em"));
+
+    // Re-arming and switching to a falling edge captures the next 1 -> 0.
+    app.scope_trigger = ScopeTrigger::Falling;
+    app.scope_capture = None;
+    app.scope_armed = true;
+    app.control("start", Value::Bool(false));
+    app.scan(false);
+    assert!(app.scope_capture.is_some());
+    assert!(!app.scope_armed);
+
+    // Clearing the trace drops the samples without touching the running PLC.
+    app.scope_trigger = ScopeTrigger::Rising;
+    click(&mut app, &ctx, "Limpar traço")?;
+    assert!(app.history.values().all(|points| points.is_empty()));
+    assert!(app.scope_capture.is_none());
+    assert!(app.scope_armed);
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    // Digital channels are drawn as square steps; analog channels keep linear samples.
+    let data = VecDeque::from([[0.0, 0.0], [1.0, 0.0], [2.0, 1.0], [3.0, 1.0], [4.0, 0.0]]);
+    let steps = super::monitor::scope_points(&data, 1.0, 3.0, true);
+    assert_eq!(
+        steps,
+        vec![
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [2.0, 0.0],
+            [2.0, 1.0],
+            [3.0, 1.0],
+            [4.0, 1.0],
+            [4.0, 0.0]
+        ]
+    );
+    let linear = super::monitor::scope_points(&data, 1.0, 3.0, false);
+    assert_eq!(
+        linear,
+        vec![[0.0, 0.0], [1.0, 0.0], [2.0, 1.0], [3.0, 1.0], [4.0, 0.0]]
+    );
+    Ok(())
+}
+
+#[test]
+fn frozen_oscilloscope_trace_survives_ring_buffer_rollover() -> TestResult {
+    use super::monitor::{ScopeTrigger, scope_points};
+    let mut app = Workbench::from_lesson("tank")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.reveal(Pane::Trend);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let start = *app.sim.links.get("start").ok_or("missing start link")?;
+    let analog = *app
+        .history
+        .keys()
+        .find(|a| a.area.kind() != DataType::Bool)
+        .ok_or("tank has no analog watched channel")?;
+    app.plotted.clear();
+    app.plotted.insert(start);
+    app.plotted.insert(analog);
+    app.scope_window_s = 5.0;
+
+    // Run enough scans to have a visible trace on both channels, then capture a rising edge.
+    for _ in 0..40 {
+        app.scan(false);
+    }
+    app.scope_trigger = ScopeTrigger::Rising;
+    app.scope_source = Some(start);
+    app.scope_armed = true;
+    app.control("start", Value::Bool(false));
+    app.scan(false);
+    app.control("start", Value::Bool(true));
+    app.scan(false);
+    let captured = app.scope_capture.ok_or("rising edge did not trigger")?;
+    assert!(
+        !app.scope_frozen.is_empty(),
+        "trigger must freeze a snapshot"
+    );
+
+    // Let the live ring buffer roll far past the capture, losing every point at/before it.
+    for _ in 0..1600 {
+        app.scan(false);
+    }
+    let live_start = app
+        .history
+        .get(&start)
+        .ok_or("missing live start history")?;
+    assert_eq!(live_start.len(), 1500);
+    assert!(
+        live_start.front().is_some_and(|point| point[0] > captured),
+        "live ring buffer should have rolled past the capture: front={:?} captured={captured} len={}",
+        live_start.front(),
+        live_start.len()
+    );
+
+    // The frozen trace still has >= 2 points in the captured window for digital and analog.
+    let (left, right, _) = app.scope_bounds();
+    assert!(left <= captured && captured <= right);
+    for (address, digital) in [(start, true), (analog, false)] {
+        let frozen = app
+            .scope_history(address)
+            .ok_or("frozen channel snapshot missing after rollover")?;
+        assert!(
+            !frozen.is_empty(),
+            "frozen history was cleared by live rollover"
+        );
+        let points = scope_points(frozen, left, right, digital);
+        assert!(
+            points.len() >= 2,
+            "frozen trace needs at least 2 visible points for {address:?}, got {}",
+            points.len()
+        );
+        assert!(
+            points.iter().all(|point| point[0] <= captured + 1e-9),
+            "frozen snapshot must not include post-trigger samples"
+        );
+        assert!(
+            points
+                .iter()
+                .any(|point| (point[0] - captured).abs() < 1e-9),
+            "frozen snapshot should include the trigger instant"
+        );
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Disparado em"));
+
+    // Rearmar clears the snapshot and goes back to live data.
+    click(&mut app, &ctx, "Rearmar")?;
+    assert!(app.scope_capture.is_none());
+    assert!(app.scope_frozen.is_empty());
+    assert!(app.scope_armed);
+    assert!(
+        app.scope_history(start)
+            .and_then(|history| history.back())
+            .is_some_and(|point| point[0] > captured)
+    );
+    Ok(())
+}
