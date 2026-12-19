@@ -3,6 +3,7 @@ mod assertions;
 pub mod cards;
 pub mod challenge;
 mod conversion;
+pub mod diagnostics;
 pub mod equipment;
 pub mod features;
 pub mod grade;
@@ -31,6 +32,10 @@ pub use clp_plant::{
 };
 use clp_plant::{Direction, Engine, Fault, Interlock, Variation};
 use clp_profiles::Profile;
+pub use diagnostics::{
+    CpuEvent, DiagnosticBuffer, DiagnosticClass, DiagnosticCode, DiagnosticOrigin,
+    DiagnosticSnapshot,
+};
 pub use runner::*;
 pub use schematic::{
     Device as ElectricalDevice, Electrical, Motor, Symbol as DeviceSymbol, control_rests_closed,
