@@ -687,6 +687,13 @@ impl Workbench {
     }
 
     fn learn_menu(&mut self, ui: &mut Ui) {
+        self.command(
+            ui,
+            true,
+            "Tela de aulas",
+            "",
+            CommandAction::OpenLessonScreen,
+        );
         self.command(ui, true, "Trilha de aulas", "", CommandAction::OpenTrail);
         self.command(
             ui,

@@ -26,6 +26,7 @@ mod electrical;
 mod experience;
 mod icons;
 mod inspector;
+mod lesson_screen;
 mod menubar;
 mod monitor;
 mod new_project;
@@ -199,6 +200,7 @@ pub struct Workbench {
     progress_persist: bool,
     show_trail: bool,
     challenge: challenge::ChallengeScreen,
+    lesson_screen: lesson_screen::LessonScreen,
     plant_zoom: plant_zoom::PlantZoom,
     electrical: electrical::ElectricalState,
     hint_level: usize,
@@ -383,6 +385,7 @@ impl Workbench {
             progress_persist: false,
             show_trail: false,
             challenge: challenge::ChallengeScreen::default(),
+            lesson_screen: lesson_screen::LessonScreen::default(),
             plant_zoom: plant_zoom::PlantZoom::default(),
             electrical: electrical::ElectricalState::default(),
             hint_level: 0,
@@ -1391,6 +1394,7 @@ impl Workbench {
         self.new_project_ui(ui.ctx());
         self.command_palette_ui(ui.ctx());
         self.trail_window(ui.ctx());
+        self.lesson_window(ui.ctx());
         self.challenge_window(ui.ctx());
         self.plant_zoom_ui(ui.ctx());
         self.tutorial_overlay(ui.ctx());
