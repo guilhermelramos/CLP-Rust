@@ -7540,3 +7540,77 @@ fn plant_header_without_power_keeps_title_buttons_and_warning_clear() -> TestRes
         Err(format!("T-52: {}", failures.join(" | ")).into())
     }
 }
+
+fn rendered_text_rect(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Rect> {
+    fn walk(shape: &egui::Shape, needle: &str, found: &mut Option<Rect>) {
+        if found.is_some() {
+            return;
+        }
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == needle => {
+                *found = Some(t.visual_bounding_rect());
+            }
+            egui::Shape::Vec(v) => {
+                for inner in v {
+                    walk(inner, needle, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = None;
+    for clipped in shapes {
+        walk(&clipped.shape, needle, &mut found);
+    }
+    found
+}
+
+#[test]
+fn watch_table_degrades_with_scroll_below_600x400() -> TestResult {
+    for (w, h) in [(600usize, 400usize), (590, 390), (560, 360)] {
+        let mut app = Workbench::from_lesson("tank")?;
+        let ctx = Context::default();
+        Workbench::configure(&ctx);
+        app.reveal(Pane::Watch);
+        for _ in 0..4 {
+            frame_at(&mut app, &ctx, w, h);
+        }
+        let shapes = frame_at(&mut app, &ctx, w, h);
+        assert!(
+            has_text(&shapes, "Endereço ou símbolo"),
+            "{w}x{h}: watch search row missing"
+        );
+        assert!(
+            has_text(&shapes, "Limpar todos"),
+            "{w}x{h}: watch clear button missing"
+        );
+        // In a very short panel the table sits below the search row inside the same scroll:
+        // rolling the panel brings the columns into view instead of hiding them for good.
+        let mut found = None;
+        for _ in 0..4 {
+            let mut raw = viewport(w, h);
+            raw.events = vec![
+                egui::Event::PointerMoved(pos2(w as f32 / 2.0, h as f32 * 0.77)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -80.0),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                },
+            ];
+            let mut output = ctx.run_ui(raw, |ui| app.show(ui));
+            output.textures_delta.clear();
+            if let Some(rect) = rendered_text_rect(&output.shapes, "Símbolo") {
+                found = Some(rect);
+                break;
+            }
+        }
+        let rect = found.ok_or(format!("{w}x{h}: watch table unreachable after scrolling"))?;
+        assert!(
+            rect.top() >= 0.0 && rect.bottom() <= h as f32,
+            "{w}x{h}: watch header outside viewport: {rect:?}"
+        );
+    }
+    Ok(())
+}
