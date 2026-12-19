@@ -318,6 +318,41 @@ impl PouCompiler {
         result
     }
 
+    /// Queues a throwaway instance or call for every project POU not reached
+    /// from Main yet, so a diagnostics-only compiler checks every body,
+    /// including uncalled POUs. Do not call before linking a runnable program:
+    /// the synthetic instances allocate DBs and addresses.
+    pub fn enqueue_pou_checks(&mut self) -> Result<(), Error> {
+        let pending: Vec<(String, PouKind)> = self
+            .pous
+            .values()
+            .filter(|pou| pou.kind != PouKind::Program)
+            .map(|pou| (pou.name.clone(), pou.kind))
+            .collect();
+        for (name, kind) in pending {
+            if self.jobs.values().any(|job| job.pou_name == name) {
+                continue;
+            }
+            match kind {
+                PouKind::FunctionBlock => {
+                    let mut instance_name = format!("__diag_{name}");
+                    let mut suffix = 0usize;
+                    while self.instances.contains_key(&instance_name) {
+                        suffix = suffix.saturating_add(1);
+                        instance_name = format!("__diag_{name}_{suffix}");
+                    }
+                    self.declare_fb_scope(&name, &instance_name, "", false)
+                        .map_err(Error::Invalid)?;
+                }
+                PouKind::Function => {
+                    self.declare_function_call(&name).map_err(Error::Invalid)?;
+                }
+                PouKind::Program => {}
+            }
+        }
+        Ok(())
+    }
+
     fn compile_ladder_diagram(
         &mut self,
         diagram: &Diagram,

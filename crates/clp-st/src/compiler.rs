@@ -211,6 +211,7 @@ fn compile_ast(
         bindings: BTreeMap::new(),
         reserved: BTreeMap::new(),
         addresses: BTreeSet::new(),
+        initials: BTreeMap::new(),
         temps: Vec::new(),
         networks: Vec::new(),
         labels: Vec::new(),
@@ -241,6 +242,7 @@ fn compile_ast(
         program,
         bindings: compiler.bindings,
         addresses: compiler.addresses,
+        initials: compiler.initials,
         warnings: Vec::new(),
         ir,
     })
@@ -333,6 +335,103 @@ fn coerce_literal(expr: &Expr, target: DataType) -> Option<Value> {
     }
 }
 
+fn decl_scalar(ty: &DeclType) -> Option<DataType> {
+    Some(match ty {
+        DeclType::Bool => DataType::Bool,
+        DeclType::Int => DataType::Int,
+        DeclType::DInt => DataType::DInt,
+        DeclType::Real => DataType::Real,
+        DeclType::Time => DataType::Time,
+        _ => return None,
+    })
+}
+
+enum InitialProblem {
+    NotConstant,
+    Incompatible,
+}
+
+enum ConstValue {
+    Bool(bool),
+    Int(i64, Option<LitKind>),
+    Real(f32),
+    Time(u64),
+}
+
+fn const_expr(expr: &Expr) -> Option<ConstValue> {
+    match expr {
+        Expr::Bool(value, _) => Some(ConstValue::Bool(*value)),
+        Expr::Int {
+            value, explicit, ..
+        } => Some(ConstValue::Int(*value, *explicit)),
+        Expr::Real(value, _) => Some(ConstValue::Real(*value)),
+        Expr::Time(value, _) => Some(ConstValue::Time(*value)),
+        Expr::Unary {
+            op: UnOp::Pos,
+            expr,
+            ..
+        } => const_expr(expr),
+        Expr::Unary {
+            op: UnOp::Neg,
+            expr,
+            ..
+        } => match const_expr(expr)? {
+            ConstValue::Int(value, explicit) => {
+                Some(ConstValue::Int(value.checked_neg()?, explicit))
+            }
+            ConstValue::Real(value) => Some(ConstValue::Real(-value)),
+            _ => None,
+        },
+        Expr::Unary { .. } | Expr::Binary { .. } | Expr::Ref(..) => None,
+    }
+}
+
+fn coerce_initial(expr: &Expr, target: DataType) -> Result<Value, InitialProblem> {
+    let Some(constant) = const_expr(expr) else {
+        return Err(InitialProblem::NotConstant);
+    };
+    let value = match constant {
+        ConstValue::Bool(value) => Value::Bool(value),
+        ConstValue::Real(value) => Value::Real(value),
+        ConstValue::Time(value) => Value::Time(value),
+        ConstValue::Int(value, explicit) => match explicit {
+            Some(LitKind::Int) => {
+                Value::Int(i16::try_from(value).map_err(|_| InitialProblem::Incompatible)?)
+            }
+            Some(LitKind::DInt) => {
+                Value::DInt(i32::try_from(value).map_err(|_| InitialProblem::Incompatible)?)
+            }
+            None => {
+                if let Ok(small) = i16::try_from(value) {
+                    Value::Int(small)
+                } else if let Ok(wide) = i32::try_from(value) {
+                    Value::DInt(wide)
+                } else {
+                    return Err(InitialProblem::Incompatible);
+                }
+            }
+        },
+    };
+    if value.kind() == target {
+        return Ok(value);
+    }
+    match (value, target) {
+        (Value::Int(0), DataType::Bool) | (Value::DInt(0), DataType::Bool) => {
+            Ok(Value::Bool(false))
+        }
+        (Value::Int(1), DataType::Bool) | (Value::DInt(1), DataType::Bool) => Ok(Value::Bool(true)),
+        (Value::Int(value), DataType::DInt) => Ok(Value::DInt(i32::from(value))),
+        (Value::Int(value), DataType::Real) => Ok(Value::Real(f32::from(value))),
+        (Value::Int(value), DataType::Time) if value >= 0 => Ok(Value::Time(value as u64)),
+        (Value::DInt(value), DataType::Int) => i16::try_from(value)
+            .map(Value::Int)
+            .map_err(|_| InitialProblem::Incompatible),
+        (Value::DInt(value), DataType::Real) => Ok(Value::Real(value as f32)),
+        (Value::DInt(value), DataType::Time) if value >= 0 => Ok(Value::Time(value as u64)),
+        _ => Err(InitialProblem::Incompatible),
+    }
+}
+
 fn negate_cond(cond: Cond) -> Cond {
     match cond {
         Cond::And(items) => Cond::Or(items.into_iter().map(negate_cond).collect()),
@@ -406,6 +505,7 @@ struct Compiler<'a, 'h> {
     bindings: BTreeMap<String, Address>,
     reserved: BTreeMap<Area, BTreeSet<usize>>,
     addresses: BTreeSet<Address>,
+    initials: BTreeMap<Address, Value>,
     temps: Vec<(Area, usize)>,
     networks: Vec<Vec<IrNode>>,
     labels: Vec<Option<usize>>,
@@ -780,6 +880,42 @@ impl<'a, 'h> Compiler<'a, 'h> {
         Ok(index)
     }
 
+    fn check_decl_initial(&self, decl: &Decl, errors: &mut Vec<Diagnostic>) {
+        let Some(expr) = &decl.initial else {
+            return;
+        };
+        let span = decl.initial_span.unwrap_or(decl.span);
+        let Some(target) = decl_scalar(&decl.ty) else {
+            errors.push(self.diag(
+                span,
+                format!(
+                    "Variável '{}' do tipo {} não aceita valor inicial.",
+                    decl.name,
+                    decl.ty.name()
+                ),
+            ));
+            return;
+        };
+        match coerce_initial(expr, target) {
+            Ok(_) => {}
+            Err(InitialProblem::NotConstant) => errors.push(self.diag(
+                span,
+                format!(
+                    "Valor inicial de '{}' precisa ser uma constante (literal sem variáveis).",
+                    decl.name
+                ),
+            )),
+            Err(InitialProblem::Incompatible) => errors.push(self.diag(
+                span,
+                format!(
+                    "Valor inicial de '{}' é incompatível com o tipo {}.",
+                    decl.name,
+                    decl.ty.name()
+                ),
+            )),
+        }
+    }
+
     fn bind_declarations(&mut self, decls: &[Decl]) -> Result<(), Vec<Diagnostic>> {
         let mut seen: BTreeMap<&str, Span> = BTreeMap::new();
         let mut errors = Vec::new();
@@ -799,6 +935,7 @@ impl<'a, 'h> Compiler<'a, 'h> {
                     ),
                 ));
             }
+            self.check_decl_initial(decl, &mut errors);
         }
         if !errors.is_empty() {
             return Err(errors);
@@ -933,12 +1070,29 @@ impl<'a, 'h> Compiler<'a, 'h> {
             };
             self.vars.insert(decl.name.clone(), info);
             self.bindings.insert(decl.name.clone(), info.address);
+            if let (Some(expr), Some(target)) = (&decl.initial, decl_scalar(&decl.ty))
+                && let Ok(value) = coerce_initial(expr, target)
+            {
+                self.initials.insert(info.address, value);
+            }
         }
         Ok(())
     }
 
     fn bind_pou(&mut self, interface: &PouInterface, bindings: &PouBindings) -> PResult<()> {
         let origin = Span::new(1, 1);
+        let mut names: BTreeSet<&str> = BTreeSet::new();
+        for (section, var) in interface.iter() {
+            if !names.insert(var.name.as_str()) {
+                return Err(self.diag(
+                    origin,
+                    format!("Variável duplicada na interface: '{}'", var.name),
+                ));
+            }
+            if let Err(error) = var.initial_value() {
+                return Err(self.diag(origin, format!("{section} em {}: {error}", var.name)));
+            }
+        }
         let mut registered: BTreeMap<String, usize> = BTreeMap::new();
         for (name, instance) in &bindings.instances {
             for bound in instance.vars.values() {

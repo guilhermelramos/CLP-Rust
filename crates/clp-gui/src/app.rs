@@ -149,6 +149,8 @@ pub struct Workbench {
     block: Option<BlockDialog>,
     source: String,
     st_source: String,
+    /// Which ST buffer (`Main` or a user POU body) the ST tab currently edits.
+    st_target: st::StTarget,
     st_diagnostics: Vec<crate::st_editor::StDiagnostic>,
     st_diag_key: Option<(u64, u64)>,
     st_show_values: bool,
@@ -272,43 +274,61 @@ fn enable_wall_clock(sim: &mut Simulation) {
 #[cfg(not(target_arch = "wasm32"))]
 fn enable_wall_clock(_sim: &mut Simulation) {}
 
+/// Builds the simulation for the editor draft, degrading only the broken
+/// source(s) (Ladder, Structured Text or invalid POUs) so the remaining
+/// editors stay usable while diagnostics explain what must be fixed.
+fn simulation_for_draft(
+    project: &Project,
+) -> std::result::Result<(Simulation, Option<String>), clp_scenario::Error> {
+    let mut draft = project.clone();
+    let mut problem: Option<String> = None;
+    let pous_invalid = !project.pous.is_empty()
+        && project
+            .diagnose_pous()
+            .iter()
+            .any(|diagnostic| diagnostic.severity == clp_ladder::Severity::Error);
+    loop {
+        match new_simulation(&draft) {
+            Ok(sim) => return Ok((sim, problem)),
+            Err(error) => {
+                let message = match &error {
+                    clp_scenario::Error::Invalid(msg) => msg.clone(),
+                    other => other.to_string(),
+                };
+                let degraded = match &error {
+                    clp_scenario::Error::Invalid(_) if pous_invalid && !draft.pous.is_empty() => {
+                        draft.pous.clear();
+                        true
+                    }
+                    clp_scenario::Error::Ladder(clp_ladder::Error::Invalid(_))
+                        if pous_invalid && !draft.pous.is_empty() =>
+                    {
+                        draft.pous.clear();
+                        true
+                    }
+                    clp_scenario::Error::Ladder(_) if !draft.program.rungs.is_empty() => {
+                        draft.program = Diagram::default();
+                        true
+                    }
+                    clp_scenario::Error::St(_) if draft.st.is_some() => {
+                        draft.st = None;
+                        true
+                    }
+                    _ => false,
+                };
+                if !degraded {
+                    return Err(error);
+                }
+                problem.get_or_insert(message);
+            }
+        }
+    }
+}
+
 impl Workbench {
     pub fn new(project: Project) -> clp_scenario::Result<Self> {
         let project = challenge::adopt_legacy(project);
-        let (mut sim, problem) = match new_simulation(&project) {
-            Ok(sim) => (sim, None),
-            // A saved draft can contain a branch awaiting its second contact.
-            // Keep the editable program intact and inhibit execution until it compiles.
-            Err(clp_scenario::Error::Ladder(e)) => {
-                let mut draft = project.clone();
-                draft.program = Diagram::default();
-                let sim = match new_simulation(&draft) {
-                    Ok(sim) => sim,
-                    Err(clp_scenario::Error::St(_)) => {
-                        draft.st = None;
-                        new_simulation(&draft)?
-                    }
-                    Err(error) => return Err(error),
-                };
-                (sim, Some(e.to_string()))
-            }
-            // An invalid optional ST source keeps the editor open with diagnostics;
-            // execution waits until the text compiles.
-            Err(clp_scenario::Error::St(e)) => {
-                let mut draft = project.clone();
-                draft.st = None;
-                let sim = match new_simulation(&draft) {
-                    Ok(sim) => sim,
-                    Err(clp_scenario::Error::Ladder(_)) => {
-                        draft.program = Diagram::default();
-                        new_simulation(&draft)?
-                    }
-                    Err(error) => return Err(error),
-                };
-                (sim, Some(e))
-            }
-            Err(e) => return Err(e),
-        };
+        let (mut sim, problem) = simulation_for_draft(&project)?;
         let ready = problem.is_none();
         sim.mode(if ready { Mode::Run } else { Mode::Program })?;
         let wiring_edit = project.wiring.clone();
@@ -342,6 +362,7 @@ impl Workbench {
             block: None,
             source,
             st_source,
+            st_target: st::StTarget::Main,
             st_diagnostics: Vec::new(),
             st_diag_key: None,
             st_show_values: true,
@@ -867,7 +888,11 @@ impl Workbench {
         )
         .iter()
         .any(|d| d.severity == clp_ladder::Severity::Error);
-        ladder_ok && self.st_compile().is_ok()
+        ladder_ok
+            && !project
+                .diagnose_pous_and_st()
+                .iter()
+                .any(|diagnostic| diagnostic.severity == clp_ladder::Severity::Error)
     }
 
     /// Online edit is possible while the PLC runs normally: not in slow phases, pause holds a
