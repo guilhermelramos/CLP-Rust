@@ -5,6 +5,10 @@ use crate::{Compiled, Diagnostic};
 use clp_core::{
     Address, Area, DataType, Network, Node, Operand, Operation, Program, Registry, Value,
 };
+use clp_ladder::pou::{
+    FbInstance, PouBindings, PouCallArg, PouCallBlock, PouCallHost, PouInterface, PouKind,
+    PouSection, PouType,
+};
 use clp_ladder::{Tags, UdtDefs};
 use clp_profiles::{Profile, TimerBit};
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,6 +44,8 @@ enum VarKind {
     Timer(TimerKind),
     Counter(CounterKind),
     Edge(EdgeKind),
+    /// User FB instance stored in `Compiler::fb_instances`.
+    UserFb(usize),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -140,10 +146,67 @@ pub(crate) fn compile(
     udts: &UdtDefs,
     reserved: &BTreeSet<Address>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
+    compile_ast(ast, profile, tags, udts, reserved, None, None)
+}
+
+pub(crate) fn compile_with_host(
+    ast: &Ast,
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+    reserved: &BTreeSet<Address>,
+    host: &mut dyn PouCallHost,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    compile_ast(ast, profile, tags, udts, reserved, Some(host), None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compile_pou_body(
+    ast: &Ast,
+    interface: &PouInterface,
+    bindings: &PouBindings,
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+    reserved: &BTreeSet<Address>,
+    host: &mut dyn PouCallHost,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    compile_ast(
+        ast,
+        profile,
+        tags,
+        udts,
+        reserved,
+        Some(host),
+        Some((interface, bindings)),
+    )
+}
+
+fn compile_ast(
+    ast: &Ast,
+    profile: &Profile,
+    tags: &Tags,
+    udts: &UdtDefs,
+    reserved: &BTreeSet<Address>,
+    host: Option<&mut dyn PouCallHost>,
+    pou: Option<(&PouInterface, &PouBindings)>,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    if pou.is_some()
+        && let Some(first) = ast.decls.first()
+    {
+        return Err(vec![Diagnostic {
+            line: first.span.line,
+            col: first.span.col,
+            msg: "Declarações VAR_* não são aceitas no corpo de um POU em ST; a interface vem do POU."
+                .into(),
+        }]);
+    }
     let mut compiler = Compiler {
         profile,
         tags,
         udts,
+        host,
+        fb_instances: Vec::new(),
         vars: BTreeMap::new(),
         bindings: BTreeMap::new(),
         reserved: BTreeMap::new(),
@@ -160,7 +223,12 @@ pub(crate) fn compile(
             .insert(address.index);
     }
     compiler.reserve_project(ast).map_err(|error| vec![error])?;
-    compiler.bind_declarations(&ast.decls)?;
+    match pou {
+        Some((interface, bindings)) => compiler
+            .bind_pou(interface, bindings)
+            .map_err(|error| vec![error])?,
+        None => compiler.bind_declarations(&ast.decls)?,
+    }
     for stmt in &ast.stmts {
         compiler.compile_stmt(stmt).map_err(|error| vec![error])?;
     }
@@ -328,10 +396,12 @@ fn arith_name(op: BinOp) -> Option<&'static str> {
     })
 }
 
-struct Compiler<'a> {
+struct Compiler<'a, 'h> {
     profile: &'a Profile,
     tags: &'a Tags,
     udts: &'a UdtDefs,
+    host: Option<&'h mut dyn PouCallHost>,
+    fb_instances: Vec<FbInstance>,
     vars: BTreeMap<String, VarInfo>,
     bindings: BTreeMap<String, Address>,
     reserved: BTreeMap<Area, BTreeSet<usize>>,
@@ -341,7 +411,7 @@ struct Compiler<'a> {
     labels: Vec<Option<usize>>,
 }
 
-impl<'a> Compiler<'a> {
+impl<'a, 'h> Compiler<'a, 'h> {
     fn diag(&self, span: Span, msg: impl Into<String>) -> Diagnostic {
         Diagnostic {
             line: span.line,
@@ -437,8 +507,8 @@ impl<'a> Compiler<'a> {
             }
             Stmt::Call { instance, args, .. } => {
                 self.reserve_token(instance);
-                for (_, _, expr) in args {
-                    self.reserve_expr(expr);
+                for arg in args {
+                    self.reserve_expr(&arg.value);
                 }
             }
         }
@@ -545,9 +615,9 @@ impl<'a> Compiler<'a> {
 
     fn validate_decl(&self, decl: &Decl, address: Address) -> PResult<VarInfo> {
         let span = decl.span;
-        match decl.ty {
+        match &decl.ty {
             DeclType::Bool | DeclType::Int | DeclType::DInt | DeclType::Real | DeclType::Time => {
-                let ty = match decl.ty {
+                let ty = match &decl.ty {
                     DeclType::Bool => DataType::Bool,
                     DeclType::Int => DataType::Int,
                     DeclType::DInt => DataType::DInt,
@@ -601,7 +671,7 @@ impl<'a> Compiler<'a> {
                         ),
                     ));
                 }
-                let kind = match decl.ty {
+                let kind = match &decl.ty {
                     DeclType::Ton => TimerKind::Ton,
                     DeclType::Tof => TimerKind::Tof,
                     _ => TimerKind::Tp,
@@ -623,7 +693,7 @@ impl<'a> Compiler<'a> {
                         ),
                     ));
                 }
-                let kind = if decl.ty == DeclType::Ctu {
+                let kind = if matches!(&decl.ty, DeclType::Ctu) {
                     CounterKind::Ctu
                 } else {
                     CounterKind::Ctd
@@ -644,7 +714,7 @@ impl<'a> Compiler<'a> {
                         ),
                     ));
                 }
-                let kind = if decl.ty == DeclType::RTrig {
+                let kind = if matches!(&decl.ty, DeclType::RTrig) {
                     EdgeKind::Rising
                 } else {
                     EdgeKind::Falling
@@ -654,7 +724,60 @@ impl<'a> Compiler<'a> {
                     address,
                 })
             }
+            DeclType::Named(_) => Err(self.diag(
+                span,
+                format!(
+                    "Tipo '{}' não pôde ser resolvido como bloco de função para '{}'.",
+                    decl.ty.name(),
+                    decl.name
+                ),
+            )),
         }
+    }
+
+    fn unknown_type_diag(&self, type_name: &str, var_name: &str, span: Span) -> Diagnostic {
+        self.diag(
+            span,
+            format!(
+                "Tipo desconhecido '{type_name}' para '{var_name}'. Use BOOL, INT, DINT, REAL, TIME ou TON/TOF/TP/CTU/CTD/R_TRIG/F_TRIG."
+            ),
+        )
+    }
+
+    fn check_named_fb_type(&self, type_name: &str, var_name: &str, span: Span) -> PResult<()> {
+        match self.host.as_ref().and_then(|host| host.pou_kind(type_name)) {
+            Some(PouKind::FunctionBlock) => Ok(()),
+            Some(PouKind::Function) => Err(self.diag(
+                span,
+                format!("Tipo '{type_name}' para '{var_name}' é uma função (FC), não um bloco de função (FB)."),
+            )),
+            Some(PouKind::Program) => Err(self.diag(
+                span,
+                format!("Tipo '{type_name}' para '{var_name}' é um programa, não um bloco de função (FB)."),
+            )),
+            None => Err(self.unknown_type_diag(type_name, var_name, span)),
+        }
+    }
+
+    fn declare_user_fb(
+        &mut self,
+        type_name: &str,
+        instance_name: &str,
+        span: Span,
+    ) -> PResult<usize> {
+        let result = match self.host.as_deref_mut() {
+            Some(host) => host.declare_fb_instance(type_name, instance_name),
+            None => Err(format!(
+                "Não há host de POUs para declarar a instância '{instance_name}' do tipo '{type_name}'."
+            )),
+        };
+        let instance = result.map_err(|msg| self.diag(span, msg))?;
+        for bound in instance.vars.values() {
+            self.reserve(bound.address);
+        }
+        let index = self.fb_instances.len();
+        self.fb_instances.push(instance);
+        Ok(index)
     }
 
     fn bind_declarations(&mut self, decls: &[Decl]) -> Result<(), Vec<Diagnostic>> {
@@ -682,6 +805,40 @@ impl<'a> Compiler<'a> {
         }
         let mut explicit: Vec<Option<VarInfo>> = vec![None; decls.len()];
         for (index, decl) in decls.iter().enumerate() {
+            if let DeclType::Named(type_name) = &decl.ty {
+                if let Some((at_text, at_span)) = &decl.at {
+                    errors.push(self.diag(
+                        *at_span,
+                        format!(
+                            "Instância '{}' do FB '{}' não pode usar AT {at_text}; o DB é alocado pelo host.",
+                            decl.name, type_name
+                        ),
+                    ));
+                }
+                if self.tags.contains_key(&decl.name) {
+                    errors.push(self.diag(
+                        decl.span,
+                        format!(
+                            "Tag '{}' não pode endereçar uma instância de bloco de função.",
+                            decl.name
+                        ),
+                    ));
+                }
+                if decl.section != Section::Var {
+                    errors.push(self.diag(
+                        decl.span,
+                        format!(
+                            "Instância '{}' do FB '{}' só pode ser declarada em VAR.",
+                            decl.name, type_name
+                        ),
+                    ));
+                }
+                if let Err(error) = self.check_named_fb_type(type_name, &decl.name, decl.type_span)
+                {
+                    errors.push(error);
+                }
+                continue;
+            }
             let at_address = match &decl.at {
                 Some((text, span)) => match self.parse_at_address(text, *span) {
                     Ok(address) => Some(address),
@@ -734,14 +891,27 @@ impl<'a> Compiler<'a> {
             return Err(errors);
         }
         for (index, decl) in decls.iter().enumerate() {
+            if let DeclType::Named(type_name) = &decl.ty {
+                let fb_index = self
+                    .declare_user_fb(type_name, &decl.name, decl.span)
+                    .map_err(|error| vec![error])?;
+                self.vars.insert(
+                    decl.name.clone(),
+                    VarInfo {
+                        kind: VarKind::UserFb(fb_index),
+                        address: Address::new(Area::Marker, 0),
+                    },
+                );
+                continue;
+            }
             let info = if let Some(info) = explicit[index] {
                 info
             } else {
-                let area = match decl.ty {
+                let area = match &decl.ty {
                     DeclType::Bool => match decl.section {
                         Section::VarInput => Area::Input,
                         Section::VarOutput => Area::Output,
-                        Section::Var => Area::Marker,
+                        Section::Var | Section::VarInOut | Section::VarTemp => Area::Marker,
                     },
                     DeclType::Int => Area::Word,
                     DeclType::DInt => Area::DWord,
@@ -750,6 +920,7 @@ impl<'a> Compiler<'a> {
                     DeclType::Ton | DeclType::Tof | DeclType::Tp => Area::TimerQ,
                     DeclType::Ctu | DeclType::Ctd => Area::CounterQ,
                     DeclType::RTrig | DeclType::FTrig => Area::Marker,
+                    DeclType::Named(_) => Area::Marker,
                 };
                 let address = self
                     .alloc_auto(area, decl.span, &decl.name)
@@ -764,6 +935,194 @@ impl<'a> Compiler<'a> {
             self.bindings.insert(decl.name.clone(), info.address);
         }
         Ok(())
+    }
+
+    fn bind_pou(&mut self, interface: &PouInterface, bindings: &PouBindings) -> PResult<()> {
+        let origin = Span::new(1, 1);
+        let mut registered: BTreeMap<String, usize> = BTreeMap::new();
+        for (name, instance) in &bindings.instances {
+            for bound in instance.vars.values() {
+                self.reserve(bound.address);
+            }
+            let index = self.fb_instances.len();
+            self.fb_instances.push(instance.clone());
+            self.vars.insert(
+                name.clone(),
+                VarInfo {
+                    kind: VarKind::UserFb(index),
+                    address: Address::new(Area::Marker, 0),
+                },
+            );
+            registered.insert(name.clone(), index);
+        }
+        for (section, var) in interface.iter() {
+            if let PouType::Named(type_name) = &var.ty {
+                let Some(instance) = bindings.instances.get(&var.name) else {
+                    return Err(self.diag(
+                        origin,
+                        format!(
+                            "Instância '{}' do tipo '{}' sem vínculo de DB em PouBindings.",
+                            var.name, type_name
+                        ),
+                    ));
+                };
+                if !instance.type_name.eq_ignore_ascii_case(type_name) {
+                    return Err(self.diag(
+                        origin,
+                        format!(
+                            "Instância '{}' ligada ao FB '{}', esperado '{}'.",
+                            var.name, instance.type_name, type_name
+                        ),
+                    ));
+                }
+                if !registered.contains_key(&var.name) {
+                    return Err(self.diag(
+                        origin,
+                        format!(
+                            "Instância '{}' do tipo '{}' sem registro em PouBindings.instances.",
+                            var.name, type_name
+                        ),
+                    ));
+                }
+                continue;
+            }
+            let Some(bound) = bindings.vars.get(&var.name) else {
+                return Err(self.diag(
+                    origin,
+                    format!(
+                        "Interface do POU: variável '{}' ({}) sem endereço vinculado em PouBindings.",
+                        var.name, var.ty.name()
+                    ),
+                ));
+            };
+            let info = self.validate_bound_var(&var.name, &var.ty, section, bound)?;
+            self.reserve(info.address);
+            self.vars.insert(var.name.clone(), info);
+            self.bindings.insert(var.name.clone(), info.address);
+        }
+        Ok(())
+    }
+
+    fn validate_bound_var(
+        &self,
+        name: &str,
+        ty: &PouType,
+        section: PouSection,
+        bound: &clp_ladder::pou::BoundVar,
+    ) -> PResult<VarInfo> {
+        let origin = Span::new(1, 1);
+        if !bound.ty.name().eq_ignore_ascii_case(ty.name()) {
+            return Err(self.diag(
+                origin,
+                format!(
+                    "Interface do POU: vínculo de '{}' tem tipo {}, esperado {}.",
+                    name,
+                    bound.ty.name(),
+                    ty.name()
+                ),
+            ));
+        }
+        let address = bound.address;
+        match ty {
+            PouType::Bool | PouType::Int | PouType::DInt | PouType::Real | PouType::Time => {
+                let data_ty = ty.data_type().unwrap_or(DataType::Bool);
+                let actual = address.area.kind();
+                if actual != data_ty {
+                    return Err(self.diag(
+                        origin,
+                        format!(
+                            "'{}': endereço {} é {}, esperado {}.",
+                            name,
+                            self.profile.format(address),
+                            type_name(actual),
+                            type_name(data_ty)
+                        ),
+                    ));
+                }
+                let from_input = section == PouSection::Input;
+                Ok(VarInfo {
+                    kind: VarKind::Scalar {
+                        ty: data_ty,
+                        readonly: from_input || !address.area.writable(),
+                        from_input,
+                    },
+                    address,
+                })
+            }
+            PouType::Ton | PouType::Tof | PouType::Tp => {
+                if address.area != Area::TimerQ {
+                    return Err(self.diag(
+                        origin,
+                        format!(
+                            "'{}': instância de {} precisa de um endereço de timer (ex.: {}).",
+                            name,
+                            ty.name(),
+                            self.profile.format(Address::new(Area::TimerQ, 0))
+                        ),
+                    ));
+                }
+                let kind = match ty {
+                    PouType::Ton => TimerKind::Ton,
+                    PouType::Tof => TimerKind::Tof,
+                    _ => TimerKind::Tp,
+                };
+                Ok(VarInfo {
+                    kind: VarKind::Timer(kind),
+                    address,
+                })
+            }
+            PouType::Ctu | PouType::Ctd => {
+                if address.area != Area::CounterQ {
+                    return Err(self.diag(
+                        origin,
+                        format!(
+                            "'{}': instância de {} precisa de um endereço de contador (ex.: {}).",
+                            name,
+                            ty.name(),
+                            self.profile.format(Address::new(Area::CounterQ, 0))
+                        ),
+                    ));
+                }
+                let kind = if matches!(ty, PouType::Ctu) {
+                    CounterKind::Ctu
+                } else {
+                    CounterKind::Ctd
+                };
+                Ok(VarInfo {
+                    kind: VarKind::Counter(kind),
+                    address,
+                })
+            }
+            PouType::RTrig | PouType::FTrig => {
+                if address.area.kind() != DataType::Bool || !address.area.writable() {
+                    return Err(self.diag(
+                        origin,
+                        format!(
+                            "'{}': instância de {} precisa de um endereço BOOL gravável (uma marca ou saída).",
+                            name,
+                            ty.name()
+                        ),
+                    ));
+                }
+                let kind = if matches!(ty, PouType::RTrig) {
+                    EdgeKind::Rising
+                } else {
+                    EdgeKind::Falling
+                };
+                Ok(VarInfo {
+                    kind: VarKind::Edge(kind),
+                    address,
+                })
+            }
+            PouType::Named(_) => Err(self.diag(
+                origin,
+                format!(
+                    "Instância '{}' do FB '{}' não tem vínculo de DB.",
+                    name,
+                    ty.name()
+                ),
+            )),
+        }
     }
 
     fn alloc_auto(&self, area: Area, span: Span, name: &str) -> PResult<Address> {
@@ -898,6 +1257,9 @@ impl<'a> Compiler<'a> {
                         ),
                     ));
                 }
+                VarKind::UserFb(index) => {
+                    return self.resolve_instance_field(index, field, span);
+                }
             }
         }
         if let Some(info) = self.vars.get(token) {
@@ -909,6 +1271,10 @@ impl<'a> Compiler<'a> {
                 VarKind::Timer(_) | VarKind::Counter(_) | VarKind::Edge(_) => Err(self.diag(
                     span,
                     format!("O bloco '{token}' precisa de um campo (ex.: {token}.Q)."),
+                )),
+                VarKind::UserFb(_) => Err(self.diag(
+                    span,
+                    format!("O bloco '{token}' precisa de um campo (ex.: {token}.Out)."),
                 )),
             };
         }
@@ -956,6 +1322,165 @@ impl<'a> Compiler<'a> {
         Err(self.diag(span, format!("Variável ou tag '{token}' não declarada.")))
     }
 
+    fn resolve_instance_field(&self, index: usize, path: &str, span: Span) -> PResult<Resolved> {
+        let Some(instance) = self.fb_instances.get(index) else {
+            return Err(self.diag(span, "Instância de bloco de função sem vínculo de DB."));
+        };
+        let (member, rest) = match path.split_once('.') {
+            Some((member, rest)) => (member, Some(rest)),
+            None => (path, None),
+        };
+        let found = instance
+            .interface
+            .get(member)
+            .and_then(|(section, var)| {
+                instance
+                    .vars
+                    .get(&var.name)
+                    .map(|bound| (section, var, bound))
+            })
+            .or_else(|| {
+                instance.interface.iter().find_map(|(section, var)| {
+                    if var.name.eq_ignore_ascii_case(member) {
+                        instance
+                            .vars
+                            .get(&var.name)
+                            .map(|bound| (section, var, bound))
+                    } else {
+                        None
+                    }
+                })
+            });
+        let Some((_, var, bound)) = found else {
+            return Err(self.diag(
+                span,
+                format!(
+                    "Campo '{member}' não existe no FB '{}' da instância.",
+                    instance.type_name
+                ),
+            ));
+        };
+        let address = bound.address;
+        match &var.ty {
+            PouType::Ton | PouType::Tof | PouType::Tp => {
+                let Some(field) = rest else {
+                    return Err(self.diag(
+                        span,
+                        format!(
+                            "O bloco '{}.{member}' precisa de um campo (ex.: {}.{member}.Q).",
+                            instance.type_name, instance.type_name
+                        ),
+                    ));
+                };
+                let index = address.index;
+                match field.to_ascii_uppercase().as_str() {
+                    "Q" | "QU" | "DN" => Ok(Resolved::Value {
+                        address: Address::new(Area::TimerQ, index),
+                        ty: DataType::Bool,
+                    }),
+                    "ET" | "ACC" => Ok(Resolved::Value {
+                        address: Address::new(Area::TimerEt, index),
+                        ty: DataType::Time,
+                    }),
+                    "PT" | "PRE" => Ok(Resolved::Value {
+                        address: Address::new(Area::TimerPt, index),
+                        ty: DataType::Time,
+                    }),
+                    "IN" | "EN" => Ok(Resolved::Value {
+                        address: Address::new(Area::TimerIn, index),
+                        ty: DataType::Bool,
+                    }),
+                    "TT" => Ok(Resolved::Timing(Address::new(Area::TimerQ, index))),
+                    _ => Err(self.diag(
+                        span,
+                        format!(
+                            "Campo '{field}' não existe no temporizador '{}.{member}' (use Q, ET, PT, IN ou TT).",
+                            instance.type_name
+                        ),
+                    )),
+                }
+            }
+            PouType::Ctu | PouType::Ctd => {
+                let Some(field) = rest else {
+                    return Err(self.diag(
+                        span,
+                        format!(
+                            "O bloco '{}.{member}' precisa de um campo (ex.: {}.{member}.Q).",
+                            instance.type_name, instance.type_name
+                        ),
+                    ));
+                };
+                let index = address.index;
+                match field.to_ascii_uppercase().as_str() {
+                    "Q" | "QU" => Ok(Resolved::Value {
+                        address: Address::new(Area::CounterQ, index),
+                        ty: DataType::Bool,
+                    }),
+                    "CV" => Ok(Resolved::Value {
+                        address: Address::new(Area::CounterCv, index),
+                        ty: DataType::Int,
+                    }),
+                    "QD" => Ok(Resolved::Value {
+                        address: Address::new(Area::CounterDown, index),
+                        ty: DataType::Bool,
+                    }),
+                    _ => Err(self.diag(
+                        span,
+                        format!(
+                            "Campo '{field}' não existe no contador '{}.{member}' (use Q, CV ou QD).",
+                            instance.type_name
+                        ),
+                    )),
+                }
+            }
+            PouType::RTrig | PouType::FTrig => match rest {
+                None => Ok(Resolved::Value {
+                    address,
+                    ty: DataType::Bool,
+                }),
+                Some(field) if field.eq_ignore_ascii_case("Q") => Ok(Resolved::Value {
+                    address,
+                    ty: DataType::Bool,
+                }),
+                Some(field) => Err(self.diag(
+                    span,
+                    format!(
+                        "Campo '{field}' não existe em '{}.{member}' (use Q).",
+                        instance.type_name
+                    ),
+                )),
+            },
+            ty if ty.is_scalar() => {
+                if let Some(field) = rest {
+                    return Err(self.diag(
+                        span,
+                        format!(
+                            "Variável '{member}' do tipo {} não tem campos (encontrado '{field}').",
+                            ty.name()
+                        ),
+                    ));
+                }
+                Ok(Resolved::Value {
+                    address,
+                    ty: ty.data_type().unwrap_or(DataType::Bool),
+                })
+            }
+            PouType::Named(type_name) => Err(self.diag(
+                span,
+                format!(
+                    "Campo '{member}' é uma instância de FB '{type_name}' e precisa de um campo próprio."
+                ),
+            )),
+            _ => Err(self.diag(
+                span,
+                format!(
+                    "Campo '{member}' do tipo {} não é suportado em ST.",
+                    var.ty.name()
+                ),
+            )),
+        }
+    }
+
     fn resolve_lvalue(&self, token: &str, span: Span) -> PResult<(Address, DataType)> {
         if let Some(info) = self.vars.get(token) {
             return match info.kind {
@@ -977,7 +1502,7 @@ impl<'a> Compiler<'a> {
                         Ok((info.address, ty))
                     }
                 }
-                VarKind::Timer(_) | VarKind::Counter(_) | VarKind::Edge(_) => {
+                VarKind::Timer(_) | VarKind::Counter(_) | VarKind::Edge(_) | VarKind::UserFb(_) => {
                     Err(self.diag(span, format!("Não é possível atribuir ao bloco '{token}'.")))
                 }
             };
@@ -985,7 +1510,9 @@ impl<'a> Compiler<'a> {
         if let Some((base, _)) = token.split_once('.')
             && matches!(
                 self.vars.get(base).map(|info| info.kind),
-                Some(VarKind::Timer(_) | VarKind::Counter(_) | VarKind::Edge(_))
+                Some(
+                    VarKind::Timer(_) | VarKind::Counter(_) | VarKind::Edge(_) | VarKind::UserFb(_)
+                )
             )
         {
             return Err(self.diag(
@@ -1761,15 +2288,26 @@ impl<'a> Compiler<'a> {
     fn collect_args<'b>(
         &self,
         instance: &str,
-        args: &'b [(String, Span, Expr)],
+        args: &'b [CallArg],
     ) -> PResult<BTreeMap<String, (&'b Expr, Span)>> {
         let mut map = BTreeMap::new();
-        for (name, span, expr) in args {
-            let key = name.to_ascii_uppercase();
-            if map.insert(key, (expr, *span)).is_some() {
+        for arg in args {
+            let key = arg.name.to_ascii_uppercase();
+            if arg.kind != ArgKind::Input {
                 return Err(self.diag(
-                    *span,
-                    format!("Argumento '{name}' repetido na chamada de '{instance}'."),
+                    arg.span,
+                    format!(
+                        "Saída '=>' não é suportada em '{instance}'; leia o resultado como campo (ex.: {instance}.Q)."
+                    ),
+                ));
+            }
+            if map.insert(key, (&arg.value, arg.span)).is_some() {
+                return Err(self.diag(
+                    arg.span,
+                    format!(
+                        "Argumento '{}' repetido na chamada de '{instance}'.",
+                        arg.name
+                    ),
                 ));
             }
         }
@@ -1826,16 +2364,55 @@ impl<'a> Compiler<'a> {
         &mut self,
         instance: &str,
         instance_span: Span,
-        args: &[(String, Span, Expr)],
+        args: &[CallArg],
     ) -> PResult<()> {
-        let info = self.vars.get(instance).copied().ok_or_else(|| {
-            self.diag(
+        if let Some(info) = self.vars.get(instance).copied() {
+            return match info.kind {
+                VarKind::Scalar { ty, .. } => Err(self.diag(
+                    instance_span,
+                    format!(
+                        "'{instance}' é uma variável {}, não uma instância de bloco funcional.",
+                        type_name(ty)
+                    ),
+                )),
+                VarKind::UserFb(index) => {
+                    self.compile_user_fb_call(instance, instance_span, index, args)
+                }
+                _ => self.compile_builtin_call(instance, instance_span, info, args),
+            };
+        }
+        match self
+            .host
+            .as_ref()
+            .and_then(|host| host.pou_kind(instance))
+        {
+            Some(PouKind::Function) => self.compile_user_fc_call(instance, instance_span, args),
+            Some(PouKind::FunctionBlock) => Err(self.diag(
+                instance_span,
+                format!(
+                    "'{instance}' é um bloco de função (FB); declare uma instância em VAR (ex.: Inst : {instance};)."
+                ),
+            )),
+            Some(PouKind::Program) => Err(self.diag(
+                instance_span,
+                format!("'{instance}' é um programa e não pode ser chamado."),
+            )),
+            None => Err(self.diag(
                 instance_span,
                 format!(
                     "Bloco '{instance}' não declarado. Declare uma instância (ex.: {instance} : TON;) em VAR."
                 ),
-            )
-        })?;
+            )),
+        }
+    }
+
+    fn compile_builtin_call(
+        &mut self,
+        instance: &str,
+        instance_span: Span,
+        info: VarInfo,
+        args: &[CallArg],
+    ) -> PResult<()> {
         let args_map = self.collect_args(instance, args)?;
         match info.kind {
             VarKind::Scalar { ty, .. } => Err(self.diag(
@@ -1844,6 +2421,10 @@ impl<'a> Compiler<'a> {
                     "'{instance}' é uma variável {}, não uma instância de bloco funcional.",
                     type_name(ty)
                 ),
+            )),
+            VarKind::UserFb(_) => Err(self.diag(
+                instance_span,
+                format!("Instância de FB '{instance}' sem vínculo de DB."),
             )),
             VarKind::Timer(kind) => {
                 let block_name = match kind {
@@ -1990,6 +2571,259 @@ impl<'a> Compiler<'a> {
                 Ok(())
             }
         }
+    }
+
+    fn lower_writable_operand(
+        &self,
+        expr: &Expr,
+        expected: DataType,
+        label: &str,
+        target: &str,
+    ) -> PResult<Operand> {
+        let Expr::Ref(token, span) = expr else {
+            return Err(self.diag(
+                expr.span(),
+                format!("{label} de '{target}' precisa ser uma variável ou endereço gravável."),
+            ));
+        };
+        let (address, ty) = self.resolve_lvalue(token, *span)?;
+        if ty != expected {
+            return Err(self.type_mismatch(expr.span(), expected, ty));
+        }
+        Ok(Operand::Ref(address))
+    }
+
+    fn user_call_args(
+        &mut self,
+        interface: &PouInterface,
+        is_function: bool,
+        label: &str,
+        target: &str,
+        args: &[CallArg],
+        span: Span,
+    ) -> PResult<Vec<PouCallArg>> {
+        let mut pins: Vec<(&CallArg, PouSection, DataType, String)> = Vec::new();
+        let mut seen: BTreeMap<String, Span> = BTreeMap::new();
+        for arg in args {
+            let key = arg.name.to_ascii_uppercase();
+            if seen.insert(key, arg.span).is_some() {
+                return Err(self.diag(
+                    arg.span,
+                    format!(
+                        "Argumento '{}' repetido na chamada de '{target}'.",
+                        arg.name
+                    ),
+                ));
+            }
+            let pin = interface.get(&arg.name).or_else(|| {
+                interface
+                    .iter()
+                    .find(|(_, var)| var.name.eq_ignore_ascii_case(&arg.name))
+            });
+            let Some((section, pin)) = pin else {
+                let accepted = interface
+                    .pins()
+                    .map(|(_, var)| var.name.as_str())
+                    .collect::<Vec<_>>();
+                let list = if accepted.is_empty() {
+                    "nenhum".to_string()
+                } else {
+                    accepted.join(", ")
+                };
+                return Err(self.diag(
+                    arg.span,
+                    format!(
+                        "Argumento '{}' desconhecido em {label}; aceitos: {list}.",
+                        arg.name
+                    ),
+                ));
+            };
+            let Some(ty) = pin.ty.data_type() else {
+                return Err(self.diag(
+                    arg.span,
+                    format!(
+                        "Pino '{}' do tipo {} não pode ser ligado em chamada ST.",
+                        pin.name, pin.ty
+                    ),
+                ));
+            };
+            match (section, arg.kind) {
+                (PouSection::Input, ArgKind::Input) => {}
+                (PouSection::Output, ArgKind::Output) => {}
+                (PouSection::InOut, ArgKind::Input) => {}
+                (PouSection::Input, ArgKind::Output) => {
+                    return Err(self.diag(
+                        arg.span,
+                        format!(
+                            "'{}' é uma entrada de {label}; use ':=' na chamada de '{target}'.",
+                            pin.name
+                        ),
+                    ));
+                }
+                (PouSection::Output, ArgKind::Input) => {
+                    return Err(self.diag(
+                        arg.span,
+                        format!(
+                            "'{}' é uma saída de {label}; use '=>' na chamada de '{target}'.",
+                            pin.name
+                        ),
+                    ));
+                }
+                (PouSection::InOut, ArgKind::Output) => {
+                    return Err(self.diag(
+                        arg.span,
+                        format!(
+                            "'{}' é VAR_IN_OUT de {label}; use ':=' com uma variável gravável na chamada de '{target}'.",
+                            pin.name
+                        ),
+                    ));
+                }
+                (section, _) => {
+                    return Err(self.diag(
+                        arg.span,
+                        format!(
+                            "'{}' não é um pino de chamada de {label} (é {}).",
+                            pin.name,
+                            section.as_str()
+                        ),
+                    ));
+                }
+            }
+            pins.push((arg, section, ty, pin.name.clone()));
+        }
+        let mut seen_canonical: BTreeSet<String> = BTreeSet::new();
+        for (_, _, _, name) in &pins {
+            seen_canonical.insert(name.to_ascii_uppercase());
+        }
+        for (section, pin) in interface.pins() {
+            let required = match section {
+                PouSection::InOut => true,
+                PouSection::Input => is_function && pin.initial.is_none(),
+                _ => false,
+            };
+            if required && !seen_canonical.contains(&pin.name.to_ascii_uppercase()) {
+                return Err(self.diag(
+                    span,
+                    format!(
+                        "Falta o argumento obrigatório '{}' na chamada de '{target}'.",
+                        pin.name
+                    ),
+                ));
+            }
+        }
+        let mut lowered = Vec::with_capacity(pins.len());
+        for (arg, section, ty, name) in pins {
+            match section {
+                PouSection::Input => {
+                    let operand = self.lower_operand_as(&arg.value, ty)?;
+                    lowered.push(PouCallArg {
+                        name,
+                        input: Some(operand),
+                        output: None,
+                    });
+                }
+                PouSection::Output => {
+                    let operand = self.lower_writable_operand(
+                        &arg.value,
+                        ty,
+                        &format!("Saída '{name}'"),
+                        target,
+                    )?;
+                    lowered.push(PouCallArg {
+                        name,
+                        input: None,
+                        output: Some(operand),
+                    });
+                }
+                PouSection::InOut => {
+                    let operand = self.lower_writable_operand(
+                        &arg.value,
+                        ty,
+                        &format!("VAR_IN_OUT '{name}'"),
+                        target,
+                    )?;
+                    lowered.push(PouCallArg {
+                        name,
+                        input: Some(operand),
+                        output: Some(operand),
+                    });
+                }
+                PouSection::Local | PouSection::Temp => {
+                    return Err(self.diag(
+                        arg.span,
+                        format!("'{}' não é um pino de chamada de '{target}'.", arg.name),
+                    ));
+                }
+            }
+        }
+        Ok(lowered)
+    }
+
+    fn emit_pou_blocks(&mut self, blocks: Vec<PouCallBlock>, span: Span) -> PResult<()> {
+        if blocks.is_empty() {
+            return Err(self.diag(span, "Chamada de POU não gerou nenhuma instrução."));
+        }
+        for block in blocks {
+            self.emit(vec![IrNode::Block {
+                op: block.op,
+                operands: block.operands,
+                span,
+            }]);
+        }
+        Ok(())
+    }
+
+    fn compile_user_fb_call(
+        &mut self,
+        instance_name: &str,
+        span: Span,
+        index: usize,
+        args: &[CallArg],
+    ) -> PResult<()> {
+        let Some(instance) = self.fb_instances.get(index).cloned() else {
+            return Err(self.diag(span, "Instância de FB sem vínculo de DB."));
+        };
+        let label = format!("FB '{}' ('{}')", instance.type_name, instance_name);
+        let call_args = self.user_call_args(
+            &instance.interface,
+            false,
+            &label,
+            instance_name,
+            args,
+            span,
+        )?;
+        let result = match self.host.as_mut() {
+            Some(host) => host.call_fb_instance(&instance, call_args),
+            None => Err(format!(
+                "Não há host de POUs para chamar a instância '{instance_name}'."
+            )),
+        };
+        let blocks = result.map_err(|msg| self.diag(span, msg))?;
+        self.emit_pou_blocks(blocks, span)
+    }
+
+    fn compile_user_fc_call(&mut self, callee: &str, span: Span, args: &[CallArg]) -> PResult<()> {
+        let Some(interface) = self
+            .host
+            .as_ref()
+            .and_then(|host| host.pou(callee))
+            .map(|pou| pou.interface.clone())
+        else {
+            return Err(self.diag(
+                span,
+                format!("Função '{callee}' não encontrada no projeto."),
+            ));
+        };
+        let label = format!("FC '{callee}'");
+        let call_args = self.user_call_args(&interface, true, &label, callee, args, span)?;
+        let result = match self.host.as_mut() {
+            Some(host) => host.call_function(callee, call_args),
+            None => Err(format!(
+                "Não há host de POUs para chamar a função '{callee}'."
+            )),
+        };
+        let blocks = result.map_err(|msg| self.diag(span, msg))?;
+        self.emit_pou_blocks(blocks, span)
     }
 
     fn resolve_labels(&self) -> PResult<Vec<usize>> {
