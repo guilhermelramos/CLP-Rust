@@ -2563,6 +2563,7 @@ pub(super) fn feature_for_pane(pane: Pane) -> Option<&'static str> {
         Pane::Exercise => Some("painel_exercicio"),
         Pane::Electrical => Some("painel_visao_eletrica"),
         Pane::Terminals => Some("painel_bornes"),
+        Pane::Pous => Some("painel_pous"),
         Pane::Diagnostics => Some("diagnosticos"),
         Pane::Instructions => Some("painel_instrucoes"),
         Pane::Editor => None,

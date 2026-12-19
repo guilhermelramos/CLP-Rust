@@ -32,6 +32,7 @@ mod new_project;
 mod palette;
 mod panels;
 mod plant_zoom;
+mod pou_tree;
 mod process;
 mod scenario_editor;
 #[cfg(not(target_arch = "wasm32"))]

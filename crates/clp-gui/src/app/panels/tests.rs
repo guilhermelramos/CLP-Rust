@@ -1968,3 +1968,155 @@ fn undo_disabled_reason_clears_after_reverting_the_invalid_draft() -> TestResult
     assert_eq!(app.panels.tree, before);
     Ok(())
 }
+
+fn pou_tree_project() -> Result<clp_scenario::Project, Box<dyn Error>> {
+    use clp_scenario::{Pou, PouBody, PouInterface, PouType, PouVar};
+    let mut project = clp_scenario::Project::free("POUs", "siemens")?;
+    project.program = "USE(U1, Counter, I0.0, Q0.0)\nFC(Bump, MW0, MW1)".parse()?;
+    project.st = Some("Q0.1 := I0.1;".into());
+    let fb_interface = PouInterface {
+        inputs: vec![PouVar::new("IN", PouType::Bool)],
+        outputs: vec![PouVar::new("OUT", PouType::Bool)],
+        inouts: vec![],
+        locals: vec![PouVar::new("Count", PouType::Int).with_initial("5")],
+        temps: vec![PouVar::new("Tmp", PouType::Bool)],
+    };
+    let diagram = "NO(IN) ADD(Count, 1, Count)\nNO(IN) EQ(Count, 8) COIL(OUT)".parse()?;
+    let fc_interface = PouInterface {
+        inputs: vec![PouVar::new("X", PouType::Int)],
+        outputs: vec![PouVar::new("Y", PouType::Int)],
+        inouts: vec![],
+        locals: vec![PouVar::new("Tmp", PouType::Int)],
+        temps: vec![],
+    };
+    let fc_body = "MOVE(X, Tmp)\nADD(Tmp, 1, Tmp)\nMOVE(Tmp, Y)".parse()?;
+    project.pous = vec![
+        Pou::function_block("Counter", fb_interface, PouBody::Ladder(diagram))
+            .with_comment("Conta pulsos."),
+        Pou::function("Bump", fc_interface, PouBody::Ladder(fc_body)),
+    ];
+    Ok(project)
+}
+
+fn frame_shapes_sized(
+    app: &mut Workbench,
+    ctx: &Context,
+    events: Vec<egui::Event>,
+    size: egui::Vec2,
+) -> Vec<egui::epaint::ClippedShape> {
+    let mut raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
+        ..Default::default()
+    };
+    raw.events = events;
+    let mut output = ctx.run_ui(raw, |ui| app.show(ui));
+    output.textures_delta.clear();
+    output.shapes
+}
+
+fn click_at_sized(
+    app: &mut Workbench,
+    ctx: &Context,
+    pos: egui::Pos2,
+    size: egui::Vec2,
+) -> Vec<egui::epaint::ClippedShape> {
+    frame_shapes_sized(app, ctx, vec![egui::Event::PointerMoved(pos)], size);
+    frame_shapes_sized(app, ctx, vec![pointer(pos, true)], size);
+    frame_shapes_sized(app, ctx, vec![pointer(pos, false)], size);
+    let mut shapes = Vec::new();
+    for _ in 0..10 {
+        shapes = frame_shapes_sized(app, ctx, vec![], size);
+    }
+    shapes
+}
+
+fn shapes_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+    shapes
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn text_rects(shapes: &[egui::epaint::ClippedShape], wanted: &str) -> Vec<Rect> {
+    shapes
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) if text.galley.text() == wanted => {
+                Some(text.visual_bounding_rect())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn pou_tree_lists_programs_blocks_functions_and_interfaces() -> TestResult {
+    let mut app = Workbench::new(pou_tree_project()?)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.reveal(Pane::Pous);
+    let mut shapes = Vec::new();
+    for _ in 0..4 {
+        shapes = frame_shapes_sized(&mut app, &ctx, vec![], vec2(1400.0, 1600.0));
+    }
+    let texts = shapes_texts(&shapes);
+    for needle in [
+        "Árvore de POUs",
+        "PROGRAM",
+        "Main",
+        "Main_ST",
+        "FB",
+        "Counter",
+        "IN : BOOL",
+        "OUT : BOOL",
+        "Count : INT := 5",
+        "Tmp : BOOL",
+        "USE U1 : Counter",
+        "FC Bump",
+        "U1 · DB1",
+        "Conta pulsos.",
+        "Abrir no editor",
+    ] {
+        assert!(
+            texts.iter().any(|text| text.contains(needle)),
+            "missing {needle:?} in {texts:?}"
+        );
+    }
+    assert_eq!(text_rects(&shapes, "Abrir no editor").len(), 2);
+
+    // Clicar no nome recolhe o bloco e libera espaço para a função abaixo.
+    let counter = text_rects(&shapes, "Counter")
+        .into_iter()
+        .next()
+        .ok_or("missing Counter header")?;
+    shapes = click_at_sized(&mut app, &ctx, counter.center(), vec2(1400.0, 1600.0));
+    let collapsed = shapes_texts(&shapes);
+    assert!(
+        !collapsed.iter().any(|text| text == "Count : INT := 5"),
+        "collapsed POU still shows its interface"
+    );
+    for needle in ["Bump", "X : INT", "Y : INT", "Tmp : INT"] {
+        assert!(
+            collapsed.iter().any(|text| text == needle),
+            "missing {needle:?} after collapsing Counter: {collapsed:?}"
+        );
+    }
+    shapes = click_at_sized(&mut app, &ctx, counter.center(), vec2(1400.0, 1600.0));
+    assert!(
+        shapes_texts(&shapes)
+            .iter()
+            .any(|text| text == "Count : INT := 5"),
+        "expanded POU should show its interface again"
+    );
+
+    // O botão do Main_ST leva a página Texto Estruturado.
+    let mut buttons = text_rects(&shapes, "Abrir no editor");
+    buttons.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    let second = *buttons.last().ok_or("missing editor button")?;
+    click_at_sized(&mut app, &ctx, second.center(), vec2(1400.0, 1600.0));
+    assert!(matches!(app.page, Page::St));
+    Ok(())
+}
