@@ -202,6 +202,6 @@ parameters = [
 ]
 common_errors = [
   "Aplicar um rack que não cobre uma tag ou fiação existente: a janela mostra o endereço fora dos canais e não altera o projeto.",
-  "Esperar que a mudança entre em um CLP em RUN sem baixar: o hot-swap é recusado, o CLP vai para PROGRAM e o download é necessário.",
+  "Esperar que a mudança entre em um CLP em RUN sem baixar: no modo online o hot-swap é recusado, o CLP vai para PROGRAM e o download é necessário.",
   "Somar módulos acima de 800 mA ou usar slot repetido: o resumo mostra o erro antes de aplicar.",
 ]
