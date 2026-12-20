@@ -10,6 +10,7 @@ mod force_table;
 pub mod grade;
 pub mod hunt;
 pub mod lesson;
+mod online;
 mod panel;
 pub mod progress;
 mod ron_error;
@@ -38,6 +39,7 @@ pub use diagnostics::{
     DiagnosticSnapshot,
 };
 pub use force_table::ForceEntry;
+pub use online::{DiffKind, ProjectDiff, ProjectDiffEntry, ProjectSection, compare_projects};
 pub use runner::*;
 pub use schematic::{
     Device as ElectricalDevice, Electrical, Motor, Symbol as DeviceSymbol, control_rests_closed,

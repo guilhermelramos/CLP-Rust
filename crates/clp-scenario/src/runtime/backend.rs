@@ -61,6 +61,12 @@ pub trait PlcRuntimeBackend: Send {
     fn scheduled_event(&mut self, event: &Event) -> Result<()>;
     fn restart(&mut self, cold: bool) -> Result<()>;
     fn hot_swap(&mut self, project: &Project) -> Result<()>;
+    /// Download a full project into the PLC (refused in RUN).
+    fn download(&mut self, _project: &Project) -> Result<()> {
+        Err(Error::Invalid(
+            "Backend não suporta download de projeto".into(),
+        ))
+    }
     fn set_breakpoints(&mut self, breakpoints: BTreeSet<usize>) -> Result<()>;
     /// Capture the current engine, plant and process image as a frame.
     fn frame(&self, sequence: u64) -> FrameSnapshot;
@@ -186,6 +192,10 @@ impl PlcRuntimeBackend for EmbeddedRustBackend {
 
     fn hot_swap(&mut self, project: &Project) -> Result<()> {
         self.sim.hot_swap(project)
+    }
+
+    fn download(&mut self, project: &Project) -> Result<()> {
+        self.sim.download(project)
     }
 
     fn set_breakpoints(&mut self, breakpoints: BTreeSet<usize>) -> Result<()> {

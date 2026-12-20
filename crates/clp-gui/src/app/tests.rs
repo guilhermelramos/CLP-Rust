@@ -5678,6 +5678,117 @@ fn global_force_table_lists_enables_disables_reason_time_and_clears() -> TestRes
 }
 
 #[test]
+fn online_offline_window_compares_downloads_and_uploads_project() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert!(app.online);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Online"));
+
+    // The status badge opens the comparison window.
+    let pos = text_center(&shapes, "Online").ok_or("missing online badge")?;
+    click_at(&mut app, &ctx, pos);
+    assert!(app.online_window);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for needle in [
+        "Online/offline e comparação",
+        "Estado: Online",
+        "Projeto idêntico ao do CLP",
+        "Baixar para o CLP",
+        "Carregar do CLP",
+    ] {
+        assert!(has_text(&shapes, needle), "missing {needle}");
+    }
+
+    // Switch offline from the window: edits stay in the editor and the machine keeps running.
+    let pos = text_center(&shapes, "Ficar offline").ok_or("missing offline button")?;
+    click_at(&mut app, &ctx, pos);
+    assert!(!app.online);
+    let machine_program = app.sim.machine_project().program.clone();
+    let before_rev = app.editor.revision;
+    app.editor.change(|p, _| {
+        p.program.rungs.clear();
+    });
+    assert_eq!(app.editor.revision, before_rev + 1);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.sim.machine_project().program, machine_program);
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    assert!(app.dirty());
+    for needle in [
+        "Estado: Offline",
+        "2 alterações em relação ao CLP",
+        "Rede 1 removida",
+        "Rede 2 removida",
+    ] {
+        assert!(has_text(&shapes, needle), "missing {needle}");
+    }
+
+    // Download is disabled while the PLC is in RUN.
+    let pos = text_center(&shapes, "Baixar para o CLP").ok_or("missing download button")?;
+    click_at(&mut app, &ctx, pos);
+    assert_eq!(app.sim.machine_project().program, machine_program);
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+    assert_ne!(app.compiled, Some(app.editor.revision));
+
+    // In STOP the download replaces the machine project and resets the run.
+    app.execute_command(&ctx, palette::CommandAction::Stop);
+    assert_eq!(app.sim.plc.mode(), Mode::Stop);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let pos = text_center(&shapes, "Baixar para o CLP").ok_or("missing download button")?;
+    click_at(&mut app, &ctx, pos);
+    assert_eq!(app.compiled, Some(app.editor.revision));
+    assert!(app.sim.machine_project().program.rungs.is_empty());
+    assert_eq!(app.sim.plc.clock.scans, 0);
+    assert!(
+        app.logs
+            .iter()
+            .any(|entry| entry.text.contains("Projeto baixado para o CLP"))
+    );
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Projeto idêntico ao do CLP"));
+
+    // Offline edits differ again; upload replaces only the editor, without touching the PLC.
+    app.editor.add_rung();
+    assert_ne!(app.compiled, Some(app.editor.revision));
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Rede 1 adicionada"));
+    let scans_before = app.sim.plc.clock.scans;
+    let mode_before = app.sim.plc.mode();
+    let pos = text_center(&shapes, "Carregar do CLP").ok_or("missing upload button")?;
+    click_at(&mut app, &ctx, pos);
+    assert!(app.editor.project.program.rungs.is_empty());
+    assert!(app.dirty());
+    assert_eq!(app.compiled, Some(app.editor.revision));
+    assert_eq!(app.sim.plc.clock.scans, scans_before);
+    assert_eq!(app.sim.plc.mode(), mode_before);
+    assert!(
+        app.logs
+            .iter()
+            .any(|entry| entry.text.contains("Projeto do CLP carregado no editor"))
+    );
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Projeto idêntico ao do CLP"));
+    assert!(has_text(&shapes, "Estado: Offline"));
+
+    // Back online and close the window with Escape.
+    app.execute_command(&ctx, palette::CommandAction::ToggleOnline);
+    assert!(app.online);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Estado: Online"));
+    frame(
+        &mut app,
+        &ctx,
+        vec![key_event(Key::Escape, true), key_event(Key::Escape, false)],
+    );
+    assert!(!app.online_window);
+    Ok(())
+}
+
+#[test]
 fn status_bar_shows_real_scan_metrics() -> TestResult {
     let mut app = Workbench::from_lesson("tank")?;
     let ctx = Context::default();

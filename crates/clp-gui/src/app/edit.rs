@@ -575,6 +575,14 @@ impl Workbench {
     /// The status bar, grid and watches all read the compiled profile. A profile change
     /// (including undo/redo) needs a fresh simulation, but must not start a scan.
     fn refresh_profile(&mut self) {
+        if !self.online {
+            self.wiring_edit.clone_from(&self.editor.project.wiring);
+            self.sync_brand();
+            self.source = formatted_program(&self.editor.project);
+            self.refresh_st_diagnostics();
+            self.refresh_diagnostics_now();
+            return;
+        }
         if self.sim.profile == self.editor.project.profile {
             return;
         }
