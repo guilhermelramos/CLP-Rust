@@ -59,6 +59,10 @@ pub enum DiagnosticCode {
     HotSwapAccepted,
     /// Online edit/hot-swap refused.
     HotSwapRefused,
+    /// Project download accepted into the PLC (between STOP/PROGRAM and the new project).
+    DownloadAccepted,
+    /// Project download refused (PLC in RUN or invalid project).
+    DownloadRefused,
     /// An I/O address was forced to a value.
     ForceOn,
     /// A forced I/O address was released.
@@ -74,7 +78,7 @@ pub enum DiagnosticCode {
 }
 
 impl DiagnosticCode {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::Mode,
         Self::Pause,
         Self::Step,
@@ -85,6 +89,8 @@ impl DiagnosticCode {
         Self::ScanOverrun,
         Self::HotSwapAccepted,
         Self::HotSwapRefused,
+        Self::DownloadAccepted,
+        Self::DownloadRefused,
         Self::ForceOn,
         Self::ForceOff,
         Self::ForcesCleared,
@@ -106,6 +112,8 @@ impl DiagnosticCode {
             Self::ScanOverrun => "SCAN_OVERRUN",
             Self::HotSwapAccepted => "HOT_SWAP_ACCEPTED",
             Self::HotSwapRefused => "HOT_SWAP_REFUSED",
+            Self::DownloadAccepted => "DOWNLOAD_ACCEPTED",
+            Self::DownloadRefused => "DOWNLOAD_REFUSED",
             Self::ForceOn => "FORCE_ON",
             Self::ForceOff => "FORCE_OFF",
             Self::ForcesCleared => "FORCES_CLEARED",
@@ -121,6 +129,7 @@ impl DiagnosticCode {
             | Self::Pause
             | Self::Step
             | Self::HotSwapAccepted
+            | Self::DownloadAccepted
             | Self::ForceOn
             | Self::ForceOff
             | Self::ForcesCleared
@@ -128,6 +137,7 @@ impl DiagnosticCode {
             Self::ArithmeticWarning
             | Self::ScanOverrun
             | Self::HotSwapRefused
+            | Self::DownloadRefused
             | Self::ModbusRefused => DiagnosticClass::Warning,
             Self::Watchdog | Self::ArithmeticFault | Self::ScanFault | Self::ModbusError => {
                 DiagnosticClass::Fault

@@ -54,6 +54,8 @@ fn feature_card_lookup_covers_toolbar_and_menu_cards() -> clp_scenario::Result<(
         "restaurar_layout",
         "validar_compilar",
         "liberar_forcas",
+        "modo_online_offline",
+        "comparar_online",
         "diagnosticos",
         "colecao_cartas",
         "paleta_comandos",

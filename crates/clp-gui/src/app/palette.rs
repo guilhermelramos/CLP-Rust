@@ -18,6 +18,8 @@ pub(super) enum CommandAction {
     StartCurrentMiniLesson,
     OpenFaultHunt,
     OpenScenarioEditor,
+    ToggleOnline,
+    OpenOnline,
     InsertOp(&'static str),
     Branch,
     AddRung,
@@ -836,6 +838,20 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
         ),
         item(
             "Projeto",
+            "Alternar modo online/offline",
+            "",
+            "online offline conectar desconectar projeto clp download comparar",
+            CommandAction::ToggleOnline,
+        ),
+        item(
+            "Projeto",
+            "Online/offline e comparação…",
+            "",
+            "online offline comparar comparacao diff clp baixar download carregar upload",
+            CommandAction::OpenOnline,
+        ),
+        item(
+            "Projeto",
             "Carregar perfil TOML…",
             "",
             "perfil toml carregar importar clp",
@@ -1197,6 +1213,8 @@ impl Workbench {
                 self.reveal(Pane::Exercise);
                 self.exercise_subtab = ExerciseTab::Scenario;
             }
+            CommandAction::ToggleOnline => self.toggle_online(),
+            CommandAction::OpenOnline => self.open_online_window(),
             CommandAction::InsertOp(op) => {
                 if !self.commit_text() {
                     return;
@@ -1325,7 +1343,11 @@ impl Workbench {
             CommandAction::SetTheme(pref) => self.set_theme(ctx, pref),
             CommandAction::SetExperience(mode) => self.set_experience(mode),
             CommandAction::Validate => {
-                self.apply_edits();
+                if self.online {
+                    self.apply_edits();
+                } else {
+                    self.validate_offline();
+                }
             }
             CommandAction::Wiring => {
                 self.wiring_edit = self.editor.project.wiring.clone();

@@ -107,3 +107,51 @@ common_errors = [
   "Digitar um nome com espaço ou começando por número: use letras, números e _, começando por letra.",
   "Achar que renomear apaga o comentário ou o valor inicial: os metadados da tag acompanham o nome novo.",
 ]
+
+[[cards]]
+id = "modo_online_offline"
+name = "Alternar modo online/offline"
+category = "Projeto"
+summary = "Alterna entre editar direto no CLP (online) e guardar as edições locais até o download (offline)."
+description = "No modo online, uma edição válida do projeto entra no CLP entre scans ou pela recompilação, como já acontece desde a edição online. No modo offline, as mudanças ficam somente no projeto local e o CLP continua executando o último projeto carregado, sem parar nem trocar o programa. A janela Online/offline e comparação mostra as diferenças e permite baixar o projeto local para o CLP ou carregar o projeto do CLP para o editor. O estado atual aparece na barra de status pelo selo Online ou Offline."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Projeto > Ficar offline ou Ficar online, o selo da barra de status ou busque Alternar modo online/offline na paleta de comandos." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "O modo alterna entre online e offline; no modo offline as edições não alteram o CLP até o download." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu e status", description = "Menu Projeto, barra de status e paleta de comandos." },
+  { name = "Estado padrão", kind = "Comportamento", description = "A bancada abre em online, preservando o comportamento anterior de edição online." },
+]
+common_errors = [
+  "Editar em modo offline e esperar que o CLP em RUN já execute o programa novo sem baixar.",
+  "Tentar baixar o projeto com o CLP em RUN: o download exige STOP ou PROGRAM.",
+  "Confundir o modo offline da bancada com desligar a planta: o CLP segue rodando o último projeto carregado.",
+]
+
+[[cards]]
+id = "comparar_online"
+name = "Online/offline e comparação"
+category = "Projeto"
+summary = "Compara o projeto local com o projeto que está no CLP e permite baixar, carregar ou trocar de modo."
+description = "A janela Online/offline e comparação lista as diferenças entre o projeto do editor e o projeto carregado no CLP, incluindo perfil, planta, fiação, programa, texto estruturado, POUs, tags, UDTs e cenários. Quando os dois projetos estão iguais, a janela informa que o projeto é idêntico ao do CLP. O botão Baixar para o CLP transfere o projeto local em STOP ou PROGRAM, recomeçando com relógio e forçamentos zerados, e o botão Carregar do CLP substitui o projeto local pelo projeto do CLP. A janela também permite alternar entre os modos online e offline e pode ser fechada com Esc."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Projeto > Online/offline e comparação, clique no selo Online ou Offline da barra de status ou busque na paleta de comandos." },
+  { name = "Baixar", kind = "Ação", description = "Com o CLP em STOP ou PROGRAM, clique em Baixar para o CLP para transferir o projeto local." },
+  { name = "Carregar", kind = "Ação", description = "Clique em Carregar do CLP para trazer o projeto carregado no CLP para o editor." },
+]
+outputs = [
+  { name = "Comparação", kind = "Efeito", description = "As diferenças aparecem agrupadas por seção e o resumo informa quantas alterações seriam aplicadas pelo download." },
+  { name = "Download", kind = "Efeito", description = "O projeto local vira o projeto em execução no CLP, com relógio e forças zerados." },
+  { name = "Upload", kind = "Efeito", description = "O editor passa a mostrar o projeto que está no CLP e fica marcado como alterado em relação ao arquivo salvo." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu e status", description = "Menu Projeto, selo Online/Offline da barra de status e paleta de comandos." },
+  { name = "Atalho", kind = "Teclado", description = "Esc fecha a janela." },
+]
+common_errors = [
+  "Procurar diferenças que não aparecem na lista quando só o valor ao vivo das saídas mudou: a comparação olha o projeto, não a memória em execução.",
+  "Achar que o download mantém relógio, forças ou falhas: ele recomeça a simulação com o projeto novo.",
+  "Carregar o projeto do CLP sem precisar da versão local: o editor é substituído pelo projeto do CLP e fica marcado como alterado para salvar.",
+]

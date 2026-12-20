@@ -161,6 +161,14 @@ Com isso, enquanto a bobina `delta` estiver energizada, a saída `star` não fec
 
 ---
 
+## Online/offline, comparação e download
+
+O projeto do editor é o **projeto offline**; o CLP executa o **projeto da máquina**, que é o último carregado ou baixado. No modo **Online** (padrão), uma edição válida entra no CLP em RUN ou na recompilação, mantendo o comportamento anterior. No modo **Offline**, as edições ficam apenas no editor e o CLP segue rodando o projeto carregado, inclusive em RUN; o download é a etapa explícita para transferir o projeto local ao CLP.
+
+O selo **Online/Offline** da barra de status, o menu **Projeto** e a paleta **Ctrl+K** alternam o modo e abrem a janela **Online/offline e comparação**. A janela mostra o projeto que está no CLP, o resumo e a lista determinística de diferenças entre o editor e a máquina (perfil, planta, fiação, painel, programa rede a rede, texto estruturado, POUs, tags, metadados, UDTs, cenários e desafio). **Baixar para o CLP** exige o CLP em STOP ou PROGRAM e recomeça a simulação com relógio e forçamentos zerados; em RUN o download é recusado com aviso e diagnóstico `DOWNLOAD_REFUSED`. **Carregar do CLP** substitui o projeto do editor pelo projeto da máquina sem reiniciar o CLP e deixa o projeto marcado como alterado para salvar. O runtime desktop recebe o download por `RuntimeCommand::Download`, e o download aceito registra `DOWNLOAD_ACCEPTED` no buffer de diagnóstico da CPU.
+
+---
+
 ## Ferramentas de depuração
 
 Todas as ferramentas de depuração funcionam tanto nas aulas quanto nos projetos livres e desafios:

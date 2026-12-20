@@ -30,6 +30,7 @@ mod lesson_screen;
 mod menubar;
 mod monitor;
 mod new_project;
+mod online;
 mod palette;
 mod panels;
 mod plant_zoom;
@@ -154,6 +155,9 @@ pub struct Workbench {
     source_id: Option<egui::Id>,
     wiring_edit: BTreeMap<String, String>,
     wiring_open: bool,
+    /// Online mode syncs edits to the PLC; offline keeps them local until download.
+    online: bool,
+    online_window: bool,
     hover_tool: Option<menubar::Tool>,
     additional_watch: BTreeSet<Address>,
     watch_input: String,
@@ -341,6 +345,8 @@ impl Workbench {
             source_id: None,
             wiring_edit,
             wiring_open: false,
+            online: true,
+            online_window: false,
             hover_tool: None,
             watch_input: String::new(),
             force_reason: String::new(),
@@ -861,7 +867,8 @@ impl Workbench {
     /// Online edit is possible while the PLC runs normally: not in slow phases, pause holds a
     /// scan open, or a fault hunt is active.
     fn can_online_edit(&self) -> bool {
-        self.sim.plc.mode() == Mode::Run
+        self.online
+            && self.sim.plc.mode() == Mode::Run
             && !self.sim.plc.paused()
             && !self.slow_scan
             && !self.sim.plc.phase_active()
@@ -894,6 +901,9 @@ impl Workbench {
         if !self.commit_text() {
             return false;
         }
+        if !self.online {
+            return true;
+        }
         if self.compiled == Some(self.editor.revision) {
             return true;
         }
@@ -912,6 +922,10 @@ impl Workbench {
             self.clear_verification();
         }
         if self.compiled == Some(self.editor.revision) {
+            return;
+        }
+        if !self.online {
+            self.edit_rejected = None;
             return;
         }
         // Online edit: with the PLC in RUN, a valid change enters between scans and keeps the
@@ -1402,6 +1416,7 @@ impl Workbench {
         self.plant_zoom_ui(ui.ctx());
         self.tutorial_overlay(ui.ctx());
         self.experience_prompt_ui(ui.ctx());
+        self.online_window_ui(ui.ctx());
         self.wiring_window(ui.ctx());
         self.rename_tag_window(ui.ctx());
         self.edited();

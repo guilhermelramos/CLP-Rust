@@ -543,6 +543,20 @@ impl Workbench {
         self.command(ui, true, "Validar e compilar", "", CommandAction::Validate);
         self.command(ui, true, "Fiação da planta…", "", CommandAction::Wiring);
         self.command(ui, true, "Renomear tag…", "", CommandAction::RenameTag);
+        ui.separator();
+        let toggle = if self.online {
+            "Ficar offline"
+        } else {
+            "Ficar online"
+        };
+        self.command(ui, true, toggle, "", CommandAction::ToggleOnline);
+        self.command(
+            ui,
+            true,
+            "Online/offline e comparação…",
+            "",
+            CommandAction::OpenOnline,
+        );
         self.command(
             ui,
             true,

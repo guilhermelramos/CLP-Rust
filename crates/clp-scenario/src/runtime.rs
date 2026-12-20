@@ -63,6 +63,7 @@ pub enum RuntimeCommand {
     ScheduledEvent(Event),
     Restart { cold: bool },
     HotSwap(Box<Project>),
+    Download(Box<Project>),
     SetBreakpoints(BTreeSet<usize>),
     Shutdown,
 }
@@ -519,6 +520,12 @@ impl Worker {
             }
             RuntimeCommand::HotSwap(project) => {
                 let result = self.backend.hot_swap(&project);
+                self.report(result);
+            }
+            RuntimeCommand::Download(project) => {
+                self.halted = false;
+                self.due = None;
+                let result = self.backend.download(&project);
                 self.report(result);
             }
             RuntimeCommand::SetBreakpoints(breakpoints) => {

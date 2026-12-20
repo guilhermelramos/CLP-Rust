@@ -709,6 +709,7 @@ impl Workbench {
         app.sync_brand();
         app.theme = self.theme;
         app.show_minimap = self.show_minimap;
+        app.online = self.online;
         app.panels = std::mem::take(&mut self.panels);
         app.focus_default_monitor();
         #[cfg(not(target_arch = "wasm32"))]
@@ -856,7 +857,7 @@ impl Workbench {
                 false
             }
         };
-        let stacked = ui.available_width() < 860.0
+        let stacked = ui.available_width() < 880.0
             || self.forced_count() > 0
             || self.demonstration.is_some()
             || (self.autosaved_notice && self.dirty())
@@ -900,6 +901,8 @@ impl Workbench {
         };
         led(ui, true, color);
         ui.label(label(name, 12.0, color));
+        ui.separator();
+        self.online_badge(ui, p);
         ui.separator();
         let profile = self.sim.profile.name.clone();
         let brand_name = self.look.brand().name();

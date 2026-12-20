@@ -216,6 +216,49 @@ fn runtime_force_table_commands_record_enable_reason_and_clear() -> Result<()> {
 }
 
 #[test]
+fn runtime_download_requires_stop_and_swaps_program() -> Result<()> {
+    let project = project()?;
+    let runtime = RuntimeHandle::spawn(&project)?;
+    let probe = Simulation::new(&project)?;
+    let start = probe.profile.address("I0.0")?;
+    let lamp0 = probe.profile.address("Q0.0")?;
+    let lamp1 = probe.profile.address("Q0.1")?;
+    let mut updated = project.clone();
+    updated.program = "NO(START) COIL(LAMP1)".parse()?;
+
+    runtime.send(RuntimeCommand::SetSpeed(Speed::Paused))?;
+    runtime.send(RuntimeCommand::SetMode(Mode::Run))?;
+    wait_for(&runtime, |frame| frame.mode == Mode::Run)?;
+    runtime.send(RuntimeCommand::Download(Box::new(updated.clone())))?;
+    runtime.send(RuntimeCommand::SetMode(Mode::Stop))?;
+    wait_for(&runtime, |frame| frame.mode == Mode::Stop)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut events = Vec::new();
+    while events.is_empty() && Instant::now() < deadline {
+        events = runtime.drain_events();
+        if events.is_empty() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    assert!(
+        events.iter().any(|event| matches!(event, RuntimeEvent::Error(message) if message.contains("Download recusado"))),
+        "{events:?}"
+    );
+
+    runtime.send(RuntimeCommand::Download(Box::new(updated)))?;
+    runtime.send(RuntimeCommand::SetMode(Mode::Run))?;
+    wait_for(&runtime, |frame| frame.mode == Mode::Run)?;
+    runtime.send(RuntimeCommand::Force(start, Some(Value::Bool(true))))?;
+    runtime.send(RuntimeCommand::Step)?;
+    let frame = wait_for(&runtime, |frame| {
+        frame.clock.scans == 1 && frame.effective(lamp1).ok() == Some(Value::Bool(true))
+    })?;
+    assert_eq!(frame.effective(lamp0)?, Value::Bool(false));
+    assert_eq!(frame.mode, Mode::Run);
+    Ok(())
+}
+
+#[test]
 fn runtime_step_phase_and_restart_keep_force_semantics() -> Result<()> {
     let project = project()?;
     let runtime = RuntimeHandle::spawn(&project)?;

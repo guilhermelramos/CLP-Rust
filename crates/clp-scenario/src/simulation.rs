@@ -41,6 +41,8 @@ pub struct Simulation {
     pub links: BTreeMap<String, Address>,
     /// Field devices of a free I/O panel, for drawing them; `None` for the ready-made plants.
     pub panel: Option<IoPanel>,
+    /// Project last loaded or downloaded into this PLC, used by online comparison and upload.
+    machine_project: Project,
     inputs: Vec<(String, Address)>,
     initials: Vec<(Address, Value)>,
     retained: BTreeSet<Address>,
@@ -384,6 +386,7 @@ impl Simulation {
             used,
             links,
             panel: project.panel.clone(),
+            machine_project: project.clone(),
             inputs,
             initials,
             retained,
@@ -480,6 +483,65 @@ impl Simulation {
             format!("Backend alterado de {previous} para {next}"),
             DiagnosticOrigin::default(),
         );
+    }
+
+    /// Project last loaded or downloaded into this PLC.
+    pub fn machine_project(&self) -> &Project {
+        &self.machine_project
+    }
+
+    /// Copy of the project in the PLC for upload into the offline editor.
+    pub fn upload(&self) -> Project {
+        self.machine_project.clone()
+    }
+
+    /// Compares an offline project with the project loaded in this PLC.
+    pub fn compare_with_machine(&self, offline: &Project) -> crate::online::ProjectDiff {
+        crate::online::compare_projects(offline, &self.machine_project)
+    }
+
+    /// Downloads a full project to the PLC. Refused in RUN; in STOP or
+    /// PROGRAM the controller is reprogrammed with the new project and
+    /// starts a new deterministic run with clock and forces at zero.
+    pub fn download(&mut self, project: &Project) -> Result<()> {
+        let mode = self.plc.mode();
+        if mode == Mode::Run {
+            let message = "Download recusado: coloque o CLP em STOP antes de baixar o projeto";
+            self.record_diagnostic(
+                DiagnosticCode::DownloadRefused,
+                message,
+                DiagnosticOrigin::default(),
+            );
+            return Err(Error::Invalid(message.into()));
+        }
+        let mut fresh = match Simulation::new(project) {
+            Ok(sim) => sim,
+            Err(error) => {
+                self.record_diagnostic(
+                    DiagnosticCode::DownloadRefused,
+                    format!("Download recusado: {error}"),
+                    DiagnosticOrigin::default(),
+                );
+                return Err(error);
+            }
+        };
+        if mode != Mode::Stop
+            && let Err(error) = fresh.mode(mode)
+        {
+            self.record_diagnostic(
+                DiagnosticCode::DownloadRefused,
+                format!("Download recusado: {error}"),
+                DiagnosticOrigin::default(),
+            );
+            return Err(error);
+        }
+        fresh.record_diagnostic(
+            DiagnosticCode::DownloadAccepted,
+            "Projeto baixado para o CLP",
+            DiagnosticOrigin::default(),
+        );
+        *self = fresh;
+        Ok(())
     }
 
     /// Records an online-edit refusal detected before `hot_swap` (for example
@@ -717,6 +779,12 @@ impl Simulation {
         self.warnings = compiled.warnings;
         self.tags = project.tags.clone();
         self.udts = project.udts.clone();
+        self.machine_project.program = project.program.clone();
+        self.machine_project.pous = project.pous.clone();
+        self.machine_project.st = project.st.clone();
+        self.machine_project.tags = project.tags.clone();
+        self.machine_project.tag_meta = project.tag_meta.clone();
+        self.machine_project.udts = project.udts.clone();
         let mut used = compiled.addresses;
         used.extend(self.links.values().copied());
         used.extend(self.retained.iter().copied());
