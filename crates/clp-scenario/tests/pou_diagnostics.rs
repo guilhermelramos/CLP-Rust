@@ -180,6 +180,65 @@ fn st_body_errors_report_origin_line_and_column_for_called_and_uncalled_pous() -
 }
 
 #[test]
+fn fc_called_only_from_another_pou_is_diagnosed_once() -> Result {
+    let mut project = Project::free("FC chamada de POU", "siemens")?;
+    project.program = Diagram::default();
+    project.st = Some(
+        "\
+        VAR Inst : Parent; END_VAR
+        Inst();
+        "
+        .into(),
+    );
+    let parent = Pou::function_block(
+        "Parent",
+        PouInterface {
+            temps: vec![PouVar::new("Tmp", PouType::Int)],
+            ..PouInterface::default()
+        },
+        PouBody::St("Helper(X := 1, Y => Tmp);".into()),
+    );
+    let helper = Pou::function(
+        "Helper",
+        PouInterface {
+            inputs: vec![PouVar::new("X", PouType::Int)],
+            outputs: vec![PouVar::new("Y", PouType::Int)],
+            ..PouInterface::default()
+        },
+        PouBody::St("Y := ;".into()),
+    );
+    project.pous = vec![parent, helper];
+    let diagnostics = project.diagnose_pous_and_st();
+    let helper_diagnostics: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.origin == PouOrigin::Pou("Helper".into()))
+        .collect();
+    assert_eq!(
+        helper_diagnostics.len(),
+        1,
+        "FC body must be diagnosed once: {diagnostics:?}"
+    );
+    let diagnostic = helper_diagnostics[0];
+    assert_eq!(diagnostic.severity, Severity::Error);
+    assert_eq!((diagnostic.line, diagnostic.col), (1, 6));
+    assert!(
+        diagnostic.msg.contains("Esperado operando"),
+        "{diagnostic:?}"
+    );
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.origin == PouOrigin::Pou("Parent".into())),
+        "{diagnostics:?}"
+    );
+    assert!(
+        !diagnostics.iter().any(|d| d.origin == PouOrigin::Main),
+        "{diagnostics:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn interface_and_call_errors_use_origin_and_field_context() -> Result {
     let mut project = project_with_pous()?;
     let mut interface = fb_interface();

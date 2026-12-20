@@ -30,6 +30,8 @@ impl Project {
     /// - Main ST (`Project.st`) syntax/type/call/binding errors, origin `Main`;
     /// - every POU body (`PouBody::St` with line/column, `PouBody::Ladder` with
     ///   the rung as line), origin `Pou(name)`, including uncalled POUs.
+    ///   Identical diagnostics (same origin, severity, position and message)
+    ///   are deduplicated, so an FC called only from another POU appears once.
     ///
     /// Calls to user FBs and FCs are compiled through the same
     /// [`PouCompiler`] and `PouCallHost` as simulation, so valid user calls do
@@ -188,8 +190,23 @@ impl Project {
                 }
             }
         }
-        out
+        deduplicate(out)
     }
+}
+
+/// Drops repeated diagnostics with the same origin, severity, position and
+/// message. A function called only from another POU is checked once through
+/// the synthetic job queued by `enqueue_pou_checks` and again through the real
+/// call-site job created while compiling the caller, so both compilations
+/// report the same body error; editors should list it once.
+fn deduplicate(diagnostics: Vec<PouDiagnostic>) -> Vec<PouDiagnostic> {
+    let mut unique: Vec<PouDiagnostic> = Vec::with_capacity(diagnostics.len());
+    for diagnostic in diagnostics {
+        if !unique.contains(&diagnostic) {
+            unique.push(diagnostic);
+        }
+    }
+    unique
 }
 
 fn warning_diagnostic(origin: PouOrigin, warning: &clp_st::Diagnostic) -> PouDiagnostic {
