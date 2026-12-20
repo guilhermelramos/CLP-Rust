@@ -327,3 +327,25 @@ common_errors = [
   "Se a página Texto estiver aberta, volte ao Ladder antes de inserir uma peça.",
   "O ponto de interrogação abre a carta de ajuda. Clique no centro do ícone para inserir.",
 ]
+
+[[cards]]
+id = "painel_pous"
+name = "Árvore de POUs"
+category = "Exibir"
+summary = "Mostra o programa principal, os blocos de função e as funções do projeto."
+description = "A Árvore de POUs reúne o programa principal Main, uma eventual entrada Main_ST de Texto Estruturado e os blocos de função e funções do usuário. Cada POU aparece com o tipo, a linguagem do corpo, a interface declarada com variáveis e valores iniciais, as chamadas feitas no corpo e as instâncias compiladas de blocos de função. Clique no nome para recolher ou abrir os detalhes e use Abrir no editor para levar o programa principal de volta à edição. O painel nasce oculto e pode ser aberto por Exibir > Painéis ou pela paleta Ctrl+K."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Abra Exibir > Painéis > Árvore de POUs ou procure o painel em Ctrl+K; clique no nome de um POU para abrir ou recolher." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A árvore mostra os POUs do projeto com interface, corpo, chamadas e instâncias compiladas; Abrir no editor mostra o programa principal na página correspondente." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Painel acoplável", description = "Grupo elétrico lateral, menu Exibir > Painéis e paleta Ctrl+K." },
+  { name = "Tipos", kind = "Leitura", description = "PROGRAM para o programa principal, FB para blocos de função e FC para funções do usuário." },
+]
+common_errors = [
+  "Procurar a árvore aberta por padrão: como a Visão elétrica e os Bornes 24 V, ela nasce oculta e abre por Exibir > Painéis ou Ctrl+K.",
+  "Achar que o painel edita a interface do POU: por enquanto ele só mostra a declaração, o corpo e as chamadas.",
+  "Estranhar Main_ST separado de Main: quando o projeto tem Ladder e Texto Estruturado no programa principal, cada corpo aparece na sua própria entrada.",
+]

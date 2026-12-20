@@ -33,6 +33,7 @@ pub(super) enum Pane {
     Xref,
     Electrical,
     Terminals,
+    Pous,
     Trend,
     Bits,
     Watch,
@@ -43,7 +44,7 @@ pub(super) enum Pane {
 
 impl Pane {
     /// Every panel that can be hidden, in the order of the menu.
-    pub(super) const OPTIONAL: [Self; 16] = [
+    pub(super) const OPTIONAL: [Self; 17] = [
         Self::Plant,
         Self::Instructions,
         Self::Diagnostics,
@@ -54,6 +55,7 @@ impl Pane {
         Self::Xref,
         Self::Electrical,
         Self::Terminals,
+        Self::Pous,
         Self::Trend,
         Self::Bits,
         Self::Watch,
@@ -75,6 +77,7 @@ impl Pane {
             Self::Xref => "Referência cruzada",
             Self::Electrical => "Visão elétrica",
             Self::Terminals => "Bornes 24 V",
+            Self::Pous => "Árvore de POUs",
             Self::Trend => "Tendências",
             Self::Bits => "Diagrama de bits",
             Self::Watch => "Observação e força",
@@ -188,6 +191,7 @@ fn default_tree() -> Tree<Pane> {
         Pane::Xref,
         Pane::Electrical,
         Pane::Terminals,
+        Pane::Pous,
     ]
     .into_iter()
     .map(|pane| {
@@ -195,7 +199,10 @@ fn default_tree() -> Tree<Pane> {
         // The cross reference and the electrical view start hidden; it is one click away in the panels menu.
         tiles.set_visible(
             id,
-            !matches!(pane, Pane::Xref | Pane::Electrical | Pane::Terminals),
+            !matches!(
+                pane,
+                Pane::Xref | Pane::Electrical | Pane::Terminals | Pane::Pous
+            ),
         );
         id
     })
@@ -684,7 +691,8 @@ impl Workbench {
             | Pane::Properties
             | Pane::Xref
             | Pane::Electrical
-            | Pane::Terminals => (p.surface, vec2(14.0, 9.0)),
+            | Pane::Terminals
+            | Pane::Pous => (p.surface, vec2(14.0, 9.0)),
             _ => (p.surface, vec2(13.0, 6.0)),
         };
         ui.painter().rect_filled(rect, 0.0, fill);
@@ -712,6 +720,7 @@ impl Workbench {
                 Pane::Xref => self.xref_panel(ui),
                 Pane::Electrical => self.electrical_panel(ui),
                 Pane::Terminals => self.terminals_panel(ui),
+                Pane::Pous => self.pou_tree_panel(ui),
                 Pane::Plant | Pane::Io | Pane::Faults | Pane::Tags | Pane::Properties => {
                     self.sidebar_panel(ui, pane);
                 }
