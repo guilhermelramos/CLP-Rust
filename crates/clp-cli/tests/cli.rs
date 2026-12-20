@@ -575,19 +575,16 @@ fn opcua_help_documents_defaults_and_flags() -> Result {
     let help = String::from_utf8(result.stdout)?;
     for needle in [
         "opcua",
-        "somente leitura",
+        "somente leitura por padrão",
         "127.0.0.1",
         "4840",
         "--bind",
         "--port",
+        "--write",
         "--play",
     ] {
         assert!(help.contains(needle), "help missing {needle}:\n{help}");
     }
-    assert!(
-        !help.contains("--write"),
-        "OPC UA must be read-only:\n{help}"
-    );
     Ok(())
 }
 

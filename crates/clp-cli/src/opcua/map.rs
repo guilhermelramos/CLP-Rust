@@ -2,17 +2,20 @@
 //!
 //! `Objects` (`i=85`) contains the folder `clpsim` (`ns=1;i=1`), which
 //! organizes one variable per scalar tag (`ns=1;s=<NomeDaTag>`). Array and
-//! UDT tags are left out in this first read-only server version. The standard
-//! `Server` variables `ServerArray`, `NamespaceArray` and the status time and
-//! state can be read directly, which helps generic OPC UA clients.
+//! UDT tags are left out. The standard `Server` variables `ServerArray`,
+//! `NamespaceArray` and the status time and state can be read directly, which
+//! helps generic OPC UA clients. With `--write`, tags backed by memory or
+//! command inputs get `CurrentWrite`; outputs and plant sensor inputs stay
+//! read-only, exactly as in the Modbus and EtherNet/IP servers.
 
 use super::protocol::{
     APPLICATION_URI, NAMESPACE_INDEX, NAMESPACE_URI, NodeId, STATUS_BAD_ATTRIBUTE_ID_INVALID,
     STATUS_BAD_BROWSE_DIRECTION_INVALID, STATUS_BAD_DATA_ENCODING_UNSUPPORTED,
-    STATUS_BAD_INDEX_RANGE_INVALID, STATUS_BAD_INTERNAL_ERROR, STATUS_BAD_NODE_ID_UNKNOWN,
-    UA_EPOCH_1970, Variant, datetime_from_ms,
+    STATUS_BAD_INDEX_RANGE_INVALID, STATUS_BAD_INTERNAL_ERROR, STATUS_BAD_INVALID_STATE,
+    STATUS_BAD_NODE_ID_UNKNOWN, STATUS_BAD_NOT_WRITABLE, STATUS_BAD_OUT_OF_RANGE,
+    STATUS_BAD_TYPE_MISMATCH, UA_EPOCH_1970, Variant, WriteVariant, datetime_from_ms,
 };
-use clp_core::{Address, DataType, Value};
+use clp_core::{Address, DataType, ProcessImage, Value};
 use clp_scenario::{Simulation, Variable};
 
 pub(crate) const OBJECTS_FOLDER: NodeId = NodeId::TwoByte(85);
@@ -27,6 +30,8 @@ const REF_ORGANIZES: u16 = 35;
 const REF_HAS_TYPE_DEFINITION: u16 = 40;
 
 const ATTR_VALUE: u32 = 13;
+const ACCESS_READ: u8 = 1;
+const ACCESS_READ_WRITE: u8 = 3;
 
 const OBJECT_CLASS: u32 = 1;
 const VARIABLE_CLASS: u32 = 2;
@@ -45,6 +50,9 @@ pub(crate) struct TagInfo {
     pub(crate) name: String,
     pub(crate) address: Address,
     pub(crate) data_type: DataType,
+    /// Whether the tag accepts writes when the server runs with `--write`.
+    /// Outputs and sensor inputs stay read-only even then.
+    pub(crate) writable: bool,
 }
 
 /// Frozen list of scalar tags; the values themselves are read from the
@@ -54,8 +62,18 @@ pub(crate) struct AddressSpace {
     pub(crate) tags: Vec<TagInfo>,
 }
 
+fn tag_writable(sim: &Simulation, write: bool, address: Address) -> bool {
+    write
+        && !address.area.is_output()
+        && !(address.area.is_input()
+            && sim
+                .links
+                .iter()
+                .any(|(name, &link)| link == address && !sim.plant.controls().contains_key(name)))
+}
+
 impl AddressSpace {
-    pub(crate) fn build(sim: &Simulation) -> Self {
+    pub(crate) fn build(sim: &Simulation, write: bool) -> Self {
         let symbols = clp_ladder::symbols(&sim.profile, &sim.tags, &sim.udts).unwrap_or_default();
         let mut tags = Vec::new();
         for name in sim.tags.keys() {
@@ -72,6 +90,7 @@ impl AddressSpace {
                 name: name.clone(),
                 address,
                 data_type: value.kind(),
+                writable: tag_writable(sim, write, address),
             });
         }
         Self { tags }
@@ -345,13 +364,14 @@ fn variable_attribute(
     data_type: NodeId,
     value_rank: i32,
     array_dimensions: Vec<i32>,
+    access_level: u8,
 ) -> Option<Variant> {
     match attribute_id {
         13 => Some(value),
         14 => Some(Variant::NodeId(data_type)),
         15 => Some(Variant::Int32(value_rank)),
         16 => Some(Variant::Int32Array(array_dimensions)),
-        17 | 18 => Some(Variant::Byte(1)),
+        17 | 18 => Some(Variant::Byte(access_level)),
         19 => Some(Variant::Double(0.0)),
         20 => Some(Variant::Boolean(false)),
         _ => None,
@@ -416,6 +436,11 @@ pub(crate) fn read_attribute(
                 data_type_node(tag.data_type),
                 -1,
                 Vec::new(),
+                if tag.writable {
+                    ACCESS_READ_WRITE
+                } else {
+                    ACCESS_READ
+                },
             )
             .ok_or(STATUS_BAD_ATTRIBUTE_ID_INVALID)
         }
@@ -478,8 +503,81 @@ pub(crate) fn read_attribute(
                 NodeId::numeric(0, data_type),
                 value_rank,
                 dimensions,
+                ACCESS_READ,
             )
             .ok_or(STATUS_BAD_ATTRIBUTE_ID_INVALID)
         }
     }
+}
+
+fn attribute_exists(target: &Resolved<'_>, attribute_id: u32) -> bool {
+    match target {
+        Resolved::Objects | Resolved::Folder => matches!(attribute_id, 1..=7 | 12),
+        Resolved::Tag(_) | Resolved::ServerVariable(_) => matches!(attribute_id, 1..=7 | 13..=20),
+        Resolved::TypeNode(_) => matches!(attribute_id, 1..=8),
+    }
+}
+
+/// Writes the `Value` attribute of a writable tag under the same protections
+/// as the Modbus and EtherNet/IP servers: `--write` is required, outputs and
+/// sensor inputs are refused, and a powered-off plant refuses all writes.
+/// Per-item failures leave the rest of the request and the memory intact.
+pub(crate) fn write_attribute(
+    sim: &mut Simulation,
+    space: &AddressSpace,
+    node: &NodeId,
+    attribute_id: u32,
+    index_range: &str,
+    value: Option<WriteVariant>,
+) -> Result<(), u32> {
+    let Some(target) = resolved(space, node) else {
+        return Err(STATUS_BAD_NODE_ID_UNKNOWN);
+    };
+    if !index_range.is_empty() {
+        return Err(STATUS_BAD_INDEX_RANGE_INVALID);
+    }
+    let tag = match target {
+        Resolved::Tag(tag) if attribute_id == ATTR_VALUE => tag,
+        other => {
+            return Err(if attribute_exists(&other, attribute_id) {
+                STATUS_BAD_NOT_WRITABLE
+            } else {
+                STATUS_BAD_ATTRIBUTE_ID_INVALID
+            });
+        }
+    };
+    if !tag.writable {
+        return Err(STATUS_BAD_NOT_WRITABLE);
+    }
+    if !sim.plant.powered() {
+        return Err(STATUS_BAD_INVALID_STATE);
+    }
+    let converted = match (tag.data_type, value) {
+        (DataType::Bool, Some(WriteVariant::Boolean(value))) => Value::Bool(value),
+        (DataType::Int, Some(WriteVariant::Int16(value))) => Value::Int(value),
+        (DataType::DInt, Some(WriteVariant::Int32(value))) => Value::DInt(value),
+        (DataType::Real, Some(WriteVariant::Float(value))) => {
+            if !value.is_finite() {
+                return Err(STATUS_BAD_OUT_OF_RANGE);
+            }
+            Value::Real(value)
+        }
+        (DataType::Time, Some(WriteVariant::Int32(value))) => {
+            if value < 0 {
+                return Err(STATUS_BAD_OUT_OF_RANGE);
+            }
+            Value::Time(u64::try_from(value).map_err(|_| STATUS_BAD_OUT_OF_RANGE)?)
+        }
+        _ => return Err(STATUS_BAD_TYPE_MISMATCH),
+    };
+    if tag.address.area.is_input() {
+        sim.input(tag.address, converted)
+            .map_err(|_| STATUS_BAD_INTERNAL_ERROR)?;
+    } else {
+        sim.plc
+            .memory
+            .write(tag.address, converted)
+            .map_err(|_| STATUS_BAD_INTERNAL_ERROR)?;
+    }
+    Ok(())
 }

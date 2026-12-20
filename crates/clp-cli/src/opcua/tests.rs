@@ -1,4 +1,4 @@
-//! Raw UA-TCP tests for the read-only OPC UA server.
+//! Raw UA-TCP tests for the OPC UA server.
 
 use super::{
     map::{self, AddressSpace},
@@ -6,25 +6,27 @@ use super::{
         self, ANONYMOUS_IDENTITY_TOKEN, CHUNK_FINAL, Limits, MSG_CLO, MSG_HEL, MSG_MSG, MSG_OPN,
         NAMESPACE_INDEX, NodeId, Reader, SECURITY_POLICY_NONE, STATUS_BAD_ATTRIBUTE_ID_INVALID,
         STATUS_BAD_BROWSE_DIRECTION_INVALID, STATUS_BAD_CONTINUATION_POINT_INVALID,
-        STATUS_BAD_DATA_ENCODING_UNSUPPORTED, STATUS_BAD_IDENTITY_TOKEN_INVALID,
-        STATUS_BAD_INDEX_RANGE_INVALID, STATUS_BAD_NODE_ID_UNKNOWN, STATUS_BAD_NOTHING_TO_DO,
-        STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED, STATUS_BAD_REQUEST_HEADER_INVALID,
-        STATUS_BAD_SECURITY_MODE_REJECTED, STATUS_BAD_SECURITY_POLICY_REJECTED,
-        STATUS_BAD_SERVICE_UNSUPPORTED, STATUS_BAD_SESSION_ID_INVALID,
-        STATUS_BAD_SESSION_NOT_ACTIVATED, STATUS_BAD_TCP_ENDPOINT_URL_INVALID,
-        STATUS_BAD_TCP_MESSAGE_TOO_LARGE, STATUS_BAD_TCP_MESSAGE_TYPE_INVALID,
-        STATUS_BAD_TCP_NOT_ENOUGH_RESOURCES, STATUS_BAD_TCP_SECURE_CHANNEL_UNKNOWN,
-        STATUS_BAD_TIMESTAMPS_TO_RETURN_INVALID, STATUS_BAD_TOO_MANY_OPERATIONS,
-        STATUS_BAD_TOO_MANY_SESSIONS, STATUS_GOOD, TRANSPORT_PROFILE_URI, USER_TOKEN_POLICY_ID,
-        Writer, datetime_from_ms,
+        STATUS_BAD_DATA_ENCODING_UNSUPPORTED, STATUS_BAD_DECODING_ERROR,
+        STATUS_BAD_IDENTITY_TOKEN_INVALID, STATUS_BAD_INDEX_RANGE_INVALID,
+        STATUS_BAD_INVALID_STATE, STATUS_BAD_NODE_ID_UNKNOWN, STATUS_BAD_NOT_WRITABLE,
+        STATUS_BAD_NOTHING_TO_DO, STATUS_BAD_OUT_OF_RANGE, STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED,
+        STATUS_BAD_REQUEST_HEADER_INVALID, STATUS_BAD_SECURITY_MODE_REJECTED,
+        STATUS_BAD_SECURITY_POLICY_REJECTED, STATUS_BAD_SERVICE_UNSUPPORTED,
+        STATUS_BAD_SESSION_ID_INVALID, STATUS_BAD_SESSION_NOT_ACTIVATED,
+        STATUS_BAD_TCP_ENDPOINT_URL_INVALID, STATUS_BAD_TCP_MESSAGE_TOO_LARGE,
+        STATUS_BAD_TCP_MESSAGE_TYPE_INVALID, STATUS_BAD_TCP_NOT_ENOUGH_RESOURCES,
+        STATUS_BAD_TCP_SECURE_CHANNEL_UNKNOWN, STATUS_BAD_TIMESTAMPS_TO_RETURN_INVALID,
+        STATUS_BAD_TOO_MANY_OPERATIONS, STATUS_BAD_TOO_MANY_SESSIONS, STATUS_BAD_TYPE_MISMATCH,
+        STATUS_GOOD, TRANSPORT_PROFILE_URI, USER_TOKEN_POLICY_ID, WriteVariant, Writer,
+        datetime_from_ms,
     },
     server::{self, Shared},
 };
 use crate::device::Device;
 use anyhow::{Context, Result, anyhow, bail};
 use clp_core::{ProcessImage, Value};
-use clp_scenario::{LESSONS, Project, Variable};
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use clp_scenario::{LESSONS, Project, Scenario, Variable};
+use std::{collections::VecDeque, net::SocketAddr, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -62,14 +64,18 @@ fn set_memory(device: &Device, tag: &str, value: Value) -> Result<()> {
     }
 }
 
-async fn start_server(project: &Project, limits: Limits) -> Result<(SocketAddr, Arc<Device>)> {
-    let device = Arc::new(Device::new(project, false)?);
+async fn start_server(
+    project: &Project,
+    write: bool,
+    limits: Limits,
+) -> Result<(SocketAddr, Arc<Device>)> {
+    let device = Arc::new(Device::new(project, write)?);
     let space = {
         let sim = device
             .sim
             .lock()
             .map_err(|_| anyhow!("simulação indisponível"))?;
-        AddressSpace::build(&sim)
+        AddressSpace::build(&sim, write)
     };
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
     let address = listener.local_addr()?;
@@ -964,7 +970,7 @@ fn protocol_roundtrips_node_ids_chunks_and_variants() -> Result<()> {
 #[tokio::test]
 async fn handshake_endpoints_session_browse_and_read_tags() -> Result<()> {
     let project = test_project()?;
-    let (address, device) = start_server(&project, Limits::default()).await?;
+    let (address, device) = start_server(&project, false, Limits::default()).await?;
     let endpoint_url = format!("opc.tcp://{address}");
     let mut client = Client::connect(address).await?;
     let ack = client.hel(&endpoint_url).await?;
@@ -1380,7 +1386,7 @@ async fn browse_uses_continuation_points_and_browse_next() -> Result<()> {
         let address = format!("M{}.{}", 20 + index / 8, index % 8);
         project.tags.insert(format!("EXTRA{index:02}"), address);
     }
-    let (address, _device) = start_server(&project, Limits::default()).await?;
+    let (address, _device) = start_server(&project, false, Limits::default()).await?;
     let (mut client, token) = open_session(address).await?;
 
     // First page carries the continuation point when the requested maximum is small.
@@ -1536,7 +1542,7 @@ async fn browse_uses_continuation_points_and_browse_next() -> Result<()> {
 #[tokio::test]
 async fn rejects_bad_security_channels_and_sessions() -> Result<()> {
     let project = test_project()?;
-    let (address, _device) = start_server(&project, Limits::default()).await?;
+    let (address, _device) = start_server(&project, false, Limits::default()).await?;
     let endpoint_url = format!("opc.tcp://{address}");
 
     // OPN before HEL.
@@ -1679,7 +1685,7 @@ async fn limits_and_malformed_transport_frames() -> Result<()> {
     let project = test_project()?;
 
     // HEL validation errors.
-    let (address, _device) = start_server(&project, Limits::default()).await?;
+    let (address, _device) = start_server(&project, false, Limits::default()).await?;
     let mut client = Client::connect(address).await?;
     let mut hel = Writer::new();
     hel.u32(1);
@@ -1741,6 +1747,7 @@ async fn limits_and_malformed_transport_frames() -> Result<()> {
     // Oversized message is rejected before allocation.
     let (small_address, _device) = start_server(
         &project,
+        false,
         Limits {
             max_message_size: 512,
             ..Limits::default()
@@ -1763,6 +1770,7 @@ async fn limits_and_malformed_transport_frames() -> Result<()> {
     // Session cap: one session at a time, and closing frees the slot.
     let (session_address, _device) = start_server(
         &project,
+        false,
         Limits {
             max_sessions: 1,
             ..Limits::default()
@@ -1786,6 +1794,7 @@ async fn limits_and_malformed_transport_frames() -> Result<()> {
     // Connection cap: the extra client is dropped and a slot reopens after disconnect.
     let (connection_address, _device) = start_server(
         &project,
+        false,
         Limits {
             max_connections: 1,
             ..Limits::default()
@@ -1815,6 +1824,7 @@ async fn limits_and_malformed_transport_frames() -> Result<()> {
     // Rate limit closes a flooding connection and resets on a new connection.
     let (rate_address, _device) = start_server(
         &project,
+        false,
         Limits {
             max_requests_per_second: 1,
             ..Limits::default()
@@ -1840,6 +1850,7 @@ async fn abrupt_disconnect_releases_sessions() -> Result<()> {
     let project = test_project()?;
     let (address, _device) = start_server(
         &project,
+        false,
         Limits {
             max_sessions: 1,
             ..Limits::default()
@@ -1861,5 +1872,822 @@ async fn abrupt_disconnect_releases_sessions() -> Result<()> {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert!(accepted, "sessão não foi liberada ao desconectar");
+    Ok(())
+}
+
+enum TestWriteVariant {
+    Bool(bool),
+    Int16(i16),
+    Int32(i32),
+    Float(f32),
+    Double(f64),
+    Int64(i64),
+    Text(String),
+    Int16Array(Vec<i16>),
+}
+
+impl TestWriteVariant {
+    fn encode(&self, writer: &mut Writer) {
+        match self {
+            Self::Bool(value) => {
+                writer.u8(1);
+                writer.bool(*value);
+            }
+            Self::Int16(value) => {
+                writer.u8(4);
+                writer.i16(*value);
+            }
+            Self::Int32(value) => {
+                writer.u8(6);
+                writer.i32(*value);
+            }
+            Self::Float(value) => {
+                writer.u8(10);
+                writer.f32(*value);
+            }
+            Self::Double(value) => {
+                writer.u8(11);
+                writer.f64(*value);
+            }
+            Self::Int64(value) => {
+                writer.u8(8);
+                writer.i64(*value);
+            }
+            Self::Text(value) => {
+                writer.u8(12);
+                writer.string(value);
+            }
+            Self::Int16Array(values) => {
+                writer.u8(0x80 | 4);
+                writer.i32(i32::try_from(values.len()).unwrap_or(i32::MAX));
+                for value in values {
+                    writer.i16(*value);
+                }
+            }
+        }
+    }
+}
+
+struct WriteInput {
+    node: NodeId,
+    attribute: u32,
+    index_range: String,
+    value: Option<TestWriteVariant>,
+    with_metadata: bool,
+}
+
+impl WriteInput {
+    fn value(tag: &str, value: TestWriteVariant) -> Self {
+        Self::at(tag_node(tag), 13, Some(value))
+    }
+
+    fn at(node: NodeId, attribute: u32, value: Option<TestWriteVariant>) -> Self {
+        Self {
+            node,
+            attribute,
+            index_range: String::new(),
+            value,
+            with_metadata: false,
+        }
+    }
+
+    fn range(mut self, range: &str) -> Self {
+        self.index_range = range.to_owned();
+        self
+    }
+
+    fn metadata(mut self) -> Self {
+        self.with_metadata = true;
+        self
+    }
+
+    fn encode(&self, writer: &mut Writer) {
+        writer.node_id(&self.node);
+        writer.u32(self.attribute);
+        writer.string(&self.index_range);
+        match &self.value {
+            Some(value) if self.with_metadata => {
+                writer.u8(0x3F);
+                value.encode(writer);
+                writer.u32(STATUS_BAD_NOT_WRITABLE);
+                writer.i64(111);
+                writer.u16(7);
+                writer.i64(222);
+                writer.u16(9);
+            }
+            Some(value) => {
+                writer.u8(0x01);
+                value.encode(writer);
+            }
+            None => writer.u8(0x00),
+        }
+    }
+}
+
+async fn write_values(
+    client: &mut Client,
+    token: &NodeId,
+    items: &[WriteInput],
+) -> Result<Vec<u32>> {
+    let chunk = client
+        .send_message(protocol::SERVICE_WRITE_REQUEST, |writer| {
+            request_header(writer, token, 30);
+            writer.i32(i32::try_from(items.len()).unwrap_or(i32::MAX));
+            for item in items {
+                item.encode(writer);
+            }
+        })
+        .await?;
+    let mut decoded = decode_msg(&chunk)?;
+    if decoded.service_id != protocol::SERVICE_WRITE_RESPONSE || decoded.status != STATUS_GOOD {
+        bail!(
+            "Write falhou: serviço {} status 0x{:08x}",
+            decoded.service_id,
+            decoded.status
+        );
+    }
+    let count = decoded.reader.count()?;
+    if count != items.len() {
+        bail!("quantidade de resultados de Write diverge");
+    }
+    let mut results = Vec::with_capacity(count);
+    for _ in 0..count {
+        results.push(decoded.reader.u32()?);
+    }
+    let diagnostics = decoded.reader.count()?;
+    if diagnostics != 0 {
+        bail!("diagnósticos inesperados em Write");
+    }
+    decoded.reader.finish()?;
+    Ok(results)
+}
+
+fn power_event(powered: bool) -> Result<clp_scenario::Event> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/scenarios/motor.toml");
+    let mut source = std::fs::read_to_string(path)?;
+    source.push_str(if powered {
+        "\n[[events]]\nat_ms = 0\naction = \"clear\"\ntarget = \"power\"\n"
+    } else {
+        "\n[[events]]\nat_ms = 0\naction = \"fault\"\ntarget = \"power\"\nfault = \"power_loss\"\n"
+    });
+    let scenario = Scenario::parse(&source)?;
+    scenario
+        .events
+        .last()
+        .cloned()
+        .context("evento de energia ausente")
+}
+
+fn apply_power_event(device: &Device, powered: bool) -> Result<()> {
+    let event = power_event(powered)?;
+    let result = device.with_sim(|sim| -> Result<()> {
+        sim.event(&event)?;
+        Ok(())
+    });
+    result.context("simulação indisponível")?
+}
+
+#[test]
+fn write_data_value_decodes_scalars_skips_other_types_and_rejects_bad_input() -> Result<()> {
+    let parse = |bytes: &[u8]| -> Result<Option<WriteVariant>> {
+        let mut reader = Reader::new(bytes);
+        let value = reader.write_data_value()?;
+        reader.finish()?;
+        Ok(value)
+    };
+    let single = |build: &dyn Fn(&mut Writer)| -> Vec<u8> {
+        let mut writer = Writer::new();
+        writer.u8(0x01);
+        build(&mut writer);
+        writer.into_bytes()
+    };
+
+    assert_eq!(parse(&[0x00])?, None);
+    assert_eq!(
+        parse(&single(&|writer| {
+            writer.u8(1);
+            writer.bool(true);
+        }))?,
+        Some(WriteVariant::Boolean(true))
+    );
+    assert_eq!(
+        parse(&single(&|writer| {
+            writer.u8(4);
+            writer.i16(-1234);
+        }))?,
+        Some(WriteVariant::Int16(-1234))
+    );
+    assert_eq!(
+        parse(&single(&|writer| {
+            writer.u8(6);
+            writer.i32(123_456_789);
+        }))?,
+        Some(WriteVariant::Int32(123_456_789))
+    );
+    assert_eq!(
+        parse(&single(&|writer| {
+            writer.u8(10);
+            writer.f32(2.5);
+        }))?,
+        Some(WriteVariant::Float(2.5))
+    );
+    let nan = parse(&single(&|writer| {
+        writer.u8(10);
+        writer.f32(f32::NAN);
+    }))?;
+    assert!(matches!(nan, Some(WriteVariant::Float(value)) if value.is_nan()));
+
+    // Status, timestamps and picoseconds are validated and ignored.
+    let mut metadata = Writer::new();
+    metadata.u8(0x3F);
+    metadata.u8(1);
+    metadata.bool(true);
+    metadata.u32(STATUS_BAD_NOT_WRITABLE);
+    metadata.i64(111);
+    metadata.u16(7);
+    metadata.i64(222);
+    metadata.u16(9);
+    assert_eq!(
+        parse(metadata.as_slice())?,
+        Some(WriteVariant::Boolean(true))
+    );
+
+    // Unsupported scalar types, arrays and nested structures become Other.
+    for bytes in [
+        single(&|writer| {
+            writer.u8(8);
+            writer.i64(5);
+        }),
+        single(&|writer| {
+            writer.u8(12);
+            writer.string("abc");
+        }),
+        single(&|writer| {
+            writer.u8(17);
+            writer.node_id(&NodeId::numeric(2, 7));
+        }),
+        single(&|writer| {
+            writer.u8(21);
+            writer.u8(0);
+        }),
+        single(&|writer| {
+            writer.u8(22);
+            writer.null_extension_object();
+        }),
+        single(&|writer| {
+            writer.u8(23);
+            writer.u8(0x01);
+            writer.u8(6);
+            writer.i32(1);
+        }),
+        single(&|writer| {
+            writer.u8(24);
+            writer.u8(1);
+            writer.bool(true);
+        }),
+        single(&|writer| {
+            writer.u8(25);
+            writer.u8(0x7F);
+            for _ in 0..4 {
+                writer.i32(0);
+            }
+            writer.string("x");
+            writer.u32(0);
+            writer.u8(0);
+        }),
+        single(&|writer| {
+            writer.u8(0x80 | 4);
+            writer.i32(2);
+            writer.i16(1);
+            writer.i16(2);
+        }),
+        single(&|writer| {
+            writer.u8(0x80 | 12);
+            writer.i32(1);
+            writer.string("a");
+        }),
+        single(&|writer| {
+            writer.u8(0x80 | 24);
+            writer.i32(1);
+            writer.u8(1);
+            writer.bool(false);
+        }),
+    ] {
+        assert_eq!(parse(&bytes)?, Some(WriteVariant::Other));
+    }
+
+    // Two values back to back consume exactly their own bytes.
+    let mut pair = Writer::new();
+    pair.u8(0x3F);
+    pair.u8(1);
+    pair.bool(true);
+    pair.u32(0);
+    pair.i64(1);
+    pair.u16(2);
+    pair.i64(3);
+    pair.u16(4);
+    pair.u8(0x01);
+    pair.u8(4);
+    pair.i16(-2);
+    let mut reader = Reader::new(pair.as_slice());
+    assert_eq!(
+        reader.write_data_value()?,
+        Some(WriteVariant::Boolean(true))
+    );
+    assert_eq!(reader.write_data_value()?, Some(WriteVariant::Int16(-2)));
+    assert!(reader.write_data_value().is_err());
+
+    for bad in [
+        vec![0x40],
+        vec![0x01],
+        vec![0x01, 0x40],
+        vec![0x01, 26],
+        vec![0x01, 4, 0x12],
+        vec![0x01, 12, 0x05, 0x00, 0x00, 0x00, b'a'],
+        vec![0x01, 0x80 | 6, 0x10, 0x00, 0x00, 0x00],
+        vec![0x01, 0x80 | 6, 0xFE, 0xFF, 0xFF, 0xFF],
+        vec![0x01, 0x3F, 0x01, 0x01],
+        vec![0x01, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 1, 1],
+    ] {
+        assert!(parse(&bad).is_err(), "aceitou bytes inválidos {bad:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn write_requires_flag_and_updates_tags_between_scans() -> Result<()> {
+    let project = test_project()?;
+
+    // Read-only server: the Write service stays unsupported and data is untouched.
+    let (read_only_address, _) = start_server(&project, false, Limits::default()).await?;
+    let mut read_only = Client::connect_ready(read_only_address).await?;
+    let read_only_session = create_session(&mut read_only, read_only_address).await?;
+    activate_session(&mut read_only, &read_only_session.token).await?;
+    let chunk = read_only
+        .send_message(protocol::SERVICE_WRITE_REQUEST, |writer| {
+            request_header(writer, &read_only_session.token, 30);
+            writer.i32(1);
+            WriteInput::value("FLAG", TestWriteVariant::Bool(true)).encode(writer);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SERVICE_UNSUPPORTED);
+    let values = read_attributes(
+        &mut read_only,
+        &read_only_session.token,
+        3,
+        &[
+            (tag_node("FLAG"), 13),
+            (tag_node("FLAG"), 17),
+            (tag_node("FLAG"), 18),
+            (tag_node("START"), 17),
+            (tag_node("LAMP"), 17),
+        ],
+    )
+    .await?;
+    assert_eq!(values[0].value, Some(TestValue::Bool(false)));
+    for level in &values[1..] {
+        assert_eq!(level.value, Some(TestValue::Byte(1)));
+    }
+
+    // With --write, memory and command tags expose CurrentWrite; outputs and
+    // plant sensor inputs stay read-only.
+    let (address, device) = start_server(&project, true, Limits::default()).await?;
+    let mut client = Client::connect_ready(address).await?;
+    let session = create_session(&mut client, address).await?;
+    let chunk = client
+        .send_message(protocol::SERVICE_WRITE_REQUEST, |writer| {
+            request_header(writer, &session.token, 30);
+            writer.i32(1);
+            WriteInput::value("FLAG", TestWriteVariant::Bool(true)).encode(writer);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SESSION_NOT_ACTIVATED);
+    activate_session(&mut client, &session.token).await?;
+
+    let access = read_attributes(
+        &mut client,
+        &session.token,
+        3,
+        &[
+            (tag_node("FLAG"), 17),
+            (tag_node("FLAG"), 18),
+            (tag_node("COUNT"), 17),
+            (tag_node("TOTAL"), 17),
+            (tag_node("LEVEL"), 17),
+            (tag_node("DELAY"), 17),
+            (tag_node("START"), 17),
+            (tag_node("STOP"), 17),
+            (tag_node("PERMIT"), 17),
+            (tag_node("LAMP"), 17),
+            (tag_node("KM"), 17),
+            (tag_node("RUN_LAMP"), 17),
+            (tag_node("THERMAL"), 17),
+            (tag_node("RUNNING"), 17),
+        ],
+    )
+    .await?;
+    for (view, expected) in access
+        .iter()
+        .zip([3, 3, 3, 3, 3, 3, 3, 3, 3, 1, 1, 1, 1, 1])
+    {
+        assert_eq!(view.value, Some(TestValue::Byte(expected)));
+    }
+
+    let results = write_values(
+        &mut client,
+        &session.token,
+        &[
+            WriteInput::value("FLAG", TestWriteVariant::Bool(true)).metadata(),
+            WriteInput::value("COUNT", TestWriteVariant::Int16(-1234)),
+            WriteInput::value("TOTAL", TestWriteVariant::Int32(123_456_789)),
+            WriteInput::value("LEVEL", TestWriteVariant::Float(2.5)),
+            WriteInput::value("DELAY", TestWriteVariant::Int32(1500)),
+            WriteInput::value("START", TestWriteVariant::Bool(true)),
+        ],
+    )
+    .await?;
+    assert_eq!(results, vec![STATUS_GOOD; 6]);
+
+    let values = read_attributes(
+        &mut client,
+        &session.token,
+        3,
+        &[
+            (tag_node("FLAG"), 13),
+            (tag_node("COUNT"), 13),
+            (tag_node("TOTAL"), 13),
+            (tag_node("LEVEL"), 13),
+            (tag_node("DELAY"), 13),
+        ],
+    )
+    .await?;
+    assert_eq!(values[0].value, Some(TestValue::Bool(true)));
+    assert_eq!(values[1].value, Some(TestValue::Int16(-1234)));
+    assert_eq!(values[2].value, Some(TestValue::Int32(123_456_789)));
+    assert_eq!(values[3].value, Some(TestValue::Float(2.5)));
+    assert_eq!(values[4].value, Some(TestValue::Int32(1500)));
+
+    // Writes happen between scans: the next scan latches the new START, turns
+    // KM on and keeps FLAG.
+    device.tick(&mut VecDeque::new())?;
+    let scanned = read_attributes(
+        &mut client,
+        &session.token,
+        3,
+        &[
+            (tag_node("FLAG"), 13),
+            (tag_node("START"), 13),
+            (tag_node("KM"), 13),
+        ],
+    )
+    .await?;
+    assert_eq!(scanned[0].value, Some(TestValue::Bool(true)));
+    assert_eq!(scanned[1].value, Some(TestValue::Bool(true)));
+    assert_eq!(scanned[2].value, Some(TestValue::Bool(true)));
+
+    let results = write_values(
+        &mut client,
+        &session.token,
+        &[WriteInput::value("STOP", TestWriteVariant::Bool(true))],
+    )
+    .await?;
+    assert_eq!(results, vec![STATUS_GOOD]);
+    device.tick(&mut VecDeque::new())?;
+    let stopped = read_attributes(&mut client, &session.token, 3, &[(tag_node("KM"), 13)]).await?;
+    assert_eq!(stopped[0].value, Some(TestValue::Bool(false)));
+
+    // TIME accepts the full signed Int32 range, including i32::MAX.
+    let results = write_values(
+        &mut client,
+        &session.token,
+        &[WriteInput::value(
+            "DELAY",
+            TestWriteVariant::Int32(i32::MAX),
+        )],
+    )
+    .await?;
+    assert_eq!(results, vec![STATUS_GOOD]);
+    let delay = read_attributes(&mut client, &session.token, 3, &[(tag_node("DELAY"), 13)]).await?;
+    assert_eq!(delay[0].value, Some(TestValue::Int32(i32::MAX)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn write_reports_errors_protects_tags_and_refuses_power_loss() -> Result<()> {
+    let project = test_project()?;
+    let (address, device) = start_server(&project, true, Limits::default()).await?;
+    let mut client = Client::connect_ready(address).await?;
+    let session = create_session(&mut client, address).await?;
+    activate_session(&mut client, &session.token).await?;
+
+    // Malformed DataValue fails the whole service before any item is applied.
+    let mut tail = Writer::new();
+    request_header(&mut tail, &session.token, 32);
+    tail.i32(2);
+    WriteInput::value("FLAG", TestWriteVariant::Bool(true)).encode(&mut tail);
+    tail.node_id(&tag_node("COUNT"));
+    tail.u32(13);
+    tail.string("");
+    tail.u8(0x01);
+    tail.u8(4); // Int16 without its two bytes.
+    let chunk = client
+        .send_raw_message(protocol::SERVICE_WRITE_REQUEST, tail.as_slice())
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_DECODING_ERROR);
+    let flag = read_attributes(&mut client, &session.token, 3, &[(tag_node("FLAG"), 13)]).await?;
+    assert_eq!(flag[0].value, Some(TestValue::Bool(false)));
+
+    // Service-level count checks.
+    let chunk = client
+        .send_message(protocol::SERVICE_WRITE_REQUEST, |writer| {
+            request_header(writer, &session.token, 33);
+            writer.i32(0);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_NOTHING_TO_DO);
+    let mut tail = Writer::new();
+    request_header(&mut tail, &session.token, 34);
+    tail.i32(i32::try_from(protocol::MAX_OPERATIONS + 1)?);
+    let chunk = client
+        .send_raw_message(protocol::SERVICE_WRITE_REQUEST, tail.as_slice())
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_TOO_MANY_OPERATIONS);
+
+    // Unknown nodes, attributes and index ranges are reported per item.
+    let results = write_values(
+        &mut client,
+        &session.token,
+        &[
+            WriteInput::at(tag_node("MISSING"), 13, Some(TestWriteVariant::Bool(true))),
+            WriteInput::at(tag_node("FLAG"), 99, Some(TestWriteVariant::Bool(true))),
+            WriteInput::at(tag_node("FLAG"), 1, None),
+            WriteInput::at(tag_node("FLAG"), 14, None),
+            WriteInput::at(
+                map::CLPSIM_FOLDER.clone(),
+                13,
+                Some(TestWriteVariant::Bool(true)),
+            ),
+            WriteInput::at(map::CLPSIM_FOLDER.clone(), 1, None),
+            WriteInput::at(standard(85), 1, None),
+            WriteInput::at(standard(85), 13, Some(TestWriteVariant::Bool(true))),
+            WriteInput::at(standard(2254), 13, Some(TestWriteVariant::Bool(true))),
+            WriteInput::at(standard(2254), 99, None),
+            WriteInput::at(standard(61), 13, Some(TestWriteVariant::Bool(true))),
+            WriteInput::at(standard(61), 8, Some(TestWriteVariant::Bool(true))),
+            WriteInput::value("FLAG", TestWriteVariant::Bool(true)).range("0"),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        results,
+        vec![
+            STATUS_BAD_NODE_ID_UNKNOWN,
+            STATUS_BAD_ATTRIBUTE_ID_INVALID,
+            STATUS_BAD_NOT_WRITABLE,
+            STATUS_BAD_NOT_WRITABLE,
+            STATUS_BAD_ATTRIBUTE_ID_INVALID,
+            STATUS_BAD_NOT_WRITABLE,
+            STATUS_BAD_NOT_WRITABLE,
+            STATUS_BAD_ATTRIBUTE_ID_INVALID,
+            STATUS_BAD_NOT_WRITABLE,
+            STATUS_BAD_ATTRIBUTE_ID_INVALID,
+            STATUS_BAD_ATTRIBUTE_ID_INVALID,
+            STATUS_BAD_NOT_WRITABLE,
+            STATUS_BAD_INDEX_RANGE_INVALID,
+        ]
+    );
+
+    // Missing or mismatched types do not write and do not break later items.
+    let results = write_values(
+        &mut client,
+        &session.token,
+        &[
+            WriteInput::at(tag_node("FLAG"), 13, None),
+            WriteInput::value("FLAG", TestWriteVariant::Int32(1)),
+            WriteInput::value("COUNT", TestWriteVariant::Double(1.0)),
+            WriteInput::value("COUNT", TestWriteVariant::Int16Array(vec![1, 2])),
+            WriteInput::value("LEVEL", TestWriteVariant::Int64(7)),
+            WriteInput::value("TOTAL", TestWriteVariant::Text("abc".into())),
+            WriteInput::value("FLAG", TestWriteVariant::Bool(true)),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        results,
+        vec![
+            STATUS_BAD_TYPE_MISMATCH,
+            STATUS_BAD_TYPE_MISMATCH,
+            STATUS_BAD_TYPE_MISMATCH,
+            STATUS_BAD_TYPE_MISMATCH,
+            STATUS_BAD_TYPE_MISMATCH,
+            STATUS_BAD_TYPE_MISMATCH,
+            STATUS_GOOD,
+        ]
+    );
+    let written = read_attributes(
+        &mut client,
+        &session.token,
+        3,
+        &[
+            (tag_node("FLAG"), 13),
+            (tag_node("COUNT"), 13),
+            (tag_node("TOTAL"), 13),
+            (tag_node("LEVEL"), 13),
+        ],
+    )
+    .await?;
+    assert_eq!(written[0].value, Some(TestValue::Bool(true)));
+    assert_eq!(written[1].value, Some(TestValue::Int16(0)));
+    assert_eq!(written[2].value, Some(TestValue::Int32(0)));
+    assert_eq!(written[3].value, Some(TestValue::Float(0.0)));
+
+    // NaN/infinity and negative TIME are out of range.
+    let results = write_values(
+        &mut client,
+        &session.token,
+        &[
+            WriteInput::value("LEVEL", TestWriteVariant::Float(f32::NAN)),
+            WriteInput::value("LEVEL", TestWriteVariant::Float(f32::INFINITY)),
+            WriteInput::value("LEVEL", TestWriteVariant::Float(f32::NEG_INFINITY)),
+            WriteInput::value("DELAY", TestWriteVariant::Int32(-1)),
+        ],
+    )
+    .await?;
+    assert_eq!(results, vec![STATUS_BAD_OUT_OF_RANGE; 4]);
+    let unchanged = read_attributes(
+        &mut client,
+        &session.token,
+        3,
+        &[(tag_node("LEVEL"), 13), (tag_node("DELAY"), 13)],
+    )
+    .await?;
+    assert_eq!(unchanged[0].value, Some(TestValue::Float(0.0)));
+    assert_eq!(unchanged[1].value, Some(TestValue::Int32(0)));
+
+    // Outputs and plant sensors are protected even with --write.
+    let results = write_values(
+        &mut client,
+        &session.token,
+        &[
+            WriteInput::value("LAMP", TestWriteVariant::Bool(true)),
+            WriteInput::value("KM", TestWriteVariant::Bool(true)),
+            WriteInput::value("THERMAL", TestWriteVariant::Bool(true)),
+            WriteInput::value("RUNNING", TestWriteVariant::Bool(true)),
+        ],
+    )
+    .await?;
+    assert_eq!(results, vec![STATUS_BAD_NOT_WRITABLE; 4]);
+    let protected = read_attributes(
+        &mut client,
+        &session.token,
+        3,
+        &[
+            (tag_node("LAMP"), 13),
+            (tag_node("KM"), 13),
+            (tag_node("THERMAL"), 13),
+            (tag_node("RUNNING"), 13),
+        ],
+    )
+    .await?;
+    for view in protected {
+        assert_eq!(view.value, Some(TestValue::Bool(false)));
+    }
+
+    // Mixed batches apply valid items and report each failure separately.
+    let results = write_values(
+        &mut client,
+        &session.token,
+        &[
+            WriteInput::value("FLAG", TestWriteVariant::Bool(false)),
+            WriteInput::at(tag_node("MISSING"), 13, Some(TestWriteVariant::Bool(true))),
+            WriteInput::value("LAMP", TestWriteVariant::Bool(true)),
+            WriteInput::value("COUNT", TestWriteVariant::Int16(42)),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        results,
+        vec![
+            STATUS_GOOD,
+            STATUS_BAD_NODE_ID_UNKNOWN,
+            STATUS_BAD_NOT_WRITABLE,
+            STATUS_GOOD,
+        ]
+    );
+    let mixed = read_attributes(
+        &mut client,
+        &session.token,
+        3,
+        &[(tag_node("FLAG"), 13), (tag_node("COUNT"), 13)],
+    )
+    .await?;
+    assert_eq!(mixed[0].value, Some(TestValue::Bool(false)));
+    assert_eq!(mixed[1].value, Some(TestValue::Int16(42)));
+
+    // A powered-off plant refuses writes with BadInvalidState.
+    apply_power_event(&device, false)?;
+    let results = write_values(
+        &mut client,
+        &session.token,
+        &[WriteInput::value("FLAG", TestWriteVariant::Bool(true))],
+    )
+    .await?;
+    assert_eq!(results, vec![STATUS_BAD_INVALID_STATE]);
+    let powered_off =
+        read_attributes(&mut client, &session.token, 3, &[(tag_node("FLAG"), 13)]).await?;
+    assert_eq!(powered_off[0].value, Some(TestValue::Bool(false)));
+
+    apply_power_event(&device, true)?;
+    let results = write_values(
+        &mut client,
+        &session.token,
+        &[WriteInput::value("FLAG", TestWriteVariant::Bool(true))],
+    )
+    .await?;
+    assert_eq!(results, vec![STATUS_GOOD]);
+    let restored =
+        read_attributes(&mut client, &session.token, 3, &[(tag_node("FLAG"), 13)]).await?;
+    assert_eq!(restored[0].value, Some(TestValue::Bool(true)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_tokens_belong_to_their_connection() -> Result<()> {
+    let project = test_project()?;
+    let (address, _) = start_server(&project, true, Limits::default()).await?;
+    let mut first = Client::connect_ready(address).await?;
+    let session = create_session(&mut first, address).await?;
+    activate_session(&mut first, &session.token).await?;
+    let mut second = Client::connect_ready(address).await?;
+
+    let read = second
+        .send_message(protocol::SERVICE_READ_REQUEST, |writer| {
+            request_header(writer, &session.token, 40);
+            writer.f64(0.0);
+            writer.u32(3);
+            writer.i32(1);
+            writer.node_id(&tag_node("FLAG"));
+            writer.u32(13);
+            writer.string("");
+            writer.qualified_name(0, "");
+        })
+        .await?;
+    let decoded = decode_msg(&read)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SESSION_ID_INVALID);
+
+    let write = second
+        .send_message(protocol::SERVICE_WRITE_REQUEST, |writer| {
+            request_header(writer, &session.token, 41);
+            writer.i32(1);
+            WriteInput::value("FLAG", TestWriteVariant::Bool(true)).encode(writer);
+        })
+        .await?;
+    let decoded = decode_msg(&write)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SESSION_ID_INVALID);
+
+    let close = second
+        .send_message(protocol::SERVICE_CLOSE_SESSION_REQUEST, |writer| {
+            request_header(writer, &session.token, 42);
+            writer.bool(true);
+        })
+        .await?;
+    let decoded = decode_msg(&close)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SESSION_ID_INVALID);
+
+    // The owner connection still drives its session and token.
+    let flag = read_attributes(&mut first, &session.token, 3, &[(tag_node("FLAG"), 13)]).await?;
+    assert_eq!(flag[0].value, Some(TestValue::Bool(false)));
+    let results = write_values(
+        &mut first,
+        &session.token,
+        &[WriteInput::value("FLAG", TestWriteVariant::Bool(true))],
+    )
+    .await?;
+    assert_eq!(results, vec![STATUS_GOOD]);
+    close_session(&mut first, &session.token).await?;
+
+    let chunk = first
+        .send_message(protocol::SERVICE_WRITE_REQUEST, |writer| {
+            request_header(writer, &session.token, 43);
+            writer.i32(1);
+            WriteInput::value("FLAG", TestWriteVariant::Bool(false)).encode(writer);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SESSION_ID_INVALID);
     Ok(())
 }

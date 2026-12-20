@@ -78,7 +78,7 @@ pub enum Command {
     },
     #[command(
         name = "opcua",
-        about = "Inicia o servidor OPC UA (somente leitura) da planta simulada."
+        about = "Inicia o servidor OPC UA da planta simulada (somente leitura por padrão; escrita com --write)."
     )]
     Opcua {
         scenario: PathBuf,
@@ -90,6 +90,11 @@ pub enum Command {
         bind: std::net::Ipv4Addr,
         #[arg(long, default_value_t = 4840, help = "Porta TCP (padrão OPC UA 4840).")]
         port: u16,
+        #[arg(
+            long,
+            help = "Permite escrita em tags de comando e memória de usuário (saídas e sensores da planta continuam protegidos)."
+        )]
+        write: bool,
         #[arg(long, help = "Reproduz os eventos programados uma vez.")]
         play: bool,
     },

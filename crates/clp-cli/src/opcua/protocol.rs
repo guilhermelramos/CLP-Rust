@@ -1,11 +1,10 @@
 //! OPC UA UA-TCP binary wire primitives for the didactic CLI server.
 //!
-//! Only the read-only subset used by `clp-cli opcua` is implemented: the
-//! UA-TCP chunks (`HEL`, `ACK`, `ERR`, `OPN`, `MSG`, `CLO`), the binary
-//! encodings needed by the supported services (`NodeId`, `Variant`,
-//! `DataValue`, localized text, extension objects) and the official service
-//! type ids and status codes. No encryption is involved: the only accepted
-//! security policy is `None`.
+//! The subset used by `clp-cli opcua` lives here: the UA-TCP chunks (`HEL`,
+//! `ACK`, `ERR`, `OPN`, `MSG`, `CLO`), the binary encodings needed by the
+//! supported services (`NodeId`, `Variant`, `DataValue`, localized text,
+//! extension objects) and the official service type ids and status codes. No
+//! encryption is involved: the only accepted security policy is `None`.
 
 use std::fmt;
 
@@ -63,6 +62,8 @@ pub(crate) const SERVICE_BROWSE_NEXT_REQUEST: u32 = 533;
 pub(crate) const SERVICE_BROWSE_NEXT_RESPONSE: u32 = 536;
 pub(crate) const SERVICE_READ_REQUEST: u32 = 631;
 pub(crate) const SERVICE_READ_RESPONSE: u32 = 634;
+pub(crate) const SERVICE_WRITE_REQUEST: u32 = 673;
+pub(crate) const SERVICE_WRITE_RESPONSE: u32 = 676;
 pub(crate) const ANONYMOUS_IDENTITY_TOKEN: u32 = 321;
 
 pub(crate) const STATUS_GOOD: u32 = 0x0000_0000;
@@ -80,6 +81,8 @@ pub(crate) const STATUS_BAD_NODE_ID_UNKNOWN: u32 = 0x8034_0000;
 pub(crate) const STATUS_BAD_ATTRIBUTE_ID_INVALID: u32 = 0x8035_0000;
 pub(crate) const STATUS_BAD_INDEX_RANGE_INVALID: u32 = 0x8036_0000;
 pub(crate) const STATUS_BAD_DATA_ENCODING_UNSUPPORTED: u32 = 0x8039_0000;
+pub(crate) const STATUS_BAD_NOT_WRITABLE: u32 = 0x803B_0000;
+pub(crate) const STATUS_BAD_OUT_OF_RANGE: u32 = 0x803C_0000;
 pub(crate) const STATUS_BAD_CONTINUATION_POINT_INVALID: u32 = 0x804A_0000;
 pub(crate) const STATUS_BAD_BROWSE_DIRECTION_INVALID: u32 = 0x804D_0000;
 pub(crate) const STATUS_BAD_SECURITY_MODE_REJECTED: u32 = 0x8054_0000;
@@ -91,6 +94,8 @@ pub(crate) const STATUS_BAD_TCP_MESSAGE_TOO_LARGE: u32 = 0x8080_0000;
 pub(crate) const STATUS_BAD_TCP_NOT_ENOUGH_RESOURCES: u32 = 0x8081_0000;
 pub(crate) const STATUS_BAD_TCP_ENDPOINT_URL_INVALID: u32 = 0x8083_0000;
 pub(crate) const STATUS_BAD_SECURE_CHANNEL_TOKEN_UNKNOWN: u32 = 0x8087_0000;
+pub(crate) const STATUS_BAD_TYPE_MISMATCH: u32 = 0x8074_0000;
+pub(crate) const STATUS_BAD_INVALID_STATE: u32 = 0x80AF_0000;
 pub(crate) const STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED: u32 = 0x80BE_0000;
 
 /// Hard limits applied to every new OPC UA server instance.
@@ -377,6 +382,174 @@ impl<'a> Reader<'a> {
         };
         Ok((type_id, body))
     }
+
+    /// Reads a `DataValue` sent in a `WriteValue`. Status and timestamps are
+    /// validated and skipped (the server ignores them); the value, when
+    /// present, is reduced to the scalar types the virtual PLC can write.
+    pub(crate) fn write_data_value(&mut self) -> Result<Option<WriteVariant>, DecodeError> {
+        let mask = self.u8()?;
+        if mask & !0x3F != 0 {
+            return Err(DecodeError);
+        }
+        let value = if mask & 0x01 != 0 {
+            Some(self.write_variant(0)?)
+        } else {
+            None
+        };
+        if mask & 0x02 != 0 {
+            let _ = self.u32()?;
+        }
+        if mask & 0x04 != 0 {
+            let _ = self.i64()?;
+        }
+        if mask & 0x10 != 0 {
+            let _ = self.u16()?;
+        }
+        if mask & 0x08 != 0 {
+            let _ = self.i64()?;
+        }
+        if mask & 0x20 != 0 {
+            let _ = self.u16()?;
+        }
+        Ok(value)
+    }
+
+    fn write_variant(&mut self, depth: u8) -> Result<WriteVariant, DecodeError> {
+        if depth > MAX_VARIANT_DEPTH {
+            return Err(DecodeError);
+        }
+        let type_id = self.u8()?;
+        if type_id & 0x40 != 0 {
+            return Err(DecodeError);
+        }
+        if type_id & 0x80 != 0 {
+            let element = type_id & 0x3F;
+            if element == 0 || element > 25 {
+                return Err(DecodeError);
+            }
+            let count = self.count()?;
+            // Every built-in value consumes at least one byte, so a count
+            // larger than the remaining bytes can only be a truncated payload.
+            if count > self.remaining() {
+                return Err(DecodeError);
+            }
+            for _ in 0..count {
+                self.skip_builtin(element, depth)?;
+            }
+            return Ok(WriteVariant::Other);
+        }
+        match type_id {
+            0 => Err(DecodeError),
+            1 => Ok(WriteVariant::Boolean(self.bool()?)),
+            4 => Ok(WriteVariant::Int16(self.u16()? as i16)),
+            6 => Ok(WriteVariant::Int32(self.i32()?)),
+            10 => Ok(WriteVariant::Float(f32::from_bits(self.u32()?))),
+            other => {
+                self.skip_builtin(other, depth)?;
+                Ok(WriteVariant::Other)
+            }
+        }
+    }
+
+    fn skip_builtin(&mut self, type_id: u8, depth: u8) -> Result<(), DecodeError> {
+        if depth >= MAX_VARIANT_DEPTH || type_id & 0xC0 != 0 {
+            return Err(DecodeError);
+        }
+        match type_id {
+            1..=3 => {
+                let _ = self.u8()?;
+            }
+            4 | 5 => {
+                let _ = self.u16()?;
+            }
+            6 | 7 | 10 | 19 => {
+                let _ = self.u32()?;
+            }
+            8 | 9 | 11 | 13 => {
+                let _ = self.i64()?;
+            }
+            12 => {
+                let _ = self.string_opt()?;
+            }
+            14 => {
+                let _ = self.take(16)?;
+            }
+            15 | 16 => {
+                let _ = self.byte_string_opt()?;
+            }
+            17 | 18 => {
+                let _ = self.node_id()?;
+            }
+            20 => {
+                let _ = self.qualified_name()?;
+            }
+            21 => self.skip_localized_text()?,
+            22 => {
+                let _ = self.extension_object()?;
+            }
+            23 => self.skip_data_value(depth + 1)?,
+            24 => {
+                let _ = self.write_variant(depth + 1)?;
+            }
+            25 => self.skip_diagnostic_info(depth + 1)?,
+            _ => return Err(DecodeError),
+        }
+        Ok(())
+    }
+
+    fn skip_data_value(&mut self, depth: u8) -> Result<(), DecodeError> {
+        if depth > MAX_VARIANT_DEPTH {
+            return Err(DecodeError);
+        }
+        let mask = self.u8()?;
+        if mask & !0x3F != 0 {
+            return Err(DecodeError);
+        }
+        if mask & 0x01 != 0 {
+            let _ = self.write_variant(depth)?;
+        }
+        if mask & 0x02 != 0 {
+            let _ = self.u32()?;
+        }
+        if mask & 0x04 != 0 {
+            let _ = self.i64()?;
+        }
+        if mask & 0x10 != 0 {
+            let _ = self.u16()?;
+        }
+        if mask & 0x08 != 0 {
+            let _ = self.i64()?;
+        }
+        if mask & 0x20 != 0 {
+            let _ = self.u16()?;
+        }
+        Ok(())
+    }
+
+    fn skip_diagnostic_info(&mut self, depth: u8) -> Result<(), DecodeError> {
+        if depth > MAX_VARIANT_DEPTH {
+            return Err(DecodeError);
+        }
+        let mask = self.u8()?;
+        if mask & !0x7F != 0 {
+            return Err(DecodeError);
+        }
+        for bit in [0x01, 0x02, 0x04, 0x08] {
+            if mask & bit != 0 {
+                let _ = self.i32()?;
+            }
+        }
+        if mask & 0x10 != 0 {
+            let _ = self.string_opt()?;
+        }
+        if mask & 0x20 != 0 {
+            let _ = self.u32()?;
+        }
+        if mask & 0x40 != 0 {
+            self.skip_diagnostic_info(depth + 1)?;
+        }
+        Ok(())
+    }
 }
 
 /// Binary writer that appends little-endian OPC UA values.
@@ -527,7 +700,24 @@ impl Writer {
     }
 }
 
-/// Scalar or one-dimensional array values used by the read-only services.
+/// Maximum nesting of Variant, DataValue and DiagnosticInfo values accepted
+/// while skipping write payloads, to bound recursion on hostile frames.
+const MAX_VARIANT_DEPTH: u8 = 8;
+
+/// Scalar value supplied to `Write`, reduced to the PLC-writable types.
+/// Any other well-formed built-in scalar or array is consumed and reported as
+/// `Other`, so a type mismatch is a per-item error without breaking the rest
+/// of the request.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum WriteVariant {
+    Boolean(bool),
+    Int16(i16),
+    Int32(i32),
+    Float(f32),
+    Other,
+}
+
+/// Scalar or one-dimensional array values used by the read services.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Variant {
     Boolean(bool),
