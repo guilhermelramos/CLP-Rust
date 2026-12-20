@@ -20,27 +20,32 @@ use super::protocol::{
     SERVICE_CREATE_SUBSCRIPTION_RESPONSE, SERVICE_DELETE_MONITORED_ITEMS_REQUEST,
     SERVICE_DELETE_MONITORED_ITEMS_RESPONSE, SERVICE_DELETE_SUBSCRIPTIONS_REQUEST,
     SERVICE_DELETE_SUBSCRIPTIONS_RESPONSE, SERVICE_FAULT, SERVICE_GET_ENDPOINTS_REQUEST,
-    SERVICE_GET_ENDPOINTS_RESPONSE, SERVICE_OPEN_SECURE_CHANNEL_REQUEST,
+    SERVICE_GET_ENDPOINTS_RESPONSE, SERVICE_MODIFY_MONITORED_ITEMS_REQUEST,
+    SERVICE_MODIFY_MONITORED_ITEMS_RESPONSE, SERVICE_MODIFY_SUBSCRIPTION_REQUEST,
+    SERVICE_MODIFY_SUBSCRIPTION_RESPONSE, SERVICE_OPEN_SECURE_CHANNEL_REQUEST,
     SERVICE_OPEN_SECURE_CHANNEL_RESPONSE, SERVICE_PUBLISH_REQUEST, SERVICE_PUBLISH_RESPONSE,
-    SERVICE_READ_REQUEST, SERVICE_READ_RESPONSE, SERVICE_SET_PUBLISHING_MODE_REQUEST,
+    SERVICE_READ_REQUEST, SERVICE_READ_RESPONSE, SERVICE_REPUBLISH_REQUEST,
+    SERVICE_REPUBLISH_RESPONSE, SERVICE_SET_MONITORING_MODE_REQUEST,
+    SERVICE_SET_MONITORING_MODE_RESPONSE, SERVICE_SET_PUBLISHING_MODE_REQUEST,
     SERVICE_SET_PUBLISHING_MODE_RESPONSE, SERVICE_WRITE_REQUEST, SERVICE_WRITE_RESPONSE,
     STATUS_BAD_CONTINUATION_POINT_INVALID, STATUS_BAD_DEADBAND_FILTER_INVALID,
     STATUS_BAD_DECODING_ERROR, STATUS_BAD_IDENTITY_TOKEN_INVALID, STATUS_BAD_INTERNAL_ERROR,
-    STATUS_BAD_MONITORED_ITEM_FILTER_INVALID, STATUS_BAD_MONITORED_ITEM_FILTER_UNSUPPORTED,
-    STATUS_BAD_MONITORED_ITEM_ID_INVALID, STATUS_BAD_MONITORING_MODE_INVALID,
-    STATUS_BAD_NO_CONTINUATION_POINTS, STATUS_BAD_NO_SUBSCRIPTION, STATUS_BAD_NOTHING_TO_DO,
-    STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED, STATUS_BAD_REQUEST_HEADER_INVALID,
-    STATUS_BAD_RESPONSE_TOO_LARGE, STATUS_BAD_SECURE_CHANNEL_TOKEN_UNKNOWN,
-    STATUS_BAD_SECURITY_MODE_REJECTED, STATUS_BAD_SECURITY_POLICY_REJECTED,
-    STATUS_BAD_SERVICE_UNSUPPORTED, STATUS_BAD_SESSION_ID_INVALID,
-    STATUS_BAD_SESSION_NOT_ACTIVATED, STATUS_BAD_SUBSCRIPTION_ID_INVALID,
-    STATUS_BAD_TCP_ENDPOINT_URL_INVALID, STATUS_BAD_TCP_MESSAGE_TOO_LARGE,
-    STATUS_BAD_TCP_MESSAGE_TYPE_INVALID, STATUS_BAD_TCP_NOT_ENOUGH_RESOURCES,
-    STATUS_BAD_TCP_SECURE_CHANNEL_UNKNOWN, STATUS_BAD_TIMESTAMPS_TO_RETURN_INVALID,
-    STATUS_BAD_TOO_MANY_MONITORED_ITEMS, STATUS_BAD_TOO_MANY_OPERATIONS,
-    STATUS_BAD_TOO_MANY_PUBLISH_REQUESTS, STATUS_BAD_TOO_MANY_SESSIONS,
-    STATUS_BAD_TOO_MANY_SUBSCRIPTIONS, STATUS_GOOD, TRANSPORT_PROFILE_URI, UA_EPOCH_1970,
-    USER_TOKEN_POLICY_ID, Variant, Writer, datetime_from_ms, response_header, service_fault_body,
+    STATUS_BAD_MESSAGE_NOT_AVAILABLE, STATUS_BAD_MONITORED_ITEM_FILTER_INVALID,
+    STATUS_BAD_MONITORED_ITEM_FILTER_UNSUPPORTED, STATUS_BAD_MONITORED_ITEM_ID_INVALID,
+    STATUS_BAD_MONITORING_MODE_INVALID, STATUS_BAD_NO_CONTINUATION_POINTS,
+    STATUS_BAD_NO_SUBSCRIPTION, STATUS_BAD_NOTHING_TO_DO, STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED,
+    STATUS_BAD_REQUEST_HEADER_INVALID, STATUS_BAD_RESPONSE_TOO_LARGE,
+    STATUS_BAD_SECURE_CHANNEL_TOKEN_UNKNOWN, STATUS_BAD_SECURITY_MODE_REJECTED,
+    STATUS_BAD_SECURITY_POLICY_REJECTED, STATUS_BAD_SERVICE_UNSUPPORTED,
+    STATUS_BAD_SESSION_ID_INVALID, STATUS_BAD_SESSION_NOT_ACTIVATED,
+    STATUS_BAD_SUBSCRIPTION_ID_INVALID, STATUS_BAD_TCP_ENDPOINT_URL_INVALID,
+    STATUS_BAD_TCP_MESSAGE_TOO_LARGE, STATUS_BAD_TCP_MESSAGE_TYPE_INVALID,
+    STATUS_BAD_TCP_NOT_ENOUGH_RESOURCES, STATUS_BAD_TCP_SECURE_CHANNEL_UNKNOWN,
+    STATUS_BAD_TIMESTAMPS_TO_RETURN_INVALID, STATUS_BAD_TOO_MANY_MONITORED_ITEMS,
+    STATUS_BAD_TOO_MANY_OPERATIONS, STATUS_BAD_TOO_MANY_PUBLISH_REQUESTS,
+    STATUS_BAD_TOO_MANY_SESSIONS, STATUS_BAD_TOO_MANY_SUBSCRIPTIONS, STATUS_GOOD,
+    TRANSPORT_PROFILE_URI, UA_EPOCH_1970, USER_TOKEN_POLICY_ID, Variant, Writer, datetime_from_ms,
+    response_header, service_fault_body,
 };
 use crate::device::Device;
 use clp_scenario::Simulation;
@@ -126,14 +131,24 @@ struct PendingChange {
     timestamps: u32,
 }
 
+#[derive(Clone)]
 struct ChangeNotification {
+    item_id: u32,
     client_handle: u32,
     result: Result<Variant, u32>,
     sampled_ms: u64,
     timestamps: u32,
 }
 
+#[derive(Clone)]
 struct NotificationMessage {
+    publish_time_ms: u64,
+    changes: Vec<ChangeNotification>,
+}
+
+#[derive(Clone)]
+struct SentNotification {
+    sequence_number: u32,
     publish_time_ms: u64,
     changes: Vec<ChangeNotification>,
 }
@@ -151,6 +166,7 @@ struct Subscription {
     next_monitored_item_id: u32,
     pending_changes: BTreeMap<u32, PendingChange>,
     pending_messages: VecDeque<NotificationMessage>,
+    retransmission: VecDeque<SentNotification>,
 }
 
 struct Session {
@@ -867,6 +883,34 @@ fn dispatch(
             &header.auth_token,
             true,
             |_shared, session| handle_delete_monitored_items(session, header, reader),
+        ),
+        SERVICE_MODIFY_SUBSCRIPTION_REQUEST => with_session(
+            shared,
+            owner,
+            &header.auth_token,
+            true,
+            |shared, session| handle_modify_subscription(shared, session, header, reader),
+        ),
+        SERVICE_MODIFY_MONITORED_ITEMS_REQUEST => with_session(
+            shared,
+            owner,
+            &header.auth_token,
+            true,
+            |shared, session| handle_modify_monitored_items(shared, session, header, reader),
+        ),
+        SERVICE_SET_MONITORING_MODE_REQUEST => with_session(
+            shared,
+            owner,
+            &header.auth_token,
+            true,
+            |_shared, session| handle_set_monitoring_mode(session, header, reader),
+        ),
+        SERVICE_REPUBLISH_REQUEST => with_session(
+            shared,
+            owner,
+            &header.auth_token,
+            true,
+            |_shared, session| handle_republish(session, header, reader),
         ),
         SERVICE_READ_REQUEST => with_session(
             shared,
@@ -1699,6 +1743,7 @@ fn handle_create_subscription(
             next_monitored_item_id: 0,
             pending_changes: BTreeMap::new(),
             pending_messages: VecDeque::new(),
+            retransmission: VecDeque::new(),
         },
     );
     let mut writer = response_writer(
@@ -1976,7 +2021,7 @@ fn handle_delete_monitored_items(
     let mut results = Vec::with_capacity(ids.len());
     for id in ids {
         if subscription.monitored_items.remove(&id).is_some() {
-            subscription.pending_changes.remove(&id);
+            remove_pending_item(subscription, id);
             removed += 1;
             results.push(STATUS_GOOD);
         } else {
@@ -2008,11 +2053,11 @@ fn register_publish(
     if count > protocol::MAX_OPERATIONS {
         return Err(ServiceError(STATUS_BAD_TOO_MANY_OPERATIONS));
     }
-    // Acknowledgements are consumed here; the retransmission queue and
-    // Republish are handled by the follow-up subscription slice.
+    let mut acknowledgements = Vec::with_capacity(count);
     for _ in 0..count {
-        let _subscription_id = reader.u32()?;
-        let _sequence_number = reader.u32()?;
+        let subscription_id = reader.u32()?;
+        let sequence_number = reader.u32()?;
+        acknowledgements.push((subscription_id, sequence_number));
     }
     reader.finish()?;
     let mut sessions = shared.sessions()?;
@@ -2022,6 +2067,13 @@ fn register_publish(
         .ok_or(ServiceError(STATUS_BAD_SESSION_ID_INVALID))?;
     if !session.active {
         return Err(ServiceError(STATUS_BAD_SESSION_NOT_ACTIVATED));
+    }
+    for (subscription_id, sequence_number) in acknowledgements {
+        if let Some(subscription) = session.subscriptions.get_mut(&subscription_id) {
+            subscription
+                .retransmission
+                .retain(|message| message.sequence_number != sequence_number);
+        }
     }
     if session.subscriptions.is_empty() {
         return Err(ServiceError(STATUS_BAD_NO_SUBSCRIPTION));
@@ -2042,6 +2094,7 @@ struct PublishOutcome {
     publish_time_ms: u64,
     changes: Option<Vec<ChangeNotification>>,
     more_notifications: bool,
+    available_sequences: Vec<u32>,
 }
 
 fn poll_publishes(
@@ -2193,6 +2246,7 @@ fn advance_publishing_cycle(subscription: &mut Subscription, now_ms: u64) {
                 break;
             };
             changes.push(ChangeNotification {
+                item_id,
                 client_handle: change.client_handle,
                 result: change.result,
                 sampled_ms: change.sampled_ms,
@@ -2225,6 +2279,22 @@ fn advance_publishing_cycle(subscription: &mut Subscription, now_ms: u64) {
     }
 }
 
+fn available_sequences(subscription: &Subscription) -> Vec<u32> {
+    subscription
+        .retransmission
+        .iter()
+        .map(|message| message.sequence_number)
+        .collect()
+}
+
+fn remove_pending_item(subscription: &mut Subscription, item_id: u32) {
+    subscription.pending_changes.remove(&item_id);
+    subscription.pending_messages.retain_mut(|message| {
+        message.changes.retain(|change| change.item_id != item_id);
+        !message.changes.is_empty()
+    });
+}
+
 fn next_publish_outcome(
     subscriptions: &mut BTreeMap<u32, Subscription>,
     now_ms: u64,
@@ -2236,14 +2306,23 @@ fn next_publish_outcome(
             };
             let sequence_number = subscription.next_sequence_number;
             subscription.next_sequence_number = next_positive(sequence_number);
+            while subscription.retransmission.len() >= protocol::MAX_RETRANSMISSION_MESSAGES {
+                subscription.retransmission.pop_front();
+            }
+            subscription.retransmission.push_back(SentNotification {
+                sequence_number,
+                publish_time_ms: message.publish_time_ms,
+                changes: message.changes.clone(),
+            });
+            let more_notifications = !subscription.pending_messages.is_empty()
+                || (subscription.publishing_enabled && !subscription.pending_changes.is_empty());
             return Some(PublishOutcome {
                 subscription_id: id,
                 sequence_number,
                 publish_time_ms: message.publish_time_ms,
                 changes: Some(message.changes),
-                more_notifications: !subscription.pending_messages.is_empty()
-                    || (subscription.publishing_enabled
-                        && !subscription.pending_changes.is_empty()),
+                more_notifications,
+                available_sequences: available_sequences(subscription),
             });
         }
     }
@@ -2256,21 +2335,23 @@ fn next_publish_outcome(
                 publish_time_ms: now_ms,
                 changes: None,
                 more_notifications: false,
+                available_sequences: available_sequences(subscription),
             });
         }
     }
     None
 }
 
-fn encode_publish_response(request_handle: u32, outcome: &PublishOutcome) -> Vec<u8> {
-    let mut writer = response_writer(SERVICE_PUBLISH_RESPONSE, request_handle, STATUS_GOOD);
-    writer.u32(outcome.subscription_id);
-    writer.i32(0);
-    writer.bool(outcome.more_notifications);
-    writer.u32(outcome.sequence_number);
-    writer.i64(datetime_from_ms(outcome.publish_time_ms));
-    match &outcome.changes {
-        Some(changes) => {
+fn write_notification_message(
+    writer: &mut Writer,
+    sequence_number: u32,
+    publish_time_ms: u64,
+    changes: Option<&[ChangeNotification]>,
+) {
+    writer.u32(sequence_number);
+    writer.i64(datetime_from_ms(publish_time_ms));
+    match changes {
+        Some(changes) if !changes.is_empty() => {
             writer.i32(1);
             writer.node_id(&NodeId::numeric(
                 0,
@@ -2291,14 +2372,265 @@ fn encode_publish_response(request_handle: u32, outcome: &PublishOutcome) -> Vec
             body.i32(0);
             let bytes = body.into_bytes();
             writer.byte_string(&bytes);
+        }
+        _ => writer.i32(0),
+    }
+}
+
+fn encode_publish_response(request_handle: u32, outcome: &PublishOutcome) -> Vec<u8> {
+    let mut writer = response_writer(SERVICE_PUBLISH_RESPONSE, request_handle, STATUS_GOOD);
+    writer.u32(outcome.subscription_id);
+    writer.i32(i32::try_from(outcome.available_sequences.len()).unwrap_or(i32::MAX));
+    for sequence in &outcome.available_sequences {
+        writer.u32(*sequence);
+    }
+    writer.bool(outcome.more_notifications);
+    write_notification_message(
+        &mut writer,
+        outcome.sequence_number,
+        outcome.publish_time_ms,
+        outcome.changes.as_deref(),
+    );
+    match &outcome.changes {
+        Some(_) => {
             writer.i32(1);
             writer.u32(STATUS_GOOD);
         }
-        None => {
-            writer.i32(0);
-            writer.i32(0);
-        }
+        None => writer.i32(0),
     }
     writer.i32(0);
     writer.into_bytes()
+}
+
+fn handle_modify_subscription(
+    shared: &Shared,
+    session: &mut Session,
+    header: &RequestHeader,
+    reader: &mut Reader<'_>,
+) -> ServiceResult<(u32, Vec<u8>)> {
+    let subscription_id = reader.u32()?;
+    let requested_interval = reader.f64()?;
+    let requested_lifetime = reader.u32()?;
+    let requested_keep_alive = reader.u32()?;
+    let max_notifications = reader.u32()?;
+    let _priority = reader.u8()?;
+    reader.finish()?;
+    let publishing_interval_ms = revise_interval(
+        requested_interval,
+        protocol::MIN_PUBLISHING_INTERVAL_MS,
+        protocol::MAX_PUBLISHING_INTERVAL_MS,
+    );
+    let max_keep_alive_count = revise_keep_alive(requested_keep_alive);
+    let lifetime_count = revise_lifetime(requested_lifetime, max_keep_alive_count);
+    let now_ms = {
+        let sim = shared
+            .device
+            .sim
+            .lock()
+            .map_err(|_| ServiceError(STATUS_BAD_INTERNAL_ERROR))?;
+        sim.now_ms
+    };
+    let Some(subscription) = session.subscriptions.get_mut(&subscription_id) else {
+        return Err(ServiceError(STATUS_BAD_SUBSCRIPTION_ID_INVALID));
+    };
+    subscription.publishing_interval_ms = publishing_interval_ms;
+    subscription.max_keep_alive_count = max_keep_alive_count;
+    subscription.max_notifications_per_publish =
+        usize::try_from(max_notifications).unwrap_or(usize::MAX);
+    subscription.next_publish_ms = now_ms.saturating_add(publishing_interval_ms);
+    subscription.keep_alive_counter = 0;
+    subscription.keep_alive_due = false;
+    let mut writer = response_writer(
+        SERVICE_MODIFY_SUBSCRIPTION_RESPONSE,
+        header.request_handle,
+        STATUS_GOOD,
+    );
+    writer.f64(publishing_interval_ms as f64);
+    writer.u32(lifetime_count);
+    writer.u32(max_keep_alive_count);
+    Ok((SERVICE_MODIFY_SUBSCRIPTION_RESPONSE, writer.into_bytes()))
+}
+
+struct ModifyItemRequest {
+    id: u32,
+    parameters: MonitoringParameters,
+}
+
+struct ModifyItemResult {
+    status: u32,
+    sampling_ms: f64,
+    queue_size: u32,
+}
+
+fn handle_modify_monitored_items(
+    shared: &Shared,
+    session: &mut Session,
+    header: &RequestHeader,
+    reader: &mut Reader<'_>,
+) -> ServiceResult<(u32, Vec<u8>)> {
+    let subscription_id = reader.u32()?;
+    let timestamps = reader.u32()?;
+    if timestamps > 3 {
+        return Err(ServiceError(STATUS_BAD_TIMESTAMPS_TO_RETURN_INVALID));
+    }
+    let count = reader.count()?;
+    if count == 0 {
+        return Err(ServiceError(STATUS_BAD_NOTHING_TO_DO));
+    }
+    if count > protocol::MAX_OPERATIONS {
+        return Err(ServiceError(STATUS_BAD_TOO_MANY_OPERATIONS));
+    }
+    let mut requests = Vec::with_capacity(count);
+    for _ in 0..count {
+        let id = reader.u32()?;
+        let parameters = read_monitoring_parameters(reader)?;
+        requests.push(ModifyItemRequest { id, parameters });
+    }
+    reader.finish()?;
+    let now_ms = {
+        let sim = shared
+            .device
+            .sim
+            .lock()
+            .map_err(|_| ServiceError(STATUS_BAD_INTERNAL_ERROR))?;
+        sim.now_ms
+    };
+    let Some(subscription) = session.subscriptions.get_mut(&subscription_id) else {
+        return Err(ServiceError(STATUS_BAD_SUBSCRIPTION_ID_INVALID));
+    };
+    let publishing_interval_ms = subscription.publishing_interval_ms;
+    let error = |status: u32| ModifyItemResult {
+        status,
+        sampling_ms: 0.0,
+        queue_size: 0,
+    };
+    let mut results = Vec::with_capacity(requests.len());
+    for request in requests {
+        let Some(item) = subscription.monitored_items.get_mut(&request.id) else {
+            results.push(error(STATUS_BAD_MONITORED_ITEM_ID_INVALID));
+            continue;
+        };
+        let trigger = match decode_data_change_filter(
+            &request.parameters.filter_type,
+            request.parameters.filter_body.as_deref(),
+        ) {
+            Ok(trigger) => trigger,
+            Err(status) => {
+                results.push(error(status));
+                continue;
+            }
+        };
+        let sampling_ms =
+            revise_sampling_interval(request.parameters.sampling_interval, publishing_interval_ms);
+        item.client_handle = request.parameters.client_handle;
+        item.timestamps = timestamps;
+        item.trigger = trigger;
+        item.sampling_interval_ms = sampling_ms;
+        item.next_sample_ms = now_ms;
+        item.last_sample = None;
+        remove_pending_item(subscription, request.id);
+        results.push(ModifyItemResult {
+            status: STATUS_GOOD,
+            sampling_ms: sampling_ms as f64,
+            queue_size: 1,
+        });
+    }
+    let mut writer = response_writer(
+        SERVICE_MODIFY_MONITORED_ITEMS_RESPONSE,
+        header.request_handle,
+        STATUS_GOOD,
+    );
+    writer.i32(i32::try_from(results.len()).unwrap_or(i32::MAX));
+    for result in results {
+        writer.u32(result.status);
+        writer.f64(result.sampling_ms);
+        writer.u32(result.queue_size);
+        writer.null_extension_object();
+    }
+    writer.i32(0);
+    Ok((SERVICE_MODIFY_MONITORED_ITEMS_RESPONSE, writer.into_bytes()))
+}
+
+fn handle_set_monitoring_mode(
+    session: &mut Session,
+    header: &RequestHeader,
+    reader: &mut Reader<'_>,
+) -> ServiceResult<(u32, Vec<u8>)> {
+    let subscription_id = reader.u32()?;
+    let mode = reader.u32()?;
+    let count = reader.count()?;
+    if count == 0 {
+        return Err(ServiceError(STATUS_BAD_NOTHING_TO_DO));
+    }
+    if count > protocol::MAX_OPERATIONS {
+        return Err(ServiceError(STATUS_BAD_TOO_MANY_OPERATIONS));
+    }
+    let mut ids = Vec::with_capacity(count);
+    for _ in 0..count {
+        ids.push(reader.u32()?);
+    }
+    reader.finish()?;
+    if mode > MONITORING_MODE_REPORTING {
+        return Err(ServiceError(STATUS_BAD_MONITORING_MODE_INVALID));
+    }
+    let Some(subscription) = session.subscriptions.get_mut(&subscription_id) else {
+        return Err(ServiceError(STATUS_BAD_SUBSCRIPTION_ID_INVALID));
+    };
+    let mut results = Vec::with_capacity(ids.len());
+    for id in ids {
+        let Some(item) = subscription.monitored_items.get_mut(&id) else {
+            results.push(STATUS_BAD_MONITORED_ITEM_ID_INVALID);
+            continue;
+        };
+        if item.mode != mode {
+            item.mode = mode;
+            item.next_sample_ms = 0;
+            item.last_sample = None;
+            remove_pending_item(subscription, id);
+        }
+        results.push(STATUS_GOOD);
+    }
+    let mut writer = response_writer(
+        SERVICE_SET_MONITORING_MODE_RESPONSE,
+        header.request_handle,
+        STATUS_GOOD,
+    );
+    writer.i32(i32::try_from(results.len()).unwrap_or(i32::MAX));
+    for status in results {
+        writer.u32(status);
+    }
+    writer.i32(0);
+    Ok((SERVICE_SET_MONITORING_MODE_RESPONSE, writer.into_bytes()))
+}
+
+fn handle_republish(
+    session: &mut Session,
+    header: &RequestHeader,
+    reader: &mut Reader<'_>,
+) -> ServiceResult<(u32, Vec<u8>)> {
+    let subscription_id = reader.u32()?;
+    let sequence_number = reader.u32()?;
+    reader.finish()?;
+    let Some(subscription) = session.subscriptions.get(&subscription_id) else {
+        return Err(ServiceError(STATUS_BAD_SUBSCRIPTION_ID_INVALID));
+    };
+    let Some(message) = subscription
+        .retransmission
+        .iter()
+        .find(|message| message.sequence_number == sequence_number)
+    else {
+        return Err(ServiceError(STATUS_BAD_MESSAGE_NOT_AVAILABLE));
+    };
+    let mut writer = response_writer(
+        SERVICE_REPUBLISH_RESPONSE,
+        header.request_handle,
+        STATUS_GOOD,
+    );
+    write_notification_message(
+        &mut writer,
+        message.sequence_number,
+        message.publish_time_ms,
+        Some(&message.changes),
+    );
+    Ok((SERVICE_REPUBLISH_RESPONSE, writer.into_bytes()))
 }
