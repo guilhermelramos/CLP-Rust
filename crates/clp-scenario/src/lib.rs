@@ -248,6 +248,8 @@ pub enum Action {
     Release,
     Fault,
     Clear,
+    Ack,
+    AckAll,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -255,6 +257,7 @@ pub enum Action {
 pub struct Event {
     pub at_ms: u64,
     pub action: Action,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub target: String,
     #[serde(default)]
     pub value: Option<Scalar>,
@@ -265,8 +268,9 @@ pub struct Event {
 impl Event {
     /// Checks the time and the fields required by the action against the scenario duration.
     pub fn validate(&self, duration_ms: u64) -> Result<()> {
+        let needs_target = self.action != Action::AckAll;
         if self.at_ms > duration_ms
-            || self.target.trim().is_empty()
+            || (needs_target && self.target.trim().is_empty())
             || matches!(self.action, Action::Set | Action::Force) != self.value.is_some()
             || (self.action == Action::Fault) != self.fault.is_some()
         {
@@ -377,6 +381,10 @@ pub struct Scenario {
     pub events: Vec<Event>,
     #[serde(default)]
     pub assertions: Vec<Assertion>,
+    /// Alarm definitions for standalone scenario files. When a scenario is
+    /// loaded into a project these move to `Project.alarms`.
+    #[serde(default, alias = "alarmes", skip_serializing_if = "Vec::is_empty")]
+    pub alarms: Vec<AlarmConfig>,
 }
 
 impl Scenario {
@@ -410,6 +418,7 @@ impl Scenario {
         for a in &self.assertions {
             a.validate(self.duration_ms)?;
         }
+        alarms::validate_alarm_definitions(&self.alarms)?;
         Ok(())
     }
 
@@ -551,7 +560,8 @@ pub struct Project {
 }
 
 impl Project {
-    pub fn from_scenario(scenario: Scenario, profile: Profile, program: Diagram) -> Self {
+    pub fn from_scenario(mut scenario: Scenario, profile: Profile, program: Diagram) -> Self {
+        let alarms = std::mem::take(&mut scenario.alarms);
         Self {
             profile,
             program,
@@ -566,7 +576,7 @@ impl Project {
             panel: None,
             challenge: None,
             recipes: Vec::new(),
-            alarms: Vec::new(),
+            alarms,
             hardware: None,
         }
     }
@@ -591,6 +601,7 @@ impl Project {
             interlocks: vec![],
             events: vec![],
             assertions: vec![],
+            alarms: vec![],
         };
         let mut project = Self::from_scenario(scenario, profile, Diagram::default());
         project.panel = Some(IoPanel::default());
@@ -856,6 +867,7 @@ pub const LESSONS: &[Lesson] = &[
     lesson!("filling"),
     lesson!("coldroom"),
     lesson!("bornes_emergencia"),
+    lesson!("alarmes", "panel"),
 ];
 
 #[cfg(test)]

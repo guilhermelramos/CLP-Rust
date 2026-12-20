@@ -6,7 +6,7 @@
 //! [`Scenario`] events and assertions used by the existing runner, so the
 //! evaluator and the rest of the simulator share one execution path.
 use crate::tours::TourTarget;
-use crate::{Error, Project, Result, Scalar, Scenario};
+use crate::{AlarmConfig, Error, Project, Result, Scalar, Scenario};
 use clp_ladder::{Diagram, Tags};
 use clp_plant::{ContactForm, FieldDevice, IoElement, IoKind};
 use clp_profiles::Profile;
@@ -585,6 +585,32 @@ impl TestScenario {
                                 fault: None,
                             });
                         }
+                        ActionName::Ack => {
+                            let target = step_target(step, &where_)?;
+                            if let Some(ctx) = &context
+                                && !ctx.alarms.contains(target.trim())
+                            {
+                                return Err(Error::Invalid(format!(
+                                    "{where_}: alarme '{target}' não existe"
+                                )));
+                            }
+                            events.push(crate::Event {
+                                at_ms: now,
+                                action: crate::Action::Ack,
+                                target,
+                                value: None,
+                                fault: None,
+                            });
+                        }
+                        ActionName::AckAll => {
+                            events.push(crate::Event {
+                                at_ms: now,
+                                action: crate::Action::AckAll,
+                                target: String::new(),
+                                value: None,
+                                fault: None,
+                            });
+                        }
                     }
                 }
                 (None, Some(assertion)) => {
@@ -684,6 +710,7 @@ struct CompileContext {
     tags: Tags,
     udts: clp_ladder::UdtDefs,
     port_by_address: BTreeMap<clp_core::Address, String>,
+    alarms: BTreeSet<String>,
 }
 
 impl CompileContext {
@@ -699,6 +726,11 @@ impl CompileContext {
             tags: project.tags.clone(),
             udts: project.udts.clone(),
             port_by_address,
+            alarms: project
+                .alarms
+                .iter()
+                .map(|alarm| alarm.name.trim().to_owned())
+                .collect(),
         })
     }
 
@@ -730,6 +762,8 @@ enum ActionName {
     Release,
     Fault,
     Clear,
+    Ack,
+    AckAll,
 }
 
 fn normalize_action(text: &str) -> Result<ActionName> {
@@ -743,6 +777,10 @@ fn normalize_action(text: &str) -> Result<ActionName> {
         "release" | "liberar" => ActionName::Release,
         "fault" | "falha" | "injetar_falha" => ActionName::Fault,
         "clear" | "limpar_falha" => ActionName::Clear,
+        "reconhecer" | "reconhecer_alarme" | "ack" | "acknowledge" => ActionName::Ack,
+        "reconhecer_todos" | "reconhecer_alarmes" | "ack_all" | "acknowledge_all" => {
+            ActionName::AckAll
+        }
         other => {
             return Err(Error::Invalid(format!(
                 "Ação desconhecida no passo: '{other}'"
@@ -901,6 +939,8 @@ pub struct LessonSpec {
     pub solucao: Option<CodeBlock>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desafio_pratico: Option<PracticalChallenge>,
+    #[serde(default, alias = "alarms", skip_serializing_if = "Vec::is_empty")]
+    pub alarmes: Vec<AlarmConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cenarios_teste: Vec<TestScenario>,
 }
@@ -943,6 +983,8 @@ impl LessonSpec {
         if self.simulacao.scan_ms == 0 || self.simulacao.step_ms == 0 {
             return Err(self.bad("scan_ms e step_ms precisam ser positivos"));
         }
+        crate::alarms::validate_alarm_definitions(&self.alarmes)
+            .map_err(|error| self.bad(error.to_string()))?;
         if !self.simulacao.variation.spread.is_finite()
             || !self.simulacao.variation.noise.is_finite()
             || !self.simulacao.variation.drift_per_s.is_finite()
@@ -1174,9 +1216,11 @@ impl LessonSpec {
                 interlocks: Vec::new(),
                 events: Vec::new(),
                 assertions: Vec::new(),
+                alarms: Vec::new(),
             };
             let mut project = Project::from_scenario(scenario, profile, program);
             project.st = st;
+            project.alarms = self.alarmes.clone();
             return self.finish_project(project);
         };
         if let Some(scenario) = project.scenarios.get_mut(0) {
@@ -1192,6 +1236,7 @@ impl LessonSpec {
         }
         project.program = program;
         project.st = st;
+        project.alarms = self.alarmes.clone();
         self.finish_project(project)
     }
 
@@ -1337,6 +1382,7 @@ impl LessonSpec {
                 interlocks: base_scenario.interlocks.clone(),
                 events,
                 assertions,
+                alarms: Vec::new(),
             };
             let mut hidden = project.clone();
             hidden.panel.clone_from(&base.panel);
@@ -1584,6 +1630,11 @@ pub const GUIDED_LESSONS: &[BundledLesson] = &[
         id: "bornes_emergencia",
         category: LessonCategory::Guided,
         source: include_str!("../../../lessons/converted/guided/bornes_emergencia.toml"),
+    },
+    BundledLesson {
+        id: "alarmes",
+        category: LessonCategory::Guided,
+        source: include_str!("../../../lessons/converted/guided/alarmes.toml"),
     },
 ];
 

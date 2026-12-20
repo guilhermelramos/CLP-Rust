@@ -17,6 +17,8 @@ fn action_label(action: Action) -> &'static str {
         Action::Release => "Liberar força (release)",
         Action::Fault => "Aplicar falha (fault)",
         Action::Clear => "Limpar falha (clear)",
+        Action::Ack => "Reconhecer alarme (ack)",
+        Action::AckAll => "Reconhecer todos (ack_all)",
     }
 }
 
@@ -99,6 +101,9 @@ fn fault_options(target: &str, ports: &[Port]) -> Vec<(Fault, String)> {
 }
 
 fn target_allowed(action: Action, project: &Project, ports: &[Port], target: &str) -> bool {
+    if action == Action::AckAll {
+        return target.is_empty();
+    }
     if target.is_empty() {
         return false;
     }
@@ -106,6 +111,11 @@ fn target_allowed(action: Action, project: &Project, ports: &[Port], target: &st
         Action::Fault | Action::Clear => {
             target == "power" || ports.iter().any(|port| port.name == target)
         }
+        Action::Ack => project
+            .alarms
+            .iter()
+            .any(|alarm| alarm.name.trim() == target.trim()),
+        Action::AckAll => false,
         Action::Set | Action::Force | Action::Release => {
             if let Some(port) = ports.iter().find(|port| port.name == target) {
                 return match action {
@@ -157,6 +167,12 @@ fn event_targets(action: Action, project: &Project, ports: &[Port]) -> Vec<Strin
             }
             push("power");
         }
+        Action::Ack => {
+            for alarm in &project.alarms {
+                push(alarm.name.trim());
+            }
+        }
+        Action::AckAll => {}
         Action::Set | Action::Force | Action::Release => {
             for port in ports {
                 if target_allowed(action, project, ports, port.name) {
@@ -490,6 +506,8 @@ impl Workbench {
                                                 Action::Release,
                                                 Action::Fault,
                                                 Action::Clear,
+                                                Action::Ack,
+                                                Action::AckAll,
                                             ] {
                                                 ui.selectable_value(
                                                     &mut event.action,
@@ -529,52 +547,82 @@ impl Workbench {
                                                 event.value = None;
                                                 event.fault = None;
                                             }
+                                            Action::Ack => {
+                                                event.value = None;
+                                                event.fault = None;
+                                                if !lookup.alarms.iter().any(|alarm| {
+                                                    alarm.name.trim() == event.target.trim()
+                                                        && !event.target.is_empty()
+                                                }) {
+                                                    event.target = lookup
+                                                        .alarms
+                                                        .first()
+                                                        .map(|alarm| alarm.name.trim().to_owned())
+                                                        .unwrap_or_default();
+                                                }
+                                            }
+                                            Action::AckAll => {
+                                                event.value = None;
+                                                event.fault = None;
+                                                event.target.clear();
+                                            }
                                         }
                                     }
-                                    ui.label(label("Alvo", 12.0, p.sub));
-                                    let mut targets =
-                                        event_targets(event.action, &lookup, &ports);
-                                    if !event.target.is_empty()
-                                        && !targets.contains(&event.target)
-                                    {
-                                        targets.insert(0, event.target.clone());
-                                    }
-                                    let old_target = event.target.clone();
-                                    ComboBox::from_id_salt("event-target")
-                                        .width(150.0)
-                                        .selected_text(target_label(&event.target))
-                                        .show_ui(ui, |ui| {
-                                            for target in &targets {
-                                                ui.selectable_value(
-                                                    &mut event.target,
-                                                    target.clone(),
-                                                    target_label(target),
-                                                );
+                                    if event.action == Action::AckAll {
+                                        ui.label(
+                                            RichText::new("Reconhece todos os alarmes pendentes")
+                                                .size(12.0)
+                                                .color(p.sub),
+                                        );
+                                    } else {
+                                        ui.label(label("Alvo", 12.0, p.sub));
+                                        let mut targets =
+                                            event_targets(event.action, &lookup, &ports);
+                                        if !event.target.is_empty()
+                                            && !targets.contains(&event.target)
+                                        {
+                                            targets.insert(0, event.target.clone());
+                                        }
+                                        let old_target = event.target.clone();
+                                        ComboBox::from_id_salt("event-target")
+                                            .width(150.0)
+                                            .selected_text(target_label(&event.target))
+                                            .show_ui(ui, |ui| {
+                                                for target in &targets {
+                                                    ui.selectable_value(
+                                                        &mut event.target,
+                                                        target.clone(),
+                                                        target_label(target),
+                                                    );
+                                                }
+                                            });
+                                        let target_changed = event.target != old_target;
+                                        if target_changed {
+                                            match event.action {
+                                                Action::Set | Action::Force => {
+                                                    let kind = target_kind(
+                                                        &lookup, &ports, &event.target,
+                                                    );
+                                                    event.value = Some(
+                                                        kind.map_or(Scalar::Boolean(false), |k| {
+                                                            fit_value(event.value, k)
+                                                        }),
+                                                    );
+                                                }
+                                                Action::Fault => {
+                                                    let options =
+                                                        fault_options(&event.target, &ports);
+                                                    event.fault = Some(
+                                                        options
+                                                            .first()
+                                                            .map_or(Fault::PowerLoss, |(f, _)| *f),
+                                                    );
+                                                }
+                                                Action::Release
+                                                | Action::Clear
+                                                | Action::Ack
+                                                | Action::AckAll => {}
                                             }
-                                        });
-                                    let target_changed = event.target != old_target;
-                                    if target_changed {
-                                        match event.action {
-                                            Action::Set | Action::Force => {
-                                                let kind = target_kind(
-                                                    &lookup, &ports, &event.target,
-                                                );
-                                                event.value = Some(
-                                                    kind.map_or(Scalar::Boolean(false), |k| {
-                                                        fit_value(event.value, k)
-                                                    }),
-                                                );
-                                            }
-                                            Action::Fault => {
-                                                let options =
-                                                    fault_options(&event.target, &ports);
-                                                event.fault = Some(
-                                                    options
-                                                        .first()
-                                                        .map_or(Fault::PowerLoss, |(f, _)| *f),
-                                                );
-                                            }
-                                            Action::Release | Action::Clear => {}
                                         }
                                     }
                                     if matches!(event.action, Action::Set | Action::Force) {
@@ -1006,6 +1054,51 @@ mod tests {
         assert_eq!(app.editor.project.scenario()?.assertions.len(), 1);
         app.editor.history(true);
         assert_eq!(app.editor.project.scenario()?.events.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn ack_actions_use_project_alarm_names_and_accept_expressions() -> TestResult {
+        use clp_scenario::{AlarmConfig, AlarmPriority};
+        let app = Workbench::from_lesson("motor")?;
+        let mut project = app.editor.project.clone();
+        project.alarms.push(AlarmConfig {
+            name: "Sobrecarga".into(),
+            message: "Motor em sobrecarga".into(),
+            priority: AlarmPriority::High,
+            tag: "THERMAL".into(),
+        });
+        let ports = clp_scenario::Simulation::new(&project)?
+            .plant
+            .ports()
+            .to_vec();
+        assert!(target_allowed(Action::Ack, &project, &ports, "Sobrecarga"));
+        assert!(!target_allowed(Action::Ack, &project, &ports, "Outra"));
+        assert_eq!(
+            event_targets(Action::Ack, &project, &ports),
+            vec!["Sobrecarga"]
+        );
+        assert!(target_allowed(Action::AckAll, &project, &ports, ""));
+        assert!(event_targets(Action::AckAll, &project, &ports).is_empty());
+        let ack = Event {
+            at_ms: 100,
+            action: Action::Ack,
+            target: "Sobrecarga".into(),
+            value: None,
+            fault: None,
+        };
+        project.scenarios[0].events.push(ack);
+        project.scenarios[0].assertions.push(Assertion {
+            kind: AssertionKind::At,
+            at_ms: Some(200),
+            expr: r#"alarm["Sobrecarga"].active == false && alarms.pending == 0"#.into(),
+            message: String::new(),
+            hints: Vec::new(),
+        });
+        Scenario::validate_expressions(&project)?;
+        let check = check_scenario(&project);
+        assert!(check.summary.is_none(), "{:?}", check.summary);
+        assert!(check.events_ok());
         Ok(())
     }
 

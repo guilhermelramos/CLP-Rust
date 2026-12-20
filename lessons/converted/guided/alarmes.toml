@@ -1,0 +1,225 @@
+[meta]
+id = "alarmes"
+titulo = "Bancada · alarmes com reconhecimento"
+objetivo = "Dois alarmes monitoram o relé térmico e o sinaleiro de falha. A sobrecarga ativa os dois; reconhecer um alarme mantém o outro pendente e a condição ativa. Reconhecer todos limpa as pendências, mas os alarmes só normalizam quando a falha some."
+nivel = "intermediario"
+marca_padrao = "siemens"
+planta = "panel"
+linguagem = "ladder"
+
+[teoria]
+resumo = "Dois alarmes monitoram o relé térmico e o sinaleiro de falha. A sobrecarga ativa os dois; reconhecer um alarme mantém o outro pendente e a condição ativa. Reconhecer todos limpa as pendências, mas os alarmes só normalizam quando a falha some."
+dicas = [
+  "A sobrecarga ativa os alarmes Sobrecarga e Falha no painel.",
+  "Reconhecer um alarme limpa a pendência só dele; os outros continuam pendentes.",
+  "O alarme continua ativo depois do reconhecimento até a condição sumir.",
+]
+
+[[bornes]]
+porta = "start"
+entrada = "I0.0"
+simbolo = "START"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "stop"
+entrada = "I0.1"
+simbolo = "STOP"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "sel_manual"
+entrada = "I0.2"
+simbolo = "SEL_MANUAL"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "sel_auto"
+entrada = "I0.3"
+simbolo = "SEL_AUTO"
+tipo = "seletora"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "estop"
+entrada = "I0.4"
+simbolo = "ESTOP"
+tipo = "trava"
+contato_fisico = "NF"
+
+[[bornes]]
+porta = "thermal"
+entrada = "I0.5"
+simbolo = "THERMAL"
+tipo = "rele_termico"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "running"
+entrada = "I0.6"
+simbolo = "RUNNING"
+tipo = "sensor_pnp"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "main"
+saida = "Q0.0"
+simbolo = "KM"
+tipo = "bobina"
+
+[[bornes]]
+porta = "lamp_run"
+saida = "Q0.1"
+simbolo = "LAMP_RUN"
+tipo = "lampada"
+
+[[bornes]]
+porta = "lamp_fault"
+saida = "Q0.2"
+simbolo = "LAMP_FAULT"
+tipo = "lampada"
+
+[[bornes]]
+porta = "lamp_manual"
+saida = "Q0.3"
+simbolo = "LAMP_MANUAL"
+tipo = "lampada"
+
+[[bornes]]
+porta = "horn"
+saida = "Q0.4"
+simbolo = "HORN"
+tipo = "buzina"
+
+[tags]
+AUTO_RUN = "M0.1"
+ESTOP = "I0.4"
+HORN = "Q0.4"
+JOG = "M0.2"
+KM = "Q0.0"
+LAMP_FAULT = "Q0.2"
+LAMP_MANUAL = "Q0.3"
+LAMP_RUN = "Q0.1"
+RUNNING = "I0.6"
+SAFE = "M0.0"
+SEL_AUTO = "I0.3"
+SEL_MANUAL = "I0.2"
+START = "I0.0"
+STOP = "I0.1"
+THERMAL = "I0.5"
+
+[simulacao]
+seed = 42
+scan_ms = 10
+step_ms = 5
+
+[[alarmes]]
+nome = "Sobrecarga"
+mensagem = "Relé térmico desarmado"
+prioridade = "alta"
+tag = "THERMAL"
+
+[[alarmes]]
+nome = "Falha no painel"
+mensagem = "Sinaleiro de falha aceso"
+prioridade = "media"
+tag = "LAMP_FAULT"
+
+[codigo_inicial]
+formato = "ladder"
+conteudo = """
+NO(ESTOP) NC(THERMAL) COIL(SAFE) // Cadeia de segurança: emergência solta e sem sobrecarga
+{ NO(START) | NO(AUTO_RUN) } NO(SEL_AUTO) NC(STOP) NO(SAFE) COIL(AUTO_RUN) // Automático: partida com selo
+NO(START) NO(SEL_MANUAL) NC(STOP) NO(SAFE) COIL(JOG) // Manual: o motor só gira com o botão pressionado
+{ NO(AUTO_RUN) | NO(JOG) } COIL(KM) // Contator principal
+NO(RUNNING) COIL(LAMP_RUN) // Sinaleiro verde
+NO(SEL_MANUAL) COIL(LAMP_MANUAL) // Sinaleiro âmbar
+{ NC(ESTOP) | NO(THERMAL) } COIL(LAMP_FAULT) // Sinaleiro vermelho
+NC(ESTOP) NO($CLK2) COIL(HORN) // Buzina intermitente na emergência
+"""
+
+[solucao]
+formato = "ladder"
+conteudo = """
+NO(ESTOP) NC(THERMAL) COIL(SAFE) // Cadeia de segurança: emergência solta e sem sobrecarga
+{ NO(START) | NO(AUTO_RUN) } NO(SEL_AUTO) NC(STOP) NO(SAFE) COIL(AUTO_RUN) // Automático: partida com selo
+NO(START) NO(SEL_MANUAL) NC(STOP) NO(SAFE) COIL(JOG) // Manual: o motor só gira com o botão pressionado
+{ NO(AUTO_RUN) | NO(JOG) } COIL(KM) // Contator principal
+NO(RUNNING) COIL(LAMP_RUN) // Sinaleiro verde
+NO(SEL_MANUAL) COIL(LAMP_MANUAL) // Sinaleiro âmbar
+{ NC(ESTOP) | NO(THERMAL) } COIL(LAMP_FAULT) // Sinaleiro vermelho
+NC(ESTOP) NO($CLK2) COIL(HORN) // Buzina intermitente na emergência
+"""
+
+[[cenarios_teste]]
+nome = "Bancada · alarmes com reconhecimento"
+falha_msg = "Dois alarmes monitoram o relé térmico e o sinaleiro de falha. A sobrecarga ativa os dois; reconhecer um alarme mantém o outro pendente e a condição ativa. Reconhecer todos limpa as pendências, mas os alarmes só normalizam quando a falha some."
+duracao_ms = 2600
+dicas = [
+  "A sobrecarga ativa os alarmes Sobrecarga e Falha no painel.",
+  "Reconhecer um alarme limpa a pendência só dele; os outros continuam pendentes.",
+  "O alarme continua ativo depois do reconhecimento até a condição sumir.",
+]
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 1000
+
+[[cenarios_teste.passos]]
+acao = "fault"
+alvo = "thermal"
+falha = "overload"
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = 'alarm["Sobrecarga"].active && alarm["Sobrecarga"].unacknowledged && alarm["Falha no painel"].active && alarm["Falha no painel"].unacknowledged && alarms.active == 2 && alarms.unacknowledged == 2 && alarms.pending == 2 && alarms.history == 2'
+tipo = "at"
+em_ms = 1200
+mensagem = "Os dois alarmes reagem à sobrecarga e exigem reconhecimento."
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 400
+
+[[cenarios_teste.passos]]
+acao = "reconhecer"
+alvo = "Sobrecarga"
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = 'alarm["Sobrecarga"].active && !alarm["Sobrecarga"].unacknowledged && alarm["Falha no painel"].active && alarm["Falha no painel"].unacknowledged && alarms.active == 2 && alarms.unacknowledged == 1 && alarms.pending == 2 && alarms.history == 3 && alarm["Sobrecarga"].history == 2 && alarm["Falha no painel"].history == 1'
+tipo = "at"
+em_ms = 1500
+mensagem = "Reconhecer Sobrecarga mantém o alarme ativo e o outro pendente."
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 200
+
+[[cenarios_teste.passos]]
+acao = "reconhecer_todos"
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = 'alarm["Sobrecarga"].active && !alarm["Sobrecarga"].unacknowledged && alarm["Falha no painel"].active && !alarm["Falha no painel"].unacknowledged && alarms.active == 2 && alarms.unacknowledged == 0 && alarms.pending == 2 && alarms.history == 4 && alarm["Falha no painel"].history == 2'
+tipo = "at"
+em_ms = 1700
+mensagem = "Reconhecer todos limpa as pendências sem normalizar os alarmes ativos."
+
+[[cenarios_teste.passos]]
+acao = "avancar_tempo"
+ms = 400
+
+[[cenarios_teste.passos]]
+acao = "clear"
+alvo = "thermal"
+
+[[cenarios_teste.passos]]
+assercao = "expressao"
+expr = '!alarm["Sobrecarga"].active && !alarm["Sobrecarga"].unacknowledged && !alarm["Falha no painel"].active && !alarm["Falha no painel"].unacknowledged && alarms.active == 0 && alarms.unacknowledged == 0 && alarms.pending == 0 && alarms.history == 6 && alarm["Sobrecarga"].history == 3 && alarm["Falha no painel"].history == 3'
+tipo = "at"
+em_ms = 2100
+mensagem = "Sem a falha, os dois alarmes normalizam e o histórico registra os eventos."

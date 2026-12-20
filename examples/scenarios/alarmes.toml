@@ -1,0 +1,96 @@
+name = "Bancada · alarmes com reconhecimento"
+description = "Dois alarmes monitoram o relé térmico e o sinaleiro de falha. A sobrecarga ativa os dois; reconhecer um alarme mantém o outro pendente e a condição ativa. Reconhecer todos limpa as pendências, mas os alarmes só normalizam quando a falha some."
+profile = "siemens"
+plant = "panel"
+program = "../programs/panel.ld"
+seed = 42
+duration_ms = 2600
+scan_ms = 10
+step_ms = 5
+
+[wiring]
+start = "I0.0"
+stop = "I0.1"
+sel_manual = "I0.2"
+sel_auto = "I0.3"
+estop = "I0.4"
+thermal = "I0.5"
+running = "I0.6"
+main = "Q0.0"
+lamp_run = "Q0.1"
+lamp_fault = "Q0.2"
+lamp_manual = "Q0.3"
+horn = "Q0.4"
+
+[tags]
+START = "I0.0"
+STOP = "I0.1"
+SEL_MANUAL = "I0.2"
+SEL_AUTO = "I0.3"
+ESTOP = "I0.4"
+THERMAL = "I0.5"
+RUNNING = "I0.6"
+KM = "Q0.0"
+LAMP_RUN = "Q0.1"
+LAMP_FAULT = "Q0.2"
+LAMP_MANUAL = "Q0.3"
+HORN = "Q0.4"
+SAFE = "M0.0"
+AUTO_RUN = "M0.1"
+JOG = "M0.2"
+
+[[alarms]]
+name = "Sobrecarga"
+message = "Relé térmico desarmado"
+priority = "high"
+tag = "THERMAL"
+
+[[alarms]]
+name = "Falha no painel"
+message = "Sinaleiro de falha aceso"
+priority = "medium"
+tag = "LAMP_FAULT"
+
+[[events]]
+at_ms = 1000
+action = "fault"
+target = "thermal"
+fault = "overload"
+
+[[events]]
+at_ms = 1400
+action = "ack"
+target = "Sobrecarga"
+
+[[events]]
+at_ms = 1600
+action = "ack_all"
+
+[[events]]
+at_ms = 2000
+action = "clear"
+target = "thermal"
+
+[[assertions]]
+kind = "at"
+at_ms = 1200
+expr = 'alarm["Sobrecarga"].active && alarm["Sobrecarga"].unacknowledged && alarm["Falha no painel"].active && alarm["Falha no painel"].unacknowledged && alarms.active == 2 && alarms.unacknowledged == 2 && alarms.pending == 2 && alarms.history == 2'
+message = "Os dois alarmes reagem à sobrecarga e exigem reconhecimento."
+
+[[assertions]]
+kind = "at"
+at_ms = 1500
+expr = 'alarm["Sobrecarga"].active && !alarm["Sobrecarga"].unacknowledged && alarm["Falha no painel"].active && alarm["Falha no painel"].unacknowledged && alarms.active == 2 && alarms.unacknowledged == 1 && alarms.pending == 2 && alarms.history == 3 && alarm["Sobrecarga"].history == 2 && alarm["Falha no painel"].history == 1'
+message = "Reconhecer Sobrecarga mantém o alarme ativo e o outro pendente."
+
+[[assertions]]
+kind = "at"
+at_ms = 1700
+expr = 'alarm["Sobrecarga"].active && !alarm["Sobrecarga"].unacknowledged && alarm["Falha no painel"].active && !alarm["Falha no painel"].unacknowledged && alarms.active == 2 && alarms.unacknowledged == 0 && alarms.pending == 2 && alarms.history == 4 && alarm["Falha no painel"].history == 2'
+message = "Reconhecer todos limpa as pendências sem normalizar os alarmes ativos."
+
+[[assertions]]
+kind = "at"
+at_ms = 2100
+expr = '!alarm["Sobrecarga"].active && !alarm["Sobrecarga"].unacknowledged && !alarm["Falha no painel"].active && !alarm["Falha no painel"].unacknowledged && alarms.active == 0 && alarms.unacknowledged == 0 && alarms.pending == 0 && alarms.history == 6 && alarm["Sobrecarga"].history == 3 && alarm["Falha no painel"].history == 3'
+message = "Sem a falha, os dois alarmes normalizam e o histórico registra os eventos."

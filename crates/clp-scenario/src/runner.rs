@@ -1,5 +1,6 @@
 use super::{
-    Assertion, AssertionKind, Error, Project, Result, Simulation, Variable, assertions::Expr,
+    AlarmSnapshot, Assertion, AssertionKind, Error, Project, Result, Simulation, Variable,
+    assertions::Expr,
 };
 use clp_core::{Mode, ProcessImage};
 use std::{fmt::Write as _, io::Write};
@@ -54,6 +55,8 @@ pub struct Report {
     pub checks: Vec<Check>,
     pub warnings: Vec<String>,
     pub samples: u64,
+    /// Alarm rows and history at the end of the scenario.
+    pub alarms: AlarmSnapshot,
 }
 
 impl Report {
@@ -251,10 +254,12 @@ fn execute(project: &Project, writer: Option<&mut dyn Write>) -> Result<Report> 
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    let alarms = sim.alarm_snapshot();
     Ok(Report {
         name: scenario.name.clone(),
         checks,
         warnings: sim.warnings,
         samples,
+        alarms,
     })
 }

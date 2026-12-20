@@ -71,17 +71,13 @@ impl Mapping<'_> {
     }
 
     fn expression(&self, source: &str) -> Result<String> {
-        let mut start = 0;
-        let mut text = String::new();
-        for (offset, c) in source.char_indices() {
-            if c.is_whitespace() || "!<>=()&|".contains(c) {
-                text.push_str(&self.translate(&source[start..offset])?);
-                text.push(c);
-                start = offset + c.len_utf8();
+        crate::assertions::rewrite_operands(source, |token| {
+            if crate::assertions::is_alarm_probe_token(token) {
+                Ok(token.to_owned())
+            } else {
+                self.translate(token)
             }
-        }
-        text.push_str(&self.translate(&source[start..])?);
-        Ok(text)
+        })
     }
 }
 
@@ -168,11 +164,16 @@ impl Project {
                 *value = mapping.translate(value)?;
             }
             for event in &mut s.events {
-                if !matches!(event.action, Action::Fault | Action::Clear)
-                    && !s.wiring.contains_key(&event.target)
+                if !matches!(
+                    event.action,
+                    Action::Fault | Action::Clear | Action::Ack | Action::AckAll
+                ) && !s.wiring.contains_key(&event.target)
                 {
                     event.target = mapping.translate(&event.target)?;
                 }
+            }
+            for alarm in &mut s.alarms {
+                alarm.tag = mapping.translate(&alarm.tag)?;
             }
             for check in &mut s.assertions {
                 check.expr = mapping.expression(&check.expr)?;
@@ -189,19 +190,14 @@ impl Project {
 }
 
 /// Rename the text of an assertion: every term is an operand, the rest is operators and spaces.
-fn rename_expression(source: &str, old: &str, new: &str, profile: &Profile) -> String {
-    let rename = |term: &str| clp_ladder::rename_operand(term, old, new, profile);
-    let mut start = 0;
-    let mut text = String::new();
-    for (offset, c) in source.char_indices() {
-        if c.is_whitespace() || "!<>=()&|".contains(c) {
-            text.push_str(&rename(&source[start..offset]));
-            text.push(c);
-            start = offset + c.len_utf8();
-        }
-    }
-    text.push_str(&rename(&source[start..]));
-    text
+fn rename_expression(source: &str, old: &str, new: &str, profile: &Profile) -> Result<String> {
+    crate::assertions::rewrite_operands(source, |token| {
+        Ok(if crate::assertions::is_alarm_probe_token(token) {
+            token.to_owned()
+        } else {
+            clp_ladder::rename_operand(token, old, new, profile)
+        })
+    })
 }
 
 /// The new name of a key of `tag_meta` (a tag, one of its members or one of its elements).
@@ -267,15 +263,24 @@ impl Project {
             }
             for event in &mut s.events {
                 // A fault names a failure and a wired port names a signal; only a tag is renamed.
-                if !matches!(event.action, Action::Fault | Action::Clear)
-                    && !ports.contains(&event.target)
+                if !matches!(
+                    event.action,
+                    Action::Fault | Action::Clear | Action::Ack | Action::AckAll
+                ) && !ports.contains(&event.target)
                     && !s.wiring.contains_key(&event.target)
                 {
                     event.target = operand(&event.target);
                 }
             }
+            for alarm in &mut s.alarms {
+                let trimmed = alarm.tag.trim();
+                let renamed = operand(trimmed);
+                if renamed != trimmed {
+                    alarm.tag = renamed;
+                }
+            }
             for check in &mut s.assertions {
-                check.expr = rename_expression(&check.expr, old, new, profile);
+                check.expr = rename_expression(&check.expr, old, new, profile)?;
             }
         }
         *self = next;

@@ -5,7 +5,7 @@ use clp_profiles::Profile;
 use clp_scenario::challenge::CHALLENGES;
 use clp_scenario::lesson::{self, LessonCategory, LessonLanguage, LessonSpec, PhysicalContact};
 use clp_scenario::tours::all_mini_lessons;
-use clp_scenario::{Event, LESSONS, Project, Scenario, verify};
+use clp_scenario::{Action, AlarmPriority, Event, LESSONS, Project, Scenario, verify};
 use std::collections::BTreeSet;
 use std::error::Error;
 
@@ -104,6 +104,8 @@ fn guided_lessons_keep_programs_wiring_tags_and_tests() -> Result {
         assert_eq!(starter.tags, original.tags, "{}", legacy.id);
         assert_eq!(starter.wiring, original.wiring, "{}", legacy.id);
         assert_eq!(starter.panel, original.panel, "{}", legacy.id);
+        assert_eq!(starter.alarms, scenario.alarms, "{}", legacy.id);
+        assert_eq!(spec.solution()?.alarms, scenario.alarms, "{}", legacy.id);
         assert_eq!(starter.scenarios[0].seed, scenario.seed, "{}", legacy.id);
         assert_eq!(
             starter.scenarios[0].scan_ms, scenario.scan_ms,
@@ -292,6 +294,99 @@ fn converted_mini_lessons_keep_tour_text_roles_and_linked_lesson() -> Result {
         assert_eq!(compiled.duration_ms, scenario.duration_ms, "{id}");
         assert!(run_compiled_on(&solution, test)?, "{id}");
     }
+    Ok(())
+}
+
+#[test]
+fn alarm_lessons_declare_alarms_and_ack_steps_while_old_lessons_still_parse() -> Result {
+    let source = r#"
+[meta]
+id = "aula_alarmes"
+titulo = "Aula com alarmes"
+objetivo = "Reconhecer um alarme e reconhecer todos."
+marca_padrao = "iec"
+planta = "free"
+linguagem = "ladder"
+
+[[bornes]]
+porta = "botao"
+simbolo = "BOTAO"
+tipo = "pulsante"
+contato_fisico = "NA"
+
+[[bornes]]
+porta = "lampada"
+simbolo = "LAMPADA"
+tipo = "lampada"
+
+[[alarmes]]
+nome = "Botão travado"
+mensagem = "Botão ficou acionado"
+prioridade = "critica"
+tag = "BOTAO"
+
+[[cenarios_teste]]
+nome = "Reconhece um e depois todos"
+falha_msg = "O alarme deve reconhecer e normalizar."
+duracao_ms = 300
+passos = [
+  { acao = "set", alvo = "botao", valor = true },
+  { acao = "avancar_tempo", ms = 50 },
+  { assercao = "expressao", expr = 'alarm["Botão travado"].active && alarm["Botão travado"].unacknowledged && alarms.active == 1', tipo = "at", em_ms = 50 },
+  { acao = "avancar_tempo", ms = 10 },
+  { acao = "reconhecer", alvo = "Botão travado" },
+  { assercao = "expressao", expr = 'alarm["Botão travado"].active && !alarm["Botão travado"].unacknowledged && alarms.unacknowledged == 0', tipo = "at", em_ms = 80 },
+  { acao = "avancar_tempo", ms = 30 },
+  { acao = "set", alvo = "botao", valor = false },
+  { acao = "avancar_tempo", ms = 30 },
+  { assercao = "expressao", expr = '!alarm["Botão travado"].active && alarms.pending == 0', tipo = "at", em_ms = 140 },
+  { acao = "reconhecer_todos" },
+]
+"#;
+    let spec = LessonSpec::parse(source)?;
+    assert_eq!(spec.alarmes.len(), 1);
+    assert_eq!(spec.alarmes[0].priority, AlarmPriority::Critical);
+    let starter = spec.starter()?;
+    assert_eq!(starter.alarms, spec.alarmes);
+    let compiled = spec.cenarios_teste[0].compile(&starter)?;
+    assert!(
+        compiled
+            .events
+            .iter()
+            .any(|event| { event.action == Action::Ack && event.target == "Botão travado" })
+    );
+    assert!(
+        compiled
+            .events
+            .iter()
+            .any(|event| event.action == Action::AckAll)
+    );
+    let report = spec.validate_solution(&starter)?;
+    assert!(report.passed(), "{:?}", report.scenarios);
+
+    let mut bad = spec.clone();
+    let ack_step = bad.cenarios_teste[0]
+        .passos
+        .iter_mut()
+        .find(|step| step.acao.as_deref() == Some("reconhecer"))
+        .ok_or("passo de reconhecer ausente")?;
+    ack_step.alvo = Some("Inexistente".into());
+    let error = bad.cenarios_teste[0]
+        .compile(&starter)
+        .err()
+        .ok_or("alarme inexistente aceito no passo")?;
+    assert!(error.to_string().contains("não existe"), "{error}");
+
+    let duplicate = source.replace(
+        "tag = \"BOTAO\"",
+        "tag = \"BOTAO\"\n\n[[alarmes]]\nnome = \"Botão travado\"\nmensagem = \"Outra\"\ntag = \"BOTAO\"",
+    );
+    assert!(LessonSpec::parse(&duplicate).is_err());
+
+    // Lessons written before the optional `[[alarmes]]` field still parse and build.
+    let legacy = guided_spec("panel")?;
+    assert!(legacy.alarmes.is_empty());
+    assert!(legacy.starter()?.alarms.is_empty());
     Ok(())
 }
 

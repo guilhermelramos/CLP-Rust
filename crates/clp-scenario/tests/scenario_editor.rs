@@ -1,6 +1,7 @@
 use clp_plant::Fault;
 use clp_scenario::{
-    Action, Assertion, AssertionKind, Event, LESSONS, Project, Result, Scalar, Scenario, Simulation,
+    Action, AlarmConfig, AlarmPriority, Assertion, AssertionKind, Event, LESSONS, Project, Result,
+    Scalar, Scenario, Simulation,
 };
 
 #[test]
@@ -10,14 +11,34 @@ fn scenario_writes_toml_that_parses_back_for_every_lesson() -> Result<()> {
         let toml = scenario.to_toml()?;
         assert_eq!(Scenario::parse(&toml)?, scenario, "{}", lesson.id);
     }
-    // Both optional fields exercised: a fault event and an always assertion.
+    // Optional fields exercised: a fault, an alarm ack, an ack_all and an always assertion.
     let mut scenario = Scenario::parse(LESSONS[0].scenario)?;
+    scenario.alarms.push(AlarmConfig {
+        name: "Sobrecarga".into(),
+        message: "Motor em sobrecarga".into(),
+        priority: AlarmPriority::High,
+        tag: "START".into(),
+    });
     scenario.events.push(Event {
         at_ms: 900,
         action: Action::Fault,
         target: "thermal".into(),
         value: None,
         fault: Some(Fault::Overload),
+    });
+    scenario.events.push(Event {
+        at_ms: 920,
+        action: Action::Ack,
+        target: "Sobrecarga".into(),
+        value: None,
+        fault: None,
+    });
+    scenario.events.push(Event {
+        at_ms: 930,
+        action: Action::AckAll,
+        target: String::new(),
+        value: None,
+        fault: None,
     });
     scenario.events.push(Event {
         at_ms: 950,
@@ -35,6 +56,23 @@ fn scenario_writes_toml_that_parses_back_for_every_lesson() -> Result<()> {
     });
     let toml = scenario.to_toml()?;
     assert!(toml.contains("action = \"fault\""));
+    assert!(toml.contains("[[alarms]]"));
+    let ack = toml
+        .split("action = \"ack\"")
+        .nth(1)
+        .and_then(|block| block.split("[[events]]").next());
+    assert!(
+        ack.is_some_and(|block| block.contains("target = \"Sobrecarga\"")),
+        "{toml}"
+    );
+    let ack_all = toml
+        .split("action = \"ack_all\"")
+        .nth(1)
+        .and_then(|block| block.split("[[events]]").next());
+    assert!(
+        ack_all.is_some_and(|block| !block.contains("target = ") && !block.contains("value = ")),
+        "{toml}"
+    );
     let release = toml
         .split("action = \"release\"")
         .nth(1)
@@ -85,6 +123,37 @@ fn event_and_assertion_validate_alone_for_the_editor() {
         ..ok_set.clone()
     };
     assert!(released.validate(duration).is_ok());
+    let ack = Event {
+        action: Action::Ack,
+        target: "Sobrecarga".into(),
+        value: None,
+        fault: None,
+        ..ok_set.clone()
+    };
+    assert!(ack.validate(duration).is_ok());
+    let ack_without_target = Event {
+        target: "  ".into(),
+        ..ack.clone()
+    };
+    assert!(ack_without_target.validate(duration).is_err());
+    let ack_with_value = Event {
+        value: Some(Scalar::Boolean(true)),
+        ..ack
+    };
+    assert!(ack_with_value.validate(duration).is_err());
+    let ack_all = Event {
+        action: Action::AckAll,
+        target: String::new(),
+        value: None,
+        fault: None,
+        ..ok_set.clone()
+    };
+    assert!(ack_all.validate(duration).is_ok());
+    let ack_all_with_fault = Event {
+        fault: Some(Fault::Overload),
+        ..ack_all
+    };
+    assert!(ack_all_with_fault.validate(duration).is_err());
     let fault = Event {
         at_ms: 200,
         action: Action::Fault,

@@ -94,9 +94,8 @@ OUT = "Y0"
 /// Expected reasons why specific bundled lessons do not fit the smaller CLIC profile.
 fn expected_clic_incompatibility(lesson_id: &str) -> Option<&'static str> {
     match lesson_id {
-        "panel" | "bornes_emergencia" | "traffic" | "tank" | "tank_pid" | "elevator" | "oven" => {
-            Some("não cabe")
-        }
+        "panel" | "bornes_emergencia" | "alarmes" | "traffic" | "tank" | "tank_pid"
+        | "elevator" | "oven" => Some("não cabe"),
         "parking" | "filling" => Some("CTUD"),
         _ => None,
     }

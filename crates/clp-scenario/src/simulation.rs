@@ -1,5 +1,7 @@
 use super::{Action, Error, Event, Project, RecipeChange, Result, parse_initial_value};
-use crate::alarms::{AlarmEvent, AlarmEventKind, AlarmRow, AlarmRuntime, AlarmSnapshot};
+use crate::alarms::{
+    AlarmCounts, AlarmEvent, AlarmEventKind, AlarmRow, AlarmRuntime, AlarmSnapshot, AlarmState,
+};
 use crate::diagnostics::{DiagnosticBuffer, DiagnosticCode, DiagnosticOrigin, DiagnosticSnapshot};
 use crate::force_table::{ForceEntry, ForceTable};
 use clp_core::{Address, Area, Layout, Mode, Outcome, Plc, ProcessImage, Value};
@@ -527,6 +529,14 @@ impl Simulation {
         let count = events.len();
         self.record_alarm_events(events);
         count
+    }
+
+    pub(crate) fn alarm_counts(&self) -> AlarmCounts {
+        self.alarms.counts()
+    }
+
+    pub(crate) fn alarm_state(&self, name: &str) -> Result<AlarmState> {
+        self.alarms.state(name)
     }
 
     fn evaluate_alarms(&mut self) {
@@ -1258,6 +1268,11 @@ impl Simulation {
     pub fn validate_event(&self, event: &Event) -> Result<()> {
         let token = &event.target;
         match event.action {
+            Action::Ack => {
+                self.alarms.state(token)?;
+                Ok(())
+            }
+            Action::AckAll => Ok(()),
             Action::Fault | Action::Clear => {
                 self.plant.validate_injection(token, event.fault)?;
                 Ok(())
@@ -1291,7 +1306,7 @@ impl Simulation {
                             Err(Error::Invalid("Somente E/S permitem forçamento".into()))
                         }
                     }
-                    Action::Fault | Action::Clear => unreachable!(),
+                    _ => unreachable!(),
                 }
             }
         }
@@ -1300,6 +1315,14 @@ impl Simulation {
     pub fn event(&mut self, e: &Event) -> Result<()> {
         let token = &e.target;
         match e.action {
+            Action::Ack => {
+                self.ack_alarm(token)?;
+                Ok(())
+            }
+            Action::AckAll => {
+                self.ack_all_alarms();
+                Ok(())
+            }
             Action::Fault | Action::Clear => self.inject(token, e.fault),
             Action::Set | Action::Force | Action::Release => {
                 let a = self.event_address(token)?;
@@ -1320,7 +1343,7 @@ impl Simulation {
                     Action::Force | Action::Release => {
                         self.force_with_reason(a, value, "Cenário")?
                     }
-                    Action::Fault | Action::Clear => {}
+                    _ => unreachable!(),
                 }
                 self.used.insert(a);
                 Ok(())

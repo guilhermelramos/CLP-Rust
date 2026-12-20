@@ -192,6 +192,24 @@ fn main() -> Result<()> {
                     println!("  Dica {}: {text}", level.max(1));
                 }
             }
+            if !report.alarms.rows.is_empty() || !report.alarms.history.is_empty() {
+                println!(
+                    "Alarmes · {} ativo(s) · {} não reconhecido(s) · {} pendente(s) · {} evento(s)",
+                    report.alarms.active_count(),
+                    report.alarms.unacknowledged_count(),
+                    report.alarms.pending_count(),
+                    report.alarms.history.len()
+                );
+                for row in &report.alarms.rows {
+                    println!(
+                        "  {} · {} — {}: {}",
+                        row.state_label(),
+                        row.priority.label(),
+                        row.name,
+                        row.message
+                    );
+                }
+            }
             anyhow::ensure!(report.passed(), "FAIL · há asserções com falha");
             println!("PASS · {} asserções", report.checks.len());
             Ok(())
