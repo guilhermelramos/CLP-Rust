@@ -41,6 +41,51 @@ As funções de escrita são 05, 06, 15 (0x0F) e 16 (0x10); os códigos aparecem
 
 O servidor verifica a requisição inteira antes de aplicar uma escrita múltipla. Rejeita quantidades inválidas, mudanças de faixa, NaN, infinito e escritas parciais. As leituras e escritas ocorrem entre scans. Os limites por requisição seguem a [especificação Modbus V1.1b3](https://www.modbus.org/docs/Modbus_Application_Protocol_V1_1b3.pdf). Um campo de dados inválido (valor de bobina diferente de `FF00`/`0000`, byte count que não bate com a quantidade) recebe a exceção 03 e a conexão continua aberta. Com o servidor somente leitura (o padrão, sem `--write`), qualquer função de escrita (05, 06, 15 e 16) recebe a exceção 01 (função ilegal), e o modo é verificado antes do campo de dados: uma bobina com valor inválido recebe 01 em somente leitura e 03 com `--write`.
 
+## EtherNet/IP (CIP explícito)
+
+O comando `clp-cli enip` inicia outra simulação independente e expõe as **tags simbólicas do projeto** por mensagens explícitas CIP, para uma IHM, SCADA ou outro CLP virtual. Ele escuta em TCP e UDP na porta `44818`, por padrão só em `127.0.0.1` e somente leitura; `--bind 0.0.0.0` (ou outro IPv4) e `--write` são opcionais e explícitos. Use `--play` para reproduzir a fila de eventos uma vez. Encerre com Ctrl+C.
+
+```text
+cargo run -p clp-cli -- enip examples/scenarios/motor.toml --write
+```
+
+Não há autenticação nem TLS, como no Modbus TCP; use uma rede de laboratório. O suporte é só a mensagens explícitas sobre TCP: **não** há I/O implícito (Classe 1/UDP 2222), conexões Classe 3 (`ForwardOpen`/`SendUnitData`), descoberta de tags (browse) nem outras redes industriais. Cada conexão TCP pode registrar uma sessão; ao cair a conexão, a sessão é liberada. `UnRegisterSession` não tem resposta e fecha a conexão.
+
+### Descoberta e encapsulamento
+
+- **UDP e TCP:** `ListIdentity` (`0x0063`) responde com um item de identidade CIP: versão de encapsulamento 1, endereço local da escuta, vendor ID didático `0x1337` (não registrado na ODVA), tipo de dispositivo PLC `0x000E`, código de produto `0x0001`, revisão `1.0`, número de série `1`, nome `clpsim virtual PLC` e estado `3` (Operational). `ListServices` (`0x0004`) anuncia o serviço CIP (`0x0100`), nome `Communications`, versão 1 e capacidade `0x0020` (CIP sobre TCP). O endereço IPv4 no item de identidade vai em ordem de rede (big-endian), como pede o formato.
+- **TCP:** `RegisterSession` (`0x0065`, versão de protocolo 1 e flags 0) devolve um identificador de sessão; `UnRegisterSession` (`0x0066`) encerra; `SendRRData` (`0x006F`) leva um item de endereço nulo e um item de dados não conectados (`0x00B2`) com a mensagem CIP; `NOP` (`0x0000`) não responde. `SendUnitData` (`0x0070`) com sessão válida e comandos desconhecidos respondem status de encapsulamento `0x0001`; sem sessão válida, `SendUnitData` responde `0x0064`.
+- **Limites de proteção:** cada pacote de encapsulamento aceita até 1.024 bytes de dados (acima disso responde `0x0065` e fecha a conexão); até 32 sessões ativas; até 64 conexões TCP simultâneas (as excedentes são fechadas na aceitação); leitura parada por 30 s encerra a conexão. Há limite de 30 s para receber cada cabeçalho ou corpo e 5 s para escrever uma resposta.
+
+Status de encapsulamento: `0x0000` sucesso, `0x0001` comando inválido/não suportado, `0x0002` memória insuficiente (limite de sessões), `0x0003` dados malformados (inclusive CPF com itens errados ou versão/flags inválidas), `0x0064` sessão inválida ou de outra conexão, `0x0065` comprimento inválido (quadro acima do limite), `0x0069` versão de protocolo não suportada.
+
+### Tags e tipos
+
+A requisição CIP usa o segmento simbólico estendido ANSI (`0x91`) com o nome exato da tag em `Project.tags` (até 64 bytes UTF-8, comprimento ímpar completado com zero). O caminho tem um único segmento simbólico. São suportadas as tags escalares abaixo, sempre com **um elemento** por requisição (`Read Tag` `0x4C`, resposta `0xCC`; `Write Tag` `0x4D`, resposta `0xCD`):
+
+| Tipo do clpsim | Tipo CIP | Bytes | Leitura / escrita |
+| --- | --- | --- | --- |
+| BOOL | `0x00C1` | 1 | Lê `0x00` (falso) ou `0xFF` (verdadeiro); escreve `0x00` como falso e qualquer outro byte como verdadeiro |
+| INT | `0x00C3` | 2 | Inteiro com sinal, little-endian |
+| DINT | `0x00C4` | 4 | Inteiro com sinal, little-endian |
+| REAL | `0x00CA` | 4 | IEEE 754 de 32 bits, little-endian; escrita recusa NaN e infinito |
+| TIME | `0x00DB` | 4 | Milissegundos com sinal, little-endian, de `0` a `2147483647`; valores negativos ou acima desse limite retornam erro de valor |
+
+Cada escrita usa o mesmo cuidado do Modbus TCP: `--write` é obrigatório para qualquer `Write Tag`; saídas, entradas ligadas a sensores da planta que não sejam comandos e a planta desligada recusam escrita. Comandos e memória de usuário seguem graváveis com `--write`.
+
+Erros CIP têm o formato `serviço|0x80`, byte reservado `0x00`, status geral e tamanho de status estendido `0x00` (sem dados):
+
+| Status CIP | Significado |
+| --- | --- |
+| `0x03` | Valor/dados inválidos: quantidade de elementos diferente de 1, tipo ou tamanho não confere, valor malformado, NaN/infinito ou TIME fora da faixa |
+| `0x04` | Erro de sintaxe do caminho: segmento diferente de `0x91`, caminho vazio ou com mais de 64 bytes, UTF-8 inválido, preenchimento não zero ou tamanho não bate |
+| `0x05` | Tag desconhecida (ausente de `Project.tags`) |
+| `0x08` | Serviço CIP não suportado (somente `Read Tag` e `Write Tag`) |
+| `0x0F` | Permissão negada: servidor somente leitura, saída ou entrada de sensor protegida |
+| `0x10` | Conflito de estado: planta desligada |
+
+Testes em `crates/clp-cli/src/enip/tests.rs` cobrem layout dos quadros, descoberta UDP, leitura/escrita de todos os tipos, erros CIP e de encapsulamento, somente leitura, limites de sessão, conexões e quadro, desconexão abrupta e o servidor Modbus via loopback (`modbus/tests.rs`).
+
 ## PLCopen XML
 
 Use **Arquivo → Exportar → PLCopen XML** ou, em PowerShell e bash, `cargo run -p clp-cli -- export examples/scenarios/star_delta.toml -o partida.xml`. Para um programa avulso, use `export examples/programs/seal_mitsubishi.ld --profile mitsubishi`.

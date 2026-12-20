@@ -224,3 +224,33 @@ async fn read_only_answers_illegal_function_before_illegal_value() -> Result<()>
     }
     Ok(())
 }
+
+/// Regression for the Modbus TCP server after the shared Device extraction:
+/// raw MBAP frames still drive the same simulation and scan loop.
+#[tokio::test]
+async fn modbus_tcp_loopback_keeps_serving_after_shared_device_extraction() -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let device = Arc::new(Device::new(&lesson("motor")?, true)?);
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let server = tokio::spawn(listen(listener, Arc::clone(&device)));
+    device.tick(&mut VecDeque::new())?;
+    let mut stream = tokio::net::TcpStream::connect(address).await?;
+    // Write single coil 1000 (START) = true.
+    stream
+        .write_all(&[0, 1, 0, 0, 0, 6, 1, 0x05, 0x03, 0xE8, 0xFF, 0x00])
+        .await?;
+    let mut answer = [0_u8; 12];
+    tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut answer)).await??;
+    assert_eq!(answer, [0, 1, 0, 0, 0, 6, 1, 0x05, 0x03, 0xE8, 0xFF, 0x00]);
+    device.tick(&mut VecDeque::new())?;
+    // Read coils 0..1: the seal keeps output KM energized.
+    stream
+        .write_all(&[0, 2, 0, 0, 0, 6, 1, 0x01, 0x00, 0x00, 0x00, 0x01])
+        .await?;
+    let mut read = [0_u8; 10];
+    tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut read)).await??;
+    assert_eq!(read, [0, 2, 0, 0, 0, 4, 1, 0x01, 0x01, 0x01]);
+    server.abort();
+    Ok(())
+}

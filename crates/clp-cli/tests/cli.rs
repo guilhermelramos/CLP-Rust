@@ -441,3 +441,22 @@ fn challenge_accepts_profile_mnemonics_in_ld_programs() -> Result {
     }
     Ok(())
 }
+
+#[test]
+fn enip_help_documents_defaults_and_flags() -> Result {
+    let result = cli().args(["enip", "--help"]).output()?;
+    assert!(result.status.success(), "{result:?}");
+    let help = String::from_utf8(result.stdout)?;
+    for needle in [
+        "enip",
+        "127.0.0.1",
+        "44818",
+        "--bind",
+        "--port",
+        "--write",
+        "--play",
+    ] {
+        assert!(help.contains(needle), "help missing {needle}:\n{help}");
+    }
+    Ok(())
+}
