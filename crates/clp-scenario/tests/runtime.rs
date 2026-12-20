@@ -389,6 +389,73 @@ fn runtime_breakpoint_pauses_automatic_scans_until_resumed() -> Result<()> {
 }
 
 #[test]
+fn runtime_refused_download_keeps_breakpoint_halt() -> Result<()> {
+    let mut project = project()?;
+    project.program = "NO(START) COIL(LAMP0)\nNO(START) COIL(LAMP1)".parse()?;
+    let runtime = RuntimeHandle::spawn(&project)?;
+    let mut updated = project.clone();
+    updated.program = "NO(START) COIL(LAMP1)".parse()?;
+
+    runtime.send(RuntimeCommand::Force(
+        Simulation::new(&project)?.profile.address("I0.0")?,
+        Some(Value::Bool(true)),
+    ))?;
+    runtime.send(RuntimeCommand::SetBreakpoints([1].into_iter().collect()))?;
+    runtime.send(RuntimeCommand::SetMode(Mode::Run))?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut events = Vec::new();
+    while events.is_empty() && Instant::now() < deadline {
+        events = runtime.drain_events();
+        if events.is_empty() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    assert!(
+        matches!(events.first(), Some(RuntimeEvent::Breakpoint(1))),
+        "{events:?}"
+    );
+
+    // Clear the breakpoint without closing the halted state, then try a download in RUN.
+    runtime.send(RuntimeCommand::SetBreakpoints(Default::default()))?;
+    runtime.send(RuntimeCommand::Download(Box::new(updated.clone())))?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut refused = false;
+    while !refused && Instant::now() < deadline {
+        for event in runtime.drain_events() {
+            if matches!(&event, RuntimeEvent::Error(message) if message.contains("Download recusado"))
+            {
+                refused = true;
+            }
+        }
+        if !refused {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    assert!(refused, "refused download event not reported");
+    std::thread::sleep(Duration::from_millis(150));
+    let frame = runtime.latest();
+    assert_eq!(frame.mode, Mode::Run);
+    assert_eq!(frame.clock.scans, 0, "refused download resumed the scans");
+    assert!(
+        !runtime
+            .drain_events()
+            .iter()
+            .any(|event| matches!(event, RuntimeEvent::Breakpoint(_))),
+        "refused download cleared the breakpoint halt"
+    );
+
+    // An accepted download clears the halt and the new program runs on the next RUN.
+    runtime.send(RuntimeCommand::SetMode(Mode::Stop))?;
+    runtime.send(RuntimeCommand::Download(Box::new(updated)))?;
+    let frame = wait_for(&runtime, |frame| frame.mode == Mode::Stop)?;
+    assert_eq!(frame.snapshot.clock().scans, 0);
+    runtime.send(RuntimeCommand::SetMode(Mode::Run))?;
+    let frame = wait_for(&runtime, |frame| frame.clock.scans >= 1)?;
+    assert_eq!(frame.mode, Mode::Run);
+    Ok(())
+}
+
+#[test]
 fn runtime_refuses_commands_after_shutdown() -> Result<()> {
     let project = project()?;
     let runtime = RuntimeHandle::spawn(&project)?;

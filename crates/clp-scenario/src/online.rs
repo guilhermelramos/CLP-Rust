@@ -7,7 +7,7 @@
 //! without serializing the whole project or depending on wall time.
 use super::{Project, Scenario};
 use clp_ladder::pou::Pou;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// Group of a project difference.
@@ -460,6 +460,32 @@ fn scenario_map(scenarios: &[Scenario]) -> BTreeMap<(String, usize), &Scenario> 
     map
 }
 
+fn scenario_keys(scenarios: &[Scenario]) -> Vec<(String, usize)> {
+    let mut occurrences: BTreeMap<&str, usize> = BTreeMap::new();
+    scenarios
+        .iter()
+        .map(|scenario| {
+            let count = occurrences.entry(scenario.name.as_str()).or_insert(0);
+            let key = (scenario.name.clone(), *count);
+            *count += 1;
+            key
+        })
+        .collect()
+}
+
+fn scenario_label(key: &(String, usize)) -> String {
+    if key.1 == 0 {
+        key.0.clone()
+    } else {
+        format!("{} ({})", key.0, key.1 + 1)
+    }
+}
+
+fn active_scenario_key(project: &Project) -> Option<(String, usize)> {
+    let keys = scenario_keys(&project.scenarios);
+    keys.get(project.active).cloned()
+}
+
 fn compare_scenarios(offline: &Project, machine: &Project, entries: &mut Vec<ProjectDiffEntry>) {
     let old = scenario_map(&machine.scenarios);
     let new = scenario_map(&offline.scenarios);
@@ -493,21 +519,53 @@ fn compare_scenarios(offline: &Project, machine: &Project, entries: &mut Vec<Pro
             _ => {}
         }
     }
-    if offline.active != machine.active {
-        let old_name = machine
-            .scenarios
-            .get(machine.active)
-            .map_or("?", |scenario| scenario.name.as_str());
-        let new_name = offline
-            .scenarios
-            .get(offline.active)
-            .map_or("?", |scenario| scenario.name.as_str());
+    let old_order = scenario_keys(&machine.scenarios);
+    let new_order = scenario_keys(&offline.scenarios);
+    let old_set: BTreeSet<&(String, usize)> = old_order.iter().collect();
+    let new_set: BTreeSet<&(String, usize)> = new_order.iter().collect();
+    let common: BTreeSet<&(String, usize)> = old_set.intersection(&new_set).copied().collect();
+    let old_common: Vec<&(String, usize)> = old_order
+        .iter()
+        .filter(|key| common.contains(key))
+        .collect();
+    let new_common: Vec<&(String, usize)> = new_order
+        .iter()
+        .filter(|key| common.contains(key))
+        .collect();
+    if old_common != new_common {
+        let old_names = old_common
+            .iter()
+            .map(|key| scenario_label(key))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let new_names = new_common
+            .iter()
+            .map(|key| scenario_label(key))
+            .collect::<Vec<_>>()
+            .join(", ");
+        push(
+            entries,
+            ProjectSection::Scenarios,
+            DiffKind::Changed,
+            "ordem dos cenários",
+            format!("Ordem dos cenários alterada: {old_names} → {new_names}"),
+        );
+    }
+    let old_active = active_scenario_key(machine);
+    let new_active = active_scenario_key(offline);
+    if old_active != new_active {
+        let old_label = old_active
+            .as_ref()
+            .map_or_else(|| "nenhum".to_owned(), scenario_label);
+        let new_label = new_active
+            .as_ref()
+            .map_or_else(|| "nenhum".to_owned(), scenario_label);
         push(
             entries,
             ProjectSection::Scenarios,
             DiffKind::Changed,
             "cenário ativo",
-            format!("Cenário ativo: {old_name} → {new_name}"),
+            format!("Cenário ativo: {old_label} → {new_label}"),
         );
     }
 }

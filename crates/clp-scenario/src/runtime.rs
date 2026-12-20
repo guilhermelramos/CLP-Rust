@@ -523,9 +523,11 @@ impl Worker {
                 self.report(result);
             }
             RuntimeCommand::Download(project) => {
-                self.halted = false;
-                self.due = None;
                 let result = self.backend.download(&project);
+                if result.is_ok() {
+                    self.halted = false;
+                    self.due = None;
+                }
                 self.report(result);
             }
             RuntimeCommand::SetBreakpoints(breakpoints) => {

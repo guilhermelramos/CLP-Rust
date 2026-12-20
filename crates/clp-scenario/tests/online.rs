@@ -130,6 +130,76 @@ fn compare_lists_offline_changes_by_section_and_kind() -> Result<()> {
 }
 
 #[test]
+fn compare_reports_scenario_reorder_and_active_by_identity() -> Result<()> {
+    let mut machine = motor()?;
+    let base = machine
+        .scenarios
+        .first()
+        .cloned()
+        .ok_or("motor lesson has no scenario")?;
+    let mut extra = base.clone();
+    extra.name = "Extra".into();
+    machine.scenarios.push(extra);
+    machine.active = 0;
+    let mut offline = machine.clone();
+    offline.scenarios.swap(0, 1);
+    let diff = compare_projects(&offline, &machine);
+    let find = |diff: &clp_scenario::ProjectDiff, item: &str| {
+        diff.entries()
+            .iter()
+            .find(|entry| {
+                entry.section == ProjectSection::Scenarios
+                    && entry.kind == DiffKind::Changed
+                    && entry.item == item
+            })
+            .cloned()
+    };
+    let order = find(&diff, "ordem dos cenários").ok_or("missing scenario order change")?;
+    assert!(
+        order.description.contains(&base.name),
+        "{}",
+        order.description
+    );
+    assert!(order.description.contains("Extra"), "{}", order.description);
+    let active = find(&diff, "cenário ativo").ok_or("missing active scenario change")?;
+    assert_eq!(
+        active.description,
+        format!("Cenário ativo: {} → Extra", base.name)
+    );
+
+    // Keeping the same scenario active by identity reports only the reorder, even though the
+    // active index changed from 0 to 1.
+    offline.active = 1;
+    let diff = compare_projects(&offline, &machine);
+    assert!(find(&diff, "ordem dos cenários").is_some());
+    assert!(
+        find(&diff, "cenário ativo").is_none(),
+        "{:?}",
+        diff.entries()
+    );
+
+    // Appending a scenario keeps the relative order of the common ones.
+    let mut appended = machine.clone();
+    let mut extra = base.clone();
+    extra.name = "Outro".into();
+    appended.scenarios.push(extra);
+    appended.active = 0;
+    let diff = compare_projects(&appended, &machine);
+    assert!(find(&diff, "ordem dos cenários").is_none());
+    assert!(find(&diff, "cenário ativo").is_none());
+    assert!(
+        diff.entries().iter().any(|entry| {
+            entry.section == ProjectSection::Scenarios
+                && entry.kind == DiffKind::Added
+                && entry.item == "Outro"
+        }),
+        "{:?}",
+        diff.entries()
+    );
+    Ok(())
+}
+
+#[test]
 fn compare_reports_machine_only_items_as_removed() -> Result<()> {
     let offline = motor()?;
     let mut machine = offline.clone();
