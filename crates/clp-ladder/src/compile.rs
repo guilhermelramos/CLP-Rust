@@ -194,6 +194,10 @@ fn bound_address(
             "Q" => Some(var.address.area),
             _ => None,
         },
+        ty if ty.is_latch() => match suffix.as_str() {
+            "Q1" => Some(var.address.area),
+            _ => None,
+        },
         _ => None,
     };
     match area {

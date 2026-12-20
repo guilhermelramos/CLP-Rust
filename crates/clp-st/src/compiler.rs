@@ -26,12 +26,19 @@ enum TimerKind {
 enum CounterKind {
     Ctu,
     Ctd,
+    Ctud,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EdgeKind {
     Rising,
     Falling,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LatchKind {
+    Sr,
+    Rs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +51,7 @@ enum VarKind {
     Timer(TimerKind),
     Counter(CounterKind),
     Edge(EdgeKind),
+    Latch(LatchKind),
     /// User FB instance stored in `Compiler::fb_instances`.
     UserFb(usize),
 }
@@ -382,7 +390,7 @@ fn const_expr(expr: &Expr) -> Option<ConstValue> {
             ConstValue::Real(value) => Some(ConstValue::Real(-value)),
             _ => None,
         },
-        Expr::Unary { .. } | Expr::Binary { .. } | Expr::Ref(..) => None,
+        Expr::Unary { .. } | Expr::Binary { .. } | Expr::Ref(..) | Expr::Call { .. } => None,
     }
 }
 
@@ -555,6 +563,11 @@ impl<'a, 'h> Compiler<'a, 'h> {
     fn reserve_expr(&mut self, expr: &Expr) {
         match expr {
             Expr::Ref(token, _) => self.reserve_token(token),
+            Expr::Call { args, .. } => {
+                for arg in args {
+                    self.reserve_expr(arg);
+                }
+            }
             Expr::Unary { expr, .. } => self.reserve_expr(expr),
             Expr::Binary { lhs, rhs, .. } => {
                 self.reserve_expr(lhs);
@@ -688,8 +701,11 @@ impl<'a, 'h> Compiler<'a, 'h> {
             "TP",
             "CTU",
             "CTD",
+            "CTUD",
             "R_TRIG",
             "F_TRIG",
+            "SR",
+            "RS",
         ];
         RESERVED.contains(&upper.as_str())
             || self.profile.address(name).is_ok()
@@ -781,7 +797,7 @@ impl<'a, 'h> Compiler<'a, 'h> {
                     address,
                 })
             }
-            DeclType::Ctu | DeclType::Ctd => {
+            DeclType::Ctu | DeclType::Ctd | DeclType::Ctud => {
                 if address.area != Area::CounterQ {
                     return Err(self.diag(
                         span,
@@ -793,10 +809,10 @@ impl<'a, 'h> Compiler<'a, 'h> {
                         ),
                     ));
                 }
-                let kind = if matches!(&decl.ty, DeclType::Ctu) {
-                    CounterKind::Ctu
-                } else {
-                    CounterKind::Ctd
+                let kind = match &decl.ty {
+                    DeclType::Ctu => CounterKind::Ctu,
+                    DeclType::Ctd => CounterKind::Ctd,
+                    _ => CounterKind::Ctud,
                 };
                 Ok(VarInfo {
                     kind: VarKind::Counter(kind),
@@ -824,6 +840,27 @@ impl<'a, 'h> Compiler<'a, 'h> {
                     address,
                 })
             }
+            DeclType::Sr | DeclType::Rs => {
+                if address.area.kind() != DataType::Bool || !address.area.writable() {
+                    return Err(self.diag(
+                        span,
+                        format!(
+                            "'{}': instância de {} precisa de um endereço BOOL gravável (uma marca ou saída).",
+                            decl.name,
+                            decl.ty.name()
+                        ),
+                    ));
+                }
+                let kind = if matches!(&decl.ty, DeclType::Sr) {
+                    LatchKind::Sr
+                } else {
+                    LatchKind::Rs
+                };
+                Ok(VarInfo {
+                    kind: VarKind::Latch(kind),
+                    address,
+                })
+            }
             DeclType::Named(_) => Err(self.diag(
                 span,
                 format!(
@@ -839,7 +876,7 @@ impl<'a, 'h> Compiler<'a, 'h> {
         self.diag(
             span,
             format!(
-                "Tipo desconhecido '{type_name}' para '{var_name}'. Use BOOL, INT, DINT, REAL, TIME ou TON/TOF/TP/CTU/CTD/R_TRIG/F_TRIG."
+                "Tipo desconhecido '{type_name}' para '{var_name}'. Use BOOL, INT, DINT, REAL, TIME ou TON/TOF/TP/CTU/CTD/CTUD/R_TRIG/F_TRIG/SR/RS."
             ),
         )
     }
@@ -1055,8 +1092,8 @@ impl<'a, 'h> Compiler<'a, 'h> {
                     DeclType::Real => Area::Real,
                     DeclType::Time => Area::Time,
                     DeclType::Ton | DeclType::Tof | DeclType::Tp => Area::TimerQ,
-                    DeclType::Ctu | DeclType::Ctd => Area::CounterQ,
-                    DeclType::RTrig | DeclType::FTrig => Area::Marker,
+                    DeclType::Ctu | DeclType::Ctd | DeclType::Ctud => Area::CounterQ,
+                    DeclType::RTrig | DeclType::FTrig | DeclType::Sr | DeclType::Rs => Area::Marker,
                     DeclType::Named(_) => Area::Marker,
                 };
                 let address = self
@@ -1225,7 +1262,7 @@ impl<'a, 'h> Compiler<'a, 'h> {
                     address,
                 })
             }
-            PouType::Ctu | PouType::Ctd => {
+            PouType::Ctu | PouType::Ctd | PouType::Ctud => {
                 if address.area != Area::CounterQ {
                     return Err(self.diag(
                         origin,
@@ -1237,10 +1274,10 @@ impl<'a, 'h> Compiler<'a, 'h> {
                         ),
                     ));
                 }
-                let kind = if matches!(ty, PouType::Ctu) {
-                    CounterKind::Ctu
-                } else {
-                    CounterKind::Ctd
+                let kind = match ty {
+                    PouType::Ctu => CounterKind::Ctu,
+                    PouType::Ctd => CounterKind::Ctd,
+                    _ => CounterKind::Ctud,
                 };
                 Ok(VarInfo {
                     kind: VarKind::Counter(kind),
@@ -1265,6 +1302,27 @@ impl<'a, 'h> Compiler<'a, 'h> {
                 };
                 Ok(VarInfo {
                     kind: VarKind::Edge(kind),
+                    address,
+                })
+            }
+            PouType::Sr | PouType::Rs => {
+                if address.area.kind() != DataType::Bool || !address.area.writable() {
+                    return Err(self.diag(
+                        origin,
+                        format!(
+                            "'{}': instância de {} precisa de um endereço BOOL gravável (uma marca ou saída).",
+                            name,
+                            ty.name()
+                        ),
+                    ));
+                }
+                let kind = if matches!(ty, PouType::Sr) {
+                    LatchKind::Sr
+                } else {
+                    LatchKind::Rs
+                };
+                Ok(VarInfo {
+                    kind: VarKind::Latch(kind),
                     address,
                 })
             }
@@ -1402,6 +1460,18 @@ impl<'a, 'h> Compiler<'a, 'h> {
                         format!("Campo '{field}' não existe em '{base}' (use Q)."),
                     ));
                 }
+                VarKind::Latch(_) => {
+                    if field_upper == "Q1" {
+                        return Ok(Resolved::Value {
+                            address: info.address,
+                            ty: DataType::Bool,
+                        });
+                    }
+                    return Err(self.diag(
+                        span,
+                        format!("Campo '{field}' não existe em '{base}' (use Q1)."),
+                    ));
+                }
                 VarKind::Scalar { ty, .. } => {
                     return Err(self.diag(
                         span,
@@ -1425,6 +1495,10 @@ impl<'a, 'h> Compiler<'a, 'h> {
                 VarKind::Timer(_) | VarKind::Counter(_) | VarKind::Edge(_) => Err(self.diag(
                     span,
                     format!("O bloco '{token}' precisa de um campo (ex.: {token}.Q)."),
+                )),
+                VarKind::Latch(_) => Err(self.diag(
+                    span,
+                    format!("O bloco '{token}' precisa de um campo (ex.: {token}.Q1)."),
                 )),
                 VarKind::UserFb(_) => Err(self.diag(
                     span,
@@ -1554,7 +1628,7 @@ impl<'a, 'h> Compiler<'a, 'h> {
                     )),
                 }
             }
-            PouType::Ctu | PouType::Ctd => {
+            PouType::Ctu | PouType::Ctd | PouType::Ctud => {
                 let Some(field) = rest else {
                     return Err(self.diag(
                         span,
@@ -1601,6 +1675,26 @@ impl<'a, 'h> Compiler<'a, 'h> {
                     format!(
                         "Campo '{field}' não existe em '{}.{member}' (use Q).",
                         instance.type_name
+                    ),
+                )),
+            },
+            PouType::Sr | PouType::Rs => match rest {
+                Some(field) if field.eq_ignore_ascii_case("Q1") => Ok(Resolved::Value {
+                    address,
+                    ty: DataType::Bool,
+                }),
+                Some(field) => Err(self.diag(
+                    span,
+                    format!(
+                        "Campo '{field}' não existe em '{}.{member}' (use Q1).",
+                        instance.type_name
+                    ),
+                )),
+                None => Err(self.diag(
+                    span,
+                    format!(
+                        "O bloco '{}.{member}' precisa de um campo (ex.: {}.{member}.Q1).",
+                        instance.type_name, instance.type_name
                     ),
                 )),
             },
@@ -1656,7 +1750,11 @@ impl<'a, 'h> Compiler<'a, 'h> {
                         Ok((info.address, ty))
                     }
                 }
-                VarKind::Timer(_) | VarKind::Counter(_) | VarKind::Edge(_) | VarKind::UserFb(_) => {
+                VarKind::Timer(_)
+                | VarKind::Counter(_)
+                | VarKind::Edge(_)
+                | VarKind::Latch(_)
+                | VarKind::UserFb(_) => {
                     Err(self.diag(span, format!("Não é possível atribuir ao bloco '{token}'.")))
                 }
             };
@@ -1665,7 +1763,11 @@ impl<'a, 'h> Compiler<'a, 'h> {
             && matches!(
                 self.vars.get(base).map(|info| info.kind),
                 Some(
-                    VarKind::Timer(_) | VarKind::Counter(_) | VarKind::Edge(_) | VarKind::UserFb(_)
+                    VarKind::Timer(_)
+                        | VarKind::Counter(_)
+                        | VarKind::Edge(_)
+                        | VarKind::Latch(_)
+                        | VarKind::UserFb(_)
                 )
             )
         {
@@ -1700,6 +1802,144 @@ impl<'a, 'h> Compiler<'a, 'h> {
         )
     }
 
+    fn builtin_call_type(&self, name: &str, args: &[Expr], span: Span) -> PResult<DataType> {
+        let upper = name.to_ascii_uppercase();
+        match upper.as_str() {
+            "MIN" | "MAX" => {
+                if !(2..=8).contains(&args.len()) {
+                    return Err(self.diag(span, format!("{upper} espera de 2 a 8 valores.")));
+                }
+                let first = self.expr_type(&args[0])?;
+                if !numeric_kind(first) {
+                    return Err(self.diag(
+                        args[0].span(),
+                        format!(
+                            "{upper} espera valores INT, DINT ou REAL, encontrado {}.",
+                            type_name(first)
+                        ),
+                    ));
+                }
+                let mut target = first;
+                for arg in &args[1..] {
+                    let ty = self.expr_type(arg)?;
+                    if !numeric_kind(ty) {
+                        return Err(self.diag(
+                            arg.span(),
+                            format!(
+                                "{upper} espera valores INT, DINT ou REAL, encontrado {}.",
+                                type_name(ty)
+                            ),
+                        ));
+                    }
+                    target = common_numeric(target, ty);
+                }
+                Ok(target)
+            }
+            "LIMIT" => {
+                if args.len() != 3 {
+                    return Err(
+                        self.diag(span, "LIMIT espera 3 argumentos: mínimo, valor e máximo.")
+                    );
+                }
+                let first = self.expr_type(&args[0])?;
+                if !numeric_kind(first) {
+                    return Err(self.diag(
+                        args[0].span(),
+                        format!(
+                            "LIMIT espera valores INT, DINT ou REAL, encontrado {}.",
+                            type_name(first)
+                        ),
+                    ));
+                }
+                let mut target = first;
+                for arg in &args[1..] {
+                    let ty = self.expr_type(arg)?;
+                    if !numeric_kind(ty) {
+                        return Err(self.diag(
+                            arg.span(),
+                            format!(
+                                "LIMIT espera valores INT, DINT ou REAL, encontrado {}.",
+                                type_name(ty)
+                            ),
+                        ));
+                    }
+                    target = common_numeric(target, ty);
+                }
+                Ok(target)
+            }
+            "SEL" => {
+                if args.len() != 3 {
+                    return Err(self.diag(
+                        span,
+                        "SEL espera 3 argumentos: seletor BOOL, valor para falso e valor para verdadeiro.",
+                    ));
+                }
+                let gate = self.expr_type(&args[0])?;
+                if gate != DataType::Bool {
+                    return Err(self.type_mismatch(args[0].span(), DataType::Bool, gate));
+                }
+                let no = self.expr_type(&args[1])?;
+                let yes = self.expr_type(&args[2])?;
+                if no == yes {
+                    Ok(no)
+                } else if numeric_kind(no) && numeric_kind(yes) {
+                    Ok(common_numeric(no, yes))
+                } else {
+                    Err(self.type_mismatch(args[2].span(), no, yes))
+                }
+            }
+            "MUX" => {
+                if !(3..=9).contains(&args.len()) {
+                    return Err(self.diag(span, "MUX espera seletor e de 2 a 8 valores."));
+                }
+                let selector = self.expr_type(&args[0])?;
+                if !matches!(selector, DataType::Int | DataType::DInt) {
+                    return Err(self.diag(
+                        args[0].span(),
+                        format!(
+                            "Seletor de MUX precisa ser INT ou DINT, encontrado {}.",
+                            type_name(selector)
+                        ),
+                    ));
+                }
+                let first = self.expr_type(&args[1])?;
+                if first == DataType::Bool {
+                    for arg in &args[2..] {
+                        let ty = self.expr_type(arg)?;
+                        if ty != DataType::Bool {
+                            return Err(self.type_mismatch(arg.span(), DataType::Bool, ty));
+                        }
+                    }
+                    Ok(DataType::Bool)
+                } else if numeric_kind(first) {
+                    let mut target = first;
+                    for arg in &args[2..] {
+                        let ty = self.expr_type(arg)?;
+                        if !numeric_kind(ty) {
+                            return Err(self.type_mismatch(arg.span(), target, ty));
+                        }
+                        target = common_numeric(target, ty);
+                    }
+                    Ok(target)
+                } else {
+                    Err(self.diag(
+                        args[1].span(),
+                        format!(
+                            "MUX espera valores BOOL, INT, DINT ou REAL, encontrado {}.",
+                            type_name(first)
+                        ),
+                    ))
+                }
+            }
+            _ => Err(self.diag(
+                span,
+                format!(
+                    "Função '{name}' não é suportada em expressão; use MIN, MAX, LIMIT, SEL ou MUX."
+                ),
+            )),
+        }
+    }
+
     fn expr_type(&self, expr: &Expr) -> PResult<DataType> {
         match expr {
             Expr::Bool(..) => Ok(DataType::Bool),
@@ -1726,6 +1966,7 @@ impl<'a, 'h> Compiler<'a, 'h> {
             Expr::Real(..) => Ok(DataType::Real),
             Expr::Time(..) => Ok(DataType::Time),
             Expr::Ref(token, span) => Ok(self.resolve_token(token, *span)?.ty()),
+            Expr::Call { name, args, span } => self.builtin_call_type(name, args, *span),
             Expr::Unary { op, expr, span } => {
                 let inner = self.expr_type(expr)?;
                 match op {
@@ -2002,6 +2243,90 @@ impl<'a, 'h> Compiler<'a, 'h> {
                     Ok((Operand::Ref(temp), DataType::Bool))
                 }
             },
+            Expr::Call { name, args, span } => {
+                let upper = name.to_ascii_uppercase();
+                let target = self.builtin_call_type(name, args, *span)?;
+                match upper.as_str() {
+                    "MIN" | "MAX" => {
+                        let mut operands = Vec::with_capacity(args.len() + 1);
+                        for arg in args {
+                            operands.push(self.lower_operand_as(arg, target)?);
+                        }
+                        let temp = self.alloc_temp(target, *span)?;
+                        operands.push(Operand::Ref(temp));
+                        self.emit_block(&upper, operands, *span);
+                        Ok((Operand::Ref(temp), target))
+                    }
+                    "LIMIT" => {
+                        let low = self.lower_operand_as(&args[0], target)?;
+                        let input = self.lower_operand_as(&args[1], target)?;
+                        let high = self.lower_operand_as(&args[2], target)?;
+                        let temp = self.alloc_temp(target, *span)?;
+                        self.emit_block("LIMIT", vec![low, input, high, Operand::Ref(temp)], *span);
+                        Ok((Operand::Ref(temp), target))
+                    }
+                    "SEL" => {
+                        let gate = self.lower_operand_as(&args[0], DataType::Bool)?;
+                        let no = self.lower_operand_as(&args[1], target)?;
+                        let yes = self.lower_operand_as(&args[2], target)?;
+                        let temp = self.alloc_temp(target, *span)?;
+                        self.emit_block("SEL", vec![gate, no, yes, Operand::Ref(temp)], *span);
+                        Ok((Operand::Ref(temp), target))
+                    }
+                    "MUX" => {
+                        let selector_ty = self.expr_type(&args[0])?;
+                        let selector = self.lower_operand_as(&args[0], selector_ty)?;
+                        let mut values = Vec::with_capacity(args.len() - 1);
+                        for arg in &args[1..] {
+                            values.push(self.lower_operand_as(arg, target)?);
+                        }
+                        let last = values.len() - 1;
+                        let mut current = values[last];
+                        for index in (0..last).rev() {
+                            let cond = self.alloc_temp(DataType::Bool, *span)?;
+                            let literal = match selector_ty {
+                                DataType::DInt => {
+                                    Value::DInt(i32::try_from(index).map_err(|_| {
+                                        self.diag(*span, "Índice de MUX fora da faixa de DINT.")
+                                    })?)
+                                }
+                                _ => Value::Int(i16::try_from(index).map_err(|_| {
+                                    self.diag(*span, "Índice de MUX fora da faixa de INT.")
+                                })?),
+                            };
+                            self.emit(vec![
+                                IrNode::Block {
+                                    op: "EQ".to_string(),
+                                    operands: vec![selector, Operand::Literal(literal)],
+                                    span: *span,
+                                },
+                                IrNode::Block {
+                                    op: "COIL".to_string(),
+                                    operands: vec![Operand::Ref(cond)],
+                                    span: *span,
+                                },
+                            ]);
+                            let result = self.alloc_temp(target, *span)?;
+                            self.emit_block(
+                                "SEL",
+                                vec![
+                                    Operand::Ref(cond),
+                                    current,
+                                    values[index],
+                                    Operand::Ref(result),
+                                ],
+                                *span,
+                            );
+                            current = Operand::Ref(result);
+                        }
+                        Ok((current, target))
+                    }
+                    _ => Err(self.diag(
+                        *span,
+                        format!("Função '{name}' não é suportada em expressão."),
+                    )),
+                }
+            }
             Expr::Unary {
                 op,
                 expr: inner,
@@ -2114,6 +2439,14 @@ impl<'a, 'h> Compiler<'a, 'h> {
                     Ok(if neg { negate_cond(base) } else { base })
                 }
             },
+            Expr::Call { span, .. } => {
+                let (operand, _) = self.lower_value(expr)?;
+                Ok(Cond::Leaf(Leaf::Contact {
+                    operand,
+                    negated: neg,
+                    span: *span,
+                }))
+            }
             Expr::Unary {
                 op: UnOp::Not,
                 expr: inner,
@@ -2633,10 +2966,76 @@ impl<'a, 'h> Compiler<'a, 'h> {
                 self.emit(nodes);
                 Ok(())
             }
+            VarKind::Counter(CounterKind::Ctud) => {
+                self.check_args(
+                    instance,
+                    "CTUD",
+                    &args_map,
+                    &["CU", "CD", "PV", "R", "LD"],
+                    &["CU", "CD", "PV"],
+                    instance_span,
+                )?;
+                let (cu_expr, _) = self.required_arg(&args_map, "CU", instance, instance_span)?;
+                let cu_ty = self.expr_type(cu_expr)?;
+                if cu_ty != DataType::Bool {
+                    return Err(self.type_mismatch(cu_expr.span(), DataType::Bool, cu_ty));
+                }
+                let cond = self.cond(cu_expr, false)?;
+                let (cd_expr, _) = self.required_arg(&args_map, "CD", instance, instance_span)?;
+                let cd_ty = self.expr_type(cd_expr)?;
+                if cd_ty != DataType::Bool {
+                    return Err(self.type_mismatch(cd_expr.span(), DataType::Bool, cd_ty));
+                }
+                let cd_operand = self.lower_operand_as(cd_expr, DataType::Bool)?;
+                let (pv_expr, _) = self.required_arg(&args_map, "PV", instance, instance_span)?;
+                let pv_ty = self.expr_type(pv_expr)?;
+                if !numeric_kind(pv_ty) {
+                    return Err(self.diag(
+                        pv_expr.span(),
+                        format!("PV precisa ser INT, encontrado {}.", type_name(pv_ty)),
+                    ));
+                }
+                let pv_operand = self.lower_operand_as(pv_expr, DataType::Int)?;
+                let r_operand = match args_map.get("R") {
+                    Some((expr, _)) => {
+                        let ty = self.expr_type(expr)?;
+                        if ty != DataType::Bool {
+                            return Err(self.type_mismatch(expr.span(), DataType::Bool, ty));
+                        }
+                        self.lower_operand_as(expr, DataType::Bool)?
+                    }
+                    None => Operand::Literal(Value::Bool(false)),
+                };
+                let ld_operand = match args_map.get("LD") {
+                    Some((expr, _)) => {
+                        let ty = self.expr_type(expr)?;
+                        if ty != DataType::Bool {
+                            return Err(self.type_mismatch(expr.span(), DataType::Bool, ty));
+                        }
+                        self.lower_operand_as(expr, DataType::Bool)?
+                    }
+                    None => Operand::Literal(Value::Bool(false)),
+                };
+                let mut nodes = cond_nodes(&cond);
+                nodes.push(IrNode::Block {
+                    op: "CTUD".to_string(),
+                    operands: vec![
+                        Operand::Ref(info.address),
+                        pv_operand,
+                        cd_operand,
+                        r_operand,
+                        ld_operand,
+                    ],
+                    span: instance_span,
+                });
+                self.emit(nodes);
+                Ok(())
+            }
             VarKind::Counter(kind) => {
-                let (block_name, input_name, optional_name, allowed) = match kind {
-                    CounterKind::Ctu => ("CTU", "CU", "R", ["CU", "PV", "R"]),
-                    CounterKind::Ctd => ("CTD", "CD", "LD", ["CD", "PV", "LD"]),
+                let (block_name, input_name, optional_name, allowed) = if kind == CounterKind::Ctu {
+                    ("CTU", "CU", "R", ["CU", "PV", "R"])
+                } else {
+                    ("CTD", "CD", "LD", ["CD", "PV", "LD"])
                 };
                 self.check_args(
                     instance,
@@ -2722,6 +3121,43 @@ impl<'a, 'h> Compiler<'a, 'h> {
                         span: instance_span,
                     },
                 ]);
+                Ok(())
+            }
+            VarKind::Latch(kind) => {
+                let (block_name, set_name, reset_name) = if kind == LatchKind::Sr {
+                    ("SR", "S1", "R")
+                } else {
+                    ("RS", "S", "R1")
+                };
+                self.check_args(
+                    instance,
+                    block_name,
+                    &args_map,
+                    &[set_name, reset_name],
+                    &[set_name, reset_name],
+                    instance_span,
+                )?;
+                let (set_expr, _) =
+                    self.required_arg(&args_map, set_name, instance, instance_span)?;
+                let set_ty = self.expr_type(set_expr)?;
+                if set_ty != DataType::Bool {
+                    return Err(self.type_mismatch(set_expr.span(), DataType::Bool, set_ty));
+                }
+                let cond = self.cond(set_expr, false)?;
+                let (reset_expr, _) =
+                    self.required_arg(&args_map, reset_name, instance, instance_span)?;
+                let reset_ty = self.expr_type(reset_expr)?;
+                if reset_ty != DataType::Bool {
+                    return Err(self.type_mismatch(reset_expr.span(), DataType::Bool, reset_ty));
+                }
+                let reset_operand = self.lower_operand_as(reset_expr, DataType::Bool)?;
+                let mut nodes = cond_nodes(&cond);
+                nodes.push(IrNode::Block {
+                    op: block_name.to_string(),
+                    operands: vec![Operand::Ref(info.address), reset_operand],
+                    span: instance_span,
+                });
+                self.emit(nodes);
                 Ok(())
             }
         }

@@ -34,8 +34,11 @@ pub enum DeclType {
     Tp,
     Ctu,
     Ctd,
+    Ctud,
     RTrig,
     FTrig,
+    Sr,
+    Rs,
     /// A user FB type or an unknown type name resolved by the compiler.
     Named(String),
 }
@@ -53,8 +56,11 @@ impl DeclType {
             Self::Tp => "TP",
             Self::Ctu => "CTU",
             Self::Ctd => "CTD",
+            Self::Ctud => "CTUD",
             Self::RTrig => "R_TRIG",
             Self::FTrig => "F_TRIG",
+            Self::Sr => "SR",
+            Self::Rs => "RS",
             Self::Named(name) => name.as_str(),
         }
     }
@@ -143,6 +149,11 @@ pub enum Expr {
     Real(f32, Span),
     Time(u64, Span),
     Ref(String, Span),
+    Call {
+        name: String,
+        args: Vec<Expr>,
+        span: Span,
+    },
     Unary {
         op: UnOp,
         expr: Box<Expr>,
@@ -164,6 +175,7 @@ impl Expr {
             | Self::Real(_, span)
             | Self::Time(_, span)
             | Self::Ref(_, span)
+            | Self::Call { span, .. }
             | Self::Unary { span, .. }
             | Self::Binary { span, .. } => *span,
         }

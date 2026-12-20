@@ -251,3 +251,57 @@ fn pou_body_rejects_declarations_and_validates_interface_initials() -> Result {
     );
     Ok(())
 }
+
+#[test]
+fn iec_ctud_and_latches_validate_pins_and_fields() -> Result {
+    let compiled = compile_ok(
+        "\
+        VAR C : CTUD; Lsr : SR; Lrs : RS; Up, Down, Reset, Set, Ok : BOOL; END_VAR
+        C(CU := Up, CD := Down, PV := 3, R := Reset, LD := Set);
+        Lsr(S1 := Set, R := Reset);
+        Lrs(S := Set, R1 := Reset);
+        Ok := C.QU AND NOT C.QD AND Lsr.Q1 AND Lrs.Q1;
+        ",
+    )?;
+    assert_eq!(compiled.bindings["C"], Address::new(Area::CounterQ, 0));
+    assert_eq!(compiled.bindings["Lsr"], Address::new(Area::Marker, 0));
+    assert_eq!(compiled.bindings["Lrs"], Address::new(Area::Marker, 1));
+
+    let _ = compile_ok(
+        "\
+        VAR C : CTUD; Lsr : SR; Lrs : RS; Up, Down : BOOL; END_VAR
+        C(CU := Up, CD := Down, PV := 1);
+        Lsr(S1 := Up, R := Down);
+        Lrs(S := Up, R1 := Down);
+        ",
+    )?;
+
+    let cases = [
+        (
+            "VAR C : CTUD; END_VAR C(CU := TRUE, PV := 2);",
+            "Falta o argumento obrigatório 'CD'",
+        ),
+        (
+            "VAR C : CTUD; END_VAR C(CU := TRUE, CD := FALSE, PV := 2, X := TRUE);",
+            "desconhecido",
+        ),
+        (
+            "VAR L : SR; END_VAR L(S := TRUE, R := FALSE);",
+            "desconhecido em SR",
+        ),
+        (
+            "VAR L : RS; END_VAR L(S := TRUE, R := FALSE);",
+            "desconhecido em RS",
+        ),
+        ("VAR L : SR; X : BOOL; END_VAR X := L.Q;", "use Q1"),
+        ("VAR L : SR := TRUE; END_VAR", "não aceita valor inicial"),
+    ];
+    for (src, needle) in cases {
+        let errors = errors(src)?;
+        assert!(
+            errors.iter().any(|error| error.msg.contains(needle)),
+            "{src}: {errors:?} (esperava {needle})"
+        );
+    }
+    Ok(())
+}

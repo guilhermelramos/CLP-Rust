@@ -150,8 +150,11 @@ pub enum PouType {
     Tp,
     Ctu,
     Ctd,
+    Ctud,
     RTrig,
     FTrig,
+    Sr,
+    Rs,
     Named(String),
 }
 
@@ -168,8 +171,11 @@ impl PouType {
             Self::Tp => "TP",
             Self::Ctu => "CTU",
             Self::Ctd => "CTD",
+            Self::Ctud => "CTUD",
             Self::RTrig => "R_TRIG",
             Self::FTrig => "F_TRIG",
+            Self::Sr => "SR",
+            Self::Rs => "RS",
             Self::Named(name) => name.as_str(),
         }
     }
@@ -194,11 +200,15 @@ impl PouType {
     }
 
     pub fn is_counter(&self) -> bool {
-        matches!(self, Self::Ctu | Self::Ctd)
+        matches!(self, Self::Ctu | Self::Ctd | Self::Ctud)
     }
 
     pub fn is_edge(&self) -> bool {
         matches!(self, Self::RTrig | Self::FTrig)
+    }
+
+    pub fn is_latch(&self) -> bool {
+        matches!(self, Self::Sr | Self::Rs)
     }
 
     pub fn is_named(&self) -> bool {
@@ -218,8 +228,11 @@ impl PouType {
                 | "TP"
                 | "CTU"
                 | "CTD"
+                | "CTUD"
                 | "R_TRIG"
                 | "F_TRIG"
+                | "SR"
+                | "RS"
                 | "TRUE"
                 | "FALSE"
                 | "VAR"
@@ -257,8 +270,11 @@ impl FromStr for PouType {
             "TP" => Self::Tp,
             "CTU" => Self::Ctu,
             "CTD" => Self::Ctd,
+            "CTUD" => Self::Ctud,
             "R_TRIG" => Self::RTrig,
             "F_TRIG" => Self::FTrig,
+            "SR" => Self::Sr,
+            "RS" => Self::Rs,
             _ => {
                 if !identifier(trimmed)
                     || Self::reserved_word(trimmed)

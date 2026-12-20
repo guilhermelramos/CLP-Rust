@@ -274,8 +274,11 @@ impl<'a> Parser<'a> {
                 "TP" => DeclType::Tp,
                 "CTU" => DeclType::Ctu,
                 "CTD" => DeclType::Ctd,
+                "CTUD" => DeclType::Ctud,
                 "R_TRIG" => DeclType::RTrig,
                 "F_TRIG" => DeclType::FTrig,
+                "SR" => DeclType::Sr,
+                "RS" => DeclType::Rs,
                 _ if Self::is_word_kind(type_token) || type_token.kind == TokenKind::Type => {
                     DeclType::Named(type_text.to_string())
                 }
@@ -283,7 +286,7 @@ impl<'a> Parser<'a> {
                     return Err(self.diag(
                         type_span,
                         format!(
-                            "Tipo desconhecido '{type_text}' para '{first_name}'. Use BOOL, INT, DINT, REAL, TIME ou TON/TOF/TP/CTU/CTD/R_TRIG/F_TRIG."
+                            "Tipo desconhecido '{type_text}' para '{first_name}'. Use BOOL, INT, DINT, REAL, TIME ou TON/TOF/TP/CTU/CTD/CTUD/R_TRIG/F_TRIG/SR/RS."
                         ),
                     ));
                 }
@@ -831,11 +834,23 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Identifier => {
                 self.pos += 1;
-                if self.punct_is("(") {
-                    return Err(self.diag(
-                        self.here(),
-                        "Chamadas de bloco só são aceitas como instrução, não dentro de expressão.",
-                    ));
+                if self.eat_punct("(") {
+                    let mut args = Vec::new();
+                    if !self.eat_punct(")") {
+                        loop {
+                            args.push(self.expression()?);
+                            if self.eat_punct(",") {
+                                continue;
+                            }
+                            break;
+                        }
+                        self.expect_punct(")")?;
+                    }
+                    return Ok(Expr::Call {
+                        name: self.text(token).to_string(),
+                        args,
+                        span,
+                    });
                 }
                 Ok(Expr::Ref(self.text(token).to_string(), span))
             }

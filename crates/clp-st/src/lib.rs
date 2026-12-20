@@ -10,7 +10,8 @@
 //!
 //! - Declarations in `VAR`, `VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT` and
 //!   `VAR_TEMP` blocks with `BOOL`, `INT`, `DINT`, `REAL`, `TIME` scalars and
-//!   `TON`, `TOF`, `TP`, `CTU`, `CTD`, `R_TRIG`, `F_TRIG` instances. A
+//!   `TON`, `TOF`, `TP`, `CTU`, `CTD`, `CTUD`, `R_TRIG`, `F_TRIG`, `SR` and
+//!   `RS` instances. A
 //!   declaration may list several names (`A, B : INT;`) and accepts an
 //!   optional constant initial value after `:=` (`Count : INT := 5;`,
 //!   `Start : BOOL := TRUE;`, `Delay : TIME := T#250ms;`); `AT <endereço>` is
@@ -21,12 +22,15 @@
 //! - Assignments `x := expr;`, `IF/ELSIF/ELSE ... END_IF;`,
 //!   `CASE ... OF ... ELSE ... END_CASE;`, calls `TON_1(IN := x, PT := T#5s);`
 //!   and output fields `TON_1.Q`, `T1.ET`, `T1.PT`, `T1.IN`, `T1.TT`,
-//!   `C0.CV`, `C0.QD`, `R_TRIG_1.Q`.
+//!   `C0.CV`, `C0.QD`, `C0.QU`, `R_TRIG_1.Q`, `SR_1.Q1`, `RS_1.Q1`.
 //! - `AND`, `OR`, `XOR`, `NOT` (logical on `BOOL`, bitwise on `INT`/`DINT`),
 //!   comparisons `=`, `<>`, `<`, `<=`, `>`, `>=` (`==` and `!=` accepted too),
 //!   arithmetic `+ - * / MOD` with the usual precedence, parentheses, untyped
-//!   numeric literals that adapt to the context, and typed literals
-//!   `INT#`, `DINT#`, `REAL#`, `BOOL#`, `TIME#`/`T#` (`T#5s`, `T#250ms`).
+//!   numeric literals that adapt to the context, typed literals
+//!   `INT#`, `DINT#`, `REAL#`, `BOOL#`, `TIME#`/`T#` (`T#5s`, `T#250ms`), and
+//!   standard function calls in expressions: `MIN`/`MAX` (2 to 8 numeric
+//!   values), `LIMIT(low, value, high)`, `SEL(gate, if_false, if_true)` and
+//!   `MUX(selector, value0, ...)` (2 to 8 values of one kind, BOOL or numeric).
 //! - Operands can be declared variables, project tags (`tags` map, including
 //!   `Tag` fields handled by `clp-ladder`), direct addresses accepted by the
 //!   active profile (`%IX0.0`, `I0.0`, `I:0/0`, `X0`, `T0.Q`...) and the SLC
@@ -43,7 +47,11 @@
 //! - `IF` and `CASE` use `JMP` instructions to skip bodies that must not
 //!   execute, so a function block call inside a false branch is not executed.
 //! - `TON`/`TOF`/`TP` lower to the core `TON`/`TOF`/`TP` instructions with the
-//!   `IN` condition as network continuity; `CTU`/`CTD` lower to `CTU`/`CTD`;
+//!   `IN` condition as network continuity; `CTU`/`CTD` lower to `CTU`/`CTD`,
+//!   `CTUD(CU, CD, PV, R, LD)` lowers to the core `CTUD` with `CU` as network
+//!   continuity and optional `R`/`LD` defaulting to FALSE, and `SR`/`RS`
+//!   lower to the core `SR`/`RS` latches (powered by the set input, with the
+//!   reset input as operand);
 //!   `R_TRIG`/`F_TRIG` become a `P`/`N` edge contact that writes the instance
 //!   `Q` storage bit.
 //! - Arithmetic errors abort the scan with a clear

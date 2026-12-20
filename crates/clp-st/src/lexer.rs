@@ -72,7 +72,8 @@ const KEYWORDS: &[&str] = &[
 ];
 
 const TYPES: &[&str] = &[
-    "BOOL", "INT", "DINT", "REAL", "TIME", "TON", "TOF", "TP", "CTU", "CTD", "R_TRIG", "F_TRIG",
+    "BOOL", "INT", "DINT", "REAL", "TIME", "TON", "TOF", "TP", "CTU", "CTD", "CTUD", "R_TRIG",
+    "F_TRIG", "SR", "RS",
 ];
 
 /// Tolerant token stream for highlighting: comments are included and

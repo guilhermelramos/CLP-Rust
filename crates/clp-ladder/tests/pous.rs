@@ -224,6 +224,57 @@ fn siemens_db_layout_and_initial_values_cover_all_scalar_types() -> Result {
 }
 
 #[test]
+fn iec_ctud_latches_roundtrip_and_validate_interface() -> Result {
+    let profile = Profile::builtin("siemens")?;
+    for (text, ty) in [
+        ("CTUD", PouType::Ctud),
+        ("SR", PouType::Sr),
+        ("RS", PouType::Rs),
+    ] {
+        assert_eq!(
+            text.parse::<PouType>()
+                .map_err(|error| -> Box<dyn Error> { error.into() })?,
+            ty
+        );
+        assert_eq!(ty.name(), text);
+        assert_eq!(ty.to_string(), text);
+    }
+    let interface = PouInterface {
+        inputs: vec![PouVar::new("In", PouType::Bool)],
+        outputs: vec![PouVar::new("Out", PouType::Bool)],
+        inouts: vec![],
+        locals: vec![
+            PouVar::new("Counter", PouType::Ctud),
+            PouVar::new("LatchSr", PouType::Sr),
+            PouVar::new("LatchRs", PouType::Rs),
+        ],
+        temps: vec![PouVar::new("TempCounter", PouType::Ctud)],
+    };
+    let body: Diagram = "NO(In) COIL(Out)".parse()?;
+    let fb = Pou::function_block("IecBlocks", interface, PouBody::Ladder(body));
+    fb.validate(&profile)
+        .map_err(|error| -> Box<dyn Error> { error.into() })?;
+    for ty in [PouType::Ctud, PouType::Sr, PouType::Rs] {
+        let name = ty.name().to_string();
+        let mut bad = PouInterface::default();
+        bad.inputs.push(PouVar::new("Pin", ty.clone()));
+        let error = Pou::function_block("BadPin", bad, PouBody::St(String::new()))
+            .validate(&profile)
+            .err()
+            .ok_or("non-scalar pin must fail")?;
+        assert!(error.contains("precisa ser escalar"), "{error}");
+        assert!(
+            PouVar::new("Init", ty)
+                .with_initial("1")
+                .initial_value()
+                .is_err(),
+            "initial on {name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn project_pous_rejects_program_main() -> Result {
     let profile = Profile::builtin("siemens")?;
     let body: Diagram = "NO(I0.0) COIL(Q0.0)".parse()?;

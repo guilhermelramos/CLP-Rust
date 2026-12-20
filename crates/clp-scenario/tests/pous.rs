@@ -700,6 +700,111 @@ fn legacy_subroutines_keep_targets_with_pou_and_st() -> Result {
 }
 
 #[test]
+fn ladder_and_st_pou_bodies_share_ctud_sr_rs_behaviour() -> Result {
+    let interface = || PouInterface {
+        inputs: vec![
+            PouVar::new("Up", PouType::Bool),
+            PouVar::new("Down", PouType::Bool),
+            PouVar::new("Rst", PouType::Bool),
+            PouVar::new("SetIn", PouType::Bool),
+        ],
+        outputs: vec![
+            PouVar::new("Qu", PouType::Bool),
+            PouVar::new("Qd", PouType::Bool),
+            PouVar::new("SrOut", PouType::Bool),
+            PouVar::new("RsOut", PouType::Bool),
+        ],
+        inouts: vec![],
+        locals: vec![
+            PouVar::new("Counter", PouType::Ctud),
+            PouVar::new("LatchSr", PouType::Sr),
+            PouVar::new("LatchRs", PouType::Rs),
+        ],
+        temps: vec![],
+    };
+    let ladder_body: PouBody = PouBody::Ladder(
+        "\
+        NO(Up) CTUD(Counter, 3, Down, Rst)\n\
+        NO(Counter.QU) COIL(Qu)\n\
+        NO(Counter.QD) COIL(Qd)\n\
+        NO(SetIn) SR(LatchSr, Rst)\n\
+        NO(SetIn) RS(LatchRs, Rst)\n\
+        NO(LatchSr.Q1) COIL(SrOut)\n\
+        NO(LatchRs.Q1) COIL(RsOut)"
+            .parse()?,
+    );
+    let st_body = PouBody::St(
+        "\
+        Counter(CU := Up, CD := Down, PV := 3, R := Rst);\n\
+        Qu := Counter.QU;\n\
+        Qd := Counter.QD;\n\
+        LatchSr(S1 := SetIn, R := Rst);\n\
+        LatchRs(S := SetIn, R1 := Rst);\n\
+        SrOut := LatchSr.Q1;\n\
+        RsOut := LatchRs.Q1;"
+            .into(),
+    );
+    let sequence: [[bool; 4]; 16] = [
+        [true, false, false, false],
+        [true, false, false, true],
+        [false, false, false, false],
+        [false, true, false, false],
+        [false, false, true, false],
+        [true, false, true, true],
+        [false, false, false, false],
+        [true, true, false, false],
+        [false, false, false, true],
+        [true, false, false, false],
+        [false, false, false, false],
+        [true, false, false, true],
+        [false, false, false, false],
+        [true, false, false, false],
+        [false, true, false, false],
+        [false, false, true, true],
+    ];
+    let expected_cv = [1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 2, 0];
+    let run = |body: PouBody| -> Result<(Vec<Vec<Value>>, Vec<Value>)> {
+        let mut project = Project::free("POU FBs", "siemens")?;
+        project.program =
+            "USE(U1, Bundle, I0.0, I0.1, I0.2, I0.3, Q0.0, Q0.1, Q0.2, Q0.3)".parse()?;
+        project.pous = vec![Pou::function_block("Bundle", interface(), body)];
+        let mut sim = Simulation::new(&project)?;
+        sim.mode(Mode::Run)?;
+        let cv = sim.variable("U1.Counter.CV")?;
+        let mut outputs = Vec::new();
+        let mut cvs = Vec::new();
+        for [up, down, reset, set] in sequence {
+            for (index, value) in [up, down, reset, set].into_iter().enumerate() {
+                sim.plc
+                    .memory
+                    .set_input(Address::new(Area::Input, index), Value::Bool(value))?;
+            }
+            sim.tick(false)?;
+            let row = (0..4)
+                .map(|index| sim.plc.memory.read(Address::new(Area::Output, index)))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            outputs.push(row);
+            cvs.push(sim.observe(&cv)?);
+        }
+        Ok((outputs, cvs))
+    };
+    let (ladder_outputs, ladder_cvs) = run(ladder_body)?;
+    let (st_outputs, st_cvs) = run(st_body)?;
+    assert_eq!(ladder_outputs, st_outputs);
+    assert_eq!(ladder_cvs, st_cvs);
+    for (scan, &cv) in expected_cv.iter().enumerate() {
+        assert_eq!(st_cvs[scan], Value::Int(cv), "CV divergiu no scan {scan}");
+    }
+    for index in 0..4 {
+        assert!(
+            st_outputs.iter().any(|row| row[index] == Value::Bool(true)),
+            "saída {index} nunca ligou"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn st_pou_body_runs_with_instance_db_initial_and_reset_temps() -> Result {
     let interface = PouInterface {
         inputs: vec![PouVar::new("IN", PouType::Bool)],

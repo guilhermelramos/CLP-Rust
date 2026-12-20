@@ -528,7 +528,7 @@ impl PouCompiler {
         if ty.is_counter() {
             return self.alloc_counter();
         }
-        if ty.is_edge() {
+        if ty.is_edge() || ty.is_latch() {
             return self.alloc_hidden(Area::Marker);
         }
         Err(Error::Invalid(format!(
@@ -593,7 +593,7 @@ impl PouCompiler {
         let siemens_alias = self.profile.syntax == clp_profiles::Syntax::Siemens;
         for (section, var) in pou.interface.iter() {
             match &var.ty {
-                ty if ty.is_scalar() || ty.is_edge() => {
+                ty if ty.is_scalar() || ty.is_edge() || ty.is_latch() => {
                     let address = self
                         .alloc_for_type(ty)
                         .map_err(|error| format!("Instância {key}: {error}"))?;
@@ -611,7 +611,7 @@ impl PouCompiler {
                     if section == PouSection::Temp {
                         resets.extend(reset_entries(var, address, initial));
                     } else {
-                        let (field_byte, field_bit) = if ty.is_edge() {
+                        let (field_byte, field_bit) = if ty.is_edge() || ty.is_latch() {
                             next_offset(DataType::Bool, &mut byte, &mut bit)
                         } else {
                             let kind = ty.data_type().unwrap_or(DataType::Bool);
@@ -740,7 +740,7 @@ impl PouCompiler {
         let mut resets = Vec::new();
         for (section, var) in pou.interface.iter() {
             match &var.ty {
-                ty if ty.is_scalar() || ty.is_edge() => {
+                ty if ty.is_scalar() || ty.is_edge() || ty.is_latch() => {
                     let address = self
                         .alloc_for_type(ty)
                         .map_err(|error| format!("Chamada {callee}: {error}"))?;
@@ -1318,6 +1318,8 @@ fn binding_tokens(bindings: &PouBindings) -> BTreeMap<String, Address> {
                 tokens.insert(format!("{base}.QD"), Address::new(Area::CounterDown, index));
             } else if bound.ty.is_edge() {
                 tokens.insert(format!("{base}.Q"), bound.address);
+            } else if bound.ty.is_latch() {
+                tokens.insert(format!("{base}.Q1"), bound.address);
             }
         }
     }
