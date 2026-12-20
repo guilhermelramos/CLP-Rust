@@ -1,3 +1,5 @@
+mod device;
+mod enip;
 mod modbus;
 #[cfg(feature = "mqtt")]
 mod telemetry;
@@ -63,6 +65,16 @@ fn main() -> Result<()> {
         } => {
             let project = clp_scenario::Project::load(scenario)?;
             modbus::serve(&project, (bind, port).into(), write, play)
+        }
+        Command::Enip {
+            scenario,
+            bind,
+            port,
+            write,
+            play,
+        } => {
+            let project = clp_scenario::Project::load(scenario)?;
+            enip::serve(&project, (bind, port).into(), write, play)
         }
         Command::Telemetry {
             scenario,

@@ -4,14 +4,14 @@ mod map;
 #[cfg(test)]
 mod tests;
 
+use crate::device::Device;
 use anyhow::{Context, Result};
-use clp_core::Mode;
-use clp_scenario::{Event, Project, Simulation};
+use clp_scenario::Project;
 use std::{
     collections::VecDeque,
     future::{Ready, ready},
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 use tokio::{net::TcpListener, time::MissedTickBehavior};
@@ -19,40 +19,6 @@ use tokio_modbus::{
     ExceptionCode, Request, Response,
     server::{Service, tcp::Server},
 };
-
-struct Device {
-    sim: Mutex<Simulation>,
-    writable: bool,
-}
-
-impl Device {
-    fn new(project: &Project, writable: bool) -> Result<Self> {
-        let mut sim = Simulation::new(project)?;
-        for warning in &sim.warnings {
-            eprintln!("Aviso: {warning}");
-        }
-        sim.mode(Mode::Run)?;
-        Ok(Self {
-            sim: Mutex::new(sim),
-            writable,
-        })
-    }
-
-    fn tick(&self, events: &mut VecDeque<Event>) -> Result<()> {
-        let mut sim = self
-            .sim
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Simulação indisponível"))?;
-        while let Some(event) = events.front()
-            && event.at_ms <= sim.next_scan_ms
-        {
-            sim.scheduled_event(event)?;
-            events.pop_front();
-        }
-        sim.tick(false)?;
-        Ok(())
-    }
-}
 
 impl Service for Device {
     type Request = Request<'static>;
