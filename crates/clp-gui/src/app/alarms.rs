@@ -1,6 +1,6 @@
 //! Alarm panel, acknowledgment controls and alarm-list editor.
 use super::*;
-use clp_scenario::{AlarmConfig, AlarmEvent, AlarmEventKind, AlarmPriority};
+use clp_scenario::{AlarmConfig, AlarmEventKind, AlarmPriority, AlarmRow};
 
 fn priority_color(p: Palette, priority: AlarmPriority) -> Color32 {
     match priority {
@@ -11,14 +11,29 @@ fn priority_color(p: Palette, priority: AlarmPriority) -> Color32 {
     }
 }
 
-fn alarm_time(event: &AlarmEvent) -> String {
-    let ms = event.clock.now_ms;
+fn alarm_time(ms: u64) -> String {
     format!(
         "{:02}:{:02}.{:03}",
         ms / 60_000,
         (ms / 1_000) % 60,
         ms % 1_000
     )
+}
+
+/// Virtual-clock instants of the last activation and acknowledgment. Every
+/// alarm keeps the same summary in the panel, so the times stay readable
+/// without hovering (touch screens have no hover).
+fn occurrence_time(row: &AlarmRow) -> String {
+    match (row.activated_at_ms, row.acknowledged_at_ms) {
+        (Some(at), Some(ack)) => format!(
+            "Ativado em {} · reconhecido em {}",
+            alarm_time(at),
+            alarm_time(ack)
+        ),
+        (Some(at), None) => format!("Ativado em {}", alarm_time(at)),
+        (None, Some(ack)) => format!("Reconhecido em {}", alarm_time(ack)),
+        (None, None) => "Sem ocorrência".to_owned(),
+    }
 }
 
 fn event_color(p: Palette, kind: AlarmEventKind) -> Color32 {
@@ -35,6 +50,7 @@ impl Workbench {
         let p = palette(ui);
         let mut ack_one: Option<String> = None;
         let mut ack_all = false;
+        let mut clear_history = false;
         let mut open_editor = false;
         ui.horizontal_wrapped(|ui| {
             ui.label(label("Alarmes", 15.0, p.ink));
@@ -80,120 +96,120 @@ impl Workbench {
             }
         });
         ui.separator();
-        if snapshot.rows.is_empty() {
-            ui.label(
-                RichText::new(
-                    "Nenhum alarme configurado. Use Configurar alarmes… para cadastrar a lista de alarmes do projeto.",
-                )
-                .size(12.5)
-                .color(p.sub),
-            );
-        } else {
-            ScrollArea::vertical()
-                .id_salt("alarms-list")
-                .max_height((ui.available_height() * 0.45).max(44.0))
-                .show(ui, |ui| {
-                    egui::Grid::new("alarms-grid")
-                        .num_columns(5)
-                        .striped(true)
-                        .min_col_width(62.0)
-                        .show(ui, |ui| {
-                            for row in &snapshot.rows {
-                                let priority =
-                                    ui.label(label(row.priority.label(), 12.0, priority_color(p, row.priority)));
-                                priority.on_hover_text("Prioridade do alarme");
-                                let name = ui.label(label(
+        ScrollArea::vertical()
+            .id_salt("alarms-body")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if snapshot.rows.is_empty() {
+                    ui.label(
+                        RichText::new(
+                            "Nenhum alarme configurado. Use Configurar alarmes… para cadastrar a lista de alarmes do projeto.",
+                        )
+                        .size(12.5)
+                        .color(p.sub),
+                    );
+                } else {
+                    for row in &snapshot.rows {
+                        ui.push_id(row.name.as_str(), |ui| {
+                            let state_color = match (row.active, row.unacknowledged) {
+                                (true, true) => p.red,
+                                (false, true) => p.amber,
+                                (true, false) => p.blue,
+                                (false, false) => p.sub,
+                            };
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.label(label(
+                                    row.priority.label(),
+                                    12.0,
+                                    priority_color(p, row.priority),
+                                ))
+                                .on_hover_text("Prioridade do alarme");
+                                ui.label(label(
                                     format!("{} — {}", row.name, row.message),
                                     12.5,
                                     p.ink,
-                                ));
-                                name.on_hover_text(format!(
+                                ))
+                                .on_hover_text(format!(
                                     "Nome: {}\nMensagem: {}",
                                     row.name, row.message
                                 ));
-                                let state_color = match (row.active, row.unacknowledged) {
-                                    (true, true) => p.red,
-                                    (false, true) => p.amber,
-                                    (true, false) => p.blue,
-                                    (false, false) => p.sub,
-                                };
-                                let state = ui.label(label(row.state_label(), 12.0, state_color));
-                                let time = match (row.activated_at_ms, row.acknowledged_at_ms) {
-                                    (Some(at), Some(ack)) => {
-                                        format!(
-                                            "Ativado em {at} ms · reconhecido em {ack} ms"
-                                        )
-                                    }
-                                    (Some(at), None) => format!("Ativado em {at} ms"),
-                                    (None, Some(ack)) => format!("Reconhecido em {ack} ms"),
-                                    (None, None) => "Sem ocorrência".to_owned(),
-                                };
-                                state.on_hover_text(time);
-                                let tag = ui.label(label(row.tag.as_str(), 12.0, p.sub));
-                                tag.on_hover_text("Tag booleana que aciona o alarme");
-                                if row.unacknowledged {
-                                    if ui
+                                ui.label(label(row.state_label(), 12.0, state_color))
+                                    .on_hover_text("Estado do alarme");
+                                ui.label(label(
+                                    format!("Tag {} · {}", row.tag, occurrence_time(row)),
+                                    11.5,
+                                    p.sub,
+                                ))
+                                .on_hover_text(
+                                    "Tag booleana e tempos de ativação/reconhecimento no relógio virtual",
+                                );
+                                if row.unacknowledged
+                                    && ui
                                         .button("Reconhecer")
                                         .on_hover_text(format!(
                                             "Reconhece o alarme '{}'; enquanto a condição existir ele fica ativo",
                                             row.name
                                         ))
                                         .clicked()
-                                    {
-                                        ack_one = Some(row.name.clone());
-                                    }
-                                } else {
-                                    ui.label("");
+                                {
+                                    ack_one = Some(row.name.clone());
                                 }
-                                ui.end_row();
-                            }
+                            });
+                            ui.add_space(2.0);
                         });
-                });
-        }
-        ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            ui.label(label("Histórico", 13.0, p.ink));
-            ui.label(label(
-                format!(
-                    "{} evento(s) · limite {}",
-                    snapshot.history.len(),
-                    snapshot.history_capacity
-                ),
-                12.0,
-                p.sub,
-            ));
-            if snapshot.history.is_empty() {
-                ui.label(
-                    RichText::new("Sem eventos de alarme nesta sessão.")
-                        .size(12.0)
-                        .color(p.sub),
-                );
-            }
-        });
-        if !snapshot.history.is_empty() {
-            ScrollArea::vertical()
-                .id_salt("alarms-history")
-                .max_height(ui.available_height().max(20.0))
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    for event in snapshot.history.iter().rev() {
-                        let text = format!(
-                            "[{}] {} · {} — {}: {}",
-                            alarm_time(event),
-                            event.kind.label(),
-                            event.priority.label(),
-                            event.alarm,
-                            event.message
+                    }
+                }
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(label("Histórico", 13.0, p.ink));
+                    ui.label(label(
+                        format!(
+                            "{} evento(s) · limite {}",
+                            snapshot.history.len(),
+                            snapshot.history_capacity
+                        ),
+                        12.0,
+                        p.sub,
+                    ));
+                    if ui
+                        .add_enabled(
+                            !snapshot.history.is_empty(),
+                            egui::Button::new("Limpar histórico"),
+                        )
+                        .on_hover_text(
+                            "Apaga o histórico de eventos; os estados dos alarmes não mudam",
+                        )
+                        .on_disabled_hover_text("Nenhum evento de alarme para limpar")
+                        .clicked()
+                    {
+                        clear_history = true;
+                    }
+                    if snapshot.history.is_empty() {
+                        ui.label(
+                            RichText::new("Sem eventos de alarme nesta sessão.")
+                                .size(12.0)
+                                .color(p.sub),
                         );
-                        ui.label(label(text, 12.0, event_color(p, event.kind)))
-                            .on_hover_text(format!(
-                                "{} · scan {}",
-                                event.description(),
-                                event.clock.scans
-                            ));
                     }
                 });
-        }
+                for event in snapshot.history.iter().rev() {
+                    let text = format!(
+                        "[{}] {} · {} — {}: {}",
+                        alarm_time(event.clock.now_ms),
+                        event.kind.label(),
+                        event.priority.label(),
+                        event.alarm,
+                        event.message
+                    );
+                    ui.label(label(text, 12.0, event_color(p, event.kind)))
+                        .on_hover_text(format!(
+                            "{} · scan {}",
+                            event.description(),
+                            event.clock.scans
+                        ));
+                }
+            });
         if open_editor {
             self.open_alarms_editor();
         }
@@ -210,6 +226,10 @@ impl Workbench {
                 Err(error) => self.log(error.to_string(), true),
             }
         }
+        if clear_history {
+            self.sim.clear_alarm_history();
+            self.log("Histórico de alarmes limpo", false);
+        }
     }
 
     pub(super) fn open_alarms_editor(&mut self) {
@@ -217,17 +237,25 @@ impl Workbench {
             return;
         }
         self.alarms_edit = self.editor.project.alarms.clone();
+        self.alarms_edit_error = None;
         self.alarms_edit_open = true;
     }
 
     pub(super) fn apply_alarms_edit(&mut self) {
         let mut next = self.editor.project.clone();
         next.alarms = self.alarms_edit.clone();
-        let result = Simulation::new(&next).map(|_| next);
-        if let Some(project) = self.record_result(result) {
-            self.editor.change(|p, _| *p = project);
-            self.alarms_edit_open = false;
-            self.log("Lista de alarmes atualizada", false);
+        match Simulation::new(&next) {
+            Ok(_) => {
+                self.alarms_edit_error = None;
+                self.editor.change(|p, _| *p = next);
+                self.alarms_edit_open = false;
+                self.log("Lista de alarmes atualizada", false);
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.alarms_edit_error = Some(message.clone());
+                self.log(message, true);
+            }
         }
     }
 
@@ -237,12 +265,14 @@ impl Workbench {
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.alarms_edit_open = false;
+            self.alarms_edit_error = None;
             return;
         }
         let mut open = true;
         let screen = ctx.content_rect();
         let width = (screen.width() - 32.0).clamp(380.0, 680.0);
         let rows_height = (screen.height() - 220.0).clamp(120.0, 420.0);
+        let edit_error = self.alarms_edit_error.clone();
         let mut remove: Option<usize> = None;
         let mut apply = false;
         egui::Window::new("Lista de alarmes")
@@ -322,6 +352,10 @@ impl Workbench {
                     edit.remove(index);
                 }
                 ui.add_space(4.0);
+                if let Some(error) = &edit_error {
+                    ui.label(RichText::new(error).size(12.5).color(p.red));
+                    ui.add_space(4.0);
+                }
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .button("Adicionar alarme")
@@ -350,6 +384,7 @@ impl Workbench {
         }
         if !open {
             self.alarms_edit_open = false;
+            self.alarms_edit_error = None;
         }
     }
 }

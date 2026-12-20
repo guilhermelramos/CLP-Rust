@@ -6034,6 +6034,8 @@ fn alarms_panel_acknowledges_and_edits_alarm_list() -> TestResult {
         "Prioridade máxima: Alta",
         "Ativo",
         "Reconhecer",
+        "Ativado em ",
+        "Tag FALHA",
         "Ativado · Alta — Sobrecarga: Motor em sobrecarga",
     ] {
         assert!(has_text(&shapes, needle), "missing {needle}");
@@ -6044,6 +6046,7 @@ fn alarms_panel_acknowledges_and_edits_alarm_list() -> TestResult {
     for needle in [
         "1 ativo(s) · 0 não reconhecido(s)",
         "Ativo · reconhecido",
+        "reconhecido em ",
         "Reconhecido · Alta — Sobrecarga: Motor em sobrecarga",
     ] {
         assert!(has_text(&shapes, needle), "missing {needle}");
@@ -6081,12 +6084,35 @@ fn alarms_panel_acknowledges_and_edits_alarm_list() -> TestResult {
         priority: AlarmPriority::Critical,
         tag: "FALHA".into(),
     };
+
+    // A rejected list keeps the editor open and shows the validation error in the window.
+    app.alarms_edit[1].tag = "NAO_EXISTE".into();
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let pos = text_center(&shapes, "Aplicar lista").ok_or("missing apply button")?;
+    click_at(&mut app, &ctx, pos);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(app.alarms_edit_open);
+    assert_eq!(app.editor.project.alarms.len(), 1);
+    assert!(app.alarms_edit_error.is_some());
+    assert!(
+        has_text(&shapes, "inválida"),
+        "missing inline validation error"
+    );
+    assert!(
+        app.logs
+            .iter()
+            .any(|entry| entry.warning && entry.text.contains("inválida")),
+        "validation error should be logged"
+    );
+
+    app.alarms_edit[1].tag = "FALHA".into();
     let shapes = frame(&mut app, &ctx, vec![]);
     let pos = text_center(&shapes, "Aplicar lista").ok_or("missing apply button")?;
     click_at(&mut app, &ctx, pos);
     assert_eq!(app.editor.project.alarms.len(), 2);
     assert_eq!(app.editor.project.alarms[1].name, "Porta");
     assert!(!app.alarms_edit_open);
+    assert!(app.alarms_edit_error.is_none());
     assert!(
         app.logs
             .iter()
@@ -6099,6 +6125,104 @@ fn alarms_panel_acknowledges_and_edits_alarm_list() -> TestResult {
     let shapes = frame(&mut app, &ctx, vec![]);
     assert!(has_text(&shapes, "Porta"));
     assert_eq!(app.sim.alarms().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn alarms_panel_acknowledges_all_clears_history_and_closes_editor_on_download() -> TestResult {
+    let mut project = Project::free("Alarmes em lote", "siemens")?;
+    project.tags.insert("FALHA".into(), "M20.0".into());
+    project.tags.insert("PORTA".into(), "M20.1".into());
+    for (name, message, priority, tag) in [
+        (
+            "Sobrecarga",
+            "Motor em sobrecarga",
+            AlarmPriority::High,
+            "FALHA",
+        ),
+        (
+            "Porta aberta",
+            "Proteção da porta",
+            AlarmPriority::Critical,
+            "PORTA",
+        ),
+    ] {
+        project.alarms.push(AlarmConfig {
+            name: name.into(),
+            message: message.into(),
+            priority,
+            tag: tag.into(),
+        });
+    }
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.reveal(Pane::Alarms);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Configurar alarmes…"));
+    assert!(has_text(&shapes, "Sem eventos de alarme nesta sessão."));
+
+    let first = app.sim.profile.address("M20.0")?;
+    let second = app.sim.profile.address("M20.1")?;
+    app.sim.mode(Mode::Run)?;
+    app.sim.plc.memory.write(first, Value::Bool(true))?;
+    app.sim.plc.memory.write(second, Value::Bool(true))?;
+    app.sim.tick(false)?;
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for needle in [
+        "2 ativo(s) · 2 não reconhecido(s)",
+        "Prioridade máxima: Crítica",
+        "Ativado em ",
+    ] {
+        assert!(has_text(&shapes, needle), "missing {needle}");
+    }
+    let pos = text_center(&shapes, "Reconhecer todos").ok_or("missing acknowledge all button")?;
+    click_at(&mut app, &ctx, pos);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for needle in [
+        "2 ativo(s) · 0 não reconhecido(s)",
+        "Ativo · reconhecido",
+        "reconhecido em ",
+    ] {
+        assert!(has_text(&shapes, needle), "missing {needle}");
+    }
+    assert!(
+        app.logs
+            .iter()
+            .any(|entry| entry.text.contains("2 alarme(s) reconhecido(s)"))
+    );
+    assert_eq!(app.sim.alarm_snapshot().rows.len(), 2);
+    assert_eq!(app.sim.alarm_snapshot().history.len(), 4);
+
+    // Clearing the history keeps the alarm states and empties only the event list.
+    let pos = text_center(&shapes, "Limpar histórico").ok_or("missing clear history button")?;
+    click_at(&mut app, &ctx, pos);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.sim.alarm_snapshot().history.len(), 0);
+    assert_eq!(app.sim.alarm_snapshot().active_count(), 2);
+    assert!(has_text(&shapes, "0 evento(s)"));
+    assert!(has_text(&shapes, "Sem eventos de alarme nesta sessão."));
+    assert!(
+        app.logs
+            .iter()
+            .any(|entry| entry.text.contains("Histórico de alarmes limpo"))
+    );
+
+    // Downloading the project closes the alarm-list editor and discards unsaved edits.
+    let pos = text_center(&shapes, "Configurar alarmes…").ok_or("missing configure button")?;
+    click_at(&mut app, &ctx, pos);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Lista de alarmes"));
+    app.alarms_edit.clear();
+    app.sim.mode(Mode::Stop)?;
+    app.download_to_plc();
+    assert!(!app.alarms_edit_open);
+    assert!(app.alarms_edit_error.is_none());
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(!has_text(&shapes, "Lista de alarmes"));
     Ok(())
 }
 

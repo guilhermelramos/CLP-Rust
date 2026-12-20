@@ -378,13 +378,13 @@ id = "painel_alarmes"
 name = "Painel Alarmes"
 category = "Exibir"
 summary = "Lista os alarmes do projeto com prioridade, estado, reconhecimento e histórico."
-description = "O painel Alarmes mostra cada objeto de alarme configurado no projeto com prioridade, nome, mensagem, tag booleana e estado (Normal, Ativo, Ativo reconhecido ou Pendente normalizado). O botão Reconhecer reconhece um alarme sem apagá-lo enquanto a condição existir; Reconhecer todos reconhece os pendentes de uma vez. O histórico registra Ativado, Reconhecido e Normalizado com o tempo virtual e fica limitado a 256 eventos. Configurar alarmes… abre a lista editável de nome, mensagem, tag e prioridade. O painel nasce oculto e pode ser aberto por Depurar > Alarmes, Exibir > Painéis ou Ctrl+K."
+description = "O painel Alarmes mostra cada objeto de alarme configurado no projeto em linhas que se ajustam à largura, com prioridade, nome, mensagem, tag booleana, estado (Normal, Ativo, Ativo reconhecido ou Pendente normalizado) e os tempos de ativação e reconhecimento no relógio virtual. O botão Reconhecer reconhece um alarme sem apagá-lo enquanto a condição existir; Reconhecer todos reconhece os pendentes de uma vez. O histórico reverso registra Ativado, Reconhecido e Normalizado com o tempo virtual, fica limitado a 256 eventos e pode ser esvaziado em Limpar histórico sem mudar o estado dos alarmes. Configurar alarmes… abre a lista editável de nome, mensagem, tag e prioridade; erros de validação aparecem na própria janela e nada é aplicado. O painel nasce oculto e pode ser aberto por Depurar > Alarmes, Exibir > Painéis ou Ctrl+K."
 inputs = [
   { name = "Condição", kind = "Tag booleana", description = "Cada alarme liga quando a tag booleana escolhida fica verdadeira após um scan." },
-  { name = "Acionar", kind = "Ação", description = "Abra Depurar > Alarmes ou procure Alarmes em Ctrl+K; use Reconhecer, Reconhecer todos e Configurar alarmes…" },
+  { name = "Acionar", kind = "Ação", description = "Abra Depurar > Alarmes ou procure Alarmes em Ctrl+K; use Reconhecer, Reconhecer todos, Limpar histórico e Configurar alarmes…" },
 ]
 outputs = [
-  { name = "Estado", kind = "Lista", description = "Cada alarme mostra prioridade, mensagem, estado, tag, tempos de ativação e reconhecimento." },
+  { name = "Estado", kind = "Lista", description = "Cada alarme mostra prioridade, nome, mensagem, estado, tag e tempos de ativação e reconhecimento." },
   { name = "Histórico", kind = "Log", description = "Ativado, Reconhecido e Normalizado ficam no histórico com o tempo virtual, além dos diagnósticos da CPU." },
 ]
 parameters = [
