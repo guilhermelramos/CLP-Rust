@@ -10,6 +10,31 @@ pub struct Cli {
 }
 
 /// Experiment used by the PID tuning assistant.
+/// Output format of the project report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum ReportFormat {
+    #[value(name = "md", alias = "markdown")]
+    Md,
+    #[value(name = "csv")]
+    Csv,
+}
+
+impl ReportFormat {
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Md => "md",
+            Self::Csv => "csv",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Md => "Markdown",
+            Self::Csv => "CSV",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum PidMethod {
     #[value(name = "degrau", alias = "step")]
@@ -117,6 +142,22 @@ CLPSIM_MQTT_USER e CLPSIM_MQTT_PASSWORD. Esta versão não usa TLS: a senha só 
         every: u64,
         #[arg(long, help = "Reproduz os eventos programados uma vez.")]
         play: bool,
+    },
+    #[command(
+        about = "Gera um relatório do projeto em Markdown ou CSV com tags, E/S, hardware, alarmes, receitas e referência cruzada."
+    )]
+    Report {
+        #[arg(help = "Projeto .clpsim ou .ron.")]
+        project: PathBuf,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = ReportFormat::Md,
+            help = "Formato de saída: md (Markdown) ou csv."
+        )]
+        format: ReportFormat,
+        #[arg(short, long, help = "Arquivo de saída. Sem ele, escreve na tela.")]
+        output: Option<PathBuf>,
     },
     #[command(about = "Exporta um cenário, projeto ou programa Ladder em PLCopen XML.")]
     Export {

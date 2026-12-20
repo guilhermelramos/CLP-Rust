@@ -12,6 +12,7 @@ clap.workspace = true
 clp-core.workspace = true
 clp-profiles.workspace = true
 clp-ladder.workspace = true
+clp-plant.workspace = true
 anyhow.workspace = true
 clp-scenario.workspace = true
 tokio = { version = "1", features = ["rt", "net", "macros", "time", "signal", "io-util"] }

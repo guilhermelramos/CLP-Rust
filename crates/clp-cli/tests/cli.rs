@@ -1,4 +1,4 @@
-use clp_scenario::{AnalogRange, LESSONS, Project, Recipe};
+use clp_scenario::{AnalogRange, LESSONS, Project, Recipe, TagMeta};
 use std::{error::Error, fs, path::Path, process::Command};
 
 type Result = std::result::Result<(), Box<dyn Error>>;
@@ -400,6 +400,92 @@ fn recipe_lists_and_applies_values_in_clpsim() -> Result {
         "{stderr}"
     );
     assert_eq!(Project::load(&path)?, saved);
+    Ok(())
+}
+
+#[test]
+fn report_prints_markdown_or_csv_and_writes_output_without_touching_project() -> Result {
+    let tmp = tempfile::tempdir()?;
+    let mut project = Project::free("Bancada CLI", "siemens")?;
+    project.tags.insert("START".into(), "I0.0".into());
+    project.tags.insert("LAMP".into(), "Q0.0".into());
+    project.tag_meta.insert(
+        "LAMP".into(),
+        TagMeta {
+            initial: Some("0".into()),
+            comment: "Lâmpada, \"saída\"".into(),
+        },
+    );
+    project.program = "NO(START) COIL(LAMP)".parse()?;
+    let path = tmp.path().join("relatorio.clpsim");
+    project.save(&path)?;
+    let before = fs::read(&path)?;
+
+    let md = cli().arg("report").arg(&path).output()?;
+    assert!(md.status.success(), "{md:?}");
+    let stdout = String::from_utf8(md.stdout)?;
+    assert!(
+        stdout.starts_with("# Relatório do projeto: Bancada CLI\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("| LAMP | BOOL | Q0.0 | 0 | Lâmpada, \"saída\" |"));
+    assert!(stdout.contains("| START | I0.0 | 1 | — |"));
+    assert!(stdout.contains("Sem rack configurado"));
+    assert!(!stdout.contains('\r'));
+
+    let csv = cli()
+        .arg("report")
+        .arg(&path)
+        .args(["--format", "csv"])
+        .output()?;
+    assert!(csv.status.success(), "{csv:?}");
+    let csv_text = String::from_utf8(csv.stdout)?;
+    assert!(csv_text.starts_with("[projeto]\ncampo,valor\nnome,Bancada CLI\n"));
+    assert!(csv_text.contains("\nLAMP,BOOL,Q0.0,0,\"Lâmpada, \"\"saída\"\"\"\n"));
+    assert!(csv_text.contains("[referencia_cruzada]\ntag,endereco,leituras,escritas\n"));
+    assert!(!csv_text.contains('\r'));
+
+    let out_md = tmp.path().join("relatorio.md");
+    let written = cli()
+        .arg("report")
+        .arg(&path)
+        .arg("-o")
+        .arg(&out_md)
+        .output()?;
+    assert!(written.status.success(), "{written:?}");
+    assert_eq!(fs::read_to_string(&out_md)?, stdout);
+    assert!(String::from_utf8(written.stdout)?.contains("Markdown"));
+
+    let out_csv = tmp.path().join("relatorio.csv");
+    let written = cli()
+        .arg("report")
+        .arg(&path)
+        .args(["--format", "csv", "-o"])
+        .arg(&out_csv)
+        .output()?;
+    assert!(written.status.success(), "{written:?}");
+    assert_eq!(fs::read_to_string(&out_csv)?, csv_text);
+    assert!(String::from_utf8(written.stdout)?.contains("CSV"));
+
+    let refused = cli()
+        .arg("report")
+        .arg(&path)
+        .args(["--format", "csv", "-o"])
+        .arg(&path)
+        .output()?;
+    assert!(!refused.status.success());
+    assert_eq!(fs::read(&path)?, before);
+
+    let help = cli().args(["report", "--help"]).output()?;
+    assert!(help.status.success());
+    let help_text = String::from_utf8(help.stdout)?;
+    assert!(
+        help_text.contains("--format")
+            && help_text.contains("md")
+            && help_text.contains("csv")
+            && help_text.contains("-o, --output"),
+        "{help_text}"
+    );
     Ok(())
 }
 

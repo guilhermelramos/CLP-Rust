@@ -450,6 +450,7 @@ dependencies = [
  "clap",
  "clp-core",
  "clp-ladder",
+ "clp-plant",
  "clp-profiles",
  "clp-scenario",
  "rumqttc",

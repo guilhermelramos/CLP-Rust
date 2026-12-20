@@ -25,7 +25,7 @@ use super::{
 };
 use crate::device::Device;
 use anyhow::{Context, Result, anyhow, bail};
-use clp_core::{ProcessImage, Value};
+use clp_core::{Address, Area, ProcessImage, Value};
 use clp_scenario::{LESSONS, Project, Scenario, Variable};
 use std::{collections::VecDeque, net::SocketAddr, path::Path, sync::Arc, time::Duration};
 use tokio::{
@@ -2930,6 +2930,69 @@ async fn oversized_responses_fail_without_closing_the_connection() -> Result<()>
     .await?;
     assert_eq!(page.status, STATUS_GOOD);
     assert!(page.continuation.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn oversized_browse_next_keeps_continuation_points_until_response_fits() -> Result<()> {
+    let mut project = test_project()?;
+    for index in 0..140 {
+        project.tags.insert(
+            format!("TAG_LONGA_PARA_BROWSE_{index:03}"),
+            project.profile.format(Address::new(Area::Marker, index)),
+        );
+    }
+    let (address, _device) = start_server(&project, false, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+    let max_references = u32::try_from(protocol::MAX_BROWSE_REFERENCES)?;
+    let mut points = Vec::new();
+    for _ in 0..protocol::MAX_CONTINUATIONS_PER_SESSION {
+        let page = browse(
+            &mut client,
+            &token,
+            &map::CLPSIM_FOLDER,
+            0,
+            &standard(33),
+            true,
+            0,
+            63,
+            max_references,
+        )
+        .await?;
+        assert_eq!(page.status, STATUS_GOOD);
+        assert_eq!(page.references.len(), protocol::MAX_BROWSE_REFERENCES);
+        points.push(
+            page.continuation
+                .ok_or_else(|| anyhow!("continuation point missing"))?,
+        );
+    }
+
+    // 16 points times 64 long references exceed the 64 KiB response ceiling.
+    // The failed BrowseNext must neither consume nor replace any of the points.
+    let count = i32::try_from(points.len())?;
+    for handle in [29, 30] {
+        let chunk = client
+            .send_message(protocol::SERVICE_BROWSE_NEXT_REQUEST, |writer| {
+                request_header(writer, &token, handle);
+                writer.bool(false);
+                writer.i32(count);
+                for point in &points {
+                    writer.byte_string(point);
+                }
+            })
+            .await?;
+        let decoded = decode_msg(&chunk)?;
+        assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+        assert_eq!(decoded.status, STATUS_BAD_RESPONSE_TOO_LARGE);
+        assert_eq!(decoded.request_handle, handle);
+    }
+
+    // A smaller BrowseNext still finds the original point and advances it.
+    let page = browse_next(&mut client, &token, false, &[Some(points[1].as_slice())]).await?;
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].status, STATUS_GOOD);
+    assert_eq!(page[0].references.len(), protocol::MAX_BROWSE_REFERENCES);
+    assert!(page[0].continuation.is_some());
     Ok(())
 }
 
