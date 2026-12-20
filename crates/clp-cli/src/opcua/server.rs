@@ -34,7 +34,7 @@ use super::protocol::{
 };
 use crate::device::Device;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     sync::{
         Arc, Mutex, MutexGuard,
@@ -1056,6 +1056,9 @@ fn handle_browse_next(
     reader.finish()?;
     let mut outcomes = Vec::with_capacity(count);
     let mut pending = Vec::new();
+    // Points are only consumed or released when the whole response fits, so a
+    // BrowseNext refused with BadResponseTooLarge can be retried unchanged.
+    let mut consumed: BTreeSet<Vec<u8>> = BTreeSet::new();
     for point in points {
         let Some(key) = point else {
             outcomes.push(BrowseOutcome::failed(
@@ -1064,60 +1067,47 @@ fn handle_browse_next(
             ));
             continue;
         };
-        if release {
-            if session.continuations.remove(&key).is_some() {
-                outcomes.push(BrowseOutcome {
-                    status: STATUS_GOOD,
-                    continuation: None,
-                    references: Vec::new(),
-                    result_mask: 63,
-                });
-            } else {
-                outcomes.push(BrowseOutcome::failed(
-                    STATUS_BAD_CONTINUATION_POINT_INVALID,
-                    63,
-                ));
-            }
-            continue;
-        }
-        let Some(continuation) = session.continuations.remove(&key) else {
+        if consumed.contains(&key) || !session.continuations.contains_key(&key) {
             outcomes.push(BrowseOutcome::failed(
                 STATUS_BAD_CONTINUATION_POINT_INVALID,
                 63,
             ));
             continue;
-        };
-        if continuation.references.len() > continuation.max {
-            let first = continuation
-                .references
-                .iter()
-                .take(continuation.max)
-                .cloned()
-                .collect::<Vec<_>>();
-            let rest = continuation
-                .references
-                .into_iter()
-                .skip(continuation.max)
-                .collect::<Vec<_>>();
-            let next_key = allocate_continuation(
-                session,
-                &mut pending,
-                rest,
+        }
+        consumed.insert(key.clone());
+        if release {
+            outcomes.push(BrowseOutcome {
+                status: STATUS_GOOD,
+                continuation: None,
+                references: Vec::new(),
+                result_mask: 63,
+            });
+            continue;
+        }
+        let (references, max, result_mask) = {
+            let continuation = &session.continuations[&key];
+            (
+                continuation.references.clone(),
                 continuation.max,
                 continuation.result_mask,
-            );
+            )
+        };
+        if references.len() > max {
+            let first = references.iter().take(max).cloned().collect::<Vec<_>>();
+            let rest = references.into_iter().skip(max).collect::<Vec<_>>();
+            let next_key = allocate_continuation(session, &mut pending, rest, max, result_mask);
             outcomes.push(BrowseOutcome {
                 status: STATUS_GOOD,
                 continuation: Some(next_key),
                 references: first,
-                result_mask: continuation.result_mask,
+                result_mask,
             });
         } else {
             outcomes.push(BrowseOutcome {
                 status: STATUS_GOOD,
                 continuation: None,
-                references: continuation.references,
-                result_mask: continuation.result_mask,
+                references,
+                result_mask,
             });
         }
     }
@@ -1131,7 +1121,14 @@ fn handle_browse_next(
     if SECURE_MESSAGE_HEADER_LEN + body.len() > shared.limits.max_message_size {
         return Err(ServiceError(STATUS_BAD_RESPONSE_TOO_LARGE));
     }
-    commit_continuations(session, pending)?;
+    let remaining = session.continuations.len() - consumed.len();
+    if remaining + pending.len() > protocol::MAX_CONTINUATIONS_PER_SESSION {
+        return Err(ServiceError(STATUS_BAD_NO_CONTINUATION_POINTS));
+    }
+    for key in consumed {
+        session.continuations.remove(&key);
+    }
+    session.continuations.extend(pending);
     Ok((SERVICE_BROWSE_NEXT_RESPONSE, body))
 }
 
