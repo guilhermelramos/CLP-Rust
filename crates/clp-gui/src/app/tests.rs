@@ -5713,7 +5713,10 @@ fn recipe_window_creates_applies_and_removes_recipes() -> TestResult {
     }
 
     click(&mut app, &ctx, "Nova receita")?;
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, "Salvar receita")?;
     let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Informe o nome da receita"));
     let field = |shapes: &[egui::epaint::ClippedShape], hint: &str| {
         shapes.iter().find_map(|item| match &item.shape {
             egui::Shape::Text(text) if text.galley.text().contains(hint) => {
@@ -5738,7 +5741,16 @@ fn recipe_window_creates_applies_and_removes_recipes() -> TestResult {
         app.editor.project.recipe("Lote B")?.parameters["SETPOINT"],
         "60"
     );
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Receita 'Lote B' salva no projeto."));
+    assert!(!has_text(&shapes, "Informe o nome da receita"));
 
+    let previous_setpoint = app
+        .editor
+        .project
+        .tag_meta
+        .get("SETPOINT")
+        .and_then(|tag| tag.initial.clone());
     click(&mut app, &ctx, "Aplicar receita")?;
     let setpoint = app.editor.project.profile.address("MW0")?;
     assert_eq!(app.sim.plc.memory.read(setpoint)?, Value::Int(60));
@@ -5751,6 +5763,18 @@ fn recipe_window_creates_applies_and_removes_recipes() -> TestResult {
             .text
             .contains("Receita 'Lote B' gravada nas tags do CLP")
     }));
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(
+        &shapes,
+        "Receita 'Lote B' gravada nas tags do CLP"
+    ));
+    assert!(has_text(
+        &shapes,
+        &format!(
+            "SETPOINT: {} → 60",
+            previous_setpoint.as_deref().unwrap_or("—")
+        )
+    ));
 
     // In offline mode the recipe changes only the local project initial values.
     app.execute_command(&ctx, palette::CommandAction::ToggleOnline);
@@ -5771,18 +5795,91 @@ fn recipe_window_creates_applies_and_removes_recipes() -> TestResult {
             .text
             .contains("Modo offline: receita aplicada só ao projeto")
     }));
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(
+        &shapes,
+        "Receita 'Lote A' aplicada ao projeto local"
+    ));
+    assert!(has_text(&shapes, "SETPOINT: 60 → 40"));
 
     click(&mut app, &ctx, "Remover")?;
     assert!(app.editor.project.recipe("Lote A").is_err());
     assert!(app.editor.project.recipe("Lote B").is_ok());
     let shapes = frame(&mut app, &ctx, vec![]);
     assert!(has_text(&shapes, "Lote B (1 parâmetro(s))"));
+    assert!(has_text(&shapes, "Receita 'Lote A' removida do projeto."));
     frame(
         &mut app,
         &ctx,
         vec![key_event(Key::Escape, true), key_event(Key::Escape, false)],
     );
     assert!(!app.recipe_window.open);
+    Ok(())
+}
+
+#[test]
+fn recipe_window_scrolls_many_recipes_and_keeps_form_visible() -> TestResult {
+    let mut project = LESSONS
+        .iter()
+        .find(|lesson| lesson.id == "motor")
+        .ok_or("missing motor lesson")?
+        .project()?;
+    project.tags.insert("SETPOINT".into(), "MW0".into());
+    for index in 0..20 {
+        project.upsert_recipe(
+            clp_scenario::Recipe::new(format!("Receita {index:02}"), "motor")
+                .with_description("Lote de produção")
+                .with_parameter("SETPOINT", "40"),
+        )?;
+    }
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.execute_command(&ctx, palette::CommandAction::OpenRecipes);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for needle in [
+        "Receitas de parâmetros",
+        "Receitas salvas",
+        "Receita 00 · Lote de produção (1 parâmetro(s))",
+        "Parâmetros (uma tag por linha: TAG = valor)",
+        "Salvar receita",
+        "Aplicar receita",
+    ] {
+        assert!(has_text(&shapes, needle), "missing {needle}");
+    }
+    assert!(app.recipe_window.open);
+    Ok(())
+}
+
+#[test]
+fn recipe_window_explains_missing_active_scenario() -> TestResult {
+    let mut app = Workbench::from_lesson("motor")?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.editor.project.scenarios.clear();
+    app.execute_command(&ctx, palette::CommandAction::OpenRecipes);
+    assert!(app.recipe_window.open);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for needle in [
+        "Receitas de parâmetros",
+        "Nenhum cenário ativo: abra um projeto com planta para usar receitas.",
+        "Nenhuma receita salva para esta planta. Use Nova receita para criar.",
+        "Salvar receita",
+    ] {
+        assert!(has_text(&shapes, needle), "missing {needle}");
+    }
     Ok(())
 }
 

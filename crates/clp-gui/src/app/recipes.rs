@@ -12,10 +12,11 @@ pub(super) struct RecipeWindow {
     description: String,
     parameters: String,
     error: Option<String>,
+    notice: Option<String>,
 }
 
 impl RecipeWindow {
-    fn show_recipe(&mut self, recipe: &Recipe) {
+    fn load_recipe(&mut self, recipe: &Recipe) {
         self.selected = Some(recipe.name.clone());
         self.new_recipe = false;
         self.name = recipe.name.clone();
@@ -26,7 +27,12 @@ impl RecipeWindow {
             .map(|(tag, value)| format!("{tag} = {value}"))
             .collect::<Vec<_>>()
             .join("\n");
+    }
+
+    fn show_recipe(&mut self, recipe: &Recipe) {
+        self.load_recipe(recipe);
         self.error = None;
+        self.notice = None;
     }
 
     fn clear_for_new(&mut self) {
@@ -36,6 +42,7 @@ impl RecipeWindow {
         self.description.clear();
         self.parameters.clear();
         self.error = None;
+        self.notice = None;
     }
 
     fn clear(&mut self) {
@@ -45,6 +52,7 @@ impl RecipeWindow {
         self.description.clear();
         self.parameters.clear();
         self.error = None;
+        self.notice = None;
     }
 }
 
@@ -100,6 +108,20 @@ fn plant_label(plant: &str) -> String {
         .map_or_else(|| plant.to_owned(), |(_, label)| (*label).to_owned())
 }
 
+fn change_summary(changes: &[RecipeChange]) -> String {
+    if changes.is_empty() {
+        return "nenhum parâmetro alterado".into();
+    }
+    changes
+        .iter()
+        .map(|change| match &change.previous {
+            Some(previous) => format!("{}: {} → {}", change.tag, previous, change.value),
+            None => format!("{}: — → {}", change.tag, change.value),
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 impl Workbench {
     pub(super) fn open_recipes_window(&mut self) {
         if !self.commit_text() {
@@ -107,6 +129,7 @@ impl Workbench {
         }
         self.recipe_window.open = true;
         self.recipe_window.error = None;
+        self.recipe_window.notice = None;
     }
 
     pub(super) fn recipes_window_ui(&mut self, ctx: &egui::Context) {
@@ -122,17 +145,19 @@ impl Workbench {
             .editor
             .project
             .scenario()
-            .map_or_else(|_| String::new(), |scenario| scenario.plant.clone());
-        let recipes: Vec<Recipe> = self
-            .editor
-            .project
-            .recipes_for_plant(&plant)
-            .into_iter()
-            .cloned()
-            .collect();
+            .ok()
+            .map(|scenario| scenario.plant.clone());
+        let recipes: Vec<Recipe> = plant.as_deref().map_or_else(Vec::new, |plant| {
+            self.editor
+                .project
+                .recipes_for_plant(plant)
+                .into_iter()
+                .cloned()
+                .collect()
+        });
         if !win.new_recipe && win.selected.is_none() {
             if let Some(first) = recipes.first() {
-                win.show_recipe(first);
+                win.load_recipe(first);
             } else {
                 win.clear();
             }
@@ -148,12 +173,15 @@ impl Workbench {
         let mut save_clicked = false;
         let mut remove_clicked = false;
         let mut apply_clicked = false;
+        let screen = ctx.content_rect();
+        let width = (screen.width() - 32.0).clamp(320.0, 640.0);
+        let body_height = (screen.height() - 190.0).clamp(140.0, 520.0);
         egui::Window::new("Receitas de parâmetros")
             .id(egui::Id::NULL.with("recipes-window"))
             .collapsible(false)
             .resizable(false)
             .vscroll(false)
-            .default_width(560.0)
+            .default_width(width)
             .open(&mut open)
             .show(ctx, |ui| {
                 let p = palette(ui);
@@ -164,71 +192,117 @@ impl Workbench {
                     p.sub,
                 );
                 ui.add_space(4.0);
-                ui.label(label(
-                    format!("Planta ativa: {} ({plant})", plant_label(&plant)),
-                    14.0,
-                    p.ink,
-                ));
-                ui.add_space(4.0);
-                if recipes.is_empty() {
+                if let Some(plant) = &plant {
                     ui.label(label(
-                        "Nenhuma receita salva para esta planta.",
-                        12.5,
-                        p.sub,
+                        format!("Planta ativa: {} ({plant})", plant_label(plant)),
+                        14.0,
+                        p.ink,
                     ));
                 } else {
-                    ui.horizontal_wrapped(|ui| {
-                        for recipe in &recipes {
-                            let is_selected = !win.new_recipe
-                                && win.selected.as_deref() == Some(recipe.name.as_str());
-                            let text = if recipe.description.is_empty() {
-                                format!("{} ({} parâmetro(s))", recipe.name, recipe.parameters.len())
-                            } else {
-                                format!(
-                                    "{} · {} ({} parâmetro(s))",
-                                    recipe.name,
-                                    recipe.description,
-                                    recipe.parameters.len()
-                                )
-                            };
-                            if ui.selectable_label(is_selected, text).clicked() {
-                                select = Some(recipe.name.clone());
-                            }
-                        }
-                    });
+                    ui.label(
+                        RichText::new(
+                            "Nenhum cenário ativo: abra um projeto com planta para usar receitas.",
+                        )
+                        .size(12.5)
+                        .color(p.amber),
+                    );
                 }
                 ui.add_space(4.0);
-                if ui.add(button("Nova receita", BLUE)).clicked() {
-                    new_clicked = true;
-                }
-                ui.separator();
-                ui.label(label("Nome", 12.5, p.sub));
-                ui.add(
-                    TextEdit::singleline(&mut win.name)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("Ex.: Lote A"),
-                );
-                ui.label(label("Descrição", 12.5, p.sub));
-                ui.add(
-                    TextEdit::singleline(&mut win.description)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("Opcional"),
-                );
-                ui.label(label("Parâmetros (uma tag por linha: TAG = valor)", 12.5, p.sub));
-                ui.add(
-                    TextEdit::multiline(&mut win.parameters)
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(4)
-                        .hint_text("SETPOINT = 150\nMIX_TIME = T#2s"),
-                );
-                if let Some(error) = &win.error {
-                    ui.label(label(error.clone(), 12.5, p.red));
-                }
+                ScrollArea::vertical()
+                    .id_salt("recipes-body")
+                    .max_height(body_height)
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(label("Receitas salvas", 12.5, p.ink));
+                            if ui
+                                .add_enabled(plant.is_some(), button("Nova receita", BLUE))
+                                .on_hover_text("Limpa o formulário para cadastrar uma nova receita")
+                                .on_disabled_hover_text(
+                                    "Abra um projeto com cenário para criar receitas",
+                                )
+                                .clicked()
+                            {
+                                new_clicked = true;
+                            }
+                        });
+                        if recipes.is_empty() {
+                            ui.label(
+                                RichText::new(
+                                    "Nenhuma receita salva para esta planta. Use Nova receita para criar.",
+                                )
+                                .size(12.5)
+                                .color(p.sub),
+                            );
+                        } else {
+                            ScrollArea::vertical()
+                                .id_salt("recipes-list")
+                                .max_height(96.0)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    for recipe in &recipes {
+                                        let is_selected = !win.new_recipe
+                                            && win.selected.as_deref() == Some(recipe.name.as_str());
+                                        let text = if recipe.description.is_empty() {
+                                            format!(
+                                                "{} ({} parâmetro(s))",
+                                                recipe.name,
+                                                recipe.parameters.len()
+                                            )
+                                        } else {
+                                            format!(
+                                                "{} · {} ({} parâmetro(s))",
+                                                recipe.name,
+                                                recipe.description,
+                                                recipe.parameters.len()
+                                            )
+                                        };
+                                        if ui.selectable_label(is_selected, text).clicked() {
+                                            select = Some(recipe.name.clone());
+                                        }
+                                    }
+                                });
+                        }
+                        ui.separator();
+                        ui.label(label("Nome", 12.5, p.sub));
+                        ui.add(
+                            TextEdit::singleline(&mut win.name)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("Ex.: Lote A"),
+                        );
+                        ui.label(label("Descrição", 12.5, p.sub));
+                        ui.add(
+                            TextEdit::singleline(&mut win.description)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("Opcional"),
+                        );
+                        ui.label(label(
+                            "Parâmetros (uma tag por linha: TAG = valor)",
+                            12.5,
+                            p.sub,
+                        ));
+                        ui.add(
+                            TextEdit::multiline(&mut win.parameters)
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(4)
+                                .hint_text("SETPOINT = 150\nMIX_TIME = T#2s"),
+                        );
+                        if let Some(error) = &win.error {
+                            ui.add_space(2.0);
+                            ui.label(RichText::new(error).size(12.5).color(p.red));
+                        }
+                        if let Some(notice) = &win.notice {
+                            ui.add_space(2.0);
+                            ui.label(RichText::new(notice).size(12.5).color(p.live));
+                        }
+                    });
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     if ui
-                        .add(button("Salvar receita", BLUE))
-                        .on_hover_text("Grava a receita no projeto; o arquivo .clpsim guarda as receitas")
+                        .add_enabled(plant.is_some(), button("Salvar receita", BLUE))
+                        .on_hover_text(
+                            "Grava a receita no projeto; o arquivo .clpsim guarda as receitas",
+                        )
+                        .on_disabled_hover_text("Abra um projeto com cenário para salvar receitas")
                         .clicked()
                     {
                         save_clicked = true;
@@ -261,7 +335,7 @@ impl Workbench {
             win.clear_for_new();
         }
         if save_clicked {
-            self.save_recipe_form(&mut win, &plant);
+            self.save_recipe_form(&mut win, plant.as_deref());
         }
         if remove_clicked {
             self.remove_selected_recipe(&mut win);
@@ -272,21 +346,31 @@ impl Workbench {
         self.recipe_window = win;
     }
 
-    fn save_recipe_form(&mut self, win: &mut RecipeWindow, plant: &str) {
+    fn save_recipe_form(&mut self, win: &mut RecipeWindow, plant: Option<&str>) {
+        let Some(plant) = plant else {
+            win.error = Some(
+                "Nenhum cenário ativo: abra um projeto com planta para salvar receitas.".into(),
+            );
+            win.notice = None;
+            return;
+        };
         let recipe = match recipe_from_form(win, plant) {
             Ok(recipe) => recipe,
             Err(error) => {
                 win.error = Some(error);
+                win.notice = None;
                 return;
             }
         };
         let mut next = self.editor.project.clone();
         if let Err(error) = next.upsert_recipe(recipe.clone()) {
             win.error = Some(error.to_string());
+            win.notice = None;
             return;
         }
         self.editor.change(|project, _| *project = next);
         win.show_recipe(&recipe);
+        win.notice = Some(format!("Receita '{}' salva no projeto.", recipe.name));
         self.log(format!("Receita '{}' salva no projeto", recipe.name), false);
     }
 
@@ -297,10 +381,12 @@ impl Workbench {
         let mut next = self.editor.project.clone();
         if let Err(error) = next.remove_recipe(&name) {
             win.error = Some(error.to_string());
+            win.notice = None;
             return;
         }
         self.editor.change(|project, _| *project = next);
         win.clear();
+        win.notice = Some(format!("Receita '{name}' removida do projeto."));
         self.log(format!("Receita '{name}' removida do projeto"), false);
     }
 
@@ -313,19 +399,22 @@ impl Workbench {
             Ok(changes) => changes,
             Err(error) => {
                 win.error = Some(error.to_string());
+                win.notice = None;
                 return;
             }
         };
+        let summary = change_summary(&changes);
         self.editor.change(|project, _| *project = next);
         win.error = None;
+        win.notice = Some(format!("Receita '{name}' aplicada ao projeto: {summary}"));
         self.log(
-            format!(
-                "Receita '{name}' aplicada ao projeto ({} parâmetro(s))",
-                changes.len()
-            ),
+            format!("Receita '{name}' aplicada ao projeto: {summary}"),
             false,
         );
         if !self.online {
+            win.notice = Some(format!(
+                "Receita '{name}' aplicada ao projeto local: {summary}"
+            ));
             self.log(
                 "Modo offline: receita aplicada só ao projeto local; baixe para o CLP",
                 false,
@@ -334,15 +423,20 @@ impl Workbench {
         }
         if !self.apply_edits() {
             win.error = Some("Não foi possível preparar o CLP para aplicar a receita".into());
+            win.notice = None;
             return;
         }
         match self.sim.apply_recipe(&name) {
             Ok(_) => {
                 self.refresh_monitor_live();
+                win.notice = Some(format!(
+                    "Receita '{name}' gravada nas tags do CLP: {summary}"
+                ));
                 self.log(format!("Receita '{name}' gravada nas tags do CLP"), false);
             }
             Err(error) => {
                 win.error = Some(error.to_string());
+                win.notice = None;
                 self.log(error.to_string(), true);
             }
         }
@@ -394,5 +488,26 @@ mod tests {
         empty_value.parameters = "SETPOINT =".into();
         assert!(recipe_from_form(&empty_value, "motor").is_err());
         Ok(())
+    }
+
+    #[test]
+    fn change_summary_shows_previous_and_new_values() {
+        let changes = [
+            RecipeChange {
+                tag: "SETPOINT".into(),
+                previous: Some("40".into()),
+                value: "60".into(),
+            },
+            RecipeChange {
+                tag: "MIX_TIME".into(),
+                previous: None,
+                value: "T#2s".into(),
+            },
+        ];
+        assert_eq!(
+            change_summary(&changes),
+            "SETPOINT: 40 → 60 · MIX_TIME: — → T#2s"
+        );
+        assert_eq!(change_summary(&[]), "nenhum parâmetro alterado");
     }
 }
