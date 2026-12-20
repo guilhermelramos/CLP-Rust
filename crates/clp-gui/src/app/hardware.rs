@@ -17,6 +17,10 @@ pub(super) struct HardwareWindow {
 }
 
 impl HardwareWindow {
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     fn load(&mut self, project: &Project) {
         if let Some(config) = &project.hardware {
             self.rack.clone_from(&config.rack);
@@ -1054,6 +1058,111 @@ mod tests {
             .ok_or("missing hardware")?;
         assert_eq!(saved.modules[0].channels.len(), 1);
         assert_eq!(saved.modules[1].channels.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn hardware_window_discards_draft_on_download_and_upload() -> TestResult {
+        let mut project = Project::free("Rack do CLP", "siemens")?;
+        project.set_hardware(HardwareConfig {
+            rack: "Rack do CLP".into(),
+            modules: vec![HardwareModule::new(1, "di8")],
+        })?;
+        let mut app = Workbench::new(project)?;
+        let ctx = Context::default();
+        Workbench::configure(&ctx);
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![], 1100, 760);
+        }
+
+        // Open a draft without applying it; downloading closes the window and keeps the project.
+        app.execute_command(&ctx, palette::CommandAction::OpenHardware);
+        assert!(app.hardware_window.open, "window did not open");
+        app.hardware_window.rack = "Rascunho antigo".into();
+        app.hardware_window.add_module();
+        for _ in 0..2 {
+            frame(&mut app, &ctx, vec![], 1100, 760);
+        }
+        let shapes = frame(&mut app, &ctx, vec![], 1100, 760);
+        assert!(
+            has_text(&shapes, "Rascunho antigo"),
+            "texts={:?}",
+            all_texts(&shapes)
+        );
+        assert_eq!(app.hardware_window.modules.len(), 2);
+        app.execute_command(&ctx, palette::CommandAction::Stop);
+        app.open_online_window();
+        for _ in 0..2 {
+            frame(&mut app, &ctx, vec![], 1100, 760);
+        }
+        let shapes = frame(&mut app, &ctx, vec![], 1100, 760);
+        assert!(has_text(&shapes, "Online/offline e comparação"));
+        click(&mut app, &ctx, "Baixar para o CLP", 1100, 760)?;
+        let shapes = frame(&mut app, &ctx, vec![], 1100, 760);
+        assert!(!app.hardware_window.open);
+        assert!(app.hardware_window.rack.is_empty());
+        assert!(app.hardware_window.modules.is_empty());
+        assert!(!has_text(&shapes, "Hardware e rack"));
+        assert!(!has_text(&shapes, "Rascunho antigo"));
+        let downloaded = app
+            .editor
+            .project
+            .hardware
+            .as_ref()
+            .ok_or("missing hardware")?;
+        assert_eq!(downloaded.rack, "Rack do CLP");
+        assert_eq!(downloaded.modules.len(), 1);
+
+        // Make the local project differ from the PLC, open a stale draft and load from the PLC.
+        app.editor.change(|project, _| {
+            project.clear_hardware();
+        });
+        app.execute_command(&ctx, palette::CommandAction::OpenHardware);
+        app.hardware_window.rack = "Outro rascunho".into();
+        app.hardware_window.add_module();
+        for _ in 0..2 {
+            frame(&mut app, &ctx, vec![], 1100, 760);
+        }
+        let shapes = frame(&mut app, &ctx, vec![], 1100, 760);
+        assert!(
+            has_text(&shapes, "Outro rascunho"),
+            "texts={:?}",
+            all_texts(&shapes)
+        );
+        click(&mut app, &ctx, "Carregar do CLP", 1100, 760)?;
+        let shapes = frame(&mut app, &ctx, vec![], 1100, 760);
+        assert!(!app.hardware_window.open);
+        assert!(app.hardware_window.rack.is_empty());
+        assert!(app.hardware_window.modules.is_empty());
+        assert!(!has_text(&shapes, "Hardware e rack"));
+        assert!(!has_text(&shapes, "Outro rascunho"));
+        let loaded = app
+            .editor
+            .project
+            .hardware
+            .as_ref()
+            .ok_or("missing hardware")?;
+        assert_eq!(loaded.rack, "Rack do CLP");
+        assert_eq!(loaded.modules, vec![HardwareModule::new(1, "di8")]);
+
+        // Reopening loads the uploaded project, not the old draft.
+        app.online_window = false;
+        app.execute_command(&ctx, palette::CommandAction::OpenHardware);
+        for _ in 0..2 {
+            frame(&mut app, &ctx, vec![], 1100, 760);
+        }
+        let shapes = frame(&mut app, &ctx, vec![], 1100, 760);
+        assert!(has_text(&shapes, "Rack do CLP"));
+        assert!(!has_text(&shapes, "Outro rascunho"));
+        click(&mut app, &ctx, "Aplicar configuração", 1100, 760)?;
+        let applied = app
+            .editor
+            .project
+            .hardware
+            .as_ref()
+            .ok_or("missing hardware")?;
+        assert_eq!(applied.rack, "Rack do CLP");
+        assert_eq!(applied.modules, vec![HardwareModule::new(1, "di8")]);
         Ok(())
     }
 }
