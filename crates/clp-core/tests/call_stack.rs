@@ -213,6 +213,106 @@ fn transparent_wrapper_frames_are_merged_into_the_visible_caller() -> Result {
     Ok(())
 }
 
+fn visible_then_transparent_program() -> Result<Program> {
+    let call_outer = block("CALL", &[Operand::Target(2)])?;
+    let call_shim = block("CALL", &[Operand::Target(4)])?;
+    let call_inner = block("CALL", &[Operand::Target(6)])?;
+    let ret = || block("RET", &[]);
+    Ok(Program {
+        networks: vec![
+            network(0, vec![call_outer]),
+            network(1, vec![]),
+            network(2, vec![call_shim]),
+            network(3, vec![ret()?]),
+            network(4, vec![call_inner]),
+            network(5, vec![ret()?]),
+            network(6, vec![ret()?]),
+        ],
+        main_len: 2,
+        routines: vec![
+            Routine::new(2, "outer"),
+            Routine::transparent(4, "shim"),
+            Routine::new(6, "inner"),
+        ],
+    })
+}
+
+#[test]
+fn transparent_top_frame_reports_current_source() -> Result {
+    let mut plc = Plc::new(&layout(), nested_program(true)?, timing())?;
+    plc.breakpoints.insert(2);
+    plc.set_mode(Mode::Run)?;
+    assert_eq!(plc.scan()?, Outcome::Breakpoint(2));
+    assert_eq!(plc.call_stack(), vec![main_frame(2)]);
+    Ok(())
+}
+
+#[test]
+fn transparent_top_belongs_to_previous_visible_routine() -> Result {
+    let mut plc = Plc::new(&layout(), visible_then_transparent_program()?, timing())?;
+    plc.breakpoints.insert(4);
+    plc.set_mode(Mode::Run)?;
+    assert_eq!(plc.scan()?, Outcome::Breakpoint(4));
+    assert_eq!(
+        plc.call_stack(),
+        vec![
+            main_frame(0),
+            CallFrame {
+                routine: Some("outer".into()),
+                entry: Some(2),
+                call_source: Some(0),
+                return_source: Some(1),
+                source: Some(4),
+            },
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn transparent_wrapper_phases_report_visible_caller_source() -> Result {
+    let mut plc = Plc::new(&layout(), nested_program(true)?, timing())?;
+    plc.set_mode(Mode::Run)?;
+    assert_eq!(
+        plc.step_phase()?,
+        PhaseOutcome::Phase(ScanPhase::ReadInputs)
+    );
+    assert_eq!(plc.call_stack(), vec![main_frame(0)]);
+    assert_eq!(
+        plc.step_phase()?,
+        PhaseOutcome::Phase(ScanPhase::ExecuteRung(0))
+    );
+    assert_eq!(plc.call_stack(), vec![main_frame(2)]);
+    assert_eq!(
+        plc.step_phase()?,
+        PhaseOutcome::Phase(ScanPhase::ExecuteRung(2))
+    );
+    assert_eq!(
+        plc.call_stack(),
+        vec![
+            main_frame(0),
+            CallFrame {
+                routine: Some("inner".into()),
+                entry: Some(4),
+                call_source: Some(0),
+                return_source: Some(1),
+                source: Some(4),
+            },
+        ]
+    );
+    assert_eq!(
+        plc.step_phase()?,
+        PhaseOutcome::Phase(ScanPhase::ExecuteRung(4))
+    );
+    assert_eq!(plc.call_stack(), vec![main_frame(3)]);
+    assert_eq!(
+        plc.step_phase()?,
+        PhaseOutcome::Phase(ScanPhase::ExecuteRung(3))
+    );
+    assert_eq!(plc.call_stack(), vec![main_frame(1)]);
+    Ok(())
+}
+
 #[test]
 fn append_and_remap_keep_routine_metadata_aligned() -> Result {
     let first_call = block("CALL", &[Operand::Target(1)])?;

@@ -567,12 +567,13 @@ impl Plc {
         }
 
         let top_raw = self.stack.len().checked_sub(1);
-        let last_visible_raw = visible_raw.last().copied().flatten();
         for index in 0..frames.len() {
             if index + 1 < frames.len() {
                 frames[index].source = frames[index + 1].call_source;
-            } else if top_raw == last_visible_raw {
-                let (start, end) = frame_bounds(last_visible_raw);
+            } else {
+                // Transparent wrappers on top of the last visible frame still
+                // belong to it, so use the current raw frame's bounds/source.
+                let (start, end) = frame_bounds(top_raw);
                 let in_bounds = self.pc >= start && self.pc < end;
                 frames[index].source = in_bounds.then(|| source(self.pc)).flatten();
             }
@@ -789,6 +790,7 @@ impl Plc {
             self.suspended = false;
             self.phase_active = false;
             self.last_phase = None;
+            self.stack.clear();
             self.memory.publish(false);
         }
         if !matches!(&result, Ok(PhaseOutcome::Idle)) {
@@ -843,6 +845,7 @@ impl Plc {
             self.suspended = false;
             self.phase_active = false;
             self.last_phase = None;
+            self.stack.clear();
             self.memory.publish(false);
         }
         result
@@ -1019,4 +1022,100 @@ fn series(
         }
     }
     Ok(power)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Network, Node, Operand, Operation, Outcome, PhaseOutcome, Program, Registry, ScanPhase,
+        Timing,
+    };
+
+    type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    fn layout() -> Layout {
+        Layout {
+            inputs: 0,
+            outputs: 0,
+            analog_inputs: 0,
+            analog_outputs: 0,
+            markers: 0,
+            words: 1,
+            dwords: 0,
+            reals: 0,
+            times: 0,
+            timers: 0,
+            counters: 0,
+        }
+    }
+
+    fn timing() -> Timing {
+        Timing {
+            period_ms: 10,
+            resolution_ms: 1,
+            watchdog_us: 100_000,
+        }
+    }
+
+    fn bad_call_program() -> Result<Program> {
+        let call = Registry::standard().create("CALL", &[Operand::Target(5)])?;
+        Ok(Program {
+            networks: vec![Network {
+                nodes: vec![Node::new(Operation::Block(call))],
+                source: 0,
+                powered: false,
+                visited: false,
+            }],
+            main_len: 1,
+            routines: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn fault_while_suspended_inside_call_clears_stack() -> Result {
+        let mut plc = Plc::new(&layout(), bad_call_program()?, timing())?;
+        plc.set_mode(Mode::Run)?;
+        assert!(plc.scan().is_err());
+        assert_eq!(plc.mode(), Mode::Stop);
+        assert!(plc.stack.is_empty(), "fault must drop stale call frames");
+        assert!(plc.snapshot().stack.is_empty());
+        assert!(plc.call_stack().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn phase_fault_clears_pushed_stack_frames() -> Result {
+        let mut plc = Plc::new(&layout(), bad_call_program()?, timing())?;
+        plc.set_mode(Mode::Run)?;
+        assert!(matches!(
+            plc.step_phase()?,
+            PhaseOutcome::Phase(ScanPhase::ReadInputs)
+        ));
+        assert!(matches!(
+            plc.step_phase()?,
+            PhaseOutcome::Phase(ScanPhase::ExecuteRung(0))
+        ));
+        assert!(
+            !plc.stack.is_empty(),
+            "the CALL pushed a frame before the fault"
+        );
+        assert!(plc.step_phase().is_err());
+        assert_eq!(plc.mode(), Mode::Stop);
+        assert!(plc.stack.is_empty(), "phase fault must drop call frames");
+        assert!(plc.snapshot().stack.is_empty());
+        assert!(plc.call_stack().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn successful_scan_leaves_no_frames() -> Result {
+        let mut program = bad_call_program()?;
+        program.networks[0].nodes.clear();
+        let mut plc = Plc::new(&layout(), program, timing())?;
+        plc.set_mode(Mode::Run)?;
+        assert_eq!(plc.scan()?, Outcome::Complete);
+        assert!(plc.stack.is_empty());
+        Ok(())
+    }
 }
