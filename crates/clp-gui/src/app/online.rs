@@ -77,6 +77,8 @@ impl Workbench {
         self.reset_monitor();
         self.prepare_monitor();
         self.hardware_window.reset();
+        self.alarms_edit_open = false;
+        self.alarms_edit_error = None;
         self.log("Projeto baixado para o CLP", false);
         for warning in self.sim.warnings.clone() {
             self.log(warning, true);
@@ -88,6 +90,7 @@ impl Workbench {
         self.editor = Editor::new(project);
         self.hardware_window.reset();
         self.alarms_edit_open = false;
+        self.alarms_edit_error = None;
         self.clipboard = None;
         self.block = None;
         self.comment = None;
