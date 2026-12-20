@@ -77,6 +77,23 @@ pub enum Command {
         play: bool,
     },
     #[command(
+        name = "opcua",
+        about = "Inicia o servidor OPC UA (somente leitura) da planta simulada."
+    )]
+    Opcua {
+        scenario: PathBuf,
+        #[arg(
+            long,
+            default_value = "127.0.0.1",
+            help = "Endereço IPv4 local para escuta (padrão 127.0.0.1; use 0.0.0.0 só em rede de laboratório)."
+        )]
+        bind: std::net::Ipv4Addr,
+        #[arg(long, default_value_t = 4840, help = "Porta TCP (padrão OPC UA 4840).")]
+        port: u16,
+        #[arg(long, help = "Reproduz os eventos programados uma vez.")]
+        play: bool,
+    },
+    #[command(
         about = "Publica a telemetria da planta em um broker MQTT (exige --features mqtt).",
         long_about = "Publica estado e sinais da planta em JSON. Usuário e senha vêm só das variáveis \
 CLPSIM_MQTT_USER e CLPSIM_MQTT_PASSWORD. Esta versão não usa TLS: a senha só é aceita com broker local."

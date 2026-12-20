@@ -86,6 +86,42 @@ Erros CIP têm o formato `serviço|0x80`, byte reservado `0x00`, status geral e 
 
 Testes em `crates/clp-cli/src/enip/tests.rs` cobrem layout dos quadros, descoberta UDP (inclusive identidade com bind wildcard), leitura/escrita de todos os tipos, erros CIP e de encapsulamento, somente leitura, limites de taxa, sessão, conexões e quadro, desconexão abrupta e o servidor Modbus via loopback (`modbus/tests.rs`).
 
+## OPC UA (somente leitura)
+
+O comando `clp-cli opcua` inicia outra simulação independente e expõe as **tags escalares do projeto** por OPC UA binário sobre TCP, para uma IHM, SCADA ou cliente OPC UA genérico. Ele escuta em `127.0.0.1:4840` por padrão; `--bind` e `--port` são opcionais e `--play` reproduz a fila de eventos uma vez. Encerre com Ctrl+C.
+
+```text
+cargo run -p clp-cli -- opcua examples/scenarios/motor.toml --play
+```
+
+Não há TLS, certificados nem usuários: o servidor aceita somente `SecurityPolicy#None` com identidade anônima, como os outros servidores didáticos. Use uma rede de laboratório. Esta primeira versão é **somente leitura**; a escrita com `--write` fica para o próximo PR.
+
+### Serviços e sessão
+
+- **Transporte UA-TCP:** `HEL`/`ACK`/`ERR`, `OPN`/`CLO` (canal seguro `None`, emissão e renovação), `MSG` e `CLO`. Cada mensagem deve caber em um único chunk final (`F`); chunks intermediários são recusados.
+- **Serviços:** `OpenSecureChannel`, `CloseSecureChannel`, `GetEndpoints`, `CreateSession`, `ActivateSession` (token anônimo `anonymous`), `CloseSession`, `Browse`, `BrowseNext` e `Read`. Serviços não suportados recebem `ServiceFault` com `BadServiceUnsupported`.
+- **Sessão:** uma sessão ativa por token anônimo; `CloseSession` libera o token e desconectar a conexão libera as sessões abertas por ela. `Browse`, `BrowseNext` e `Read` exigem sessão ativada (`BadSessionNotActivated` antes de `ActivateSession` e `BadSessionIdInvalid` depois de `CloseSession`).
+
+### Espaço de endereços e tipos
+
+A hierarquia é fixa e determinística: `Objects` (`i=85`) → pasta `clpsim` (`ns=1;i=1`) → uma variável por tag escalar (`ns=1;s=<NomeDaTag>`). O namespace 1 usa `urn:clpsim:virtual-plc`; o namespace 0 é o padrão OPC UA. Tags de array e de UDT ficam de fora nesta versão.
+
+| Tipo no clpsim | Tipo OPC UA | `DataType` | Codificação |
+| --- | --- | --- | --- |
+| `BOOL` | Boolean | `i=1` | 1 byte |
+| `INT` | Int16 | `i=4` | inteiro de 16 bits com sinal |
+| `DINT` | Int32 | `i=6` | inteiro de 32 bits com sinal |
+| `REAL` | Float | `i=10` | IEEE 754 de 32 bits |
+| `TIME` | Int32 | `i=6` | milissegundos (limitado a `i32::MAX`) |
+
+Todas as variáveis são escalares (`ValueRank = -1`), somente leitura (`AccessLevel` e `UserAccessLevel` = 1, `CurrentRead`). `Read` aceita os atributos `NodeId`, `NodeClass`, `BrowseName`, `DisplayName`, `Description`, `WriteMask`, `UserWriteMask`, `EventNotifier` (objetos), `Value`, `DataType`, `ValueRank`, `ArrayDimensions`, `AccessLevel`, `UserAccessLevel`, `MinimumSamplingInterval` e `Historizing`. Cada item retorna seu próprio `DataValue`: nó desconhecido (`BadNodeIdUnknown`), atributo inválido (`BadAttributeIdInvalid`), faixa de índice em escalar (`BadIndexRangeInvalid`) e codificação de dados (`BadDataEncodingUnsupported`) não derrubam os demais itens. `TimestampsToReturn` aceita `Source`, `Server`, `Both` e `Neither`; os carimbos usam o relógio virtual da simulação (determinísticos para a mesma seed e tempo virtual). Também é possível ler diretamente as variáveis padrão `ServerArray` (`i=2254`), `NamespaceArray` (`i=2255`), `StartTime` (`i=2257`), `CurrentTime` (`i=2258`) e `ServerStatus.State` (`i=2259`, valor 0 = Running), além dos nós de tipo `FolderType` (`i=61`) e `BaseDataVariableType` (`i=63`) referenciados por `HasTypeDefinition`.
+
+### Browse e limites
+
+`Browse` filtra por direção (`Forward`, `Inverse`, `Both`), tipo de referência com subtipos (`Organizes` `i=35` sob `HierarchicalReferences` `i=33` sob `References` `i=31`; `HasTypeDefinition` `i=40` sob `NonHierarchicalReferences` `i=32` sob `References` `i=31`), máscara de classe (`Object`, `Variable`) e máscara de resultado. Quando há mais referências do que `RequestedMaxReferencesPerNode` (ou do que o teto interno de 64 por resposta), o servidor devolve um `ContinuationPoint`; `BrowseNext` continua a lista ou libera o ponto com `releaseContinuationPoints = true`.
+
+Limites padrão: mensagem de até 64 KiB, 64 conexões TCP simultâneas, 32 sessões, 1.024 operações por `Browse`/`BrowseNext`/`Read`, rajada de 128 mensagens por conexão com reposição de 128 por segundo, 30 s para ler cada cabeçalho ou corpo e 5 s para escrever a resposta. Exceder o tamanho devolve `ERR` `BadTcpMessageTooLarge`; exceder a taxa devolve `ERR` `BadTcpNotEnoughResources` e fecha a conexão; exceder conexões fecha o cliente extra na aceitação. O limite de mensagens, sessões, conexões e taxa pode ser reduzido nos testes; o recorte é o mesmo para todos os clientes. Alterar o loop de varredura ou a configuração do servidor não muda `clp-cli serve` (Modbus TCP) nem `clp-cli enip` (EtherNet/IP), que têm testes de regressão próprios.
+
 ## PLCopen XML
 
 Use **Arquivo → Exportar → PLCopen XML** ou, em PowerShell e bash, `cargo run -p clp-cli -- export examples/scenarios/star_delta.toml -o partida.xml`. Para um programa avulso, use `export examples/programs/seal_mitsubishi.ld --profile mitsubishi`.

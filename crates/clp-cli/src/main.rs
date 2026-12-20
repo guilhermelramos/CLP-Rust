@@ -1,6 +1,7 @@
 mod device;
 mod enip;
 mod modbus;
+mod opcua;
 #[cfg(feature = "mqtt")]
 mod telemetry;
 
@@ -82,6 +83,15 @@ fn main() -> Result<()> {
         } => {
             let project = clp_scenario::Project::load(scenario)?;
             enip::serve(&project, (bind, port).into(), write, play)
+        }
+        Command::Opcua {
+            scenario,
+            bind,
+            port,
+            play,
+        } => {
+            let project = clp_scenario::Project::load(scenario)?;
+            opcua::serve(&project, (bind, port).into(), play)
         }
         Command::PidTune {
             scenario,
