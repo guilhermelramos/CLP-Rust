@@ -163,10 +163,12 @@ impl Project {
             })
             .map(|(tag, _)| tag.clone())
             .collect();
+        let removed: BTreeSet<String> = orphans.iter().cloned().collect();
         for tag in orphans {
             self.tags.remove(&tag);
             self.tag_meta.remove(&tag);
         }
+        self.forget_recipe_tags(&removed);
         self.sync_active_copies();
         Ok(())
     }

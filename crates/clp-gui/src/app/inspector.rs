@@ -571,9 +571,11 @@ impl Workbench {
 
     pub(super) fn remove_tag(&mut self, name: &str) {
         let key = name.to_owned();
+        let removed = BTreeSet::from([key.clone()]);
         self.editor.change(|p, _| {
             p.tags.remove(&key);
             p.tag_meta.retain(|name, _| structured::base(name) != key);
+            p.forget_recipe_tags(&removed);
         });
         self.references = build_references(&self.editor.project);
     }

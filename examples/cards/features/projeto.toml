@@ -155,3 +155,27 @@ common_errors = [
   "Achar que o download mantém relógio, forças ou falhas: ele recomeça a simulação com o projeto novo.",
   "Carregar o projeto do CLP sem precisar da versão local: o editor é substituído pelo projeto do CLP e fica marcado como alterado para salvar.",
 ]
+
+[[cards]]
+id = "receitas_parametros"
+name = "Receitas de parâmetros"
+category = "Projeto"
+summary = "Guarda conjuntos nomeados de valores de tags por planta no .clpsim e aplica a receita escolhida."
+description = "A janela Receitas de parâmetros lista as receitas da planta ativa guardadas no arquivo de projeto. Cada receita tem nome, descrição opcional e parâmetros no formato TAG = valor, usando os mesmos literais dos valores iniciais das tags. Salvar grava a receita no projeto, Remover apaga a receita escolhida e Aplicar receita atualiza os valores iniciais das tags e, no modo online, grava também nas tags do CLP. No modo offline, a receita altera só o projeto local até o download. As receitas acompanham o arquivo de projeto e entram no comparativo online/offline."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Projeto > Receitas de parâmetros… ou busque o comando na paleta Ctrl+K." },
+  { name = "Parâmetros", kind = "Texto", description = "Uma tag por linha no formato TAG = valor, como SETPOINT = 150 ou MIX_TIME = T#2s." },
+]
+outputs = [
+  { name = "Receita salva", kind = "Efeito", description = "A receita fica no projeto e é preservada ao salvar o arquivo .clpsim." },
+  { name = "Aplicação", kind = "Efeito", description = "Os valores iniciais das tags são atualizados; online, o CLP também recebe os valores na memória." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Projeto e paleta de comandos Ctrl+K." },
+  { name = "Atalho", kind = "Teclado", description = "Esc fecha a janela." },
+]
+common_errors = [
+  "Usar uma tag de entrada ou um bit de sistema nos parâmetros: a receita só aceita tags graváveis de memória ou saída.",
+  "Escrever uma linha sem o sinal de igual ou repetir a mesma tag na receita.",
+  "Esperar que aplicar uma receita no modo offline altere o CLP em execução antes de baixar o projeto.",
+]

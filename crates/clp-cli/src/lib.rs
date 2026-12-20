@@ -148,4 +148,27 @@ CLPSIM_MQTT_USER e CLPSIM_MQTT_PASSWORD. Esta versão não usa TLS: a senha só 
         #[arg(long, default_value = "siemens")]
         profile: String,
     },
+    #[command(
+        about = "Lista receitas de parâmetros do projeto ou aplica uma receita aos valores iniciais das tags."
+    )]
+    Recipe {
+        project: PathBuf,
+        #[arg(
+            long,
+            value_name = "NOME",
+            help = "Aplica a receita nomeada ao projeto e salva os valores iniciais das tags."
+        )]
+        apply: Option<String>,
+        #[arg(
+            long,
+            help = "Lista receitas de todas as plantas, não só a planta do cenário ativo."
+        )]
+        all: bool,
+        #[arg(
+            short,
+            long,
+            help = "Arquivo de saída ao aplicar. Padrão: sobrescreve o próprio projeto."
+        )]
+        output: Option<PathBuf>,
+    },
 }

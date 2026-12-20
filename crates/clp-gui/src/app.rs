@@ -37,6 +37,7 @@ mod panels;
 mod plant_zoom;
 mod pou_tree;
 mod process;
+mod recipes;
 mod scenario_editor;
 #[cfg(not(target_arch = "wasm32"))]
 mod share;
@@ -163,6 +164,7 @@ pub struct Workbench {
     /// Online mode syncs edits to the PLC; offline keeps them local until download.
     online: bool,
     online_window: bool,
+    recipe_window: recipes::RecipeWindow,
     hover_tool: Option<menubar::Tool>,
     additional_watch: BTreeSet<Address>,
     watch_input: String,
@@ -373,6 +375,7 @@ impl Workbench {
             wiring_open: false,
             online: true,
             online_window: false,
+            recipe_window: recipes::RecipeWindow::default(),
             hover_tool: None,
             watch_input: String::new(),
             force_reason: String::new(),
@@ -1448,6 +1451,7 @@ impl Workbench {
         self.tutorial_overlay(ui.ctx());
         self.experience_prompt_ui(ui.ctx());
         self.online_window_ui(ui.ctx());
+        self.recipes_window_ui(ui.ctx());
         self.wiring_window(ui.ctx());
         self.rename_tag_window(ui.ctx());
         self.edited();

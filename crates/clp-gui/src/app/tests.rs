@@ -5678,6 +5678,115 @@ fn global_force_table_lists_enables_disables_reason_time_and_clears() -> TestRes
 }
 
 #[test]
+fn recipe_window_creates_applies_and_removes_recipes() -> TestResult {
+    let mut project = LESSONS
+        .iter()
+        .find(|lesson| lesson.id == "motor")
+        .ok_or("missing motor lesson")?
+        .project()?;
+    project.tags.insert("SETPOINT".into(), "MW0".into());
+    project.upsert_recipe(
+        clp_scenario::Recipe::new("Lote A", "motor")
+            .with_description("Padrão")
+            .with_parameter("SETPOINT", "40"),
+    )?;
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    app.execute_command(&ctx, palette::CommandAction::OpenRecipes);
+    assert!(app.recipe_window.open);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for needle in [
+        "Receitas de parâmetros",
+        "Planta ativa: Partida direta (motor)",
+        "Lote A · Padrão (1 parâmetro(s))",
+        "Salvar receita",
+        "Aplicar receita",
+    ] {
+        assert!(has_text(&shapes, needle), "missing {needle}");
+    }
+
+    click(&mut app, &ctx, "Nova receita")?;
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let field = |shapes: &[egui::epaint::ClippedShape], hint: &str| {
+        shapes.iter().find_map(|item| match &item.shape {
+            egui::Shape::Text(text) if text.galley.text().contains(hint) => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+    };
+    let name = field(&shapes, "Ex.: Lote A").ok_or("missing recipe name hint")?;
+    click_at(&mut app, &ctx, name);
+    frame(&mut app, &ctx, vec![egui::Event::Text("Lote B".into())]);
+    let parameters = frame(&mut app, &ctx, vec![]);
+    let position = field(&parameters, "SETPOINT = 150").ok_or("missing parameters hint")?;
+    click_at(&mut app, &ctx, position);
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Text("SETPOINT = 60".into())],
+    );
+    click(&mut app, &ctx, "Salvar receita")?;
+    assert_eq!(
+        app.editor.project.recipe("Lote B")?.parameters["SETPOINT"],
+        "60"
+    );
+
+    click(&mut app, &ctx, "Aplicar receita")?;
+    let setpoint = app.editor.project.profile.address("MW0")?;
+    assert_eq!(app.sim.plc.memory.read(setpoint)?, Value::Int(60));
+    assert_eq!(
+        app.editor.project.tag_meta["SETPOINT"].initial.as_deref(),
+        Some("60")
+    );
+    assert!(app.logs.iter().any(|entry| {
+        entry
+            .text
+            .contains("Receita 'Lote B' gravada nas tags do CLP")
+    }));
+
+    // In offline mode the recipe changes only the local project initial values.
+    app.execute_command(&ctx, palette::CommandAction::ToggleOnline);
+    assert!(!app.online);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let pos =
+        text_center(&shapes, "Lote A · Padrão (1 parâmetro(s))").ok_or("missing Lote A entry")?;
+    click_at(&mut app, &ctx, pos);
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, "Aplicar receita")?;
+    assert_eq!(
+        app.editor.project.tag_meta["SETPOINT"].initial.as_deref(),
+        Some("40")
+    );
+    assert_eq!(app.sim.plc.memory.read(setpoint)?, Value::Int(60));
+    assert!(app.logs.iter().any(|entry| {
+        entry
+            .text
+            .contains("Modo offline: receita aplicada só ao projeto")
+    }));
+
+    click(&mut app, &ctx, "Remover")?;
+    assert!(app.editor.project.recipe("Lote A").is_err());
+    assert!(app.editor.project.recipe("Lote B").is_ok());
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Lote B (1 parâmetro(s))"));
+    frame(
+        &mut app,
+        &ctx,
+        vec![key_event(Key::Escape, true), key_event(Key::Escape, false)],
+    );
+    assert!(!app.recipe_window.open);
+    Ok(())
+}
+
+#[test]
 fn online_offline_window_compares_downloads_and_uploads_project() -> TestResult {
     let mut app = Workbench::from_lesson("motor")?;
     let ctx = Context::default();

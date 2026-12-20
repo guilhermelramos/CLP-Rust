@@ -20,6 +20,7 @@ pub(super) enum CommandAction {
     OpenScenarioEditor,
     ToggleOnline,
     OpenOnline,
+    OpenRecipes,
     InsertOp(&'static str),
     Branch,
     AddRung,
@@ -859,6 +860,13 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
         ),
         item(
             "Projeto",
+            "Receitas de parâmetros…",
+            "",
+            "receita receitas parametros lote planta tags valores iniciais",
+            CommandAction::OpenRecipes,
+        ),
+        item(
+            "Projeto",
             "Carregar perfil TOML…",
             "",
             "perfil toml carregar importar clp",
@@ -1222,6 +1230,7 @@ impl Workbench {
             }
             CommandAction::ToggleOnline => self.toggle_online(),
             CommandAction::OpenOnline => self.open_online_window(),
+            CommandAction::OpenRecipes => self.open_recipes_window(),
             CommandAction::InsertOp(op) => {
                 if !self.commit_text() {
                     return;

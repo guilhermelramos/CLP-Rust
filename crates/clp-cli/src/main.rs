@@ -191,6 +191,65 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
+        Command::Recipe {
+            project,
+            apply,
+            all,
+            output,
+        } => {
+            let mut loaded = clp_scenario::Project::load(&project)?;
+            if let Some(name) = apply {
+                let changes = loaded.apply_recipe(&name)?;
+                let destination = output.unwrap_or(project);
+                loaded.save(&destination)?;
+                println!(
+                    "Receita '{name}' aplicada · {} parâmetro(s) · {}",
+                    changes.len(),
+                    destination.display()
+                );
+                for change in changes {
+                    let previous = change.previous.unwrap_or_else(|| "—".into());
+                    println!("{}: {previous} → {}", change.tag, change.value);
+                }
+                return Ok(());
+            }
+            let active_plant = loaded.scenario()?.plant.clone();
+            let recipes: Vec<_> = if all {
+                loaded.recipes.iter().collect()
+            } else {
+                loaded.recipes_for_plant(&active_plant)
+            };
+            if recipes.is_empty() {
+                let scope = if all {
+                    "o projeto".to_owned()
+                } else {
+                    format!("a planta '{active_plant}'")
+                };
+                println!("Nenhuma receita salva para {scope}");
+                return Ok(());
+            }
+            println!(
+                "{} receita(s) · {}",
+                recipes.len(),
+                if all {
+                    "todas as plantas".to_owned()
+                } else {
+                    format!("planta '{active_plant}'")
+                }
+            );
+            for recipe in recipes {
+                let description = if recipe.description.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", recipe.description)
+                };
+                println!("{} [{}]{description}", recipe.name, recipe.plant);
+                for (tag, value) in &recipe.parameters {
+                    println!("  {tag} = {value}");
+                }
+            }
+            Ok(())
+        }
     }
 }
 
