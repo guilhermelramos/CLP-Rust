@@ -36,6 +36,17 @@
 //!   active profile (`%IX0.0`, `I0.0`, `I:0/0`, `X0`, `T0.Q`...) and the SLC
 //!   timer bits `T4:0/EN`, `T4:0/TT`, `T4:0/DN`.
 //!
+//! # Standalone expressions
+//!
+//! [`parse_expression`] parses a single expression from the same grammar and
+//! [`ParsedExpression::eval`] evaluates it read-only, resolving references
+//! (`MW0`, `Array[Idx]`, `Motor1.Run`, `U1.T1.ET`) through a callback. It
+//! serves the observation panel and other read-only consumers without a
+//! second expression parser. Semantics match compiled ST: numeric promotion,
+//! bitwise `INT`/`DINT`, `TIME` only in comparisons, eager evaluation, errors
+//! for type mismatch, division/MOD by zero and overflow, plus the standard
+//! functions `MIN`/`MAX`/`LIMIT`/`SEL`/`MUX`.
+//!
 //! # Lowering notes
 //!
 //! - A `BOOL` assignment becomes a series-parallel contact network followed
@@ -95,6 +106,7 @@
 
 mod ast;
 mod compiler;
+mod expression;
 pub mod lexer;
 mod parser;
 
@@ -105,6 +117,7 @@ use clp_profiles::Profile;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+pub use expression::{ParsedExpression, parse_expression};
 pub use lexer::{Token, TokenKind, tokenize};
 /// Project tags: name to profile-syntax address, same map used by Ladder.
 pub type Tags = clp_ladder::Tags;

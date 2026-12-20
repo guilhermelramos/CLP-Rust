@@ -257,7 +257,7 @@ impl Lexer<'_> {
                     self.bump();
                     TokenKind::Operator
                 }
-                ';' | ':' | ',' | '.' | '(' | ')' => {
+                ';' | ':' | ',' | '.' | '(' | ')' | '[' | ']' => {
                     self.bump();
                     TokenKind::Punctuation
                 }
