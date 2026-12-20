@@ -1,5 +1,5 @@
 //! Call stack frames from compiled Ladder routines, POUs and recursion failures.
-use clp_core::{Mode, Outcome, Plc, ProcessImage, Value};
+use clp_core::{CallFrame, Mode, Outcome, Plc, ProcessImage, Value};
 use clp_ladder::pou::{Pou, PouBody, PouInterface, PouType, PouVar};
 use clp_ladder::{Diagram, PouCompiler, Tags, UdtDefs, compile};
 use clp_profiles::Profile;
@@ -134,6 +134,48 @@ fn fb_inside_pou_hides_wrappers_and_shows_the_instance_chain() -> Result {
     assert!(frames[1].source.is_some());
     assert!(frames[2].call_source.is_some());
     assert!(frames[2].source.is_some());
+    Ok(())
+}
+
+#[test]
+fn transparent_wrapper_breakpoint_keeps_the_visible_caller_source() -> Result {
+    let profile = Profile::builtin("siemens")?;
+    let pous = [outer(), leaf()];
+    let main: Diagram = "USE(U1, Outer, I0.0, Q0.0)".parse()?;
+    let mut compiler = PouCompiler::new(&profile, &Tags::new(), &UdtDefs::new(), &pous)?;
+    compiler.compile_main_ladder(&main)?;
+    while let Some(job) = compiler.next_job() {
+        compiler.compile_ladder_job(&job)?;
+    }
+    let linked = compiler.finish()?;
+    let wrapper = linked
+        .program
+        .routines
+        .iter()
+        .find(|routine| routine.transparent && routine.name == "U1")
+        .ok_or("missing transparent U1 wrapper")?;
+    let wrapper_source = linked
+        .program
+        .networks
+        .get(wrapper.entry)
+        .ok_or("missing wrapper entry network")?
+        .source;
+    let mut plc = Plc::new(&linked.layout, linked.program, profile.timing(10))?;
+    plc.breakpoints.insert(wrapper_source);
+    plc.set_mode(Mode::Run)?;
+    let input = profile.address("I0.0")?;
+    plc.memory.set_input(input, Value::Bool(true))?;
+    assert_eq!(plc.scan()?, Outcome::Breakpoint(wrapper_source));
+    assert_eq!(
+        plc.call_stack(),
+        vec![CallFrame {
+            routine: None,
+            entry: None,
+            call_source: None,
+            return_source: None,
+            source: Some(wrapper_source),
+        }]
+    );
     Ok(())
 }
 
