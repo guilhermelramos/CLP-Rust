@@ -20,6 +20,33 @@ pub(crate) fn parse(src: &str, all_tokens: &[Token]) -> Result<Ast, Diagnostic> 
     parser.program()
 }
 
+/// Parse a single standalone expression (used by read-only observation
+/// evaluation). Comments and surrounding whitespace are accepted, but any
+/// token after the expression is an error.
+pub(crate) fn parse_expression(src: &str, all_tokens: &[Token]) -> Result<Expr, Diagnostic> {
+    let tokens: Vec<Token> = all_tokens
+        .iter()
+        .copied()
+        .filter(|token| token.kind != TokenKind::Comment)
+        .collect();
+    let (line, col) = end_position(src);
+    let mut parser = Parser {
+        src,
+        tokens: &tokens,
+        pos: 0,
+        eof: Span::new(line, col),
+    };
+    let expression = parser.expression()?;
+    if let Some(token) = parser.token() {
+        let span = parser.span(token);
+        return Err(parser.diag(
+            span,
+            format!("Esperado fim da expressão, encontrado {}.", parser.found()),
+        ));
+    }
+    Ok(expression)
+}
+
 fn end_position(src: &str) -> (u32, u32) {
     let mut line = 1u32;
     let mut col = 1u32;
@@ -852,6 +879,9 @@ impl<'a> Parser<'a> {
                         span,
                     });
                 }
+                if self.punct_is("[") {
+                    return self.indexed_reference(token);
+                }
                 Ok(Expr::Ref(self.text(token).to_string(), span))
             }
             TokenKind::Punctuation if self.text(token) == "(" => {
@@ -865,6 +895,45 @@ impl<'a> Parser<'a> {
                 format!("Esperado operando, encontrado '{}'.", self.text(token)),
             )),
         }
+    }
+
+    fn indexed_reference(&mut self, base: Token) -> PResult<Expr> {
+        let span = self.span(base);
+        self.expect_punct("[")?;
+        let index = self.token().ok_or_else(|| {
+            self.diag(
+                self.eof,
+                "Esperado índice de array ou referência, fim da expressão.",
+            )
+        })?;
+        if index.kind == TokenKind::Operator && matches!(self.text(index), "+" | "-") {
+            self.pos += 1;
+            let number = self.token().ok_or_else(|| {
+                self.diag(self.eof, "Esperado número após o sinal do índice de array.")
+            })?;
+            if number.kind != TokenKind::Number {
+                return Err(self.diag(
+                    self.span(number),
+                    "Índice de array deve ser um literal inteiro ou uma referência.",
+                ));
+            }
+            self.pos += 1;
+        } else if matches!(index.kind, TokenKind::Identifier | TokenKind::Number) {
+            self.pos += 1;
+        } else {
+            return Err(self.diag(
+                self.span(index),
+                "Índice de array deve ser um literal inteiro ou uma referência.",
+            ));
+        }
+        let close = self.expect_punct("]")?;
+        let fallback = self.text(base);
+        let text = self
+            .src
+            .get(base.start..close.end)
+            .unwrap_or(fallback)
+            .to_string();
+        Ok(Expr::Ref(text, span))
     }
 
     fn typed_literal(&self, text: &str, span: Span) -> PResult<Expr> {
