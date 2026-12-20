@@ -823,6 +823,9 @@ impl Workbench {
         if let Some(monitor) = monitor.as_ref() {
             editor = editor.monitor(monitor);
         }
+        if let Some(line) = self.st_jump_line.take() {
+            editor = editor.jump_to_line(line);
+        }
         let output = editor.show(ui);
         self.st_source = source;
         if output.changed {

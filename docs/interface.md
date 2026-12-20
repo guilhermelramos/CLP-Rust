@@ -164,6 +164,12 @@ O painel **Árvore de POUs** mostra a organização do projeto aberto usando `Pr
 
 Cada POU aparece com o tipo (`PROGRAM`, `FB` ou `FC`), a linguagem do corpo e, ao abrir os detalhes, o comentário, a interface declarada por seção (`VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT`, `VAR`, `VAR_TEMP`) com tipo e valor inicial, o resumo do corpo e as chamadas Ladder `USE` (instância e tipo do bloco) e `FC`. Blocos de função mostram também as instâncias compiladas no projeto (`U1 · DB1`, com a contagem de campos, timers e contadores). Clique no nome para recolher ou abrir os detalhes; em `Main`/`Main_ST`, **Abrir no editor** leva à página correspondente. O painel é só de leitura: a edição de POUs do usuário fica no arquivo `.clpsim` e no modelo do projeto, e um projeto sem POUs do usuário mostra apenas o programa principal com uma nota explicativa.
 
+## Diagnóstico da CPU
+
+O painel **Diagnóstico da CPU** mostra os últimos 128 eventos registrados pelo CLP no anel determinístico de `Simulation::diagnostics()`: transições de modo, pausa e passo, falhas de watchdog ou aritméticas, estouros de scan, recusas de edição online, forçamentos, troca de backend e erros Modbus. Abra por **Exibir → Painéis → Diagnóstico da CPU** ou por `Ctrl+K` (*Painel: Diagnóstico da CPU*); como a Visão elétrica e os Bornes 24 V, ele nasce oculto e é acoplável. Os eventos aparecem do mais novo para o mais antigo com o **relógio virtual** em segundos (`t = 0.010 s`), o número de scans, a classe, o código e a mensagem.
+
+Os filtros **Todos**, **Info**, **Aviso** e **Falha** mostram a contagem de cada classe e escondem as demais sem parar o CLP. Quando o evento tem origem, a linha mostra a rede (numerada a partir de 1), a linha do texto ou o endereço; clicar num evento com rede leva a grade do Ladder àquela rede, e clicar num evento com linha abre a aba Texto ou Texto Estruturado e posiciona o cursor na linha. Eventos sem origem, como a troca de modo ou um forçamento, ficam só no histórico.
+
 ## Modo da interface: Educativo ou Industrial
 
 A primeira vez que o app abre ele pergunta como você quer começar; a escolha fica guardada e muda a qualquer hora em **Exibir → Modo da interface** ou por `Ctrl+K` (*Modo Educativo*, *Modo Industrial*). Os dois modos têm os mesmos comandos, painéis, atalhos e programas; muda só o quanto a tela explica.

@@ -80,6 +80,7 @@ pub(super) fn pane_min_tile_size(pane: Pane) -> Vec2 {
         Pane::Editor => vec2(300.0, 180.0),
         Pane::Instructions => vec2(190.0, 80.0),
         Pane::Diagnostics => vec2(200.0, 120.0),
+        Pane::CpuDiagnostics => vec2(240.0, 130.0),
         Pane::Plant => vec2(200.0, 200.0),
         Pane::Io => vec2(180.0, 120.0),
         Pane::Faults => vec2(230.0, 260.0),

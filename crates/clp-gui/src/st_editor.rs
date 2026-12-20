@@ -5,7 +5,7 @@
 //! position or its gutter marker shows the diagnostic message.
 
 use crate::style::{self, Palette};
-use eframe::egui::text::{CCursor, LayoutJob, TextFormat};
+use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use eframe::egui::{
     self, Align2, Color32, FontId, Id, Margin, Painter, Rect, Response, RichText, ScrollArea,
     Sense, Stroke, TextBuffer, TextEdit, Ui, epaint::Shape, pos2, vec2,
@@ -767,6 +767,7 @@ pub struct StEditor<'a> {
     desired_width: Option<f32>,
     font_size: f32,
     focus: bool,
+    jump_line: Option<usize>,
 }
 
 impl<'a> StEditor<'a> {
@@ -781,6 +782,7 @@ impl<'a> StEditor<'a> {
             desired_width: None,
             font_size: 13.5,
             focus: false,
+            jump_line: None,
         }
     }
 
@@ -830,6 +832,12 @@ impl<'a> StEditor<'a> {
         self
     }
 
+    /// Places the caret at the start of a 1-based line and scrolls it into view.
+    pub fn jump_to_line(mut self, line: usize) -> Self {
+        self.jump_line = Some(line.max(1));
+        self
+    }
+
     pub fn show(self, ui: &mut Ui) -> StEditorOutput {
         let Self {
             text,
@@ -841,6 +849,7 @@ impl<'a> StEditor<'a> {
             desired_width,
             font_size,
             focus,
+            jump_line,
         } = self;
         let colors = StPalette::for_ui(ui);
         let app_palette = style::palette(ui);
@@ -908,7 +917,7 @@ impl<'a> StEditor<'a> {
                         job.wrap.max_width = wrap_width;
                         ui.fonts_mut(|fonts| fonts.layout_job(job))
                     };
-                let output = TextEdit::multiline(text)
+                let mut output = TextEdit::multiline(text)
                     .code_editor()
                     .desired_rows(desired_rows)
                     .desired_width(text_width)
@@ -923,6 +932,24 @@ impl<'a> StEditor<'a> {
                     .show(ui);
                 if focus {
                     output.response.request_focus();
+                }
+                if let Some(line) = jump_line {
+                    let line0 = line.saturating_sub(1);
+                    let char_idx = index.char_index(line0, 0);
+                    output
+                        .state
+                        .cursor
+                        .set_char_range(Some(CCursorRange::one(CCursor::new(char_idx))));
+                    output.state.store(ui.ctx(), text_id);
+                    output.response.request_focus();
+                    let cursor = output.galley.pos_from_cursor(CCursor::new(char_idx));
+                    let rect = Rect::from_min_max(
+                        output.galley_pos + cursor.min.to_vec2(),
+                        output.galley_pos + cursor.max.to_vec2(),
+                    )
+                    .expand2(vec2(0.0, 6.0));
+                    ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                    ui.ctx().request_repaint();
                 }
 
                 let viewport_clip = ui.clip_rect();

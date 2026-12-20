@@ -239,24 +239,47 @@ impl Workbench {
             }) else {
                 return;
             };
-            self.reveal(Pane::Editor);
-            self.diagnostics.text_jump = Some(line);
+            self.jump_to_text_line(line);
             return;
         }
         let Some(rung) = issue.rung else {
             return;
         };
+        self.jump_to_ladder_rung(rung);
+    }
+
+    /// Reveals the editor at a 0-based Ladder rung and scrolls the grid to it.
+    pub(super) fn jump_to_ladder_rung(&mut self, rung: usize) -> bool {
         if rung >= self.editor.project.program.rungs.len() {
-            return;
+            return false;
         }
-        if self.page != Page::Ladder {
-            self.page = Page::Ladder;
-            self.source = formatted_program(&self.editor.project);
-            self.wiring_edit = self.editor.project.wiring.clone();
+        if self.page != Page::Ladder && !self.switch_page(Page::Ladder) {
+            return false;
         }
         self.reveal(Pane::Editor);
         self.editor.selected = Cursor::root(rung, 0);
         self.scroll_to_rung = Some(rung);
+        true
+    }
+
+    /// Opens the Ladder text tab and asks its editor to reveal a 1-based line.
+    pub(super) fn jump_to_text_line(&mut self, line: usize) -> bool {
+        if self.page != Page::Text && !self.switch_page(Page::Text) {
+            return false;
+        }
+        self.reveal(Pane::Editor);
+        self.diagnostics.text_jump = Some(line.max(1));
+        true
+    }
+
+    /// Opens the Structured Text tab and asks its editor to reveal a 1-based line.
+    pub(super) fn jump_to_st_line(&mut self, line: usize) -> bool {
+        if self.page != Page::St && !self.switch_page(Page::St) {
+            return false;
+        }
+        self.reveal(Pane::Editor);
+        self.st_jump_line = Some(line.max(1));
+        true
     }
 
     /// Consume a diagnostic click that targets a line in the text editor and
