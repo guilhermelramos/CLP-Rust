@@ -21,6 +21,7 @@ pub(super) enum CommandAction {
     ToggleOnline,
     OpenOnline,
     OpenRecipes,
+    OpenHardware,
     InsertOp(&'static str),
     Branch,
     AddRung,
@@ -867,6 +868,13 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
         ),
         item(
             "Projeto",
+            "Hardware e rack…",
+            "",
+            "hardware rack modulo modulo io entradas saidas analogicas filtro faixa backplane slots",
+            CommandAction::OpenHardware,
+        ),
+        item(
+            "Projeto",
             "Receitas de parâmetros…",
             "",
             "receita receitas parametros lote planta tags valores iniciais",
@@ -1238,6 +1246,7 @@ impl Workbench {
             CommandAction::ToggleOnline => self.toggle_online(),
             CommandAction::OpenOnline => self.open_online_window(),
             CommandAction::OpenRecipes => self.open_recipes_window(),
+            CommandAction::OpenHardware => self.open_hardware_window(),
             CommandAction::InsertOp(op) => {
                 if !self.commit_text() {
                     return;
