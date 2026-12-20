@@ -37,7 +37,7 @@ Quando você escolhe **Painel de E/S livre**, a aba **Planta** exibe uma bancada
 
 ![Painel de E/S livre em execução com dispositivos ligados ao Ladder](images/painel-livre.png)
 
-Ao adicionar um dispositivo, o simulador aloca o primeiro endereço livre da área correta do perfil e cria uma tag com o nome do sinal em maiúsculas. Se você religar um dispositivo para outro endereço, a tag homônima acompanha a mudança automaticamente; ao remover o dispositivo, endereço e tag voltam a ficar livres. Fiação, falhas, esquema elétrico SVG, Modbus TCP e trace CSV funcionam no painel livre do mesmo jeito que nas plantas prontas.
+Ao adicionar um dispositivo, o simulador aloca o primeiro endereço livre da área correta do perfil e cria uma tag com o nome do sinal em maiúsculas. Se você religar um dispositivo para outro endereço, a tag homônima acompanha a mudança automaticamente; ao remover o dispositivo, endereço e tag voltam a ficar livres. Fiação, falhas, esquema elétrico SVG, Modbus TCP, EtherNet/IP, OPC UA e trace CSV funcionam no painel livre do mesmo jeito que nas plantas prontas.
 
 ---
 

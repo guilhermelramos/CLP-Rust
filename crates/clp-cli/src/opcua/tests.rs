@@ -1,0 +1,1865 @@
+//! Raw UA-TCP tests for the read-only OPC UA server.
+
+use super::{
+    map::{self, AddressSpace},
+    protocol::{
+        self, ANONYMOUS_IDENTITY_TOKEN, CHUNK_FINAL, Limits, MSG_CLO, MSG_HEL, MSG_MSG, MSG_OPN,
+        NAMESPACE_INDEX, NodeId, Reader, SECURITY_POLICY_NONE, STATUS_BAD_ATTRIBUTE_ID_INVALID,
+        STATUS_BAD_BROWSE_DIRECTION_INVALID, STATUS_BAD_CONTINUATION_POINT_INVALID,
+        STATUS_BAD_DATA_ENCODING_UNSUPPORTED, STATUS_BAD_IDENTITY_TOKEN_INVALID,
+        STATUS_BAD_INDEX_RANGE_INVALID, STATUS_BAD_NODE_ID_UNKNOWN, STATUS_BAD_NOTHING_TO_DO,
+        STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED, STATUS_BAD_REQUEST_HEADER_INVALID,
+        STATUS_BAD_SECURITY_MODE_REJECTED, STATUS_BAD_SECURITY_POLICY_REJECTED,
+        STATUS_BAD_SERVICE_UNSUPPORTED, STATUS_BAD_SESSION_ID_INVALID,
+        STATUS_BAD_SESSION_NOT_ACTIVATED, STATUS_BAD_TCP_ENDPOINT_URL_INVALID,
+        STATUS_BAD_TCP_MESSAGE_TOO_LARGE, STATUS_BAD_TCP_MESSAGE_TYPE_INVALID,
+        STATUS_BAD_TCP_NOT_ENOUGH_RESOURCES, STATUS_BAD_TCP_SECURE_CHANNEL_UNKNOWN,
+        STATUS_BAD_TIMESTAMPS_TO_RETURN_INVALID, STATUS_BAD_TOO_MANY_OPERATIONS,
+        STATUS_BAD_TOO_MANY_SESSIONS, STATUS_GOOD, TRANSPORT_PROFILE_URI, USER_TOKEN_POLICY_ID,
+        Writer, datetime_from_ms,
+    },
+    server::{self, Shared},
+};
+use crate::device::Device;
+use anyhow::{Context, Result, anyhow, bail};
+use clp_core::{ProcessImage, Value};
+use clp_scenario::{LESSONS, Project, Variable};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    time::timeout,
+};
+
+const TIMEOUT: Duration = Duration::from_secs(2);
+
+fn test_project() -> Result<Project> {
+    let lesson = LESSONS
+        .iter()
+        .find(|lesson| lesson.id == "motor")
+        .ok_or_else(|| anyhow!("missing motor lesson"))?;
+    let mut project = lesson.project()?;
+    project.tags.insert("FLAG".into(), "M20.0".into());
+    project.tags.insert("COUNT".into(), "MW30".into());
+    project.tags.insert("TOTAL".into(), "MD40".into());
+    project.tags.insert("LEVEL".into(), "MR10".into());
+    project.tags.insert("DELAY".into(), "MT0".into());
+    project.tags.insert("LAMP".into(), "Q0.0".into());
+    Ok(project)
+}
+
+fn set_memory(device: &Device, tag: &str, value: Value) -> Result<()> {
+    let result = device.with_sim(|sim| -> Result<()> {
+        let Variable::Address(address) = sim.variable(tag)? else {
+            bail!("tag '{tag}' não resolve para endereço");
+        };
+        sim.plc.memory.write(address, value)?;
+        Ok(())
+    });
+    match result {
+        Some(result) => result,
+        None => bail!("simulação indisponível"),
+    }
+}
+
+async fn start_server(project: &Project, limits: Limits) -> Result<(SocketAddr, Arc<Device>)> {
+    let device = Arc::new(Device::new(project, false)?);
+    let space = {
+        let sim = device
+            .sim
+            .lock()
+            .map_err(|_| anyhow!("simulação indisponível"))?;
+        AddressSpace::build(&sim)
+    };
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+    let address = listener.local_addr()?;
+    let shared = Arc::new(Shared::new(
+        Arc::clone(&device),
+        space,
+        limits,
+        format!("opc.tcp://{address}"),
+    ));
+    tokio::spawn(async move {
+        let _ = server::serve(listener, shared).await;
+    });
+    Ok((address, device))
+}
+
+struct Chunk {
+    kind: String,
+    chunk: u8,
+    payload: Vec<u8>,
+}
+
+async fn read_chunk(stream: &mut TcpStream) -> Result<Chunk> {
+    let mut header = [0_u8; protocol::MESSAGE_HEADER_LEN];
+    timeout(TIMEOUT, stream.read_exact(&mut header)).await??;
+    let kind = String::from_utf8(header[..3].to_vec()).context("tipo UA-TCP inválido")?;
+    let chunk = header[3];
+    let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+    if size < protocol::MESSAGE_HEADER_LEN {
+        bail!("tamanho UA-TCP inválido: {size}");
+    }
+    let mut payload = vec![0_u8; size - protocol::MESSAGE_HEADER_LEN];
+    if !payload.is_empty() {
+        timeout(TIMEOUT, stream.read_exact(&mut payload)).await??;
+    }
+    Ok(Chunk {
+        kind,
+        chunk,
+        payload,
+    })
+}
+
+async fn send_chunk(stream: &mut TcpStream, kind: [u8; 3], payload: &[u8]) -> Result<()> {
+    let frame = protocol::encode_chunk(kind, CHUNK_FINAL, payload)
+        .ok_or_else(|| anyhow!("frame OPC UA grande demais"))?;
+    timeout(TIMEOUT, stream.write_all(&frame)).await??;
+    Ok(())
+}
+
+struct Client {
+    stream: TcpStream,
+    channel: u32,
+    token: u32,
+    sequence: u32,
+    request_id: u32,
+}
+
+impl Client {
+    async fn connect(address: SocketAddr) -> Result<Self> {
+        let stream = TcpStream::connect(address).await?;
+        Ok(Self {
+            stream,
+            channel: 0,
+            token: 0,
+            sequence: 0,
+            request_id: 0,
+        })
+    }
+
+    async fn connect_ready(address: SocketAddr) -> Result<Self> {
+        let mut client = Self::connect(address).await?;
+        let endpoint = format!("opc.tcp://{address}");
+        let ack = client.hel(&endpoint).await?;
+        if ack.kind != "ACK" {
+            bail!("esperado ACK, recebido {}", ack.kind);
+        }
+        let mut reader = Reader::new(&ack.payload);
+        let _version = reader.u32()?;
+        let _receive = reader.u32()?;
+        let _send = reader.u32()?;
+        let _max_message = reader.u32()?;
+        let _max_chunks = reader.u32()?;
+        reader.finish()?;
+        let reply = client
+            .opn(SECURITY_POLICY_NONE, protocol::SECURITY_MODE_NONE, 0, 0)
+            .await?;
+        if reply.kind != "OPN" {
+            bail!("esperado OPN, recebido {}", reply.kind);
+        }
+        let opn = parse_opn(&reply)?;
+        if opn.status != STATUS_GOOD {
+            bail!("OPN falhou: 0x{:08x}", opn.status);
+        }
+        client.channel = opn.channel;
+        client.token = opn.token;
+        Ok(client)
+    }
+
+    async fn hel(&mut self, endpoint: &str) -> Result<Chunk> {
+        let mut writer = Writer::new();
+        writer.u32(0);
+        writer.u32(65_535);
+        writer.u32(65_535);
+        writer.u32(0);
+        writer.u32(0);
+        writer.string(endpoint);
+        send_chunk(&mut self.stream, MSG_HEL, writer.as_slice()).await?;
+        read_chunk(&mut self.stream).await
+    }
+
+    async fn opn(
+        &mut self,
+        policy: &str,
+        mode: u32,
+        request_type: u32,
+        channel: u32,
+    ) -> Result<Chunk> {
+        let mut body = Writer::new();
+        body.node_id(&NodeId::numeric(
+            0,
+            protocol::SERVICE_OPEN_SECURE_CHANNEL_REQUEST,
+        ));
+        request_header(&mut body, &NodeId::TwoByte(0), 1);
+        body.u32(0);
+        body.u32(request_type);
+        body.u32(mode);
+        body.null_byte_string();
+        body.u32(3_600_000);
+        let mut writer = Writer::new();
+        writer.u32(channel);
+        writer.string(policy);
+        writer.null_byte_string();
+        writer.null_byte_string();
+        writer.u32(1);
+        writer.u32(1);
+        writer.raw(body.as_slice());
+        send_chunk(&mut self.stream, MSG_OPN, writer.as_slice()).await?;
+        read_chunk(&mut self.stream).await
+    }
+
+    async fn send_message(
+        &mut self,
+        service_id: u32,
+        write_body: impl FnOnce(&mut Writer),
+    ) -> Result<Chunk> {
+        self.request_id = self.request_id.wrapping_add(1);
+        self.sequence = self.sequence.wrapping_add(1);
+        let mut writer = Writer::new();
+        writer.u32(self.channel);
+        writer.u32(self.token);
+        writer.u32(self.sequence);
+        writer.u32(self.request_id);
+        writer.node_id(&NodeId::numeric(0, service_id));
+        write_body(&mut writer);
+        send_chunk(&mut self.stream, MSG_MSG, writer.as_slice()).await?;
+        read_chunk(&mut self.stream).await
+    }
+
+    async fn send_raw_message(&mut self, service_id: u32, tail: &[u8]) -> Result<Chunk> {
+        self.request_id = self.request_id.wrapping_add(1);
+        self.sequence = self.sequence.wrapping_add(1);
+        let mut writer = Writer::new();
+        writer.u32(self.channel);
+        writer.u32(self.token);
+        writer.u32(self.sequence);
+        writer.u32(self.request_id);
+        writer.node_id(&NodeId::numeric(0, service_id));
+        writer.raw(tail);
+        send_chunk(&mut self.stream, MSG_MSG, writer.as_slice()).await?;
+        read_chunk(&mut self.stream).await
+    }
+}
+
+fn request_header(writer: &mut Writer, auth: &NodeId, handle: u32) {
+    writer.node_id(auth);
+    writer.i64(0);
+    writer.u32(handle);
+    writer.u32(0);
+    writer.opt_string(None);
+    writer.u32(0);
+    writer.null_extension_object();
+}
+
+fn write_empty_application_description(writer: &mut Writer) {
+    writer.opt_string(None);
+    writer.opt_string(None);
+    writer.empty_localized_text();
+    writer.u32(0);
+    writer.opt_string(None);
+    writer.opt_string(None);
+    writer.i32(0);
+}
+
+fn write_signature_data_empty(writer: &mut Writer) {
+    writer.opt_string(None);
+    writer.null_byte_string();
+}
+
+fn write_endpoint_request(writer: &mut Writer, auth: &NodeId, handle: u32, url: &str) {
+    request_header(writer, auth, handle);
+    writer.string(url);
+    writer.i32(0);
+    writer.i32(0);
+}
+
+fn write_create_session_request(writer: &mut Writer, endpoint_url: &str, handle: u32) {
+    request_header(writer, &NodeId::TwoByte(0), handle);
+    write_empty_application_description(writer);
+    writer.string("");
+    writer.string(endpoint_url);
+    writer.string("teste");
+    writer.null_byte_string();
+    writer.null_byte_string();
+    writer.f64(60_000.0);
+    writer.u32(0);
+}
+
+fn write_activate_session_request(writer: &mut Writer, token: &NodeId, handle: u32) {
+    request_header(writer, token, handle);
+    write_signature_data_empty(writer);
+    writer.i32(0);
+    writer.i32(0);
+    let mut identity = Writer::new();
+    identity.string(USER_TOKEN_POLICY_ID);
+    writer.node_id(&NodeId::numeric(0, ANONYMOUS_IDENTITY_TOKEN));
+    writer.u8(1);
+    writer.byte_string(identity.as_slice());
+    write_signature_data_empty(writer);
+}
+
+fn write_browse_description(
+    writer: &mut Writer,
+    node: &NodeId,
+    direction: u32,
+    reference_type: &NodeId,
+    include_subtypes: bool,
+    node_class_mask: u32,
+    result_mask: u32,
+) {
+    writer.node_id(node);
+    writer.u32(direction);
+    writer.node_id(reference_type);
+    writer.bool(include_subtypes);
+    writer.u32(node_class_mask);
+    writer.u32(result_mask);
+}
+
+struct Decoded<'a> {
+    service_id: u32,
+    request_handle: u32,
+    status: u32,
+    reader: Reader<'a>,
+}
+
+fn decode_msg(chunk: &Chunk) -> Result<Decoded<'_>> {
+    if chunk.kind != "MSG" {
+        bail!("esperado MSG, recebido {}", chunk.kind);
+    }
+    if chunk.chunk != CHUNK_FINAL {
+        bail!("chunk inesperado: {}", chunk.chunk);
+    }
+    let mut reader = Reader::new(&chunk.payload);
+    let _channel = reader.u32()?;
+    let _token = reader.u32()?;
+    let _sequence = reader.u32()?;
+    let _request_id = reader.u32()?;
+    let service = reader.node_id()?;
+    let service_id = service
+        .namespace_zero()
+        .ok_or_else(|| anyhow!("serviço sem id numérico"))?;
+    let (request_handle, status) = parse_response_header(&mut reader)?;
+    Ok(Decoded {
+        service_id,
+        request_handle,
+        status,
+        reader,
+    })
+}
+
+fn parse_response_header(reader: &mut Reader<'_>) -> Result<(u32, u32)> {
+    let _timestamp = reader.i64()?;
+    let request_handle = reader.u32()?;
+    let status = reader.u32()?;
+    let diag_mask = reader.u8()?;
+    if diag_mask != 0 {
+        bail!("diagnóstico inesperado: {diag_mask}");
+    }
+    let strings = reader.count()?;
+    for _ in 0..strings {
+        let _ = reader.string_opt()?;
+    }
+    let _additional_type = reader.node_id()?;
+    let additional_encoding = reader.u8()?;
+    if additional_encoding != 0 {
+        bail!("ExtensionObject inesperado no cabeçalho");
+    }
+    Ok((request_handle, status))
+}
+
+fn parse_err(chunk: &Chunk) -> Result<u32> {
+    if chunk.kind != "ERR" {
+        bail!("esperado ERR, recebido {}", chunk.kind);
+    }
+    let mut reader = Reader::new(&chunk.payload);
+    let status = reader.u32()?;
+    let _reason = reader.string()?;
+    reader.finish()?;
+    Ok(status)
+}
+
+struct OpnReply {
+    status: u32,
+    channel: u32,
+    token: u32,
+    policy: String,
+}
+
+fn parse_opn(chunk: &Chunk) -> Result<OpnReply> {
+    if chunk.kind != "OPN" {
+        bail!("esperado OPN, recebido {}", chunk.kind);
+    }
+    let mut reader = Reader::new(&chunk.payload);
+    let channel = reader.u32()?;
+    let policy = reader.string()?;
+    let _sender_certificate = reader.byte_string_opt()?;
+    let _receiver_thumbprint = reader.byte_string_opt()?;
+    let _sequence = reader.u32()?;
+    let _request_id = reader.u32()?;
+    let service = reader.node_id()?;
+    if service.namespace_zero() != Some(protocol::SERVICE_OPEN_SECURE_CHANNEL_RESPONSE) {
+        bail!("serviço OPN inesperado");
+    }
+    let (_handle, status) = parse_response_header(&mut reader)?;
+    let _server_protocol = reader.u32()?;
+    let token_channel = reader.u32()?;
+    let token = reader.u32()?;
+    let _created_at = reader.i64()?;
+    let _lifetime = reader.u32()?;
+    let _server_nonce = reader.byte_string_opt()?;
+    if token_channel != channel {
+        bail!("canal do token diverge do canal do OPN");
+    }
+    reader.finish()?;
+    Ok(OpnReply {
+        status,
+        channel,
+        token,
+        policy,
+    })
+}
+
+struct EndpointView {
+    endpoint_url: String,
+    application_uri: String,
+    application_name: String,
+    application_type: u32,
+    security_mode: u32,
+    security_policy: String,
+    user_policies: Vec<(String, u32)>,
+    transport_profile: String,
+    security_level: u8,
+}
+
+fn read_localized_text(reader: &mut Reader<'_>) -> Result<String> {
+    let mask = reader.u8()?;
+    if mask & 0x01 != 0 {
+        let _locale = reader.string_opt()?;
+    }
+    let text = if mask & 0x02 != 0 {
+        reader.string_opt()?.unwrap_or_default()
+    } else {
+        String::new()
+    };
+    if mask & !0x03 != 0 {
+        bail!("máscara de LocalizedText inválida");
+    }
+    Ok(text)
+}
+
+fn read_endpoint(reader: &mut Reader<'_>) -> Result<EndpointView> {
+    let endpoint_url = reader.string()?;
+    let application_uri = reader.string()?;
+    let _product_uri = reader.string()?;
+    let application_name = read_localized_text(reader)?;
+    let application_type = reader.u32()?;
+    let _gateway = reader.string_opt()?;
+    let _discovery_profile = reader.string_opt()?;
+    let urls = reader.count()?;
+    for _ in 0..urls {
+        let _ = reader.string_opt()?;
+    }
+    let _certificate = reader.byte_string_opt()?;
+    let security_mode = reader.u32()?;
+    let security_policy = reader.string()?;
+    let tokens = reader.count()?;
+    let mut user_policies = Vec::new();
+    for _ in 0..tokens {
+        let policy_id = reader.string()?;
+        let token_type = reader.u32()?;
+        let _issued = reader.string_opt()?;
+        let _issuer = reader.string_opt()?;
+        let _security_policy = reader.string_opt()?;
+        user_policies.push((policy_id, token_type));
+    }
+    let transport_profile = reader.string()?;
+    let security_level = reader.u8()?;
+    Ok(EndpointView {
+        endpoint_url,
+        application_uri,
+        application_name,
+        application_type,
+        security_mode,
+        security_policy,
+        user_policies,
+        transport_profile,
+        security_level,
+    })
+}
+
+struct SessionReply {
+    session_id: NodeId,
+    token: NodeId,
+    revised_timeout: f64,
+    endpoints: Vec<EndpointView>,
+    max_request_size: u32,
+}
+
+fn parse_create_session(decoded: &mut Decoded<'_>) -> Result<SessionReply> {
+    let session_id = decoded.reader.node_id()?;
+    let token = decoded.reader.node_id()?;
+    let revised_timeout = decoded.reader.f64()?;
+    let _server_nonce = decoded.reader.byte_string_opt()?;
+    let _server_certificate = decoded.reader.byte_string_opt()?;
+    let endpoint_count = decoded.reader.count()?;
+    let mut endpoints = Vec::with_capacity(endpoint_count);
+    for _ in 0..endpoint_count {
+        endpoints.push(read_endpoint(&mut decoded.reader)?);
+    }
+    let certificates = decoded.reader.count()?;
+    if certificates != 0 {
+        bail!("certificados inesperados");
+    }
+    write_signature_check(&mut decoded.reader)?;
+    let max_request_size = decoded.reader.u32()?;
+    decoded.reader.finish()?;
+    Ok(SessionReply {
+        session_id,
+        token,
+        revised_timeout,
+        endpoints,
+        max_request_size,
+    })
+}
+
+fn write_signature_check(reader: &mut Reader<'_>) -> Result<()> {
+    let _algorithm = reader.string_opt()?;
+    let _signature = reader.byte_string_opt()?;
+    Ok(())
+}
+
+async fn create_session(client: &mut Client, address: SocketAddr) -> Result<SessionReply> {
+    let endpoint = format!("opc.tcp://{address}");
+    let chunk = client
+        .send_message(protocol::SERVICE_CREATE_SESSION_REQUEST, |writer| {
+            write_create_session_request(writer, &endpoint, 10);
+        })
+        .await?;
+    let mut decoded = decode_msg(&chunk)?;
+    if decoded.status != STATUS_GOOD {
+        bail!("CreateSession falhou: 0x{:08x}", decoded.status);
+    }
+    if decoded.service_id != protocol::SERVICE_CREATE_SESSION_RESPONSE {
+        bail!("resposta inesperada de CreateSession");
+    }
+    parse_create_session(&mut decoded)
+}
+
+async fn activate_session(client: &mut Client, token: &NodeId) -> Result<()> {
+    let chunk = client
+        .send_message(protocol::SERVICE_ACTIVATE_SESSION_REQUEST, |writer| {
+            write_activate_session_request(writer, token, 11);
+        })
+        .await?;
+    let mut decoded = decode_msg(&chunk)?;
+    if decoded.status != STATUS_GOOD {
+        bail!("ActivateSession falhou: 0x{:08x}", decoded.status);
+    }
+    let _nonce = decoded.reader.byte_string_opt()?;
+    let results = decoded.reader.count()?;
+    if results != 0 {
+        bail!("resultados inesperados em ActivateSession");
+    }
+    let _diagnostics = decoded.reader.count()?;
+    decoded.reader.finish()?;
+    Ok(())
+}
+
+async fn open_session(address: SocketAddr) -> Result<(Client, NodeId)> {
+    let mut client = Client::connect_ready(address).await?;
+    let session = create_session(&mut client, address).await?;
+    activate_session(&mut client, &session.token).await?;
+    Ok((client, session.token))
+}
+
+async fn close_session(client: &mut Client, token: &NodeId) -> Result<()> {
+    let chunk = client
+        .send_message(protocol::SERVICE_CLOSE_SESSION_REQUEST, |writer| {
+            request_header(writer, token, 30);
+            writer.bool(true);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    if decoded.status != STATUS_GOOD {
+        bail!("CloseSession falhou: 0x{:08x}", decoded.status);
+    }
+    Ok(())
+}
+
+async fn get_endpoints(client: &mut Client, url: &str) -> Result<Vec<EndpointView>> {
+    let chunk = client
+        .send_message(protocol::SERVICE_GET_ENDPOINTS_REQUEST, |writer| {
+            write_endpoint_request(writer, &NodeId::TwoByte(0), 5, url);
+        })
+        .await?;
+    let mut decoded = decode_msg(&chunk)?;
+    if decoded.status != STATUS_GOOD {
+        bail!("GetEndpoints falhou: 0x{:08x}", decoded.status);
+    }
+    let count = decoded.reader.count()?;
+    let mut endpoints = Vec::with_capacity(count);
+    for _ in 0..count {
+        endpoints.push(read_endpoint(&mut decoded.reader)?);
+    }
+    decoded.reader.finish()?;
+    Ok(endpoints)
+}
+
+#[derive(Debug, PartialEq)]
+enum TestValue {
+    Bool(bool),
+    Int16(i16),
+    Int32(i32),
+    Float(f32),
+    Byte(u8),
+    UInt32(u32),
+    Double(f64),
+    DateTime(i64),
+    NodeId(NodeId),
+    QualifiedName(u16, String),
+    LocalizedText(String),
+    StringArray(Vec<String>),
+    Int32Array(Vec<i32>),
+}
+
+fn read_variant(reader: &mut Reader<'_>) -> Result<TestValue> {
+    let type_id = reader.u8()?;
+    Ok(match type_id {
+        1 => TestValue::Bool(reader.bool()?),
+        3 => TestValue::Byte(reader.u8()?),
+        4 => TestValue::Int16(reader.u16()? as i16),
+        6 => TestValue::Int32(reader.i32()?),
+        7 => TestValue::UInt32(reader.u32()?),
+        10 => TestValue::Float(f32::from_bits(reader.u32()?)),
+        11 => TestValue::Double(reader.f64()?),
+        13 => TestValue::DateTime(reader.i64()?),
+        17 => TestValue::NodeId(reader.node_id()?),
+        20 => {
+            let namespace = reader.u16()?;
+            let name = reader.string()?;
+            TestValue::QualifiedName(namespace, name)
+        }
+        21 => TestValue::LocalizedText(read_localized_text(reader)?),
+        0x86 => {
+            let count = reader.count()?;
+            let mut values = Vec::with_capacity(count);
+            for _ in 0..count {
+                values.push(reader.i32()?);
+            }
+            TestValue::Int32Array(values)
+        }
+        0x8C => {
+            let count = reader.count()?;
+            let mut values = Vec::with_capacity(count);
+            for _ in 0..count {
+                values.push(reader.string()?);
+            }
+            TestValue::StringArray(values)
+        }
+        other => bail!("tipo Variant inesperado: {other}"),
+    })
+}
+
+struct DataValueView {
+    value: Option<TestValue>,
+    status: u32,
+    source_timestamp: Option<i64>,
+    server_timestamp: Option<i64>,
+}
+
+fn read_data_value(reader: &mut Reader<'_>) -> Result<DataValueView> {
+    let mask = reader.u8()?;
+    let value = if mask & 0x01 != 0 {
+        Some(read_variant(reader)?)
+    } else {
+        None
+    };
+    let status = if mask & 0x02 != 0 {
+        reader.u32()?
+    } else {
+        STATUS_GOOD
+    };
+    let source_timestamp = if mask & 0x04 != 0 {
+        Some(reader.i64()?)
+    } else {
+        None
+    };
+    if mask & 0x10 != 0 {
+        let _ = reader.u16()?;
+    }
+    let server_timestamp = if mask & 0x08 != 0 {
+        Some(reader.i64()?)
+    } else {
+        None
+    };
+    if mask & 0x20 != 0 {
+        let _ = reader.u16()?;
+    }
+    Ok(DataValueView {
+        value,
+        status,
+        source_timestamp,
+        server_timestamp,
+    })
+}
+
+async fn read_attributes(
+    client: &mut Client,
+    token: &NodeId,
+    timestamps: u32,
+    items: &[(NodeId, u32)],
+) -> Result<Vec<DataValueView>> {
+    let chunk = client
+        .send_message(protocol::SERVICE_READ_REQUEST, |writer| {
+            request_header(writer, token, 20);
+            writer.f64(0.0);
+            writer.u32(timestamps);
+            writer.i32(i32::try_from(items.len()).unwrap_or(i32::MAX));
+            for (node, attribute) in items {
+                writer.node_id(node);
+                writer.u32(*attribute);
+                writer.string("");
+                writer.qualified_name(0, "");
+            }
+        })
+        .await?;
+    let mut decoded = decode_msg(&chunk)?;
+    if decoded.status != STATUS_GOOD {
+        bail!("Read falhou: 0x{:08x}", decoded.status);
+    }
+    if decoded.service_id != protocol::SERVICE_READ_RESPONSE {
+        bail!("resposta inesperada de Read");
+    }
+    let count = decoded.reader.count()?;
+    if count != items.len() {
+        bail!("quantidade de resultados diverge");
+    }
+    let mut results = Vec::with_capacity(count);
+    for _ in 0..count {
+        results.push(read_data_value(&mut decoded.reader)?);
+    }
+    let _diagnostics = decoded.reader.count()?;
+    decoded.reader.finish()?;
+    Ok(results)
+}
+
+struct ReferenceView {
+    reference_type: Option<NodeId>,
+    is_forward: bool,
+    node_id: Option<NodeId>,
+    browse_name: (u16, String),
+    display_name: String,
+    node_class: u32,
+    type_definition: Option<NodeId>,
+}
+
+struct BrowseResultView {
+    status: u32,
+    continuation: Option<Vec<u8>>,
+    references: Vec<ReferenceView>,
+}
+
+fn read_reference(reader: &mut Reader<'_>, result_mask: u32) -> Result<ReferenceView> {
+    let reference_type = if result_mask & 0x01 != 0 {
+        Some(reader.node_id()?)
+    } else {
+        let _ = reader.node_id()?;
+        None
+    };
+    let is_forward = reader.bool()?;
+    let node_id = if result_mask & 0x04 != 0 {
+        Some(reader.node_id()?)
+    } else {
+        let _ = reader.node_id()?;
+        None
+    };
+    let browse_name = reader.qualified_name()?;
+    let display_name = read_localized_text(reader)?;
+    let node_class = reader.u32()?;
+    let type_definition = if result_mask & 0x20 != 0 {
+        Some(reader.node_id()?)
+    } else {
+        let _ = reader.node_id()?;
+        None
+    };
+    Ok(ReferenceView {
+        reference_type,
+        is_forward,
+        node_id,
+        browse_name,
+        display_name,
+        node_class,
+        type_definition,
+    })
+}
+
+fn read_browse_result(reader: &mut Reader<'_>, result_mask: u32) -> Result<BrowseResultView> {
+    let status = reader.u32()?;
+    let continuation = reader.byte_string_opt()?.map(<[u8]>::to_vec);
+    let count = reader.count()?;
+    let mut references = Vec::with_capacity(count);
+    for _ in 0..count {
+        references.push(read_reference(reader, result_mask)?);
+    }
+    Ok(BrowseResultView {
+        status,
+        continuation,
+        references,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn browse(
+    client: &mut Client,
+    token: &NodeId,
+    node: &NodeId,
+    direction: u32,
+    reference_type: &NodeId,
+    include_subtypes: bool,
+    node_class_mask: u32,
+    result_mask: u32,
+    max_references: u32,
+) -> Result<BrowseResultView> {
+    let chunk = client
+        .send_message(protocol::SERVICE_BROWSE_REQUEST, |writer| {
+            request_header(writer, token, 21);
+            writer.node_id(&NodeId::TwoByte(0));
+            writer.i64(0);
+            writer.u32(0);
+            writer.u32(max_references);
+            writer.i32(1);
+            write_browse_description(
+                writer,
+                node,
+                direction,
+                reference_type,
+                include_subtypes,
+                node_class_mask,
+                result_mask,
+            );
+        })
+        .await?;
+    let mut decoded = decode_msg(&chunk)?;
+    if decoded.status != STATUS_GOOD {
+        bail!("Browse falhou: 0x{:08x}", decoded.status);
+    }
+    if decoded.service_id != protocol::SERVICE_BROWSE_RESPONSE {
+        bail!("resposta inesperada de Browse");
+    }
+    let count = decoded.reader.count()?;
+    if count != 1 {
+        bail!("esperado um resultado de Browse");
+    }
+    let result = read_browse_result(&mut decoded.reader, result_mask)?;
+    let diagnostics = decoded.reader.count()?;
+    if diagnostics != 0 {
+        bail!("diagnósticos inesperados");
+    }
+    decoded.reader.finish()?;
+    Ok(result)
+}
+
+async fn browse_next(
+    client: &mut Client,
+    token: &NodeId,
+    release: bool,
+    points: &[Option<&[u8]>],
+) -> Result<Vec<BrowseResultView>> {
+    let chunk = client
+        .send_message(protocol::SERVICE_BROWSE_NEXT_REQUEST, |writer| {
+            request_header(writer, token, 22);
+            writer.bool(release);
+            writer.i32(i32::try_from(points.len()).unwrap_or(i32::MAX));
+            for point in points {
+                match point {
+                    Some(bytes) => writer.byte_string(bytes),
+                    None => writer.null_byte_string(),
+                }
+            }
+        })
+        .await?;
+    let mut decoded = decode_msg(&chunk)?;
+    if decoded.status != STATUS_GOOD {
+        bail!("BrowseNext falhou: 0x{:08x}", decoded.status);
+    }
+    let count = decoded.reader.count()?;
+    let mut results = Vec::with_capacity(count);
+    for _ in 0..count {
+        results.push(read_browse_result(&mut decoded.reader, 63)?);
+    }
+    let diagnostics = decoded.reader.count()?;
+    if diagnostics != 0 {
+        bail!("diagnósticos inesperados");
+    }
+    decoded.reader.finish()?;
+    Ok(results)
+}
+
+fn standard(id: u32) -> NodeId {
+    NodeId::numeric(0, id)
+}
+
+fn tag_node(name: &str) -> NodeId {
+    NodeId::string(NAMESPACE_INDEX, name)
+}
+
+#[test]
+fn protocol_roundtrips_node_ids_chunks_and_variants() -> Result<()> {
+    let mut writer = Writer::new();
+    writer.node_id(&NodeId::TwoByte(85));
+    writer.node_id(&NodeId::numeric(0, 449));
+    writer.node_id(&tag_node("Sobrecarga"));
+    writer.node_id(&NodeId::Numeric {
+        namespace: 2,
+        id: 70_000,
+    });
+    let bytes = writer.into_bytes();
+    let mut reader = Reader::new(&bytes);
+    assert_eq!(reader.node_id()?, NodeId::TwoByte(85));
+    assert_eq!(reader.node_id()?, NodeId::numeric(0, 449));
+    assert_eq!(reader.node_id()?, tag_node("Sobrecarga"));
+    assert_eq!(
+        reader.node_id()?,
+        NodeId::Numeric {
+            namespace: 2,
+            id: 70_000
+        }
+    );
+    reader.finish()?;
+
+    let frame =
+        protocol::encode_chunk(MSG_HEL, CHUNK_FINAL, b"abc").ok_or_else(|| anyhow!("frame"))?;
+    assert_eq!(&frame[..4], b"HELF");
+    assert_eq!(
+        u32::from_le_bytes([frame[4], frame[5], frame[6], frame[7]]),
+        11
+    );
+
+    let mut variant = Writer::new();
+    variant.variant(&protocol::Variant::Boolean(true));
+    variant.variant(&protocol::Variant::Int16(-7));
+    variant.variant(&protocol::Variant::Int32(123_456));
+    variant.variant(&protocol::Variant::Float(2.5));
+    variant.variant(&protocol::Variant::StringArray(vec![
+        "a".into(),
+        "b".into(),
+    ]));
+    let encoded = variant.into_bytes();
+    let mut reader = Reader::new(&encoded);
+    assert_eq!(read_variant(&mut reader)?, TestValue::Bool(true));
+    assert_eq!(read_variant(&mut reader)?, TestValue::Int16(-7));
+    assert_eq!(read_variant(&mut reader)?, TestValue::Int32(123_456));
+    assert_eq!(read_variant(&mut reader)?, TestValue::Float(2.5));
+    assert_eq!(
+        read_variant(&mut reader)?,
+        TestValue::StringArray(vec!["a".into(), "b".into()])
+    );
+    reader.finish()?;
+    assert_eq!(datetime_from_ms(0), protocol::UA_EPOCH_1970);
+    assert_eq!(datetime_from_ms(1), protocol::UA_EPOCH_1970 + 10_000);
+    Ok(())
+}
+
+#[tokio::test]
+async fn handshake_endpoints_session_browse_and_read_tags() -> Result<()> {
+    let project = test_project()?;
+    let (address, device) = start_server(&project, Limits::default()).await?;
+    let endpoint_url = format!("opc.tcp://{address}");
+    let mut client = Client::connect(address).await?;
+    let ack = client.hel(&endpoint_url).await?;
+    assert_eq!(ack.kind, "ACK");
+    let mut ack_reader = Reader::new(&ack.payload);
+    assert_eq!(ack_reader.u32()?, 0);
+    assert!(ack_reader.u32()? >= 8192);
+    assert!(ack_reader.u32()? >= 8192);
+    assert_eq!(u64::from(ack_reader.u32()?), 64 * 1024);
+    assert_eq!(ack_reader.u32()?, 0);
+    ack_reader.finish()?;
+
+    let opn_chunk = client
+        .opn(SECURITY_POLICY_NONE, protocol::SECURITY_MODE_NONE, 0, 0)
+        .await?;
+    let opn = parse_opn(&opn_chunk)?;
+    assert_eq!(opn.status, STATUS_GOOD);
+    assert_eq!(opn.policy, SECURITY_POLICY_NONE);
+    assert_ne!(opn.channel, 0);
+    assert_eq!(opn.token, 1);
+    client.channel = opn.channel;
+    client.token = opn.token;
+
+    let endpoints = get_endpoints(&mut client, &endpoint_url).await?;
+    assert_eq!(endpoints.len(), 1);
+    let endpoint = &endpoints[0];
+    assert_eq!(endpoint.endpoint_url, endpoint_url);
+    assert_eq!(endpoint.application_uri, protocol::APPLICATION_URI);
+    assert_eq!(endpoint.application_name, protocol::APPLICATION_NAME);
+    assert_eq!(endpoint.application_type, 0);
+    assert_eq!(endpoint.security_mode, protocol::SECURITY_MODE_NONE);
+    assert_eq!(endpoint.security_policy, SECURITY_POLICY_NONE);
+    assert_eq!(
+        endpoint.user_policies,
+        vec![(USER_TOKEN_POLICY_ID.to_owned(), 0)]
+    );
+    assert_eq!(endpoint.transport_profile, TRANSPORT_PROFILE_URI);
+    assert_eq!(endpoint.security_level, 0);
+
+    let session = create_session(&mut client, address).await?;
+    assert!(matches!(session.session_id, NodeId::String { .. }));
+    assert_eq!(session.revised_timeout, 60_000.0);
+    assert_eq!(session.endpoints.len(), 1);
+    assert_eq!(session.endpoints[0].endpoint_url, endpoint_url);
+    assert!(session.max_request_size >= 1024);
+
+    // Before ActivateSession a Read is refused with the session-specific status.
+    let chunk = client
+        .send_message(protocol::SERVICE_READ_REQUEST, |writer| {
+            request_header(writer, &session.token, 12);
+            writer.f64(0.0);
+            writer.u32(3);
+            writer.i32(0);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SESSION_NOT_ACTIVATED);
+    assert_eq!(decoded.request_handle, 12);
+
+    activate_session(&mut client, &session.token).await?;
+
+    // Objects -> clpsim folder.
+    let objects = browse(
+        &mut client,
+        &session.token,
+        &map::OBJECTS_FOLDER,
+        0,
+        &standard(33),
+        true,
+        0,
+        63,
+        0,
+    )
+    .await?;
+    assert_eq!(objects.status, STATUS_GOOD);
+    assert!(objects.continuation.is_none());
+    assert_eq!(objects.references.len(), 1);
+    let folder = &objects.references[0];
+    assert_eq!(folder.reference_type, Some(standard(35)));
+    assert!(folder.is_forward);
+    assert_eq!(folder.node_id, Some(map::CLPSIM_FOLDER.clone()));
+    assert_eq!(folder.browse_name, (NAMESPACE_INDEX, "clpsim".into()));
+    assert_eq!(folder.display_name, "clpsim");
+    assert_eq!(folder.node_class, 1);
+    assert_eq!(folder.type_definition, Some(standard(61)));
+
+    // The folder lists every scalar tag, including the custom ones.
+    let listing = browse(
+        &mut client,
+        &session.token,
+        &map::CLPSIM_FOLDER,
+        0,
+        &standard(33),
+        true,
+        0,
+        63,
+        0,
+    )
+    .await?;
+    assert_eq!(listing.status, STATUS_GOOD);
+    assert!(listing.continuation.is_none());
+    let names: Vec<_> = listing
+        .references
+        .iter()
+        .map(|reference| reference.browse_name.1.as_str())
+        .collect();
+    for expected in [
+        "FLAG", "COUNT", "TOTAL", "LEVEL", "DELAY", "LAMP", "START", "KM",
+    ] {
+        assert!(
+            names.contains(&expected),
+            "tag {expected} ausente em {names:?}"
+        );
+    }
+    for reference in &listing.references {
+        assert_eq!(reference.reference_type, Some(standard(35)));
+        assert!(reference.is_forward);
+        assert_eq!(reference.node_class, 2);
+        assert_eq!(reference.type_definition, Some(standard(63)));
+    }
+
+    // Plain filters: node class mask, inverse direction and subtype handling.
+    let only_variables = browse(
+        &mut client,
+        &session.token,
+        &map::CLPSIM_FOLDER,
+        0,
+        &standard(33),
+        true,
+        0x02,
+        63,
+        0,
+    )
+    .await?;
+    assert_eq!(only_variables.references.len(), listing.references.len());
+    let inverse = browse(
+        &mut client,
+        &session.token,
+        &tag_node("FLAG"),
+        1,
+        &standard(33),
+        true,
+        0,
+        63,
+        0,
+    )
+    .await?;
+    assert_eq!(inverse.references.len(), 1);
+    assert!(!inverse.references[0].is_forward);
+    assert_eq!(
+        inverse.references[0].node_id,
+        Some(map::CLPSIM_FOLDER.clone())
+    );
+    let strict = browse(
+        &mut client,
+        &session.token,
+        &map::OBJECTS_FOLDER,
+        0,
+        &standard(33),
+        false,
+        0,
+        63,
+        0,
+    )
+    .await?;
+    assert!(strict.references.is_empty());
+
+    // Populate every tag type in memory and read it back through Read.
+    set_memory(&device, "FLAG", Value::Bool(true))?;
+    set_memory(&device, "COUNT", Value::Int(123))?;
+    set_memory(&device, "TOTAL", Value::DInt(123_456))?;
+    set_memory(&device, "LEVEL", Value::Real(2.5))?;
+    set_memory(&device, "DELAY", Value::Time(1_500))?;
+
+    let items = vec![
+        (tag_node("FLAG"), 13),
+        (tag_node("COUNT"), 13),
+        (tag_node("TOTAL"), 13),
+        (tag_node("LEVEL"), 13),
+        (tag_node("DELAY"), 13),
+        (tag_node("FLAG"), 14),
+        (tag_node("COUNT"), 14),
+        (tag_node("TOTAL"), 14),
+        (tag_node("LEVEL"), 14),
+        (tag_node("DELAY"), 14),
+        (tag_node("FLAG"), 15),
+        (tag_node("FLAG"), 17),
+        (tag_node("FLAG"), 18),
+        (tag_node("FLAG"), 4),
+        (tag_node("FLAG"), 3),
+        (tag_node("FLAG"), 5),
+        (standard(2255), 13),
+        (standard(2259), 13),
+    ];
+    let results = read_attributes(&mut client, &session.token, 3, &items).await?;
+    for result in &results {
+        assert_eq!(result.status, STATUS_GOOD);
+        assert!(result.source_timestamp.is_none());
+        assert!(result.server_timestamp.is_none());
+    }
+    assert_eq!(results[0].value, Some(TestValue::Bool(true)));
+    assert_eq!(results[1].value, Some(TestValue::Int16(123)));
+    assert_eq!(results[2].value, Some(TestValue::Int32(123_456)));
+    assert_eq!(results[3].value, Some(TestValue::Float(2.5)));
+    assert_eq!(results[4].value, Some(TestValue::Int32(1_500)));
+    assert_eq!(results[5].value, Some(TestValue::NodeId(standard(1))));
+    assert_eq!(results[6].value, Some(TestValue::NodeId(standard(4))));
+    assert_eq!(results[7].value, Some(TestValue::NodeId(standard(6))));
+    assert_eq!(results[8].value, Some(TestValue::NodeId(standard(10))));
+    assert_eq!(results[9].value, Some(TestValue::NodeId(standard(6))));
+    assert_eq!(results[10].value, Some(TestValue::Int32(-1)));
+    assert_eq!(results[11].value, Some(TestValue::Byte(1)));
+    assert_eq!(results[12].value, Some(TestValue::Byte(1)));
+    assert_eq!(
+        results[13].value,
+        Some(TestValue::LocalizedText("FLAG".into()))
+    );
+    assert_eq!(
+        results[14].value,
+        Some(TestValue::QualifiedName(NAMESPACE_INDEX, "FLAG".into()))
+    );
+    assert_eq!(
+        results[15].value,
+        Some(TestValue::LocalizedText(String::new()))
+    );
+    assert_eq!(
+        results[16].value,
+        Some(TestValue::StringArray(vec![
+            "http://opcfoundation.org/UA/".into(),
+            protocol::NAMESPACE_URI.into()
+        ]))
+    );
+    assert_eq!(results[17].value, Some(TestValue::Int32(0)));
+
+    // Timestamps requested: Both returns the deterministic virtual time.
+    let timed = read_attributes(&mut client, &session.token, 2, &[(tag_node("FLAG"), 13)]).await?;
+    assert_eq!(timed[0].value, Some(TestValue::Bool(true)));
+    assert!(timed[0].source_timestamp.is_some());
+    assert_eq!(timed[0].source_timestamp, timed[0].server_timestamp);
+    let now_ms = device
+        .with_sim(|sim| sim.now_ms)
+        .ok_or_else(|| anyhow!("simulação indisponível"))?;
+    assert!(
+        timed[0]
+            .source_timestamp
+            .is_some_and(|timestamp| timestamp >= datetime_from_ms(now_ms.saturating_sub(200)))
+    );
+
+    // Per-item errors do not fail the whole Read.
+    let errors = read_attributes(
+        &mut client,
+        &session.token,
+        3,
+        &[
+            (standard(9999), 13),
+            (tag_node("FLAG"), 99),
+            (tag_node("FLAG"), 13),
+        ],
+    )
+    .await?;
+    assert_eq!(errors[0].status, STATUS_BAD_NODE_ID_UNKNOWN);
+    assert_eq!(errors[1].status, STATUS_BAD_ATTRIBUTE_ID_INVALID);
+    assert_eq!(errors[2].status, STATUS_GOOD);
+
+    // Type definition targets are readable as simple type nodes.
+    let types = read_attributes(
+        &mut client,
+        &session.token,
+        3,
+        &[
+            (standard(61), 2),
+            (standard(61), 8),
+            (standard(63), 2),
+            (standard(63), 4),
+        ],
+    )
+    .await?;
+    assert_eq!(types[0].value, Some(TestValue::Int32(8)));
+    assert_eq!(types[1].value, Some(TestValue::Bool(false)));
+    assert_eq!(types[2].value, Some(TestValue::Int32(16)));
+    assert_eq!(
+        types[3].value,
+        Some(TestValue::LocalizedText("BaseDataVariableType".into()))
+    );
+    let type_browse = browse(
+        &mut client,
+        &session.token,
+        &standard(61),
+        0,
+        &standard(31),
+        true,
+        0,
+        63,
+        0,
+    )
+    .await?;
+    assert_eq!(type_browse.status, STATUS_GOOD);
+    assert!(type_browse.references.is_empty());
+
+    // Index range and data encoding are rejected on scalar tags.
+    let chunk = client
+        .send_message(protocol::SERVICE_READ_REQUEST, |writer| {
+            request_header(writer, &session.token, 23);
+            writer.f64(0.0);
+            writer.u32(3);
+            writer.i32(1);
+            writer.node_id(&tag_node("FLAG"));
+            writer.u32(13);
+            writer.string("0");
+            writer.qualified_name(0, "");
+        })
+        .await?;
+    let mut decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.status, STATUS_GOOD);
+    assert_eq!(decoded.reader.count()?, 1);
+    assert_eq!(
+        read_data_value(&mut decoded.reader)?.status,
+        STATUS_BAD_INDEX_RANGE_INVALID
+    );
+    let chunk = client
+        .send_message(protocol::SERVICE_READ_REQUEST, |writer| {
+            request_header(writer, &session.token, 24);
+            writer.f64(0.0);
+            writer.u32(3);
+            writer.i32(1);
+            writer.node_id(&tag_node("FLAG"));
+            writer.u32(13);
+            writer.string("");
+            writer.qualified_name(0, "Default Binary");
+        })
+        .await?;
+    let mut decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.status, STATUS_GOOD);
+    assert_eq!(decoded.reader.count()?, 1);
+    assert_eq!(
+        read_data_value(&mut decoded.reader)?.status,
+        STATUS_BAD_DATA_ENCODING_UNSUPPORTED
+    );
+
+    // Service-level validation errors.
+    let chunk = client
+        .send_message(protocol::SERVICE_READ_REQUEST, |writer| {
+            request_header(writer, &session.token, 25);
+            writer.f64(0.0);
+            writer.u32(4);
+            writer.i32(0);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_TIMESTAMPS_TO_RETURN_INVALID);
+    let chunk = client
+        .send_message(protocol::SERVICE_READ_REQUEST, |writer| {
+            request_header(writer, &session.token, 26);
+            writer.f64(0.0);
+            writer.u32(3);
+            writer.i32(0);
+        })
+        .await?;
+    assert_eq!(decode_msg(&chunk)?.status, STATUS_BAD_NOTHING_TO_DO);
+    let tail = {
+        let mut bytes = Writer::new();
+        request_header(&mut bytes, &session.token, 27);
+        bytes.f64(0.0);
+        bytes.u32(3);
+        bytes.i32(1025);
+        bytes.into_bytes()
+    };
+    let chunk = client
+        .send_raw_message(protocol::SERVICE_READ_REQUEST, &tail)
+        .await?;
+    assert_eq!(decode_msg(&chunk)?.status, STATUS_BAD_TOO_MANY_OPERATIONS);
+
+    close_session(&mut client, &session.token).await?;
+    let chunk = client
+        .send_message(protocol::SERVICE_READ_REQUEST, |writer| {
+            request_header(writer, &session.token, 28);
+            writer.f64(0.0);
+            writer.u32(3);
+            writer.i32(0);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SESSION_ID_INVALID);
+
+    // CloseSecureChannel ends the connection without a response.
+    let mut clo = Writer::new();
+    clo.u32(client.channel);
+    clo.u32(client.token);
+    clo.u32(client.sequence.wrapping_add(1));
+    clo.u32(client.request_id.wrapping_add(1));
+    clo.node_id(&NodeId::numeric(
+        0,
+        protocol::SERVICE_CLOSE_SECURE_CHANNEL_REQUEST,
+    ));
+    request_header(&mut clo, &NodeId::TwoByte(0), 29);
+    send_chunk(&mut client.stream, MSG_CLO, clo.as_slice()).await?;
+    let mut byte = [0_u8; 1];
+    let closed = timeout(TIMEOUT, client.stream.read(&mut byte)).await;
+    assert!(
+        matches!(closed, Ok(Ok(0))),
+        "conexão não fechou após CLO: {closed:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn browse_uses_continuation_points_and_browse_next() -> Result<()> {
+    let mut project = test_project()?;
+    for index in 0..70 {
+        let address = format!("M{}.{}", 20 + index / 8, index % 8);
+        project.tags.insert(format!("EXTRA{index:02}"), address);
+    }
+    let (address, _device) = start_server(&project, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+
+    // First page carries the continuation point when the requested maximum is small.
+    let first = browse(
+        &mut client,
+        &token,
+        &map::CLPSIM_FOLDER,
+        0,
+        &standard(33),
+        true,
+        0,
+        63,
+        10,
+    )
+    .await?;
+    assert_eq!(first.status, STATUS_GOOD);
+    assert_eq!(first.references.len(), 10);
+    let first_continuation = first
+        .continuation
+        .clone()
+        .ok_or_else(|| anyhow!("continuation point missing"))?;
+
+    let mut names: Vec<String> = first
+        .references
+        .iter()
+        .map(|reference| reference.browse_name.1.clone())
+        .collect();
+    let mut continuation = Some(first_continuation.clone());
+    let mut pages = 1;
+    while let Some(point) = continuation {
+        let results = browse_next(&mut client, &token, false, &[Some(point.as_slice())]).await?;
+        assert_eq!(results.len(), 1);
+        let result = &results[0];
+        assert_eq!(result.status, STATUS_GOOD);
+        assert!(result.references.len() <= 10);
+        for reference in &result.references {
+            names.push(reference.browse_name.1.clone());
+        }
+        continuation = result.continuation.clone();
+        pages += 1;
+        if pages > 30 {
+            bail!("BrowseNext não terminou");
+        }
+    }
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 70 + 13, "lista completa: {names:?}");
+    for index in 0..70 {
+        assert!(names.contains(&format!("EXTRA{index:02}")));
+    }
+    assert!(pages >= 8);
+
+    // Release a fresh continuation point and verify it cannot be reused.
+    let page = browse(
+        &mut client,
+        &token,
+        &map::CLPSIM_FOLDER,
+        0,
+        &standard(33),
+        true,
+        0,
+        63,
+        5,
+    )
+    .await?;
+    let point = page
+        .continuation
+        .ok_or_else(|| anyhow!("continuation point missing"))?;
+    let released = browse_next(&mut client, &token, true, &[Some(point.as_slice())]).await?;
+    assert_eq!(released[0].status, STATUS_GOOD);
+    assert!(released[0].references.is_empty());
+    let reused = browse_next(&mut client, &token, false, &[Some(point.as_slice())]).await?;
+    assert_eq!(reused[0].status, STATUS_BAD_CONTINUATION_POINT_INVALID);
+    let unknown = browse_next(&mut client, &token, false, &[Some(b"nope")]).await?;
+    assert_eq!(unknown[0].status, STATUS_BAD_CONTINUATION_POINT_INVALID);
+    let null_point = browse_next(&mut client, &token, false, &[None]).await?;
+    assert_eq!(null_point[0].status, STATUS_BAD_CONTINUATION_POINT_INVALID);
+
+    // BrowseNext validation.
+    let chunk = client
+        .send_message(protocol::SERVICE_BROWSE_NEXT_REQUEST, |writer| {
+            request_header(writer, &token, 23);
+            writer.bool(false);
+            writer.i32(0);
+        })
+        .await?;
+    assert_eq!(decode_msg(&chunk)?.status, STATUS_BAD_NOTHING_TO_DO);
+
+    // Per-node browse errors and small masks.
+    let unknown = browse(
+        &mut client,
+        &token,
+        &standard(9999),
+        0,
+        &standard(33),
+        true,
+        0,
+        63,
+        0,
+    )
+    .await?;
+    assert_eq!(unknown.status, STATUS_BAD_NODE_ID_UNKNOWN);
+    assert!(unknown.references.is_empty());
+    let bad_direction = browse(
+        &mut client,
+        &token,
+        &map::CLPSIM_FOLDER,
+        7,
+        &standard(33),
+        true,
+        0,
+        63,
+        0,
+    )
+    .await?;
+    assert_eq!(bad_direction.status, STATUS_BAD_BROWSE_DIRECTION_INVALID);
+    let minimal = browse(
+        &mut client,
+        &token,
+        &map::CLPSIM_FOLDER,
+        0,
+        &standard(33),
+        true,
+        0,
+        0,
+        0,
+    )
+    .await?;
+    assert_eq!(minimal.status, STATUS_GOOD);
+    assert_eq!(minimal.references.len(), protocol::MAX_BROWSE_REFERENCES);
+    for reference in &minimal.references {
+        assert!(reference.reference_type.is_none());
+        assert!(!reference.is_forward);
+        assert!(reference.node_id.is_none());
+        assert_eq!(reference.browse_name, (0, String::new()));
+        assert_eq!(reference.display_name, "");
+        assert!(reference.type_definition.is_none());
+    }
+    // The server caps unsolicited pages too; drain its continuation point.
+    let point = minimal
+        .continuation
+        .clone()
+        .ok_or_else(|| anyhow!("expected capped page"))?;
+    let next = browse_next(&mut client, &token, false, &[Some(point.as_slice())]).await?;
+    assert_eq!(next[0].status, STATUS_GOOD);
+    assert_eq!(
+        next[0].references.len(),
+        70 + 13 - protocol::MAX_BROWSE_REFERENCES
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejects_bad_security_channels_and_sessions() -> Result<()> {
+    let project = test_project()?;
+    let (address, _device) = start_server(&project, Limits::default()).await?;
+    let endpoint_url = format!("opc.tcp://{address}");
+
+    // OPN before HEL.
+    let mut client = Client::connect(address).await?;
+    let reply = client
+        .opn(SECURITY_POLICY_NONE, protocol::SECURITY_MODE_NONE, 0, 0)
+        .await?;
+    assert_eq!(parse_err(&reply)?, STATUS_BAD_TCP_MESSAGE_TYPE_INVALID);
+
+    // MSG before OPN.
+    let mut client = Client::connect(address).await?;
+    let ack = client.hel(&endpoint_url).await?;
+    assert_eq!(ack.kind, "ACK");
+    let chunk = client
+        .send_message(protocol::SERVICE_GET_ENDPOINTS_REQUEST, |writer| {
+            write_endpoint_request(writer, &NodeId::TwoByte(0), 1, &endpoint_url);
+        })
+        .await?;
+    assert_eq!(parse_err(&chunk)?, STATUS_BAD_TCP_SECURE_CHANNEL_UNKNOWN);
+
+    // Unsupported security policy.
+    let mut client = Client::connect(address).await?;
+    assert_eq!(client.hel(&endpoint_url).await?.kind, "ACK");
+    let reply = client
+        .opn(
+            "http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256",
+            protocol::SECURITY_MODE_NONE,
+            0,
+            0,
+        )
+        .await?;
+    assert_eq!(parse_err(&reply)?, STATUS_BAD_SECURITY_POLICY_REJECTED);
+
+    // Unsupported security mode.
+    let mut client = Client::connect(address).await?;
+    assert_eq!(client.hel(&endpoint_url).await?.kind, "ACK");
+    let reply = client.opn(SECURITY_POLICY_NONE, 2, 0, 0).await?;
+    assert_eq!(parse_err(&reply)?, STATUS_BAD_SECURITY_MODE_REJECTED);
+
+    // Wrong security mode on OpenSecureChannel.
+    let mut client = Client::connect(address).await?;
+    assert_eq!(client.hel(&endpoint_url).await?.kind, "ACK");
+    let reply = client.opn(SECURITY_POLICY_NONE, 3, 0, 0).await?;
+    assert_eq!(parse_err(&reply)?, STATUS_BAD_SECURITY_MODE_REJECTED);
+
+    // Renew on an unknown channel is refused.
+    let mut client = Client::connect(address).await?;
+    assert_eq!(client.hel(&endpoint_url).await?.kind, "ACK");
+    let reply = client
+        .opn(SECURITY_POLICY_NONE, protocol::SECURITY_MODE_NONE, 1, 0)
+        .await?;
+    assert_eq!(parse_err(&reply)?, STATUS_BAD_TCP_SECURE_CHANNEL_UNKNOWN);
+
+    // Valid channel: unknown service returns ServiceFault echoing the handle.
+    let mut client = Client::connect_ready(address).await?;
+    let chunk = client
+        .send_message(9999, |writer| {
+            request_header(writer, &NodeId::TwoByte(0), 42);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SERVICE_UNSUPPORTED);
+    assert_eq!(decoded.request_handle, 42);
+
+    // Missing RequestHeader becomes BadRequestHeaderInvalid.
+    let chunk = client
+        .send_raw_message(protocol::SERVICE_READ_REQUEST, &[])
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_REQUEST_HEADER_INVALID);
+
+    // Non-anonymous user token is refused during ActivateSession.
+    let session = create_session(&mut client, address).await?;
+    let chunk = client
+        .send_message(protocol::SERVICE_ACTIVATE_SESSION_REQUEST, |writer| {
+            request_header(writer, &session.token, 13);
+            write_signature_data_empty(writer);
+            writer.i32(0);
+            writer.i32(0);
+            let mut identity = Writer::new();
+            identity.string("admin");
+            writer.node_id(&NodeId::numeric(0, 322));
+            writer.u8(1);
+            writer.byte_string(identity.as_slice());
+            write_signature_data_empty(writer);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_IDENTITY_TOKEN_INVALID);
+
+    // A malformed session token on CloseSession is reported.
+    let chunk = client
+        .send_message(protocol::SERVICE_CLOSE_SESSION_REQUEST, |writer| {
+            request_header(writer, &tag_node("nope"), 14);
+            writer.bool(true);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.status, STATUS_BAD_SESSION_ID_INVALID);
+
+    // Wrong channel/token on MSG yields ERR and closes the connection.
+    let mut wrong = Client::connect_ready(address).await?;
+    wrong.channel = wrong.channel.wrapping_add(100);
+    let endpoint_fault = wrong
+        .send_message(protocol::SERVICE_GET_ENDPOINTS_REQUEST, |writer| {
+            write_endpoint_request(writer, &NodeId::TwoByte(0), 1, &endpoint_url);
+        })
+        .await?;
+    assert_eq!(
+        parse_err(&endpoint_fault)?,
+        STATUS_BAD_TCP_SECURE_CHANNEL_UNKNOWN
+    );
+
+    let mut wrong = Client::connect_ready(address).await?;
+    wrong.token = wrong.token.wrapping_add(100);
+    let token_fault = wrong
+        .send_message(protocol::SERVICE_GET_ENDPOINTS_REQUEST, |writer| {
+            write_endpoint_request(writer, &NodeId::TwoByte(0), 1, &endpoint_url);
+        })
+        .await?;
+    assert_eq!(
+        parse_err(&token_fault)?,
+        protocol::STATUS_BAD_SECURE_CHANNEL_TOKEN_UNKNOWN
+    );
+
+    // Session closed by disconnect releases its slot.
+    let session = create_session(&mut client, address).await?;
+    assert!(!session.token.is_null());
+    let mut second = Client::connect_ready(address).await?;
+    let second_session = create_session(&mut second, address).await?;
+    assert_ne!(session.token, second_session.token);
+    Ok(())
+}
+
+#[tokio::test]
+async fn limits_and_malformed_transport_frames() -> Result<()> {
+    let project = test_project()?;
+
+    // HEL validation errors.
+    let (address, _device) = start_server(&project, Limits::default()).await?;
+    let mut client = Client::connect(address).await?;
+    let mut hel = Writer::new();
+    hel.u32(1);
+    hel.u32(65_535);
+    hel.u32(65_535);
+    hel.u32(0);
+    hel.u32(0);
+    hel.string("opc.tcp://localhost:4840");
+    send_chunk(&mut client.stream, MSG_HEL, hel.as_slice()).await?;
+    assert_eq!(
+        parse_err(&read_chunk(&mut client.stream).await?)?,
+        STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED
+    );
+
+    let mut client = Client::connect(address).await?;
+    let mut hel = Writer::new();
+    hel.u32(0);
+    hel.u32(1024);
+    hel.u32(65_535);
+    hel.u32(0);
+    hel.u32(0);
+    hel.string("opc.tcp://localhost:4840");
+    send_chunk(&mut client.stream, MSG_HEL, hel.as_slice()).await?;
+    assert_eq!(
+        parse_err(&read_chunk(&mut client.stream).await?)?,
+        STATUS_BAD_TCP_NOT_ENOUGH_RESOURCES
+    );
+
+    let mut client = Client::connect(address).await?;
+    let huge_endpoint = "x".repeat(5000);
+    let mut hel = Writer::new();
+    hel.u32(0);
+    hel.u32(65_535);
+    hel.u32(65_535);
+    hel.u32(0);
+    hel.u32(0);
+    hel.string(&huge_endpoint);
+    send_chunk(&mut client.stream, MSG_HEL, hel.as_slice()).await?;
+    assert_eq!(
+        parse_err(&read_chunk(&mut client.stream).await?)?,
+        STATUS_BAD_TCP_ENDPOINT_URL_INVALID
+    );
+
+    // Unknown message type and non-final chunk are rejected by the transport.
+    let mut client = Client::connect(address).await?;
+    send_chunk(&mut client.stream, *b"XYZ", b"data").await?;
+    assert_eq!(
+        parse_err(&read_chunk(&mut client.stream).await?)?,
+        STATUS_BAD_TCP_MESSAGE_TYPE_INVALID
+    );
+    let mut client = Client::connect(address).await?;
+    let frame = protocol::encode_chunk(MSG_HEL, b'C', b"data").ok_or_else(|| anyhow!("frame"))?;
+    timeout(TIMEOUT, client.stream.write_all(&frame)).await??;
+    assert_eq!(
+        parse_err(&read_chunk(&mut client.stream).await?)?,
+        STATUS_BAD_TCP_MESSAGE_TYPE_INVALID
+    );
+
+    // Oversized message is rejected before allocation.
+    let (small_address, _device) = start_server(
+        &project,
+        Limits {
+            max_message_size: 512,
+            ..Limits::default()
+        },
+    )
+    .await?;
+    let mut client = Client::connect(small_address).await?;
+    let endpoint = format!("opc.tcp://{small_address}");
+    assert_eq!(client.hel(&endpoint).await?.kind, "ACK");
+    let mut oversized = vec![0_u8; 600];
+    oversized[..4].copy_from_slice(b"MSGF");
+    let size = u32::try_from(oversized.len()).unwrap_or(0);
+    oversized[4..8].copy_from_slice(&size.to_le_bytes());
+    timeout(TIMEOUT, client.stream.write_all(&oversized)).await??;
+    assert_eq!(
+        parse_err(&read_chunk(&mut client.stream).await?)?,
+        STATUS_BAD_TCP_MESSAGE_TOO_LARGE
+    );
+
+    // Session cap: one session at a time, and closing frees the slot.
+    let (session_address, _device) = start_server(
+        &project,
+        Limits {
+            max_sessions: 1,
+            ..Limits::default()
+        },
+    )
+    .await?;
+    let mut client = Client::connect_ready(session_address).await?;
+    let first = create_session(&mut client, session_address).await?;
+    let chunk = client
+        .send_message(protocol::SERVICE_CREATE_SESSION_REQUEST, |writer| {
+            write_create_session_request(writer, &format!("opc.tcp://{session_address}"), 50);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_TOO_MANY_SESSIONS);
+    close_session(&mut client, &first.token).await?;
+    let second = create_session(&mut client, session_address).await?;
+    assert_ne!(first.token, second.token);
+
+    // Connection cap: the extra client is dropped and a slot reopens after disconnect.
+    let (connection_address, _device) = start_server(
+        &project,
+        Limits {
+            max_connections: 1,
+            ..Limits::default()
+        },
+    )
+    .await?;
+    let mut first = Client::connect(connection_address).await?;
+    let endpoint = format!("opc.tcp://{connection_address}");
+    assert_eq!(first.hel(&endpoint).await?.kind, "ACK");
+    let mut extra = Client::connect(connection_address).await?;
+    let dropped = extra.hel(&endpoint).await;
+    assert!(dropped.is_err() || matches!(dropped, Ok(Chunk { ref kind, .. }) if kind == "ERR"));
+    drop(first);
+    let mut accepted = false;
+    for _ in 0..40 {
+        if let Ok(mut retry) = Client::connect(connection_address).await
+            && let Ok(ack) = retry.hel(&endpoint).await
+            && ack.kind == "ACK"
+        {
+            accepted = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(accepted, "conexão não foi liberada");
+
+    // Rate limit closes a flooding connection and resets on a new connection.
+    let (rate_address, _device) = start_server(
+        &project,
+        Limits {
+            max_requests_per_second: 1,
+            ..Limits::default()
+        },
+    )
+    .await?;
+    let mut client = Client::connect(rate_address).await?;
+    let endpoint = format!("opc.tcp://{rate_address}");
+    assert_eq!(client.hel(&endpoint).await?.kind, "ACK");
+    let reply = client
+        .opn(SECURITY_POLICY_NONE, protocol::SECURITY_MODE_NONE, 0, 0)
+        .await?;
+    assert_eq!(parse_err(&reply)?, STATUS_BAD_TCP_NOT_ENOUGH_RESOURCES);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let mut retry = Client::connect(rate_address).await?;
+    let ack = retry.hel(&endpoint).await?;
+    assert_eq!(ack.kind, "ACK");
+    Ok(())
+}
+
+#[tokio::test]
+async fn abrupt_disconnect_releases_sessions() -> Result<()> {
+    let project = test_project()?;
+    let (address, _device) = start_server(
+        &project,
+        Limits {
+            max_sessions: 1,
+            ..Limits::default()
+        },
+    )
+    .await?;
+    let mut client = Client::connect_ready(address).await?;
+    let session = create_session(&mut client, address).await?;
+    assert!(!session.token.is_null());
+    drop(client);
+    let mut accepted = false;
+    for _ in 0..40 {
+        if let Ok(mut retry) = Client::connect_ready(address).await
+            && create_session(&mut retry, address).await.is_ok()
+        {
+            accepted = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(accepted, "sessão não foi liberada ao desconectar");
+    Ok(())
+}

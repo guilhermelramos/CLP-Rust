@@ -177,6 +177,7 @@ As chaves criam o paralelo de partida e realimentação. Os contatos seguintes v
 - **Trace CSV** registra memória, símbolos, portas e estados físicos em ordem estável.
 - **Modbus TCP** expõe o CLP virtual para uma IHM ou SCADA, com porta padrão `5020` e escrita opcional.
 - **EtherNet/IP** expõe as tags do projeto por mensagens explícitas CIP em TCP/UDP `44818`, escuta local `127.0.0.1` por padrão, escrita opcional com `--write` e limites de conexões, sessões e taxa. O [mapa de tags e limites](docs/interoperabilidade.md) fica no guia de interoperabilidade.
+- **OPC UA (somente leitura)** expõe as tags escalares do projeto em `opc.tcp://127.0.0.1:4840` com `SecurityPolicy#None` e identidade anônima, para clientes OPC UA de laboratório; escuta local por padrão e limites de conexões, sessões, tamanho e taxa. Veja o [subconjunto suportado e o espaço de endereços](docs/interoperabilidade.md).
 - **Sintonia assistida de PID** roda um teste de degrau ou relé nas plantas `oven` e `tank` e sugere `Kp`, `Ki`, `Kd` com a faixa de PV e saída em que valem, sem alterar o bloco `PID`.
 - **Data/hora determinística** lê o relógio virtual em UTC com `RTC` (campos INT/DINT e carimbo TIME) e acerta a data/hora com `SET_RTC`, que valida o calendário; o acerto fica na simulação em memória e não é salvo no projeto.
 - **PLCopen XML** exporta o subconjunto LD suportado. Instruções sem tradução portátil geram diagnóstico. Consulte o [escopo e o mapa de registradores](docs/interoperabilidade.md).
@@ -204,12 +205,13 @@ cargo run -p clp-cli -- hardware examples/projects/misturador_receitas.clpsim --
 cargo run -p clp-cli --features mqtt -- telemetry examples/scenarios/tank.toml --play
 cargo run -p clp-cli -- serve examples/scenarios/motor.toml --port 5020 --play
 cargo run -p clp-cli -- enip examples/scenarios/motor.toml --write --play
+cargo run -p clp-cli -- opcua examples/scenarios/motor.toml --play
 cargo run -p clp-cli -- pid-tune examples/scenarios/oven.toml
 ```
 
 O exemplo de `grade` usa uma pasta `entregas` com um programa `.ld` por aluno. Para responder ao desafio de `hunt`, repita o comando com a mesma seed e acrescente `--answer porta:falha`.
 
-`run` retorna erro quando alguma asserção falha. `serve` e `enip` permanecem ativos até Ctrl+C. Use `--write` para permitir escrita nos comandos e na memória do usuário. Cada servidor inicia uma simulação independente da janela gráfica. O `enip` usa TCP/UDP `44818` e só escuta fora de `127.0.0.1` com `--bind` explícito. O `pid-tune` é offline: imprime os ganhos sugeridos e a faixa de validade sem modificar o projeto; o [guia Ladder](docs/ladder.md) detalha os métodos de degrau e relé.
+`run` retorna erro quando alguma asserção falha. `serve`, `enip` e `opcua` permanecem ativos até Ctrl+C. Use `--write` para permitir escrita nos comandos e na memória do usuário. Cada servidor inicia uma simulação independente da janela gráfica. O `enip` usa TCP/UDP `44818` e só escuta fora de `127.0.0.1` com `--bind` explícito; o `opcua` usa `4840`, é somente leitura nesta versão e aceita `--bind` explícito para laboratório. O `pid-tune` é offline: imprime os ganhos sugeridos e a faixa de validade sem modificar o projeto; o [guia Ladder](docs/ladder.md) detalha os métodos de degrau e relé.
 
 </details>
 
@@ -244,7 +246,7 @@ O teste `tcp_roundtrip` precisa abrir uma porta TCP local. Os testes de interfac
 | [Primeira aula](docs/tutorial.md) | [Arquitetura e fluxo de dados](docs/arquitetura.md) |
 | [Modo projeto e depuração](docs/projeto.md) | [Decisões e diferenças dos perfis](DECISIONS.md) |
 | [Ladder, instruções e cenários](docs/ladder.md) | [Entregas por fase](docs/fases.md) |
-| [Modbus TCP e PLCopen XML](docs/interoperabilidade.md) | [Desenho da interface](docs/interface.md) |
+| [Modbus TCP, EtherNet/IP, OPC UA e PLCopen XML](docs/interoperabilidade.md) | [Desenho da interface](docs/interface.md) |
 | [Projeto Mitsubishi pronto para abrir](examples/projects/motor_fx.ron) | |
 
 O workspace separa execução, compilação, perfis, processos, cenários, interface e CLI em sete crates. Para adicionar instruções e plantas, consulte os pontos de extensão em [DECISIONS.md](DECISIONS.md).

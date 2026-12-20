@@ -569,6 +569,29 @@ fn enip_help_documents_defaults_and_flags() -> Result {
 }
 
 #[test]
+fn opcua_help_documents_defaults_and_flags() -> Result {
+    let result = cli().args(["opcua", "--help"]).output()?;
+    assert!(result.status.success(), "{result:?}");
+    let help = String::from_utf8(result.stdout)?;
+    for needle in [
+        "opcua",
+        "somente leitura",
+        "127.0.0.1",
+        "4840",
+        "--bind",
+        "--port",
+        "--play",
+    ] {
+        assert!(help.contains(needle), "help missing {needle}:\n{help}");
+    }
+    assert!(
+        !help.contains("--write"),
+        "OPC UA must be read-only:\n{help}"
+    );
+    Ok(())
+}
+
+#[test]
 fn pid_tune_suggests_gains_and_explains_the_experiment() -> Result {
     let scenario = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
