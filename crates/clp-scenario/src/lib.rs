@@ -14,6 +14,7 @@ pub mod hunt;
 pub mod lesson;
 mod online;
 mod panel;
+pub mod pid_tune;
 mod pou_diag;
 pub mod progress;
 mod recipes;
@@ -99,6 +100,8 @@ pub enum Error {
     Plc(#[from] clp_core::Error),
     #[error(transparent)]
     Plant(#[from] clp_plant::Error),
+    #[error(transparent)]
+    Tune(#[from] clp_core::TuneError),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

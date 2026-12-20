@@ -9,6 +9,15 @@ pub struct Cli {
     pub command: Command,
 }
 
+/// Experiment used by the PID tuning assistant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum PidMethod {
+    #[value(name = "degrau", alias = "step")]
+    Step,
+    #[value(name = "rele", alias = "relay")]
+    Relay,
+}
+
 #[derive(clap::Subcommand)]
 pub enum Command {
     #[command(about = "Executa um cenário TOML ou projeto RON e escreve o trace CSV.")]
@@ -233,5 +242,37 @@ CLPSIM_MQTT_USER e CLPSIM_MQTT_PASSWORD. Esta versão não usa TLS: a senha só 
             help = "Arquivo de saída ao alterar. Padrão: sobrescreve o próprio projeto."
         )]
         output: Option<PathBuf>,
+    },
+    #[command(
+        about = "Sugere ganhos PID a partir de um teste determinístico de degrau ou relé numa planta do cenário."
+    )]
+    PidTune {
+        #[arg(help = "Cenário TOML ou projeto .ron/.clpsim com planta oven ou tank.")]
+        scenario: PathBuf,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = PidMethod::Step,
+            help = "Método do experimento: degrau (malha aberta) ou relé (realimentação; plantas com atraso)."
+        )]
+        method: PidMethod,
+        #[arg(
+            long,
+            value_name = "VALOR",
+            help = "Setpoint do teste de relé (padrão da planta)."
+        )]
+        setpoint: Option<f32>,
+        #[arg(
+            long,
+            value_name = "%",
+            help = "Saída de base do degrau, em % (padrão da planta)."
+        )]
+        output: Option<f32>,
+        #[arg(
+            long,
+            value_name = "%",
+            help = "Amplitude do degrau, em % (padrão da planta)."
+        )]
+        step: Option<f32>,
     },
 }

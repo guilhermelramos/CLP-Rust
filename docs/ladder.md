@@ -54,6 +54,25 @@ Em `NORM_X` e `SCALE_X`, `min >= max` é faixa inválida: o destino recebe zero 
 
 A continuidade anterior alimenta IN dos timers e a entrada de contagem dos contadores. Os blocos devolvem Q. Leia `T0.IN`, `T0.PT`, `T0.Q`, `T0.ET`, `C0.Q`, `C0.QU`, `C0.QD` e `C0.CV`. Use só uma instrução de contagem ou temporização por instância. PT é TIME e PV é INT. Use `T0` ou `C0` para ler Q.
 
+### Sintonia assistida de PID
+
+O comando `clp-cli pid-tune <cenário> [--method degrau|rele] [--setpoint VALOR] [--output %] [--step %]` roda um experimento determinístico na planta do cenário (`oven` ou `tank`) e sugere ganhos para o bloco `PID`, sem alterar o programa, o projeto nem o comportamento do `PID`:
+
+```text
+cargo run -p clp-cli -- pid-tune examples/scenarios/oven.toml
+Planta Forno (oven) · método degrau
+Kp 1.802 · Ki 0.2172 · Kd 0.0000
+Faixa de validade: PV 150.08 °C a 163.41 °C · saída 56.8 % a 62.8 %
+Modelo FOPDT: ganho 2.220 por % de saída (PV em °C) · constante de tempo 8.30 s · atraso 0.00 s
+```
+
+Os ganhos sugeridos valem na **faixa de validade** de PV e de saída coberta pelo ensaio: a planta é identificada localmente ao ponto de operação. Fora dessa faixa, especialmente em plantas não lineares como o tanque, repita a sintonia em outro ponto com `--output` e `--step`.
+
+- **Degrau (`--method degrau`, padrão):** mantém a saída em `--output` por 120 s para estabilizar, aplica `--step` por 120 s e identifica um modelo de primeira ordem com atraso (FOPDT) pelos cruzamentos de 28,3% e 63,2% da resposta. A regra IMC/SIMC usa `lambda = max(atraso, τ/4)`, `Kp = τ / (K * (lambda + atraso))`, `Ti = min(τ, 4 * (lambda + atraso))`, `Ki = Kp / Ti` e `Kd = 0` (o degrau sugere PI; a derivativa fica com o relé). No forno, o preset parte de 56,8% e aplica 6%; no tanque (válvula aberta e bomba desligada), parte de 45,6% e aplica 4%.
+- **Relé (`--method rele`):** realimenta um relé com histerese em torno de `--setpoint`, mede pelo menos 3 ciclos estáveis após descartar o transitório e aplica Tyreus-Luyben (`Kp = Ku / 2.2`, `Ti = 2.2 * Pu`, `Td = Pu / 6.3`, `Ki = Kp / Ti`, `Kd = Kp * Td`). Exige um processo com atraso ou dinâmica de ordem superior para sustentar a oscilação; por isso as plantas `oven` e `tank`, ambas de primeira ordem, são recusadas com orientação para usar o degrau. O teste de relé é validado no núcleo em processo de terceira ordem.
+
+Os experimentos usam a seed, o passo e a variação do cenário, portanto repetem o mesmo resultado. A CLI imprime também o modelo identificado (FOPDT no degrau; `Ku` e `Pu` no relé).
+
 ### Fluxo de execução
 
 ```text

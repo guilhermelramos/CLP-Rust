@@ -6,7 +6,7 @@ mod telemetry;
 
 use anyhow::Result;
 use clap::Parser;
-use clp_cli::{Cli, Command};
+use clp_cli::{Cli, Command, PidMethod};
 use clp_core::{Address, Area, Mode, Plc, Value};
 use clp_ladder::{Diagram, Tags, compile};
 use clp_profiles::Profile;
@@ -82,6 +82,70 @@ fn main() -> Result<()> {
         } => {
             let project = clp_scenario::Project::load(scenario)?;
             enip::serve(&project, (bind, port).into(), write, play)
+        }
+        Command::PidTune {
+            scenario,
+            method,
+            setpoint,
+            output,
+            step,
+        } => {
+            let project = clp_scenario::Project::load(scenario)?;
+            let config = project.scenario()?;
+            let Some(preset) = clp_scenario::pid_tune::loop_preset(&config.plant) else {
+                anyhow::bail!(
+                    "Sintonia de PID disponível para as plantas oven e tank, não '{}'",
+                    config.plant
+                );
+            };
+            let method = match method {
+                PidMethod::Step => clp_core::TuneMethod::Step,
+                PidMethod::Relay => clp_core::TuneMethod::Relay,
+            };
+            let options = clp_scenario::pid_tune::TuneOptions {
+                method,
+                setpoint,
+                base_output: output,
+                step,
+            };
+            let tuning = clp_scenario::pid_tune::tune_pid(
+                &config.plant,
+                config.seed,
+                config.step_ms,
+                config.variation,
+                options,
+            )?;
+            let unit = preset.pv_unit.trim();
+            println!(
+                "Planta {} ({}) · método {}",
+                preset.label,
+                config.plant,
+                tuning.method.label()
+            );
+            println!(
+                "Kp {:.3} · Ki {:.4} · Kd {:.4}",
+                tuning.gains.kp, tuning.gains.ki, tuning.gains.kd
+            );
+            println!(
+                "Faixa de validade: PV {:.2} {} a {:.2} {} · saída {:.1} % a {:.1} %",
+                tuning.validity.pv_min,
+                unit,
+                tuning.validity.pv_max,
+                unit,
+                tuning.validity.output_min,
+                tuning.validity.output_max
+            );
+            match tuning.model {
+                clp_core::TunedModel::Step(model) => println!(
+                    "Modelo FOPDT: ganho {:.3} por % de saída (PV em {}) · constante de tempo {:.2} s · atraso {:.2} s",
+                    model.gain, unit, model.time_constant_s, model.dead_time_s
+                ),
+                clp_core::TunedModel::Relay(model) => println!(
+                    "Modelo de relé: Ku {:.3} % por {} · Pu {:.2} s",
+                    model.ultimate_gain, unit, model.ultimate_period_s
+                ),
+            }
+            Ok(())
         }
         Command::Telemetry {
             scenario,
