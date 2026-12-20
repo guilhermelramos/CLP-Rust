@@ -625,3 +625,59 @@ fn pid_tune_suggests_gains_and_explains_the_experiment() -> Result {
     assert!(stderr.contains("método de degrau"), "{stderr}");
     Ok(())
 }
+
+#[test]
+fn run_prints_alarm_summary_and_final_states() -> Result {
+    let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("scenarios")
+        .join("alarmes.toml");
+    let result = cli().arg("run").arg(&example).arg("--no-trace").output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stdout = String::from_utf8(result.stdout)?;
+    for needle in [
+        "Alarmes · 0 ativo(s) · 0 não reconhecido(s) · 0 pendente(s) · 6 evento(s)",
+        "Normal · Alta — Sobrecarga: Relé térmico desarmado",
+        "Normal · Média — Falha no painel: Sinaleiro de falha aceso",
+    ] {
+        assert!(
+            stdout.contains(needle),
+            "stdout missing {needle}:\n{stdout}"
+        );
+    }
+
+    // A scenario that ends with active, unacknowledged alarms reports nonzero counts.
+    let tmp = tempfile::tempdir()?;
+    let mut project = Project::load(&example)?;
+    project.scenarios[0]
+        .events
+        .retain(|event| event.action == clp_scenario::Action::Fault);
+    project.scenarios[0].assertions.clear();
+    project.scenarios[0].duration_ms = 1200;
+    let path = tmp.path().join("alarmes_ativos.clpsim");
+    project.save(&path)?;
+    let result = cli().arg("run").arg(&path).arg("--no-trace").output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stdout = String::from_utf8(result.stdout)?;
+    for needle in [
+        "Alarmes · 2 ativo(s) · 2 não reconhecido(s) · 2 pendente(s) · 2 evento(s)",
+        "Ativo · Alta — Sobrecarga: Relé térmico desarmado",
+        "Ativo · Média — Falha no painel: Sinaleiro de falha aceso",
+    ] {
+        assert!(
+            stdout.contains(needle),
+            "stdout missing {needle}:\n{stdout}"
+        );
+    }
+    Ok(())
+}

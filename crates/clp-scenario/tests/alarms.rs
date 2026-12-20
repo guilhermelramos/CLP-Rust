@@ -2,11 +2,12 @@
 use clp_core::{Address, Mode, ProcessImage, Value};
 use clp_profiles::Profile;
 use clp_scenario::{
-    AlarmConfig, AlarmEventKind, AlarmPriority, CLPSIM_FORMAT_VERSION, CLPSIM_FORMAT_VERSION_V3,
-    DiagnosticCode, DiffKind, LESSONS, Project, ProjectSection, Recipe, Simulation,
-    compare_projects,
+    Action, AlarmConfig, AlarmEventKind, AlarmPriority, Assertion, AssertionKind,
+    CLPSIM_FORMAT_VERSION, CLPSIM_FORMAT_VERSION_V3, DiagnosticCode, DiffKind, Event, LESSONS,
+    Project, ProjectSection, Recipe, Scalar, Scenario, Simulation, compare_projects, verify,
 };
 use std::error::Error;
+use std::path::Path;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -568,5 +569,336 @@ fn online_compare_reports_alarm_object_changes() -> Result<()> {
             && entry.item == "Sobrecarga"
             && entry.description == "Alarme 'Sobrecarga' removido"
     }));
+    Ok(())
+}
+
+fn assertion(kind: AssertionKind, at_ms: Option<u64>, expr: &str) -> Assertion {
+    Assertion {
+        kind,
+        at_ms,
+        expr: expr.into(),
+        message: String::new(),
+        hints: Vec::new(),
+    }
+}
+
+#[test]
+fn example_alarm_scenario_acknowledges_and_reports_final_state() -> Result<()> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/scenarios/alarmes.toml");
+    let project = Project::load(&path)?;
+    assert_eq!(project.alarms.len(), 2);
+    assert!(project.scenario()?.alarms.is_empty());
+    assert_eq!(project.alarms[0].name, "Sobrecarga");
+    assert_eq!(project.alarms[1].name, "Falha no painel");
+    let report = verify(&project)?;
+    assert!(report.passed(), "{:#?}", report.checks);
+    assert_eq!(report.checks.len(), 4);
+    assert_eq!(report.alarms.rows.len(), 2);
+    assert_eq!(report.alarms.active_count(), 0);
+    assert_eq!(report.alarms.unacknowledged_count(), 0);
+    assert_eq!(report.alarms.pending_count(), 0);
+    assert_eq!(report.alarms.history.len(), 6);
+    let kinds: Vec<AlarmEventKind> = report
+        .alarms
+        .history
+        .iter()
+        .map(|event| event.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            AlarmEventKind::Activated,
+            AlarmEventKind::Activated,
+            AlarmEventKind::Acknowledged,
+            AlarmEventKind::Acknowledged,
+            AlarmEventKind::Cleared,
+            AlarmEventKind::Cleared,
+        ]
+    );
+    assert_eq!(report.alarms.history[2].alarm, "Sobrecarga");
+    assert_eq!(report.alarms.history[3].alarm, "Falha no painel");
+    Ok(())
+}
+
+#[test]
+fn scenario_runner_accepts_ack_ack_all_and_alarm_assertions() -> Result<()> {
+    let mut project = motor(vec![alarm(
+        "Sobrecarga",
+        "Motor em sobrecarga",
+        AlarmPriority::High,
+        "FALHA_A",
+    )])?;
+    project.scenarios[0].duration_ms = 350;
+    project.scenarios[0].events = vec![
+        Event {
+            at_ms: 10,
+            action: Action::Set,
+            target: "FALHA_A".into(),
+            value: Some(Scalar::Boolean(true)),
+            fault: None,
+        },
+        Event {
+            at_ms: 80,
+            action: Action::Set,
+            target: "FALHA_A".into(),
+            value: Some(Scalar::Boolean(false)),
+            fault: None,
+        },
+        Event {
+            at_ms: 120,
+            action: Action::Ack,
+            target: "Sobrecarga".into(),
+            value: None,
+            fault: None,
+        },
+        Event {
+            at_ms: 180,
+            action: Action::Set,
+            target: "FALHA_A".into(),
+            value: Some(Scalar::Boolean(true)),
+            fault: None,
+        },
+        Event {
+            at_ms: 220,
+            action: Action::AckAll,
+            target: String::new(),
+            value: None,
+            fault: None,
+        },
+        Event {
+            at_ms: 280,
+            action: Action::Set,
+            target: "FALHA_A".into(),
+            value: Some(Scalar::Boolean(false)),
+            fault: None,
+        },
+    ];
+    project.scenarios[0].assertions = vec![
+        assertion(
+            AssertionKind::At,
+            Some(50),
+            r#"alarm["Sobrecarga"].active && alarm["Sobrecarga"].unacknowledged && alarms.active == 1 && alarms.unacknowledged == 1 && alarms.pending == 1 && alarms.history == 1"#,
+        ),
+        assertion(
+            AssertionKind::At,
+            Some(100),
+            r#"!alarm["Sobrecarga"].active && alarm["Sobrecarga"].unacknowledged && alarm["Sobrecarga"].pending && alarms.active == 0 && alarms.unacknowledged == 1 && alarms.pending == 1 && alarms.history == 2"#,
+        ),
+        assertion(
+            AssertionKind::At,
+            Some(140),
+            r#"!alarm["Sobrecarga"].active && !alarm["Sobrecarga"].unacknowledged && !alarm["Sobrecarga"].pending && alarms.unacknowledged == 0 && alarms.pending == 0 && alarm["Sobrecarga"].history == 3"#,
+        ),
+        assertion(
+            AssertionKind::At,
+            Some(200),
+            r#"alarm["Sobrecarga"].active && alarm["Sobrecarga"].unacknowledged && alarms.pending == 1 && alarms.history == 4"#,
+        ),
+        assertion(
+            AssertionKind::At,
+            Some(250),
+            r#"alarm["Sobrecarga"].active && !alarm["Sobrecarga"].unacknowledged && alarm["Sobrecarga"].pending && alarms.unacknowledged == 0 && alarms.pending == 1 && alarms.history == 5"#,
+        ),
+        assertion(
+            AssertionKind::At,
+            Some(320),
+            r#"!alarm["Sobrecarga"].active && !alarm["Sobrecarga"].pending && alarms.unacknowledged == 0 && alarms.pending == 0 && alarms.history == 6 && alarm["Sobrecarga"].history == 6"#,
+        ),
+    ];
+    let report = verify(&project)?;
+    assert!(report.passed(), "{:#?}", report.checks);
+    assert_eq!(report.alarms.history.len(), 6);
+
+    // The editor's validator rejects a missing alarm without mutating the simulation.
+    let mut sim = Simulation::new(&project)?;
+    let missing = Event {
+        at_ms: 10,
+        action: Action::Ack,
+        target: "Inexistente".into(),
+        value: None,
+        fault: None,
+    };
+    let error = sim
+        .validate_event(&missing)
+        .err()
+        .ok_or("missing alarm accepted")?;
+    assert!(error.to_string().contains("não existe"), "{error}");
+    assert!(sim.event(&missing).is_err());
+    let ack_all = Event {
+        at_ms: 10,
+        action: Action::AckAll,
+        target: String::new(),
+        value: None,
+        fault: None,
+    };
+    assert!(ack_all.validate(100).is_ok());
+    assert!(sim.validate_event(&ack_all).is_ok());
+    assert!(sim.event(&ack_all).is_ok());
+    Ok(())
+}
+
+#[test]
+fn alarm_assertions_require_existing_alarms_and_valid_fields() -> Result<()> {
+    let mut project = motor(vec![alarm(
+        "Porta aberta",
+        "Proteção aberta",
+        AlarmPriority::Medium,
+        "FALHA_A",
+    )])?;
+    project.scenarios[0].duration_ms = 100;
+    project.scenarios[0].events = vec![Event {
+        at_ms: 10,
+        action: Action::Set,
+        target: "FALHA_A".into(),
+        value: Some(Scalar::Boolean(true)),
+        fault: None,
+    }];
+    project.scenarios[0].assertions = vec![assertion(
+        AssertionKind::At,
+        Some(50),
+        r#"alarm["Porta aberta"].active && alarm["Porta aberta"].pending && alarms.pending == 1 && alarm["Porta aberta"].history == 1"#,
+    )];
+    let report = verify(&project)?;
+    assert!(report.passed(), "{:#?}", report.checks);
+    assert!(
+        report.checks[0]
+            .observed
+            .iter()
+            .any(|item| item == r#"alarm["Porta aberta"].active=true"#),
+        "{:?}",
+        report.checks[0].observed
+    );
+
+    for (expr, needle) in [
+        (r#"alarm["Não existe"].active"#, "não existe"),
+        ("alarms.total == 1", "Campo de alarme desconhecido"),
+        (
+            r#"alarm["Porta aberta"].normal"#,
+            "Campo de alarme desconhecido",
+        ),
+        (r#"alarm["Porta aberta"#, "Aspas sem fechar"),
+    ] {
+        project.scenarios[0].assertions[0].expr = expr.into();
+        let error = verify(&project)
+            .err()
+            .ok_or_else(|| format!("expressão aceita: {expr}"))?;
+        assert!(error.to_string().contains(needle), "{expr}: {error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn alarm_events_and_probes_survive_toml_and_tag_renames() -> Result<()> {
+    let scenario = Scenario::parse(
+        r#"
+name = "Alarmes TOML"
+description = "Ida e volta"
+profile = "iec"
+plant = "motor"
+program = "motor.ld"
+seed = 1
+duration_ms = 500
+
+[wiring]
+start = "%IX0.0"
+stop = "%IX0.1"
+thermal = "%IX0.2"
+running = "%IX0.3"
+permit = "%IX0.4"
+main = "%QX0.0"
+
+[tags]
+FALHA_A = "%MX20.0"
+
+[[alarms]]
+name = "Porta aberta"
+message = "Proteção aberta"
+priority = "high"
+tag = "FALHA_A"
+
+[[events]]
+at_ms = 10
+action = "set"
+target = "FALHA_A"
+value = true
+
+[[events]]
+at_ms = 100
+action = "ack"
+target = "Porta aberta"
+
+[[events]]
+at_ms = 200
+action = "ack_all"
+
+[[assertions]]
+kind = "at"
+at_ms = 50
+expr = 'alarm["Porta aberta"].active && alarms.active == 1'
+"#,
+    )?;
+    let toml = scenario.to_toml()?;
+    assert!(toml.contains("action = \"ack\""));
+    assert!(toml.contains("action = \"ack_all\""));
+    assert!(toml.contains("[[alarms]]"));
+    let ack_all = toml
+        .split("action = \"ack_all\"")
+        .nth(1)
+        .and_then(|block| block.split("[[assertions]]").next())
+        .ok_or("ack_all block missing")?;
+    assert!(!ack_all.contains("target ="), "{toml}");
+    assert!(!ack_all.contains("value ="), "{toml}");
+    assert_eq!(Scenario::parse(&toml)?, scenario);
+
+    let mut project = motor(vec![alarm(
+        "Porta aberta",
+        "Proteção aberta",
+        AlarmPriority::High,
+        "FALHA_A",
+    )])?;
+    project.scenarios[0].duration_ms = 150;
+    project.scenarios[0].events = vec![
+        Event {
+            at_ms: 10,
+            action: Action::Set,
+            target: "FALHA_A".into(),
+            value: Some(Scalar::Boolean(true)),
+            fault: None,
+        },
+        Event {
+            at_ms: 100,
+            action: Action::Ack,
+            target: "Porta aberta".into(),
+            value: None,
+            fault: None,
+        },
+    ];
+    project.scenarios[0].assertions = vec![assertion(
+        AssertionKind::At,
+        Some(120),
+        r#"alarm["Porta aberta"].active && FALHA_A"#,
+    )];
+    let converted = project.converted(Profile::builtin("mitsubishi")?)?;
+    assert_eq!(converted.alarms[0].tag, "FALHA_A");
+    assert_eq!(converted.scenario()?.events[1].action, Action::Ack);
+    assert_eq!(converted.scenario()?.events[1].target, "Porta aberta");
+    assert_eq!(
+        converted.scenario()?.assertions[0].expr,
+        r#"alarm["Porta aberta"].active && FALHA_A"#
+    );
+    let converted_report = verify(&converted)?;
+    assert!(converted_report.passed(), "{:#?}", converted_report.checks);
+
+    project.rename_tag("FALHA_A", "FALHA_X")?;
+    assert_eq!(project.alarms[0].name, "Porta aberta");
+    assert_eq!(project.alarms[0].tag, "FALHA_X");
+    assert_eq!(project.scenarios[0].events[0].target, "FALHA_X");
+    assert_eq!(project.scenarios[0].events[1].target, "Porta aberta");
+    assert_eq!(
+        project.scenarios[0].assertions[0].expr,
+        r#"alarm["Porta aberta"].active && FALHA_X"#
+    );
+    let report = verify(&project)?;
+    assert!(report.passed(), "{:#?}", report.checks);
     Ok(())
 }

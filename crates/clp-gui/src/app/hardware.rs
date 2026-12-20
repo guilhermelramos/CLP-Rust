@@ -270,7 +270,7 @@ impl Workbench {
                 ));
                 ui.label(
                     RichText::new(
-                        "Aplicar altera o hardware do projeto. Em RUN o CLP volta para PROGRAM e é preciso baixar o projeto para o novo rack valer no CLP.",
+                        "Aplicar altera o hardware do projeto. Em RUN, no modo online, o CLP volta para PROGRAM e é preciso baixar o projeto para o novo rack valer no CLP; no modo offline, a alteração fica no projeto local até o download.",
                     )
                     .size(12.5)
                     .color(p.sub),
@@ -807,6 +807,10 @@ mod tests {
             "O projeto ainda não tem rack configurado"
         ));
         assert!(has_text(&shapes, "Aplicar altera o hardware do projeto"));
+        assert!(has_text(
+            &shapes,
+            "Em RUN, no modo online, o CLP volta para PROGRAM"
+        ));
 
         // The rack name field receives focus when the window opens.
         frame(

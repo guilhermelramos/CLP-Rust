@@ -35,7 +35,7 @@ O editor mostra o fluxo de energia em tempo real. Ao lado, a planta responde aos
 | Contatos, bobinas, timers, contadores e operações numéricas | Tempo virtual, pausa, passo e pontos de parada por rede | Valores de imagem e campo, watch e forçamento de E/S |
 | PID, escala analógica, sub-rotinas e blocos de função | Cenários reproduzíveis com seed e eventos programados | Tendências, diagrama de bits, CSV e asserções explicadas |
 
-**Trilha de 18 aulas.** Escolha **Praticar** para começar com o programa em branco. Clique em **Verificar** e, se algo falhar, use **Pedir dica** para receber ajuda em etapas. A trilha guarda a melhor pontuação de cada aula. No **Caça-falhas**, investigue os sinais da planta e identifique o componente e o tipo de falha.
+**Trilha de 19 aulas.** Escolha **Praticar** para começar com o programa em branco. Clique em **Verificar** e, se algo falhar, use **Pedir dica** para receber ajuda em etapas. A trilha guarda a melhor pontuação de cada aula. No **Caça-falhas**, investigue os sinais da planta e identifique o componente e o tipo de falha.
 
 **Inspeção do programa.** Use **Ctrl+F** para encontrar um endereço e **Ctrl+K** para buscar um comando. Ative **Fases** para observar a leitura das entradas, a execução das redes e a publicação das saídas. Clique no gráfico para ver o Ladder naquele instante. [Conheça os controles da bancada](docs/interface.md).
 
@@ -43,10 +43,11 @@ O editor mostra o fluxo de energia em tempo real. Ao lado, a planta responde aos
 
 ## Modo projeto: crie seus próprios circuitos
 
-Além das 18 aulas, o **clpsim** funciona como bancada livre para projetos próprios e treino no padrão da indústria. Pressione **Ctrl+N** (**Arquivo → Novo projeto…**) para começar com um programa vazio no perfil de CLP desejado, escolhendo uma das 15 plantas ou o **Painel de E/S livre**.
+Além das 19 aulas, o **clpsim** funciona como bancada livre para projetos próprios e treino no padrão da indústria. Pressione **Ctrl+N** (**Arquivo → Novo projeto…**) para começar com um programa vazio no perfil de CLP desejado, escolhendo uma das 15 plantas ou o **Painel de E/S livre**.
 
 - **Painel de E/S livre:** monte sua bancada com botões NA/NF (com ou sem retenção), chaves, seletoras, potenciômetros (`AI`), lâmpadas, displays numéricos (`AO`), buzina, motor e cilindros com fins de curso — cada dispositivo aloca endereço e tag automaticamente e pode ser religado a qualquer momento.
 - **Hardware e rack:** configure até 8 módulos de E/S (digitais e analógicos) no `.clpsim`, com consumo de barramento, endereçamento por slot, filtro de entrada digital e faixa analógica; o painel livre passa a respeitar os canais instalados. Use **Projeto → Hardware e rack…** na GUI, `clp-cli hardware` ou a API `Project::set_hardware`.
+- **Alarmes em cenários e aulas:** declare `[[alarms]]` no cenário (ou `[[alarmes]]` na aula), reconheça com `ack`/`ack_all` (ou `reconhecer`/`reconhecer_todos` nos passos) e verifique estado, contagem e histórico com `alarm["Nome"].active`/`.pending`/`.history` e `alarms.*`; o `clp-cli run` mostra o resumo final dos alarmes. Veja [alarmes.toml](examples/scenarios/alarmes.toml) e a aula `alarmes`.
 - **Editor Ladder completo:** arraste contatos, bobinas e blocos da paleta para a rede (inclusive criando ramos paralelos), reordene redes arrastando pelo título com **Desfazer/Refazer**, veja valores ao vivo em timers, contadores, comparadores, `MOVE` e blocos matemáticos, e use os mnemônicos nativos do perfil ativo.
 - **Tags, arrays e tipos personalizados (UDTs):** gerencie nome, endereço, valor inicial e comentário em **Tags** e **Propriedades**; declare arrays (`ARRAY[a..b] OF tipo`) com índice constante ou variável e proteções de limite, além de tipos estruturados (`Motor1.Run`) salvos no `.ron` e expansíveis em **Observação e força**.
 - **Diagnósticos em tempo real:** clique em **`Erros N · Avisos N`** na barra de status para listar bobinas duplicadas, tags sem uso, leituras sem escrita, saltos sem rótulo e erros de endereço/perfil, saltando direto para a rede ou linha associada.
@@ -213,7 +214,7 @@ O exemplo de `grade` usa uma pasta `entregas` com um programa `.ld` por aluno. P
 
 ## Construído para observar e reproduzir
 
-**A suíte de testes do workspace** cobre instruções, diagnósticos, mnemônicos nos 5 perfis, arrays, UDTs, painel livre, desafios, compatibilidade de projetos antigos, snapshots e interação com a interface (veja o comando em *Reproduzir as verificações*). Os **18 cenários** (108 asserções) e os **8 desafios** passam nos perfis compatíveis. O relógio virtual, a seed e o passo fixo tornam os experimentos reproduzíveis.
+**A suíte de testes do workspace** cobre instruções, diagnósticos, mnemônicos nos 5 perfis, arrays, UDTs, painel livre, desafios, compatibilidade de projetos antigos, snapshots e interação com a interface (veja o comando em *Reproduzir as verificações*). Os **19 cenários** (114 asserções) e os **8 desafios** passam nos perfis compatíveis. O relógio virtual, a seed e o passo fixo tornam os experimentos reproduzíveis.
 
 O benchmark Criterion mediu **47,6 µs por scan de 1.000 redes de selo**, abaixo da meta de 1 ms, em Ryzen 5 5600, Linux x86-64 e Rust 1.100.1. A medição usa 50 amostras e inclui captura, execução e publicação das saídas. Veja o [benchmark](crates/clp-ladder/benches/scan.rs).
 

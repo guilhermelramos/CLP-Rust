@@ -1086,23 +1086,24 @@ impl Workbench {
                 self.demonstration = None;
                 return false;
             }
-            self.log(
-                format!(
-                    "{} · {}",
-                    event.target,
-                    match event.action {
-                        clp_scenario::Action::Set => "comando do cenário".to_owned(),
-                        clp_scenario::Action::Force => "forçamento".to_owned(),
-                        clp_scenario::Action::Release => "forçamento removido".to_owned(),
-                        clp_scenario::Action::Clear => "falha removida".to_owned(),
-                        clp_scenario::Action::Fault => event.fault.map_or_else(
-                            || "falha".to_owned(),
-                            |f| self.fault_label(&event.target, f),
-                        ),
-                    }
+            let label = match event.action {
+                clp_scenario::Action::Set => "comando do cenário".to_owned(),
+                clp_scenario::Action::Force => "forçamento".to_owned(),
+                clp_scenario::Action::Release => "forçamento removido".to_owned(),
+                clp_scenario::Action::Clear => "falha removida".to_owned(),
+                clp_scenario::Action::Fault => event.fault.map_or_else(
+                    || "falha".to_owned(),
+                    |f| self.fault_label(&event.target, f),
                 ),
-                false,
-            );
+                clp_scenario::Action::Ack => format!("alarme '{}' reconhecido", event.target),
+                clp_scenario::Action::AckAll => "todos os alarmes reconhecidos".to_owned(),
+            };
+            let text = if event.action == clp_scenario::Action::AckAll {
+                label
+            } else {
+                format!("{} · {}", event.target, label)
+            };
+            self.log(text, false);
         }
         true
     }

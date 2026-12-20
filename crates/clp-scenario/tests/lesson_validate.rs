@@ -195,6 +195,11 @@ fn converted_profile_lesson_validates_with_converted_test_scenarios() -> Result 
     let free = bundled("reversao")?;
     let solution = free.solution_in(Profile::builtin("siemens")?)?;
     assert!(free.validate_solution(&solution)?.passed());
+    let alarms = bundled("alarmes")?;
+    let solution = alarms.solution_in(Profile::builtin("mitsubishi")?)?;
+    let report = alarms.validate_solution(&solution)?;
+    assert!(report.passed(), "{:?}", report.scenarios);
+    assert_eq!(report.stars, 3);
     Ok(())
 }
 

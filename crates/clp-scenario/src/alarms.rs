@@ -27,10 +27,14 @@ pub const ALARM_HISTORY_CAPACITY: usize = 256;
 )]
 #[serde(rename_all = "lowercase")]
 pub enum AlarmPriority {
+    #[serde(alias = "baixa", alias = "low")]
     Low,
     #[default]
+    #[serde(alias = "media", alias = "média", alias = "medium")]
     Medium,
+    #[serde(alias = "alta", alias = "high")]
     High,
+    #[serde(alias = "critica", alias = "crítica", alias = "critical")]
     Critical,
 }
 
@@ -69,9 +73,11 @@ impl fmt::Display for AlarmPriority {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AlarmConfig {
+    #[serde(alias = "nome")]
     pub name: String,
+    #[serde(alias = "mensagem")]
     pub message: String,
-    #[serde(default)]
+    #[serde(default, alias = "prioridade")]
     pub priority: AlarmPriority,
     pub tag: String,
 }
@@ -197,8 +203,53 @@ impl AlarmSnapshot {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct AlarmCounts {
+    pub active: usize,
+    pub unacknowledged: usize,
+    pub pending: usize,
+    pub history: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct AlarmState {
+    pub active: bool,
+    pub unacknowledged: bool,
+    pub history: usize,
+}
+
+impl AlarmState {
+    pub fn pending(self) -> bool {
+        self.active || self.unacknowledged
+    }
+}
+
+/// Validates the alarm definitions without resolving tags against a profile.
+pub(crate) fn validate_alarm_definitions(alarms: &[AlarmConfig]) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for alarm in alarms {
+        let name = alarm.name.trim();
+        if name.is_empty() {
+            return Err(Error::Invalid("Alarme sem nome".into()));
+        }
+        if !seen.insert(name.to_owned()) {
+            return Err(Error::Invalid(format!("Alarme duplicado: '{name}'")));
+        }
+        if alarm.message.trim().is_empty() {
+            return Err(Error::Invalid(format!(
+                "Alarme '{name}' sem mensagem para o operador"
+            )));
+        }
+        if alarm.tag.trim().is_empty() {
+            return Err(Error::Invalid(format!("Alarme '{name}' sem tag")));
+        }
+    }
+    Ok(())
+}
+
 /// Resolves and validates every alarm definition of a project.
 pub(crate) fn validate_alarms(project: &Project) -> Result<()> {
+    validate_alarm_definitions(&project.alarms)?;
     let mut seen = BTreeSet::new();
     for alarm in &project.alarms {
         resolve_alarm(project, alarm, &mut seen)?;
@@ -327,6 +378,41 @@ impl AlarmRuntime {
         for entry in &mut self.entries {
             entry.reset();
         }
+    }
+
+    pub(crate) fn counts(&self) -> AlarmCounts {
+        AlarmCounts {
+            active: self.entries.iter().filter(|entry| entry.active).count(),
+            unacknowledged: self
+                .entries
+                .iter()
+                .filter(|entry| entry.unacknowledged)
+                .count(),
+            pending: self
+                .entries
+                .iter()
+                .filter(|entry| entry.active || entry.unacknowledged)
+                .count(),
+            history: self.history.len(),
+        }
+    }
+
+    pub(crate) fn state(&self, name: &str) -> Result<AlarmState> {
+        let name = name.trim();
+        let entry = self
+            .entries
+            .iter()
+            .find(|entry| entry.config.name.trim() == name)
+            .ok_or_else(|| Error::Invalid(format!("Alarme '{name}' não existe")))?;
+        Ok(AlarmState {
+            active: entry.active,
+            unacknowledged: entry.unacknowledged,
+            history: self
+                .history
+                .iter()
+                .filter(|event| event.alarm.trim() == name)
+                .count(),
+        })
     }
 
     pub(crate) fn clear_history(&mut self) {
