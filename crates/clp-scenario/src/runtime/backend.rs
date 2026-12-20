@@ -1,6 +1,6 @@
 //! Runtime execution backend abstraction and the default embedded engine.
 use super::{FrameSnapshot, Result};
-use crate::{Event, Project, Simulation};
+use crate::{Error, Event, Project, Simulation};
 use clp_core::{Address, Mode, Outcome, PhaseOutcome, Value};
 use clp_plant::Fault;
 use std::collections::BTreeSet;
@@ -26,7 +26,34 @@ pub trait PlcRuntimeBackend: Send {
     fn step_phase(&mut self) -> Result<PhaseOutcome>;
 
     fn force(&mut self, address: Address, value: Option<Value>) -> Result<()>;
+    /// Force with an explicit reason; backends without metadata ignore the reason.
+    fn force_with_reason(
+        &mut self,
+        address: Address,
+        value: Option<Value>,
+        _reason: &str,
+    ) -> Result<()> {
+        self.force(address, value)
+    }
     fn clear_forces(&mut self) -> Result<()>;
+    /// Enable or disable one force-table row without removing it.
+    fn set_force_enabled(&mut self, _address: Address, _enabled: bool) -> Result<()> {
+        Err(Error::Invalid(
+            "Backend não suporta tabela global de forçamentos".into(),
+        ))
+    }
+    /// Enable or disable every force-table row.
+    fn set_all_forces_enabled(&mut self, _enabled: bool) -> Result<()> {
+        Err(Error::Invalid(
+            "Backend não suporta tabela global de forçamentos".into(),
+        ))
+    }
+    /// Replace the reason of one force-table row.
+    fn set_force_reason(&mut self, _address: Address, _reason: &str) -> Result<()> {
+        Err(Error::Invalid(
+            "Backend não suporta tabela global de forçamentos".into(),
+        ))
+    }
     fn input(&mut self, address: Address, value: Value) -> Result<()>;
     fn set_control(&mut self, name: &str, value: Value) -> Result<()>;
     fn inject(&mut self, name: &str, fault: Option<Fault>) -> Result<()>;
@@ -108,8 +135,29 @@ impl PlcRuntimeBackend for EmbeddedRustBackend {
         self.sim.force(address, value)
     }
 
+    fn force_with_reason(
+        &mut self,
+        address: Address,
+        value: Option<Value>,
+        reason: &str,
+    ) -> Result<()> {
+        self.sim.force_with_reason(address, value, reason)
+    }
+
     fn clear_forces(&mut self) -> Result<()> {
         self.sim.clear_forces()
+    }
+
+    fn set_force_enabled(&mut self, address: Address, enabled: bool) -> Result<()> {
+        self.sim.set_force_enabled(address, enabled)
+    }
+
+    fn set_all_forces_enabled(&mut self, enabled: bool) -> Result<()> {
+        self.sim.set_all_forces_enabled(enabled)
+    }
+
+    fn set_force_reason(&mut self, address: Address, reason: &str) -> Result<()> {
+        self.sim.set_force_reason(address, reason)
     }
 
     fn input(&mut self, address: Address, value: Value) -> Result<()> {

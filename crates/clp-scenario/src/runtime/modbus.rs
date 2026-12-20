@@ -367,8 +367,29 @@ impl PlcRuntimeBackend for OpenPlcModbusBackend {
         self.sim.force(address, value)
     }
 
+    fn force_with_reason(
+        &mut self,
+        address: Address,
+        value: Option<Value>,
+        reason: &str,
+    ) -> Result<()> {
+        self.sim.force_with_reason(address, value, reason)
+    }
+
     fn clear_forces(&mut self) -> Result<()> {
         self.sim.clear_forces()
+    }
+
+    fn set_force_enabled(&mut self, address: Address, enabled: bool) -> Result<()> {
+        self.sim.set_force_enabled(address, enabled)
+    }
+
+    fn set_all_forces_enabled(&mut self, enabled: bool) -> Result<()> {
+        self.sim.set_all_forces_enabled(enabled)
+    }
+
+    fn set_force_reason(&mut self, address: Address, reason: &str) -> Result<()> {
+        self.sim.set_force_reason(address, reason)
     }
 
     fn input(&mut self, address: Address, value: Value) -> Result<()> {

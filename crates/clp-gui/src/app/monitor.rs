@@ -663,8 +663,20 @@ impl Workbench {
         Ok(target)
     }
 
+    pub(super) fn has_force_entries(&self) -> bool {
+        self.sim.force_table_len() > 0 || self.forced_count() > 0
+    }
+
+    fn force_time_text(ms: u64) -> String {
+        if ms >= 1000 {
+            format!("{:.2} s", ms as f64 / 1000.0)
+        } else {
+            format!("{ms} ms")
+        }
+    }
+
     pub(super) fn release_forces(&mut self) {
-        let count = self.sim.forced_count();
+        let count = self.sim.force_table_len().max(self.sim.forced_count());
         if count == 0 {
             return;
         }
@@ -695,6 +707,246 @@ impl Workbench {
         self.sim.profile.format(a)
     }
 
+    /// Consolidated global force table: every row with its enabled state,
+    /// forced value, virtual instant and editable reason.
+    pub(super) fn forces_panel(&mut self, ui: &mut Ui) {
+        let entries = self.sim.force_table();
+        let rows: Vec<_> = entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.clone(),
+                    self.watch_symbol(entry.address),
+                    self.sim.profile.format(entry.address),
+                )
+            })
+            .collect();
+        let active = entries.iter().filter(|entry| entry.enabled).count();
+        let disabled = entries.len() - active;
+        let p = palette(ui);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(label("Tabela global de forçamentos", 15.0, p.ink));
+            ui.label(label(
+                format!("{active} ativo(s) · {disabled} desativado(s)"),
+                12.0,
+                p.sub,
+            ));
+            ui.separator();
+            ui.label(label("Motivo", 12.0, p.sub));
+            ui.add(
+                TextEdit::singleline(&mut self.force_reason)
+                    .hint_text("Ex.: sensor travado")
+                    .desired_width(160.0),
+            )
+            .on_hover_text("Motivo gravado nos próximos forçamentos manuais");
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(disabled > 0, egui::Button::new("Ativar todos"))
+                .on_hover_text("Reaplica todos os forçamentos desativados")
+                .clicked()
+            {
+                self.set_all_forces_enabled(true);
+            }
+            if ui
+                .add_enabled(active > 0, egui::Button::new("Desativar todos"))
+                .on_hover_text("Suspende todos os forçamentos sem remover da tabela")
+                .clicked()
+            {
+                self.set_all_forces_enabled(false);
+            }
+            if ui
+                .add_enabled(!entries.is_empty(), egui::Button::new("Limpar todos"))
+                .on_hover_text("Remove todos os forçamentos da tabela")
+                .clicked()
+            {
+                self.release_forces();
+            }
+        });
+        if rows.is_empty() {
+            ui.label(
+                RichText::new(
+                    "Nenhum forçamento na tabela. Force uma entrada ou saída na aba Observação e força.",
+                )
+                .color(p.sub),
+            );
+            return;
+        }
+        let mut toggles = Vec::new();
+        let mut reasons = Vec::new();
+        let mut releases = Vec::new();
+        let mut jump = None;
+        ScrollArea::both()
+            .id_salt("forces-table")
+            .show(ui, |ui| {
+                egui::Grid::new("forces-grid")
+                    .num_columns(8)
+                    .min_col_width(64.0)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for (title, tip) in [
+                            (
+                                "Ativo",
+                                "Marque para aplicar o forçamento; desmarque para suspendê-lo sem remover a linha",
+                            ),
+                            (
+                                "Símbolo",
+                                "Sinal forçado. Clique para ir à rede no Ladder",
+                            ),
+                            ("Endereço", "Endereço no perfil atual"),
+                            ("Tipo", "Tipo de dado do sinal"),
+                            ("Valor", "Valor forçado"),
+                            (
+                                "Tempo",
+                                "Instante virtual do último forçamento ou reativação",
+                            ),
+                            ("Motivo", "Por que este ponto foi forçado (editável)"),
+                            ("", "Liberar remove a linha da tabela"),
+                        ] {
+                            ui.label(label(title, 12.0, p.sub))
+                                .on_hover_text(tip);
+                        }
+                        ui.end_row();
+                        for (entry, symbol, address) in &rows {
+                            let mut checked = entry.enabled;
+                            let state_label = if checked { "Sim" } else { "Não" };
+                            if ui
+                                .checkbox(&mut checked, state_label)
+                                .on_hover_text("Habilitar ou desabilitar este forçamento")
+                                .changed()
+                            {
+                                toggles.push((entry.address, checked));
+                            }
+                            let text = RichText::new(symbol).monospace().color(if entry.enabled {
+                                p.ink
+                            } else {
+                                p.sub
+                            });
+                            let symbol_resp = ui
+                                .add(egui::Label::new(text).sense(Sense::click()))
+                                .on_hover_text("Clique para ir à rede no Ladder")
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if symbol_resp.hovered() {
+                                self.next_hovered_address = Some(entry.address);
+                            }
+                            if symbol_resp.clicked() {
+                                jump = Some(entry.address);
+                            }
+                            ui.label(RichText::new(address).monospace().color(if entry.enabled {
+                                p.ink
+                            } else {
+                                p.sub
+                            }));
+                            ui.label(
+                                RichText::new(format!("{:?}", entry.address.area.kind()).to_uppercase())
+                                    .color(if entry.enabled { p.ink } else { p.sub }),
+                            );
+                            let value = RichText::new(display(entry.value)).monospace();
+                            let value = if entry.enabled {
+                                value.color(p.amber).strong()
+                            } else {
+                                value.color(p.sub)
+                            };
+                            ui.label(value).on_hover_text(if entry.enabled {
+                                "Valor forçado ativo"
+                            } else {
+                                "Forçamento desativado (não aplicado)"
+                            });
+                            ui.label(
+                                RichText::new(Self::force_time_text(entry.at_ms))
+                                    .monospace()
+                                    .color(if entry.enabled { p.ink } else { p.sub }),
+                            );
+                            let mut reason = entry.reason.clone();
+                            if ui
+                                .add(TextEdit::singleline(&mut reason).desired_width(140.0))
+                                .changed()
+                            {
+                                reasons.push((entry.address, reason));
+                            }
+                            if ui.small_button("Liberar").clicked() {
+                                releases.push(entry.address);
+                            }
+                            ui.end_row();
+                        }
+                    });
+            });
+        if let Some(address) = jump {
+            self.jump_to_address(address);
+        }
+        for (address, enabled) in toggles {
+            self.set_force_enabled(address, enabled);
+        }
+        for (address, reason) in reasons {
+            self.set_force_reason(address, reason);
+        }
+        for address in releases {
+            self.force(address, None);
+        }
+    }
+
+    pub(super) fn set_force_enabled(&mut self, address: Address, enabled: bool) {
+        let label = self.address_label(address);
+        let result = self
+            .sim
+            .set_force_enabled(address, enabled)
+            .map_err(|error| error.to_string());
+        if self.record_result(result).is_some() {
+            self.log(
+                format!(
+                    "{label} · forçamento {}",
+                    if enabled { "ativado" } else { "desativado" }
+                ),
+                false,
+            );
+        }
+    }
+
+    pub(super) fn set_all_forces_enabled(&mut self, enabled: bool) {
+        let count = self
+            .sim
+            .force_table()
+            .into_iter()
+            .filter(|entry| entry.enabled != enabled)
+            .count();
+        if count == 0 {
+            return;
+        }
+        let result = self
+            .sim
+            .set_all_forces_enabled(enabled)
+            .map_err(|error| error.to_string());
+        if self.record_result(result).is_some() {
+            let noun = if count == 1 {
+                "forçamento"
+            } else {
+                "forçamentos"
+            };
+            self.log(
+                format!(
+                    "Forçamentos {} · {count} {noun}",
+                    if enabled { "ativados" } else { "desativados" }
+                ),
+                false,
+            );
+        }
+    }
+
+    pub(super) fn set_force_reason(&mut self, address: Address, reason: String) {
+        if self
+            .sim
+            .force_entry(address)
+            .is_some_and(|entry| entry.reason == reason)
+        {
+            return;
+        }
+        let result = self
+            .sim
+            .set_force_reason(address, reason)
+            .map_err(|error| error.to_string());
+        self.record_result(result);
+    }
+
     pub(super) fn watch(&mut self, ui: &mut Ui) {
         if self.sim.tags != self.editor.project.tags
             || self.sim.udts != self.editor.project.udts
@@ -702,11 +954,8 @@ impl Workbench {
         {
             ui.label("As tags mudaram. Compile o programa para atualizar a observação.");
             let clear = ui
-                .add_enabled(
-                    self.sim.forced_count() > 0,
-                    egui::Button::new("Limpar todos"),
-                )
-                .on_hover_text("Limpar todos os forçamentos ativos")
+                .add_enabled(self.has_force_entries(), egui::Button::new("Limpar todos"))
+                .on_hover_text("Limpar todos os forçamentos da tabela")
                 .on_disabled_hover_text("Nenhum forçamento ativo");
             if clear.clicked() {
                 self.release_forces();
@@ -782,11 +1031,8 @@ impl Workbench {
                 }
             }
             let clear = ui
-                .add_enabled(
-                    self.sim.forced_count() > 0,
-                    egui::Button::new("Limpar todos"),
-                )
-                .on_hover_text("Limpar todos os forçamentos ativos")
+                .add_enabled(self.has_force_entries(), egui::Button::new("Limpar todos"))
+                .on_hover_text("Limpar todos os forçamentos da tabela")
                 .on_disabled_hover_text("Nenhum forçamento ativo");
             if clear.clicked() {
                 self.release_forces();
@@ -1011,7 +1257,15 @@ impl Workbench {
             hunt.force(&mut self.sim, a, value)
                 .map_err(|e| e.to_string())
         } else {
-            self.sim.force(a, value).map_err(|e| e.to_string())
+            let reason = self.force_reason.trim().to_owned();
+            let reason = if reason.is_empty() {
+                "Manual".to_owned()
+            } else {
+                reason
+            };
+            self.sim
+                .force_with_reason(a, value, &reason)
+                .map_err(|e| e.to_string())
         };
         if self.record_result(result).is_some() {
             if value.is_some() {

@@ -657,7 +657,7 @@ impl Workbench {
         ui.separator();
         self.command(
             ui,
-            self.forced_count() > 0,
+            self.has_force_entries(),
             "Liberar todas as forças",
             "",
             CommandAction::ReleaseForces,

@@ -136,6 +136,86 @@ fn runtime_commands_publish_forces_metrics_and_hot_swap() -> Result<()> {
 }
 
 #[test]
+fn runtime_force_table_commands_record_enable_reason_and_clear() -> Result<()> {
+    let project = project()?;
+    let runtime = RuntimeHandle::spawn(&project)?;
+    let probe = Simulation::new(&project)?;
+    let start = probe.profile.address("I0.0")?;
+    let lamp0 = probe.profile.address("Q0.0")?;
+    runtime.send(RuntimeCommand::SetSpeed(Speed::Paused))?;
+
+    runtime.send(RuntimeCommand::ForceWithReason(
+        lamp0,
+        Some(Value::Bool(true)),
+        "Comissionamento".into(),
+    ))?;
+    let frame = wait_for(&runtime, |frame| {
+        frame.forced(lamp0) == Some(Value::Bool(true))
+    })?;
+    let entry = frame
+        .force_table
+        .iter()
+        .find(|entry| entry.address == lamp0)
+        .ok_or("missing force row")?;
+    assert_eq!(entry.reason, "Comissionamento");
+    assert_eq!(entry.value, Value::Bool(true));
+    assert!(entry.enabled);
+    assert_eq!(frame.force_entries().len(), 1);
+
+    runtime.send(RuntimeCommand::SetForceEnabled(lamp0, false))?;
+    let frame = wait_for(&runtime, |frame| {
+        frame.forced(lamp0).is_none()
+            && frame
+                .force_table
+                .iter()
+                .any(|entry| entry.address == lamp0 && !entry.enabled)
+    })?;
+    assert_eq!(frame.forced_count(), 0);
+    assert_eq!(frame.effective(lamp0)?, Value::Bool(false));
+
+    runtime.send(RuntimeCommand::SetAllForcesEnabled(true))?;
+    let frame = wait_for(&runtime, |frame| {
+        frame.forced(lamp0) == Some(Value::Bool(true))
+    })?;
+    assert!(frame.force_table.iter().all(|entry| entry.enabled));
+
+    runtime.send(RuntimeCommand::SetForceReason(
+        lamp0,
+        "Sensor travado".into(),
+    ))?;
+    let frame = wait_for(&runtime, |frame| {
+        frame
+            .force_table
+            .iter()
+            .any(|entry| entry.address == lamp0 && entry.reason == "Sensor travado")
+    })?;
+    assert_eq!(frame.force_table[0].reason, "Sensor travado");
+
+    runtime.send(RuntimeCommand::ForceWithReason(
+        start,
+        Some(Value::Bool(true)),
+        String::new(),
+    ))?;
+    let frame = wait_for(&runtime, |frame| frame.forced(start).is_some())?;
+    assert_eq!(
+        frame
+            .force_table
+            .iter()
+            .find(|entry| entry.address == start)
+            .map(|entry| entry.reason.as_str()),
+        Some("Manual")
+    );
+
+    runtime.send(RuntimeCommand::ClearForces)?;
+    let frame = wait_for(&runtime, |frame| {
+        frame.forced_count() == 0 && frame.force_table.is_empty()
+    })?;
+    assert!(frame.force_entries().is_empty());
+    assert_eq!(frame.forced(lamp0), None);
+    Ok(())
+}
+
+#[test]
 fn runtime_step_phase_and_restart_keep_force_semantics() -> Result<()> {
     let project = project()?;
     let runtime = RuntimeHandle::spawn(&project)?;

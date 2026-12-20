@@ -2558,7 +2558,7 @@ pub(super) fn feature_for_pane(pane: Pane) -> Option<&'static str> {
         Pane::Xref => Some("painel_referencia_cruzada"),
         Pane::Trend => Some("painel_tendencias"),
         Pane::Bits => Some("painel_bits"),
-        Pane::Watch => Some("painel_observacao_forca"),
+        Pane::Watch | Pane::Forces => Some("painel_observacao_forca"),
         Pane::Events => Some("painel_eventos"),
         Pane::Exercise => Some("painel_exercicio"),
         Pane::Electrical => Some("painel_visao_eletrica"),

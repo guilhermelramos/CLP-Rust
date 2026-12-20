@@ -6,7 +6,7 @@
 //! an internal three-slot buffer whose slots have exclusive ownership, so the
 //! reader and the worker never contend for the same `Mutex`. The wasm build
 //! keeps using [`Simulation`] synchronously.
-use super::{DiagnosticSnapshot, Error, Event, Project, Result, Simulation};
+use super::{DiagnosticSnapshot, Error, Event, ForceEntry, Project, Result, Simulation};
 mod backend;
 #[cfg(feature = "modbus-backend")]
 mod modbus;
@@ -51,6 +51,10 @@ pub enum RuntimeCommand {
     Step,
     StepPhase,
     Force(Address, Option<Value>),
+    ForceWithReason(Address, Option<Value>, String),
+    SetForceEnabled(Address, bool),
+    SetAllForcesEnabled(bool),
+    SetForceReason(Address, String),
     ClearForces,
     Input(Address, Value),
     SetControl(String, Value),
@@ -102,6 +106,8 @@ pub struct FrameSnapshot {
     /// Snapshot of the CPU diagnostic circular buffer (oldest first). Read
     /// from the published frame without waiting for or locking the engine.
     pub diagnostics: DiagnosticSnapshot,
+    /// Global force table rows (active and disabled) in stable I/O order.
+    pub force_table: Vec<ForceEntry>,
 }
 
 impl FrameSnapshot {
@@ -132,6 +138,7 @@ impl FrameSnapshot {
             faults: sim.plant.faults().clone(),
             snapshot,
             diagnostics: sim.diagnostics(),
+            force_table: sim.force_table(),
         }
     }
 
@@ -158,6 +165,11 @@ impl FrameSnapshot {
     /// Diagnostic events carried by this frame, oldest first.
     pub fn diagnostic_events(&self) -> impl Iterator<Item = &super::CpuEvent> {
         self.diagnostics.iter()
+    }
+
+    /// Global force table rows carried by this frame.
+    pub fn force_entries(&self) -> &[ForceEntry] {
+        &self.force_table
     }
 
     pub fn forced_count(&self) -> usize {
@@ -446,6 +458,26 @@ impl Worker {
             }
             RuntimeCommand::Force(address, value) => {
                 if let Err(error) = self.backend.force(address, value) {
+                    self.error(error.to_string());
+                }
+            }
+            RuntimeCommand::ForceWithReason(address, value, reason) => {
+                if let Err(error) = self.backend.force_with_reason(address, value, &reason) {
+                    self.error(error.to_string());
+                }
+            }
+            RuntimeCommand::SetForceEnabled(address, enabled) => {
+                if let Err(error) = self.backend.set_force_enabled(address, enabled) {
+                    self.error(error.to_string());
+                }
+            }
+            RuntimeCommand::SetAllForcesEnabled(enabled) => {
+                if let Err(error) = self.backend.set_all_forces_enabled(enabled) {
+                    self.error(error.to_string());
+                }
+            }
+            RuntimeCommand::SetForceReason(address, reason) => {
+                if let Err(error) = self.backend.set_force_reason(address, &reason) {
                     self.error(error.to_string());
                 }
             }
