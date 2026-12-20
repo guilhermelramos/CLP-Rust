@@ -4,7 +4,10 @@ use clp_core::{Address, Area, Mode, ScanMetrics, ScanPhase, Speed, Value};
 use clp_scenario::runtime::{
     FrameSnapshot, RuntimeCommand, RuntimeError, RuntimeEvent, RuntimeHandle,
 };
-use clp_scenario::{ContactForm, IoElement, IoKind, Project, Simulation};
+use clp_scenario::{
+    AlarmConfig, AlarmEventKind, AlarmPriority, ContactForm, DiagnosticCode, IoElement, IoKind,
+    Project, Simulation,
+};
 use std::{
     error::Error,
     sync::Arc,
@@ -452,6 +455,67 @@ fn runtime_refused_download_keeps_breakpoint_halt() -> Result<()> {
     runtime.send(RuntimeCommand::SetMode(Mode::Run))?;
     let frame = wait_for(&runtime, |frame| frame.clock.scans >= 1)?;
     assert_eq!(frame.mode, Mode::Run);
+    Ok(())
+}
+
+#[test]
+fn runtime_publishes_alarm_state_and_acknowledgement() -> Result<()> {
+    let mut project = project()?;
+    project.alarms.push(AlarmConfig {
+        name: "Saída ligada".into(),
+        message: "Lâmpada comandada".into(),
+        priority: AlarmPriority::High,
+        tag: "Q0.0".into(),
+    });
+    let runtime = RuntimeHandle::spawn(&project)?;
+    let probe = Simulation::new(&project)?;
+    let start = probe.profile.address("I0.0")?;
+
+    runtime.send(RuntimeCommand::SetSpeed(Speed::Paused))?;
+    runtime.send(RuntimeCommand::Force(start, Some(Value::Bool(true))))?;
+    runtime.send(RuntimeCommand::SetMode(Mode::Run))?;
+    runtime.send(RuntimeCommand::Step)?;
+    let frame = wait_for(&runtime, |frame| {
+        frame.alarms.active_count() == 1 && frame.alarms.unacknowledged_count() == 1
+    })?;
+    assert_eq!(frame.alarms.rows[0].name, "Saída ligada");
+    assert_eq!(frame.alarms.rows[0].priority, AlarmPriority::High);
+    assert_eq!(frame.alarms.history.len(), 1);
+    assert_eq!(frame.alarms.history[0].kind, AlarmEventKind::Activated);
+    assert!(
+        frame
+            .diagnostics
+            .events
+            .iter()
+            .any(|event| event.code == DiagnosticCode::AlarmActivated)
+    );
+
+    runtime.send(RuntimeCommand::AckAlarm("Saída ligada".into()))?;
+    let frame = wait_for(&runtime, |frame| frame.alarms.unacknowledged_count() == 0)?;
+    assert!(frame.alarms.rows[0].active);
+    assert_eq!(frame.alarms.history.len(), 2);
+    assert_eq!(frame.alarms.history[1].kind, AlarmEventKind::Acknowledged);
+    assert!(
+        frame
+            .diagnostics
+            .events
+            .iter()
+            .any(|event| event.code == DiagnosticCode::AlarmAcknowledged)
+    );
+
+    runtime.send(RuntimeCommand::Force(start, None))?;
+    runtime.send(RuntimeCommand::Step)?;
+    let frame = wait_for(&runtime, |frame| frame.alarms.active_count() == 0)?;
+    assert_eq!(frame.alarms.rows[0].state_label(), "Normal");
+    assert_eq!(frame.alarms.history.len(), 3);
+    assert_eq!(frame.alarms.history[2].kind, AlarmEventKind::Cleared);
+    assert!(
+        frame
+            .diagnostics
+            .events
+            .iter()
+            .any(|event| event.code == DiagnosticCode::AlarmCleared)
+    );
     Ok(())
 }
 

@@ -510,6 +510,13 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
         ),
         item(
             "Visão",
+            "Monitor: Alarmes",
+            "",
+            "alarmes alarme lista prioridade reconhecer ack historico eventos normalizado",
+            CommandAction::Panel(Pane::Alarms),
+        ),
+        item(
+            "Visão",
             "Monitor: Eventos",
             "",
             "log eventos historico",

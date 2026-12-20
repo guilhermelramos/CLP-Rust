@@ -5,7 +5,7 @@
 //! module renders a deterministic, field-by-field diff between those two
 //! views so the GUI and tooling can show what a download would change,
 //! without serializing the whole project or depending on wall time.
-use super::{Project, Recipe, Scenario};
+use super::{AlarmConfig, Project, Recipe, Scenario};
 use clp_ladder::pou::Pou;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -26,10 +26,11 @@ pub enum ProjectSection {
     Recipes,
     Scenarios,
     Challenge,
+    Alarms,
 }
 
 impl ProjectSection {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Profile,
         Self::Plant,
         Self::Wiring,
@@ -43,6 +44,7 @@ impl ProjectSection {
         Self::Recipes,
         Self::Scenarios,
         Self::Challenge,
+        Self::Alarms,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -60,6 +62,7 @@ impl ProjectSection {
             Self::Recipes => "Receitas",
             Self::Scenarios => "Cenários",
             Self::Challenge => "Desafio",
+            Self::Alarms => "Alarmes",
         }
     }
 }
@@ -165,6 +168,7 @@ pub fn compare_projects(offline: &Project, machine: &Project) -> ProjectDiff {
     compare_recipes(offline, machine, &mut entries);
     compare_scenarios(offline, machine, &mut entries);
     compare_challenge(offline, machine, &mut entries);
+    compare_alarms(offline, machine, &mut entries);
     ProjectDiff { entries }
 }
 
@@ -612,6 +616,46 @@ fn compare_scenarios(offline: &Project, machine: &Project, entries: &mut Vec<Pro
             "cenário ativo",
             format!("Cenário ativo: {old_label} → {new_label}"),
         );
+    }
+}
+
+fn compare_alarms(offline: &Project, machine: &Project, entries: &mut Vec<ProjectDiffEntry>) {
+    let old: BTreeMap<&str, &AlarmConfig> = machine
+        .alarms
+        .iter()
+        .map(|alarm| (alarm.name.as_str(), alarm))
+        .collect();
+    let new: BTreeMap<&str, &AlarmConfig> = offline
+        .alarms
+        .iter()
+        .map(|alarm| (alarm.name.as_str(), alarm))
+        .collect();
+    let names: BTreeSet<&str> = old.keys().chain(new.keys()).copied().collect();
+    for name in names {
+        match (old.get(name), new.get(name)) {
+            (None, Some(_)) => push(
+                entries,
+                ProjectSection::Alarms,
+                DiffKind::Added,
+                name.to_owned(),
+                format!("Alarme '{name}' adicionado"),
+            ),
+            (Some(_), None) => push(
+                entries,
+                ProjectSection::Alarms,
+                DiffKind::Removed,
+                name.to_owned(),
+                format!("Alarme '{name}' removido"),
+            ),
+            (Some(a), Some(b)) if a != b => push(
+                entries,
+                ProjectSection::Alarms,
+                DiffKind::Changed,
+                name.to_owned(),
+                format!("Alarme '{name}' alterado"),
+            ),
+            _ => {}
+        }
     }
 }
 

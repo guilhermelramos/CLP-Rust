@@ -1,4 +1,5 @@
 //! One time base for the headless runner, programming exercises and live GUI.
+mod alarms;
 mod assertions;
 pub mod cards;
 pub mod challenge;
@@ -23,6 +24,11 @@ mod schematic;
 mod simulation;
 mod storage;
 pub mod tours;
+use alarms::validate_alarms;
+pub use alarms::{
+    ALARM_HISTORY_CAPACITY, AlarmConfig, AlarmEvent, AlarmEventKind, AlarmPriority, AlarmRow,
+    AlarmSnapshot,
+};
 use clp_core::{DataType, Value};
 use clp_ladder::pou::validate_pous;
 pub use clp_ladder::pou::{
@@ -521,6 +527,10 @@ pub struct Project {
     /// Named plant parameter recipes saved with the project.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recipes: Vec<Recipe>,
+    /// Alarm objects shown in the alarm panel: name, operator message,
+    /// priority and the boolean tag that activates each one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alarms: Vec<AlarmConfig>,
 }
 
 impl Project {
@@ -539,6 +549,7 @@ impl Project {
             panel: None,
             challenge: None,
             recipes: Vec::new(),
+            alarms: Vec::new(),
         }
     }
 
@@ -721,6 +732,7 @@ impl Project {
         clp_ladder::validate_udts(&self.profile, &self.udts)?;
         validate_pous(&self.pous, &self.profile)?;
         self.validate_recipes()?;
+        validate_alarms(&self)?;
         let plant = self.scenario()?.plant.clone();
         match (&self.panel, plant == FREE) {
             (Some(_), false) => {

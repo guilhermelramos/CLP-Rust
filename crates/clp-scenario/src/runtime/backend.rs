@@ -67,6 +67,18 @@ pub trait PlcRuntimeBackend: Send {
             "Backend não suporta download de projeto".into(),
         ))
     }
+    /// Acknowledge one alarm by name; returns whether an acknowledgment was recorded.
+    fn ack_alarm(&mut self, _name: &str) -> Result<bool> {
+        Err(Error::Invalid(
+            "Backend não suporta reconhecimento de alarmes".into(),
+        ))
+    }
+    /// Acknowledge every pending alarm; returns how many were acknowledged.
+    fn ack_all_alarms(&mut self) -> Result<usize> {
+        Err(Error::Invalid(
+            "Backend não suporta reconhecimento de alarmes".into(),
+        ))
+    }
     fn set_breakpoints(&mut self, breakpoints: BTreeSet<usize>) -> Result<()>;
     /// Capture the current engine, plant and process image as a frame.
     fn frame(&self, sequence: u64) -> FrameSnapshot;
@@ -196,6 +208,14 @@ impl PlcRuntimeBackend for EmbeddedRustBackend {
 
     fn download(&mut self, project: &Project) -> Result<()> {
         self.sim.download(project)
+    }
+
+    fn ack_alarm(&mut self, name: &str) -> Result<bool> {
+        self.sim.ack_alarm(name)
+    }
+
+    fn ack_all_alarms(&mut self) -> Result<usize> {
+        Ok(self.sim.ack_all_alarms())
     }
 
     fn set_breakpoints(&mut self, breakpoints: BTreeSet<usize>) -> Result<()> {

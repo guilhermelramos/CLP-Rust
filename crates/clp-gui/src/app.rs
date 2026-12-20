@@ -6,7 +6,7 @@ use clp_core::{
 use clp_ladder::{Diagram, Element, resolve};
 use clp_plant::{Direction, Fault};
 use clp_profiles::{BUILTINS, Profile};
-use clp_scenario::{Event, LESSONS, Project, Report, Simulation};
+use clp_scenario::{AlarmConfig, Event, LESSONS, Project, Report, Simulation};
 use eframe::egui::{
     self, Align, Color32, ComboBox, Frame, Key, Layout, Margin, Panel, Rect, RichText, ScrollArea,
     Stroke, TextEdit, Ui, vec2,
@@ -17,6 +17,7 @@ use std::{
     time::Duration,
 };
 
+mod alarms;
 mod brand;
 mod cards_view;
 mod challenge;
@@ -165,6 +166,8 @@ pub struct Workbench {
     online: bool,
     online_window: bool,
     recipe_window: recipes::RecipeWindow,
+    alarms_edit_open: bool,
+    alarms_edit: Vec<AlarmConfig>,
     hover_tool: Option<menubar::Tool>,
     additional_watch: BTreeSet<Address>,
     watch_input: String,
@@ -376,6 +379,8 @@ impl Workbench {
             online: true,
             online_window: false,
             recipe_window: recipes::RecipeWindow::default(),
+            alarms_edit_open: false,
+            alarms_edit: Vec::new(),
             hover_tool: None,
             watch_input: String::new(),
             force_reason: String::new(),
@@ -1452,6 +1457,7 @@ impl Workbench {
         self.experience_prompt_ui(ui.ctx());
         self.online_window_ui(ui.ctx());
         self.recipes_window_ui(ui.ctx());
+        self.alarms_window_ui(ui.ctx());
         self.wiring_window(ui.ctx());
         self.rename_tag_window(ui.ctx());
         self.edited();

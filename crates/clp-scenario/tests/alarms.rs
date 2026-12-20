@@ -1,0 +1,459 @@
+//! Alarm objects: configuration, activation, acknowledgment and history.
+use clp_core::{Address, Mode, ProcessImage, Value};
+use clp_profiles::Profile;
+use clp_scenario::{
+    AlarmConfig, AlarmEventKind, AlarmPriority, DiagnosticCode, DiffKind, LESSONS, Project,
+    ProjectSection, Simulation, compare_projects,
+};
+use std::error::Error;
+
+type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
+
+fn alarm(name: &str, message: &str, priority: AlarmPriority, tag: &str) -> AlarmConfig {
+    AlarmConfig {
+        name: name.into(),
+        message: message.into(),
+        priority,
+        tag: tag.into(),
+    }
+}
+
+fn motor(alarms: Vec<AlarmConfig>) -> Result<Project> {
+    let lesson = LESSONS
+        .iter()
+        .find(|lesson| lesson.id == "motor")
+        .ok_or("missing motor lesson")?;
+    let mut project = lesson.project()?;
+    project.tags.insert("FALHA_A".into(), "M20.0".into());
+    project.tags.insert("FALHA_B".into(), "M20.1".into());
+    project.tags.insert("FALHA_C".into(), "M20.2".into());
+    project.tags.insert("CONTADOR".into(), "MW30".into());
+    project.alarms = alarms;
+    Ok(project)
+}
+
+fn write_bit(sim: &mut Simulation, address: Address, value: bool) -> Result<()> {
+    sim.plc.memory.write(address, Value::Bool(value))?;
+    Ok(())
+}
+
+#[test]
+fn alarm_lifecycle_activates_acknowledges_and_clears() -> Result<()> {
+    let project = motor(vec![alarm(
+        "Sobrecarga",
+        "Motor em sobrecarga",
+        AlarmPriority::High,
+        "FALHA_A",
+    )])?;
+    let mut sim = Simulation::new(&project)?;
+    let tag = sim.profile.address("M20.0")?;
+    sim.mode(Mode::Run)?;
+    let initial = sim.alarm_snapshot();
+    assert_eq!(initial.rows.len(), 1);
+    assert_eq!(initial.active_count(), 0);
+    assert_eq!(initial.unacknowledged_count(), 0);
+    assert_eq!(initial.highest_pending(), None);
+    assert!(initial.history.is_empty());
+    assert_eq!(
+        initial.history_capacity,
+        clp_scenario::ALARM_HISTORY_CAPACITY
+    );
+    let row = &initial.rows[0];
+    assert_eq!(row.name, "Sobrecarga");
+    assert_eq!(row.message, "Motor em sobrecarga");
+    assert_eq!(row.priority, AlarmPriority::High);
+    assert_eq!(row.tag, "FALHA_A");
+    assert!(!row.active && !row.unacknowledged);
+    assert_eq!(row.state_label(), "Normal");
+    assert_eq!(row.activated_at_ms, None);
+    assert_eq!(row.acknowledged_at_ms, None);
+
+    write_bit(&mut sim, tag, true)?;
+    sim.tick(false)?;
+    let active = sim.alarm_snapshot();
+    assert_eq!(active.active_count(), 1);
+    assert_eq!(active.unacknowledged_count(), 1);
+    assert_eq!(active.pending_count(), 1);
+    assert_eq!(active.highest_pending(), Some(AlarmPriority::High));
+    let row = &active.rows[0];
+    assert!(row.active && row.unacknowledged);
+    assert_eq!(row.state_label(), "Ativo");
+    assert_eq!(row.activated_at_ms, Some(sim.plc.clock.now_ms));
+    assert_eq!(row.acknowledged_at_ms, None);
+    assert_eq!(active.history.len(), 1);
+    let event = &active.history[0];
+    assert_eq!(event.kind, AlarmEventKind::Activated);
+    assert_eq!(event.alarm, "Sobrecarga");
+    assert_eq!(event.message, "Motor em sobrecarga");
+    assert_eq!(event.priority, AlarmPriority::High);
+    assert_eq!(event.clock, sim.plc.clock);
+    assert_eq!(
+        event.description(),
+        "Ativado · Alta — Sobrecarga: Motor em sobrecarga"
+    );
+    let latest = sim
+        .diagnostics()
+        .latest()
+        .cloned()
+        .ok_or("missing diagnostic")?;
+    assert_eq!(latest.code, DiagnosticCode::AlarmActivated);
+    assert_eq!(latest.class, clp_scenario::DiagnosticClass::Warning);
+    assert!(latest.message.contains("Sobrecarga"));
+    assert!(latest.message.contains("ativado"));
+
+    // Repeating the same condition does not duplicate history.
+    sim.tick(false)?;
+    assert_eq!(sim.alarm_history().len(), 1);
+
+    // Acknowledge: active condition remains, pending flag clears.
+    assert!(sim.ack_alarm("Sobrecarga")?);
+    let acked = sim.alarm_snapshot();
+    assert_eq!(acked.active_count(), 1);
+    assert_eq!(acked.unacknowledged_count(), 0);
+    let row = &acked.rows[0];
+    assert!(row.active && !row.unacknowledged);
+    assert_eq!(row.state_label(), "Ativo · reconhecido");
+    assert_eq!(row.acknowledged_at_ms, Some(sim.plc.clock.now_ms));
+    assert_eq!(acked.history.len(), 2);
+    assert_eq!(acked.history[1].kind, AlarmEventKind::Acknowledged);
+    let latest = sim
+        .diagnostics()
+        .latest()
+        .cloned()
+        .ok_or("missing diagnostic")?;
+    assert_eq!(latest.code, DiagnosticCode::AlarmAcknowledged);
+    assert_eq!(latest.class, clp_scenario::DiagnosticClass::Info);
+    assert!(latest.message.contains("Sobrecarga"));
+    assert!(!sim.ack_alarm("Sobrecarga")?);
+    assert_eq!(sim.alarm_history().len(), 2);
+    assert!(sim.ack_alarm("Inexistente").is_err());
+
+    // Condition returns to normal: the alarm clears and no longer pends.
+    write_bit(&mut sim, tag, false)?;
+    sim.tick(false)?;
+    let cleared = sim.alarm_snapshot();
+    assert_eq!(cleared.active_count(), 0);
+    assert_eq!(cleared.unacknowledged_count(), 0);
+    assert_eq!(cleared.highest_pending(), None);
+    let row = &cleared.rows[0];
+    assert!(!row.active && !row.unacknowledged);
+    assert_eq!(row.state_label(), "Normal");
+    assert_eq!(cleared.history.len(), 3);
+    assert_eq!(cleared.history[2].kind, AlarmEventKind::Cleared);
+    assert_eq!(
+        cleared.history[2].description(),
+        "Normalizado · Alta — Sobrecarga: Motor em sobrecarga"
+    );
+    let latest = sim
+        .diagnostics()
+        .latest()
+        .cloned()
+        .ok_or("missing diagnostic")?;
+    assert_eq!(latest.code, DiagnosticCode::AlarmCleared);
+    assert!(latest.message.contains("normalizado"));
+    Ok(())
+}
+
+#[test]
+fn alarm_cleared_before_ack_stays_pending_and_new_edge_rearms() -> Result<()> {
+    let project = motor(vec![alarm(
+        "Porta aberta",
+        "Proteção da porta acionada",
+        AlarmPriority::Medium,
+        "FALHA_B",
+    )])?;
+    let mut sim = Simulation::new(&project)?;
+    let tag = sim.profile.address("M20.1")?;
+    sim.mode(Mode::Run)?;
+
+    write_bit(&mut sim, tag, true)?;
+    sim.tick(false)?;
+    write_bit(&mut sim, tag, false)?;
+    sim.tick(false)?;
+    let pending = sim.alarm_snapshot();
+    let row = &pending.rows[0];
+    assert!(!row.active && row.unacknowledged);
+    assert_eq!(row.state_label(), "Pendente · normalizado");
+    assert_eq!(pending.pending_count(), 1);
+    assert_eq!(pending.unacknowledged_count(), 1);
+    assert_eq!(pending.active_count(), 0);
+    let kinds: Vec<_> = pending.history.iter().map(|event| event.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![AlarmEventKind::Activated, AlarmEventKind::Cleared]
+    );
+
+    // A new rising edge before acknowledgment records the new occurrence and keeps it pending.
+    write_bit(&mut sim, tag, true)?;
+    sim.tick(false)?;
+    let reactivated = sim.alarm_snapshot();
+    assert!(reactivated.rows[0].active && reactivated.rows[0].unacknowledged);
+    let kinds: Vec<_> = reactivated.history.iter().map(|event| event.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            AlarmEventKind::Activated,
+            AlarmEventKind::Cleared,
+            AlarmEventKind::Activated
+        ]
+    );
+
+    assert!(sim.ack_alarm("Porta aberta")?);
+    let acked = sim.alarm_snapshot();
+    assert!(acked.rows[0].active && !acked.rows[0].unacknowledged);
+    assert_eq!(
+        acked.history.last().map(|event| event.kind),
+        Some(AlarmEventKind::Acknowledged)
+    );
+
+    write_bit(&mut sim, tag, false)?;
+    sim.tick(false)?;
+    let normal = sim.alarms();
+    assert!(!normal[0].active && !normal[0].unacknowledged);
+    assert_eq!(sim.alarm_history().len(), 5);
+    Ok(())
+}
+
+#[test]
+fn alarm_priorities_and_ack_all_report_pending_counts() -> Result<()> {
+    let project = motor(vec![
+        alarm("Baixa", "Aviso leve", AlarmPriority::Low, "FALHA_A"),
+        alarm("Crítica", "Risco grave", AlarmPriority::Critical, "FALHA_B"),
+        alarm("Média", "Atenção", AlarmPriority::Medium, "FALHA_C"),
+    ])?;
+    let mut sim = Simulation::new(&project)?;
+    let a = sim.profile.address("M20.0")?;
+    let b = sim.profile.address("M20.1")?;
+    let c = sim.profile.address("M20.2")?;
+    sim.mode(Mode::Run)?;
+    write_bit(&mut sim, a, true)?;
+    write_bit(&mut sim, b, true)?;
+    sim.tick(false)?;
+
+    let snapshot = sim.alarm_snapshot();
+    assert_eq!(snapshot.active_count(), 2);
+    assert_eq!(snapshot.unacknowledged_count(), 2);
+    assert_eq!(snapshot.highest_pending(), Some(AlarmPriority::Critical));
+    assert_eq!(snapshot.rows[0].state_label(), "Ativo");
+    assert_eq!(snapshot.rows[1].state_label(), "Ativo");
+    assert_eq!(snapshot.rows[2].state_label(), "Normal");
+    assert_eq!(
+        AlarmPriority::ALL.map(AlarmPriority::label),
+        ["Baixa", "Média", "Alta", "Crítica"]
+    );
+    assert_eq!(AlarmPriority::default(), AlarmPriority::Medium);
+    assert_eq!(AlarmPriority::Critical.as_str(), "critical");
+
+    assert_eq!(sim.ack_all_alarms(), 2);
+    assert_eq!(sim.alarm_snapshot().unacknowledged_count(), 0);
+    assert_eq!(sim.alarm_history().len(), 4);
+    let acknowledged: Vec<_> = sim
+        .alarm_history()
+        .into_iter()
+        .filter(|event| event.kind == AlarmEventKind::Acknowledged)
+        .map(|event| event.alarm)
+        .collect();
+    assert_eq!(acknowledged, vec!["Baixa", "Crítica"]);
+    assert_eq!(sim.ack_all_alarms(), 0);
+    assert_eq!(sim.alarm_history().len(), 4);
+
+    // Acknowledged alarms remain active until the condition clears.
+    assert_eq!(sim.alarm_snapshot().active_count(), 2);
+    assert_eq!(
+        sim.alarm_snapshot().highest_pending(),
+        Some(AlarmPriority::Critical)
+    );
+    write_bit(&mut sim, a, false)?;
+    write_bit(&mut sim, b, false)?;
+    write_bit(&mut sim, c, true)?;
+    sim.tick(false)?;
+    let snapshot = sim.alarm_snapshot();
+    assert_eq!(snapshot.highest_pending(), Some(AlarmPriority::Medium));
+    assert_eq!(snapshot.unacknowledged_count(), 1);
+    assert_eq!(sim.ack_all_alarms(), 1);
+    Ok(())
+}
+
+#[test]
+fn invalid_alarm_configs_are_rejected_by_simulation_and_project_load() -> Result<()> {
+    let cases: Vec<(&str, Vec<AlarmConfig>)> = vec![
+        (
+            "sem nome",
+            vec![alarm("  ", "x", AlarmPriority::Low, "FALHA_A")],
+        ),
+        (
+            "duplicado",
+            vec![
+                alarm("Igual", "um", AlarmPriority::Low, "FALHA_A"),
+                alarm("Igual", "dois", AlarmPriority::High, "FALHA_B"),
+            ],
+        ),
+        (
+            "sem mensagem",
+            vec![alarm("Vazio", " ", AlarmPriority::Low, "FALHA_A")],
+        ),
+        (
+            "sem tag",
+            vec![alarm("SemTag", "x", AlarmPriority::Low, " ")],
+        ),
+        (
+            "NAO_EXISTE",
+            vec![alarm("Desconhecido", "x", AlarmPriority::Low, "NAO_EXISTE")],
+        ),
+        (
+            "não é booleana",
+            vec![alarm("Inteiro", "x", AlarmPriority::Low, "CONTADOR")],
+        ),
+    ];
+    for (needle, alarms) in cases {
+        let project = motor(alarms)?;
+        let error = match Simulation::new(&project) {
+            Ok(_) => return Err(format!("invalid alarm list accepted: {needle}").into()),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains(needle), "expected {needle:?} in {error:?}");
+        let ron = project.to_ron()?;
+        assert!(Project::parse_ron(&ron).is_err(), "{needle}");
+    }
+    Ok(())
+}
+
+#[test]
+fn alarms_roundtrip_convert_and_follow_tag_renames() -> Result<()> {
+    let mut project = motor(vec![alarm(
+        "Sobrecarga",
+        "Motor em sobrecarga",
+        AlarmPriority::High,
+        "FALHA_A",
+    )])?;
+    let ron = project.to_ron()?;
+    assert!(ron.contains("alarms"));
+    assert!(ron.contains("FALHA_A"));
+    let parsed = Project::parse_ron(&ron)?;
+    assert_eq!(parsed.alarms, project.alarms);
+    let clpsim = project.to_clpsim()?;
+    let parsed = Project::parse_clpsim(&clpsim)?;
+    assert_eq!(parsed.alarms, project.alarms);
+
+    project.rename_tag("FALHA_A", "FALHA_Z")?;
+    assert_eq!(project.alarms[0].tag, "FALHA_Z");
+    assert!(project.tags.contains_key("FALHA_Z"));
+    Simulation::new(&project)?;
+
+    let converted = project.converted(Profile::builtin("iec")?)?;
+    assert_eq!(converted.alarms[0].tag, "FALHA_Z");
+    let sim = Simulation::new(&converted)?;
+    assert_eq!(sim.alarms().len(), 1);
+    assert_eq!(sim.alarms()[0].tag, "FALHA_Z");
+
+    // Direct profile addresses in alarm tags follow the same conversion as wiring.
+    let mut direct = motor(vec![alarm(
+        "Direto",
+        "Endereço direto",
+        AlarmPriority::Low,
+        "M20.0",
+    )])?;
+    direct.rename_tag("FALHA_A", "FALHA_Z")?;
+    let converted = direct.converted(Profile::builtin("iec")?)?;
+    Simulation::new(&converted)?;
+    let sim = Simulation::new(&converted)?;
+    assert_eq!(sim.alarms()[0].name, "Direto");
+    Ok(())
+}
+
+#[test]
+fn alarm_restart_resets_state_and_download_or_hot_swap_replace_config() -> Result<()> {
+    let project = motor(vec![alarm(
+        "Sobrecarga",
+        "Motor em sobrecarga",
+        AlarmPriority::High,
+        "FALHA_A",
+    )])?;
+    let mut sim = Simulation::new(&project)?;
+    let tag = sim.profile.address("M20.0")?;
+    sim.mode(Mode::Run)?;
+    write_bit(&mut sim, tag, true)?;
+    sim.tick(false)?;
+    assert_eq!(sim.alarm_snapshot().unacknowledged_count(), 1);
+    assert_eq!(sim.alarm_history().len(), 1);
+
+    sim.restart(false)?;
+    let restarted = sim.alarm_snapshot();
+    assert_eq!(restarted.active_count(), 0);
+    assert_eq!(restarted.unacknowledged_count(), 0);
+    assert_eq!(restarted.rows[0].activated_at_ms, None);
+    assert_eq!(restarted.rows[0].acknowledged_at_ms, None);
+    assert_eq!(restarted.history.len(), 1);
+
+    // The alarm activates again from the reset state.
+    sim.mode(Mode::Run)?;
+    write_bit(&mut sim, tag, true)?;
+    sim.tick(false)?;
+    assert_eq!(sim.alarm_snapshot().active_count(), 1);
+    assert_eq!(sim.alarm_history().len(), 2);
+    sim.clear_alarm_history();
+    assert!(sim.alarm_history().is_empty());
+    assert_eq!(sim.alarm_snapshot().active_count(), 1);
+
+    let mut changed = project.clone();
+    changed
+        .alarms
+        .push(alarm("Nova", "Outro ponto", AlarmPriority::Low, "FALHA_B"));
+    let error = match sim.hot_swap(&changed) {
+        Ok(()) => return Err("hot-swap accepted an alarm list change".into()),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("lista de alarmes"), "{error}");
+    assert_eq!(sim.alarms().len(), 1);
+    assert_eq!(sim.alarm_snapshot().active_count(), 1);
+
+    sim.mode(Mode::Stop)?;
+    sim.download(&changed)?;
+    assert_eq!(sim.alarms().len(), 2);
+    assert!(sim.alarm_history().is_empty());
+    assert_eq!(sim.alarm_snapshot().active_count(), 0);
+    assert_eq!(sim.alarm_snapshot().unacknowledged_count(), 0);
+    Ok(())
+}
+
+#[test]
+fn online_compare_reports_alarm_object_changes() -> Result<()> {
+    let machine = motor(vec![alarm(
+        "Sobrecarga",
+        "Motor em sobrecarga",
+        AlarmPriority::High,
+        "FALHA_A",
+    )])?;
+    let mut offline = machine.clone();
+    offline.alarms[0].priority = AlarmPriority::Low;
+    offline.alarms[0].message = "Texto novo".into();
+    offline.alarms.push(alarm(
+        "Nova",
+        "Outro ponto",
+        AlarmPriority::Critical,
+        "FALHA_B",
+    ));
+    let diff = compare_projects(&offline, &machine);
+    let find = |kind: DiffKind, item: &str| {
+        diff.entries().iter().find(|entry| {
+            entry.section == ProjectSection::Alarms && entry.kind == kind && entry.item == item
+        })
+    };
+    let changed = find(DiffKind::Changed, "Sobrecarga").ok_or("missing changed alarm")?;
+    assert_eq!(changed.description, "Alarme 'Sobrecarga' alterado");
+    let added = find(DiffKind::Added, "Nova").ok_or("missing added alarm")?;
+    assert_eq!(added.description, "Alarme 'Nova' adicionado");
+    assert_eq!(ProjectSection::Alarms.label(), "Alarmes");
+    assert_eq!(ProjectSection::Alarms.to_string(), "Alarmes");
+
+    let mut removed = machine.clone();
+    removed.alarms.clear();
+    let removed = compare_projects(&removed, &machine);
+    assert!(removed.entries().iter().any(|entry| {
+        entry.section == ProjectSection::Alarms
+            && entry.kind == DiffKind::Removed
+            && entry.item == "Sobrecarga"
+            && entry.description == "Alarme 'Sobrecarga' removido"
+    }));
+    Ok(())
+}

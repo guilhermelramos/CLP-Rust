@@ -85,6 +85,7 @@ impl Workbench {
     pub(super) fn upload_from_plc(&mut self) {
         let project = self.sim.upload();
         self.editor = Editor::new(project);
+        self.alarms_edit_open = false;
         self.clipboard = None;
         self.block = None;
         self.comment = None;
