@@ -1,5 +1,5 @@
 //! Hardware rack configuration: catalog, validation, addressing, limits and .clpsim v5.
-use clp_core::{Area, Mode};
+use clp_core::{Address, Area, Mode};
 use clp_profiles::Profile;
 use clp_scenario::{
     AlarmConfig, AlarmPriority, AnalogRange, CLPSIM_FORMAT_VERSION, CLPSIM_FORMAT_VERSION_V4,
@@ -399,6 +399,56 @@ fn online_diff_reports_added_removed_and_changed_hardware() -> Result {
     assert!(added.entries().iter().any(|entry| {
         entry.section == ProjectSection::Hardware && entry.kind == DiffKind::Added
     }));
+    Ok(())
+}
+
+#[test]
+fn hot_swap_and_simulation_reject_tags_or_wiring_outside_installed_channels() -> Result {
+    let mut project = Project::free("Rack no hot-swap", "siemens")?;
+    project.set_hardware(HardwareConfig::new().with_module(HardwareModule::new(1, "di8")))?;
+    project.tags.insert("FALHA".into(), "I0.0".into());
+    assert!(project.hardware_allows(Address::new(Area::Input, 7)));
+    assert!(!project.hardware_allows(Address::new(Area::Input, 8)));
+
+    let mut sim = Simulation::new(&project)?;
+    sim.mode(Mode::Run)?;
+
+    // Moving a tag outside the installed rack is refused and leaves the machine project intact.
+    let mut moved_out = project.clone();
+    moved_out.tags.insert("FALHA".into(), "I2.0".into());
+    let before = sim.machine_project().clone();
+    let error = sim
+        .hot_swap(&moved_out)
+        .err()
+        .ok_or("hot-swap moving a tag outside the rack must fail")?;
+    assert!(
+        error.to_string().contains("configuração de hardware")
+            && error.to_string().contains("I2.0")
+            && error.to_string().contains("FALHA"),
+        "{error}"
+    );
+    assert_eq!(sim.machine_project(), &before);
+
+    // The same validation rejects a simulation candidate with a tag outside the rack,
+    // which also covers GUI wiring edits validated through Simulation::new.
+    let error = Simulation::new(&moved_out)
+        .err()
+        .ok_or("simulation must reject tags outside the rack")?;
+    assert!(
+        error.to_string().contains("configuração de hardware")
+            && error.to_string().contains("I2.0"),
+        "{error}"
+    );
+
+    // Moving the tag inside the installed channels is accepted.
+    let mut moved_in = project.clone();
+    moved_in.tags.insert("FALHA".into(), "I0.7".into());
+    sim.hot_swap(&moved_in)?;
+    assert_eq!(
+        sim.machine_project().tags.get("FALHA").map(String::as_str),
+        Some("I0.7")
+    );
+    assert!(sim.machine_project().validate_hardware().is_ok());
     Ok(())
 }
 

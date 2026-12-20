@@ -285,6 +285,7 @@ impl Simulation {
         }
         let profile = &project.profile;
         profile.validate()?;
+        project.validate_hardware()?;
         let compiled = compile_programs(project, profile)?;
         let CompiledPrograms {
             program,
@@ -912,6 +913,7 @@ impl Simulation {
                 "Hot-swap não altera a configuração de hardware".into(),
             ));
         }
+        project.validate_hardware()?;
         self.alarms.validate_hot_swap(project)?;
         if project.scenario()?.plant != self.blueprint.plant
             || project.wiring.len() != self.links.len()

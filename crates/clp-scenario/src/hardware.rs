@@ -593,7 +593,10 @@ impl Project {
         }
     }
 
-    pub(crate) fn validate_hardware(&self) -> Result<()> {
+    /// Validates the configured rack and checks that every I/O address used by tags
+    /// and wiring stays inside the installed channels. A project without hardware
+    /// is always valid.
+    pub fn validate_hardware(&self) -> Result<()> {
         let Some(config) = &self.hardware else {
             return Ok(());
         };
@@ -601,7 +604,9 @@ impl Project {
         self.validate_hardware_usage(&map)
     }
 
-    pub(crate) fn hardware_allows(&self, address: Address) -> bool {
+    /// Returns whether `address` is allowed by the installed hardware. Non-I/O
+    /// areas and projects without a rack are always allowed.
+    pub fn hardware_allows(&self, address: Address) -> bool {
         if !is_io_area(address.area) || self.hardware.is_none() {
             return true;
         }
