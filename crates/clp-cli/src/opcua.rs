@@ -1,7 +1,9 @@
-//! Read-only OPC UA binary server for the virtual PLC.
+//! OPC UA binary server for the virtual PLC.
 //!
 //! Exposes the project's scalar tags over UA-TCP (`SecurityPolicy#None` with
-//! anonymous identity) for OPC UA clients on the laboratory network. See
+//! anonymous identity) for OPC UA clients on the laboratory network. Reads are
+//! always available; `--write` also enables writes to command and memory tags,
+//! keeping outputs and plant sensors protected. See
 //! `docs/interoperabilidade.md` for the supported services and limits.
 
 mod map;
@@ -19,15 +21,15 @@ use tokio::{
     time::{MissedTickBehavior, interval},
 };
 
-pub(crate) fn serve(project: &Project, address: SocketAddr, play: bool) -> Result<()> {
+pub(crate) fn serve(project: &Project, address: SocketAddr, write: bool, play: bool) -> Result<()> {
     let scenario = project.scenario()?;
-    let device = Arc::new(Device::new(project, false)?);
+    let device = Arc::new(Device::new(project, write)?);
     let space = {
         let sim = device
             .sim
             .lock()
             .map_err(|_| anyhow::anyhow!("Simulação indisponível"))?;
-        map::AddressSpace::build(&sim)
+        map::AddressSpace::build(&sim, write)
     };
     let mut events = if play {
         scenario.events.clone()
@@ -47,8 +49,13 @@ pub(crate) fn serve(project: &Project, address: SocketAddr, play: bool) -> Resul
             let local = listener.local_addr()?;
             let endpoint_url = format!("opc.tcp://{local}");
             println!(
-                "OPC UA · {endpoint_url} · {} · somente leitura · Ctrl+C para encerrar",
-                scenario.name
+                "OPC UA · {endpoint_url} · {} · {} · Ctrl+C para encerrar",
+                scenario.name,
+                if write {
+                    "leitura e escrita"
+                } else {
+                    "somente leitura"
+                }
             );
             let mut timer = interval(period);
             timer.set_missed_tick_behavior(MissedTickBehavior::Skip);

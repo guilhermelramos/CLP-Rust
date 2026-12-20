@@ -1,9 +1,10 @@
 //! OPC UA binary TCP server: bounded connections, sessions and services.
 //!
-//! The first CLI version is read-only and accepts only `SecurityPolicy#None`
-//! with anonymous identity, which keeps the didactic scope small and testable
-//! without TLS. The transport and session layers enforce hard limits before
-//! any service touches the simulation.
+//! The server accepts only `SecurityPolicy#None` with anonymous identity,
+//! which keeps the didactic scope small and testable without TLS. The
+//! transport and session layers enforce hard limits before any service
+//! touches the simulation. `Write` exists only when started with `--write`;
+//! the other services are read-only, and sessions belong to their connection.
 
 use super::map::{self, AddressSpace, Reference};
 use super::protocol::{
@@ -17,18 +18,18 @@ use super::protocol::{
     SERVICE_CREATE_SESSION_RESPONSE, SERVICE_FAULT, SERVICE_GET_ENDPOINTS_REQUEST,
     SERVICE_GET_ENDPOINTS_RESPONSE, SERVICE_OPEN_SECURE_CHANNEL_REQUEST,
     SERVICE_OPEN_SECURE_CHANNEL_RESPONSE, SERVICE_READ_REQUEST, SERVICE_READ_RESPONSE,
-    STATUS_BAD_CONTINUATION_POINT_INVALID, STATUS_BAD_DECODING_ERROR,
-    STATUS_BAD_IDENTITY_TOKEN_INVALID, STATUS_BAD_INTERNAL_ERROR, STATUS_BAD_NOTHING_TO_DO,
-    STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED, STATUS_BAD_REQUEST_HEADER_INVALID,
-    STATUS_BAD_SECURE_CHANNEL_TOKEN_UNKNOWN, STATUS_BAD_SECURITY_MODE_REJECTED,
-    STATUS_BAD_SECURITY_POLICY_REJECTED, STATUS_BAD_SERVICE_UNSUPPORTED,
-    STATUS_BAD_SESSION_ID_INVALID, STATUS_BAD_SESSION_NOT_ACTIVATED,
-    STATUS_BAD_TCP_ENDPOINT_URL_INVALID, STATUS_BAD_TCP_MESSAGE_TOO_LARGE,
-    STATUS_BAD_TCP_MESSAGE_TYPE_INVALID, STATUS_BAD_TCP_NOT_ENOUGH_RESOURCES,
-    STATUS_BAD_TCP_SECURE_CHANNEL_UNKNOWN, STATUS_BAD_TIMESTAMPS_TO_RETURN_INVALID,
-    STATUS_BAD_TOO_MANY_OPERATIONS, STATUS_BAD_TOO_MANY_SESSIONS, STATUS_GOOD,
-    TRANSPORT_PROFILE_URI, UA_EPOCH_1970, USER_TOKEN_POLICY_ID, Variant, Writer, datetime_from_ms,
-    response_header, service_fault_body,
+    SERVICE_WRITE_REQUEST, SERVICE_WRITE_RESPONSE, STATUS_BAD_CONTINUATION_POINT_INVALID,
+    STATUS_BAD_DECODING_ERROR, STATUS_BAD_IDENTITY_TOKEN_INVALID, STATUS_BAD_INTERNAL_ERROR,
+    STATUS_BAD_NOTHING_TO_DO, STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED,
+    STATUS_BAD_REQUEST_HEADER_INVALID, STATUS_BAD_SECURE_CHANNEL_TOKEN_UNKNOWN,
+    STATUS_BAD_SECURITY_MODE_REJECTED, STATUS_BAD_SECURITY_POLICY_REJECTED,
+    STATUS_BAD_SERVICE_UNSUPPORTED, STATUS_BAD_SESSION_ID_INVALID,
+    STATUS_BAD_SESSION_NOT_ACTIVATED, STATUS_BAD_TCP_ENDPOINT_URL_INVALID,
+    STATUS_BAD_TCP_MESSAGE_TOO_LARGE, STATUS_BAD_TCP_MESSAGE_TYPE_INVALID,
+    STATUS_BAD_TCP_NOT_ENOUGH_RESOURCES, STATUS_BAD_TCP_SECURE_CHANNEL_UNKNOWN,
+    STATUS_BAD_TIMESTAMPS_TO_RETURN_INVALID, STATUS_BAD_TOO_MANY_OPERATIONS,
+    STATUS_BAD_TOO_MANY_SESSIONS, STATUS_GOOD, TRANSPORT_PROFILE_URI, UA_EPOCH_1970,
+    USER_TOKEN_POLICY_ID, Variant, Writer, datetime_from_ms, response_header, service_fault_body,
 };
 use crate::device::Device;
 use std::{
@@ -609,33 +610,51 @@ fn dispatch(
     match service_id {
         SERVICE_GET_ENDPOINTS_REQUEST => handle_get_endpoints(shared, header, reader),
         SERVICE_CREATE_SESSION_REQUEST => handle_create_session(shared, owner, header, reader),
-        SERVICE_CLOSE_SESSION_REQUEST => handle_close_session(shared, header, reader),
-        SERVICE_ACTIVATE_SESSION_REQUEST => {
-            with_session(shared, &header.auth_token, false, |shared, session| {
-                handle_activate_session(shared, session, header, reader)
-            })
-        }
-        SERVICE_BROWSE_REQUEST => {
-            with_session(shared, &header.auth_token, true, |shared, session| {
-                handle_browse(shared, session, header, reader)
-            })
-        }
-        SERVICE_BROWSE_NEXT_REQUEST => {
-            with_session(shared, &header.auth_token, true, |shared, session| {
-                handle_browse_next(shared, session, header, reader)
-            })
-        }
-        SERVICE_READ_REQUEST => {
-            with_session(shared, &header.auth_token, true, |shared, _session| {
-                handle_read(shared, header, reader)
-            })
-        }
+        SERVICE_CLOSE_SESSION_REQUEST => handle_close_session(shared, owner, header, reader),
+        SERVICE_ACTIVATE_SESSION_REQUEST => with_session(
+            shared,
+            owner,
+            &header.auth_token,
+            false,
+            |shared, session| handle_activate_session(shared, session, header, reader),
+        ),
+        SERVICE_BROWSE_REQUEST => with_session(
+            shared,
+            owner,
+            &header.auth_token,
+            true,
+            |shared, session| handle_browse(shared, session, header, reader),
+        ),
+        SERVICE_BROWSE_NEXT_REQUEST => with_session(
+            shared,
+            owner,
+            &header.auth_token,
+            true,
+            |shared, session| handle_browse_next(shared, session, header, reader),
+        ),
+        SERVICE_READ_REQUEST => with_session(
+            shared,
+            owner,
+            &header.auth_token,
+            true,
+            |shared, _session| handle_read(shared, header, reader),
+        ),
+        // Without `--write` the Write service is not offered at all, so a
+        // read-only server keeps answering BadServiceUnsupported.
+        SERVICE_WRITE_REQUEST if shared.device.writable() => with_session(
+            shared,
+            owner,
+            &header.auth_token,
+            true,
+            |shared, _session| handle_write(shared, header, reader),
+        ),
         _ => Err(ServiceError(STATUS_BAD_SERVICE_UNSUPPORTED)),
     }
 }
 
 fn with_session<T>(
     shared: &Shared,
+    owner: u64,
     token: &NodeId,
     require_active: bool,
     handler: impl FnOnce(&Shared, &mut Session) -> ServiceResult<T>,
@@ -643,6 +662,7 @@ fn with_session<T>(
     let mut sessions = shared.sessions()?;
     let session = sessions
         .get_mut(token)
+        .filter(|session| session.owner == owner)
         .ok_or(ServiceError(STATUS_BAD_SESSION_ID_INVALID))?;
     if require_active && !session.active {
         return Err(ServiceError(STATUS_BAD_SESSION_NOT_ACTIVATED));
@@ -838,15 +858,20 @@ fn handle_activate_session(
 
 fn handle_close_session(
     shared: &Shared,
+    owner: u64,
     header: &RequestHeader,
     reader: &mut Reader<'_>,
 ) -> ServiceResult<(u32, Vec<u8>)> {
     let _delete_subscriptions = reader.bool()?;
     reader.finish()?;
     let mut sessions = shared.sessions()?;
-    if sessions.remove(&header.auth_token).is_none() {
+    if !sessions
+        .get(&header.auth_token)
+        .is_some_and(|session| session.owner == owner)
+    {
         return Err(ServiceError(STATUS_BAD_SESSION_ID_INVALID));
     }
+    sessions.remove(&header.auth_token);
     drop(sessions);
     let writer = response_writer(
         SERVICE_CLOSE_SESSION_RESPONSE,
@@ -1156,6 +1181,61 @@ fn handle_read(
     }
     writer.i32(0);
     Ok((SERVICE_READ_RESPONSE, writer.into_bytes()))
+}
+
+fn handle_write(
+    shared: &Shared,
+    header: &RequestHeader,
+    reader: &mut Reader<'_>,
+) -> ServiceResult<(u32, Vec<u8>)> {
+    let count = reader.count()?;
+    if count == 0 {
+        return Err(ServiceError(STATUS_BAD_NOTHING_TO_DO));
+    }
+    if count > protocol::MAX_OPERATIONS {
+        return Err(ServiceError(STATUS_BAD_TOO_MANY_OPERATIONS));
+    }
+    let mut items = Vec::with_capacity(count);
+    for _ in 0..count {
+        let node = reader.node_id()?;
+        let attribute = reader.u32()?;
+        let index_range = reader.string()?;
+        let value = reader.write_data_value()?;
+        items.push((node, attribute, index_range, value));
+    }
+    // Decode the whole request before touching the simulation: a truncated or
+    // malformed WriteValue fails the service with BadDecodingError and leaves
+    // every node untouched. Per-item refusals do not discard valid siblings.
+    reader.finish()?;
+    let mut results = Vec::with_capacity(items.len());
+    {
+        let mut sim = shared
+            .device
+            .sim
+            .lock()
+            .map_err(|_| ServiceError(STATUS_BAD_INTERNAL_ERROR))?;
+        for (node, attribute, index_range, value) in items {
+            let status = match map::write_attribute(
+                &mut sim,
+                &shared.space,
+                &node,
+                attribute,
+                &index_range,
+                value,
+            ) {
+                Ok(()) => STATUS_GOOD,
+                Err(status) => status,
+            };
+            results.push(status);
+        }
+    }
+    let mut writer = response_writer(SERVICE_WRITE_RESPONSE, header.request_handle, STATUS_GOOD);
+    writer.i32(i32::try_from(results.len()).unwrap_or(i32::MAX));
+    for status in results {
+        writer.u32(status);
+    }
+    writer.i32(0);
+    Ok((SERVICE_WRITE_RESPONSE, writer.into_bytes()))
 }
 
 fn write_data_value(writer: &mut Writer, result: Result<Variant, u32>, timestamps: u32, now: i64) {

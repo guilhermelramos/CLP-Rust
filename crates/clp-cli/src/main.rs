@@ -88,10 +88,11 @@ fn main() -> Result<()> {
             scenario,
             bind,
             port,
+            write,
             play,
         } => {
             let project = clp_scenario::Project::load(scenario)?;
-            opcua::serve(&project, (bind, port).into(), play)
+            opcua::serve(&project, (bind, port).into(), write, play)
         }
         Command::PidTune {
             scenario,
