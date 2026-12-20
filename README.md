@@ -176,6 +176,7 @@ As chaves criam o paralelo de partida e realimentação. Os contatos seguintes v
 - **Trace CSV** registra memória, símbolos, portas e estados físicos em ordem estável.
 - **Modbus TCP** expõe o CLP virtual para uma IHM ou SCADA, com porta padrão `5020` e escrita opcional.
 - **EtherNet/IP** expõe as tags do projeto por mensagens explícitas CIP em TCP/UDP `44818`, escuta local `127.0.0.1` por padrão, escrita opcional com `--write` e limites de conexões, sessões e taxa. O [mapa de tags e limites](docs/interoperabilidade.md) fica no guia de interoperabilidade.
+- **Sintonia assistida de PID** roda um teste de degrau ou relé nas plantas `oven` e `tank` e sugere `Kp`, `Ki`, `Kd` com a faixa de PV e saída em que valem, sem alterar o bloco `PID`.
 - **PLCopen XML** exporta o subconjunto LD suportado. Instruções sem tradução portátil geram diagnóstico. Consulte o [escopo e o mapa de registradores](docs/interoperabilidade.md).
 
 <details>
@@ -201,11 +202,12 @@ cargo run -p clp-cli -- hardware examples/projects/misturador_receitas.clpsim --
 cargo run -p clp-cli --features mqtt -- telemetry examples/scenarios/tank.toml --play
 cargo run -p clp-cli -- serve examples/scenarios/motor.toml --port 5020 --play
 cargo run -p clp-cli -- enip examples/scenarios/motor.toml --write --play
+cargo run -p clp-cli -- pid-tune examples/scenarios/oven.toml
 ```
 
 O exemplo de `grade` usa uma pasta `entregas` com um programa `.ld` por aluno. Para responder ao desafio de `hunt`, repita o comando com a mesma seed e acrescente `--answer porta:falha`.
 
-`run` retorna erro quando alguma asserção falha. `serve` e `enip` permanecem ativos até Ctrl+C. Use `--write` para permitir escrita nos comandos e na memória do usuário. Cada servidor inicia uma simulação independente da janela gráfica. O `enip` usa TCP/UDP `44818` e só escuta fora de `127.0.0.1` com `--bind` explícito.
+`run` retorna erro quando alguma asserção falha. `serve` e `enip` permanecem ativos até Ctrl+C. Use `--write` para permitir escrita nos comandos e na memória do usuário. Cada servidor inicia uma simulação independente da janela gráfica. O `enip` usa TCP/UDP `44818` e só escuta fora de `127.0.0.1` com `--bind` explícito. O `pid-tune` é offline: imprime os ganhos sugeridos e a faixa de validade sem modificar o projeto; o [guia Ladder](docs/ladder.md) detalha os métodos de degrau e relé.
 
 </details>
 

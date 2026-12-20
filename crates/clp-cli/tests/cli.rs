@@ -567,3 +567,61 @@ fn enip_help_documents_defaults_and_flags() -> Result {
     }
     Ok(())
 }
+
+#[test]
+fn pid_tune_suggests_gains_and_explains_the_experiment() -> Result {
+    let scenario = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("scenarios")
+        .join("oven.toml");
+    let help = cli().args(["pid-tune", "--help"]).output()?;
+    assert!(help.status.success(), "{help:?}");
+    let help = String::from_utf8(help.stdout)?;
+    for needle in [
+        "pid-tune",
+        "--method",
+        "degrau",
+        "rele",
+        "--setpoint",
+        "--output",
+        "--step",
+    ] {
+        assert!(help.contains(needle), "help missing {needle}:\n{help}");
+    }
+    let result = cli()
+        .arg("pid-tune")
+        .arg(&scenario)
+        .args(["--method", "degrau"])
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stdout = String::from_utf8(result.stdout)?;
+    for needle in [
+        "Planta Forno (oven) · método degrau",
+        "Kp ",
+        "Ki ",
+        "Kd ",
+        "Faixa de validade: PV",
+        "saída 56.8 % a 62.8 %",
+        "Modelo FOPDT",
+    ] {
+        assert!(
+            stdout.contains(needle),
+            "stdout missing {needle}:\n{stdout}"
+        );
+    }
+    let relay = cli()
+        .arg("pid-tune")
+        .arg(&scenario)
+        .args(["--method", "rele"])
+        .output()?;
+    assert!(!relay.status.success());
+    let stderr = String::from_utf8(relay.stderr)?;
+    assert!(stderr.contains("método de degrau"), "{stderr}");
+    Ok(())
+}
