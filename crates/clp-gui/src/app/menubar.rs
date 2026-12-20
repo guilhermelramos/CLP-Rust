@@ -658,6 +658,33 @@ impl Workbench {
             "F10",
             CommandAction::Step,
         );
+        let can_step = self.sim.plc.can_debug_step();
+        let hint = "Pause num ponto de parada ou numa fase para dar o passo";
+        self.command_with_hint(
+            ui,
+            can_step,
+            "Entrar na rotina",
+            "F11",
+            Some(hint),
+            CommandAction::StepInto,
+        );
+        self.command_with_hint(
+            ui,
+            can_step,
+            "Pular chamada",
+            "Ctrl+F10",
+            Some(hint),
+            CommandAction::StepOver,
+        );
+        self.command_with_hint(
+            ui,
+            can_step,
+            "Sair da rotina",
+            "Shift+F11",
+            Some(hint),
+            CommandAction::StepOut,
+        );
+        ui.separator();
         self.command(
             ui,
             true,

@@ -1,7 +1,7 @@
 use crate::{Clip, Cursor, Editor, grid, platform, style::*};
 use clp_core::{
     Address, Area, DataType, Mode, Outcome, PhaseOutcome, ProcessImage, ScanPhase, Snapshot, Speed,
-    Value,
+    StepKind, StepOutcome, Value,
 };
 use clp_ladder::{Diagram, Element, resolve};
 use clp_plant::{Direction, Fault};
@@ -1265,6 +1265,48 @@ impl Workbench {
         self.playing = false;
         self.exit_time_travel();
         self.scan(true);
+    }
+    fn step_debug(&mut self, kind: StepKind) {
+        if !self.commit_text()
+            || (self.compiled != Some(self.editor.revision) && !self.apply_edits())
+        {
+            return;
+        }
+        self.playing = false;
+        self.slow_auto = false;
+        self.exit_time_travel();
+        match self.sim.step_debug(kind) {
+            Ok(StepOutcome::Idle) => self.log(
+                "Pause num ponto de parada ou numa fase para dar passo Entrar, Pular ou Sair",
+                false,
+            ),
+            Ok(StepOutcome::Paused(source)) => {
+                self.slow_scan = false;
+                if source < self.editor.project.program.rungs.len() {
+                    self.editor.selected = Cursor::root(source, 0);
+                    self.scroll_to_rung = Some(source);
+                }
+            }
+            Ok(StepOutcome::Complete) => {
+                self.slow_scan = false;
+                self.capture_snapshot();
+                self.sample();
+                for (i, (address, message)) in [
+                    (clp_core::OVERFLOW, "Estouro numérico · $OVERFLOW"),
+                    (clp_core::DIV_ZERO, "Divisão por zero · $DIV0"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let active = matches!(self.sim.plc.memory.read(address), Ok(Value::Bool(true)));
+                    if active && !self.math_faults[i] {
+                        self.log(message, true);
+                    }
+                    self.math_faults[i] = active;
+                }
+            }
+            Err(error) => self.log(error.to_string(), true),
+        }
     }
     fn play_lesson(&mut self) {
         if !self.recompile() {

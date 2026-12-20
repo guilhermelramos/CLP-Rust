@@ -1136,6 +1136,15 @@ impl Workbench {
         if plain(Key::F6) {
             self.mode(Mode::Stop);
         }
+        let step_out = ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::F11));
+        let step_over = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::F10));
+        if step_out {
+            self.execute_command(ctx, CommandAction::StepOut);
+        } else if step_over {
+            self.execute_command(ctx, CommandAction::StepOver);
+        } else if plain(Key::F11) {
+            self.execute_command(ctx, CommandAction::StepInto);
+        }
         let slow_step = ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::F10));
         if slow_step || plain(Key::F10) {
             if slow_step {
