@@ -5995,6 +5995,42 @@ fn online_offline_window_compares_downloads_and_uploads_project() -> TestResult 
 }
 
 #[test]
+fn scenario_ack_event_logs_alarm_name_once() -> TestResult {
+    let project = LESSONS
+        .iter()
+        .find(|lesson| lesson.id == "alarmes")
+        .ok_or("missing alarmes lesson")?
+        .project()?;
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.play_lesson();
+    for _ in 0..200 {
+        app.scan(false);
+    }
+    let texts: Vec<_> = app.logs.iter().map(|entry| entry.text.as_str()).collect();
+    assert_eq!(
+        app.logs
+            .iter()
+            .filter(|entry| entry.text == "alarme 'Sobrecarga' reconhecido")
+            .count(),
+        1,
+        "{texts:?}"
+    );
+    assert!(
+        !texts
+            .iter()
+            .any(|text| text.contains("Sobrecarga · alarme 'Sobrecarga'")),
+        "{texts:?}"
+    );
+    assert!(
+        texts.contains(&"todos os alarmes reconhecidos"),
+        "{texts:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn alarms_panel_acknowledges_and_edits_alarm_list() -> TestResult {
     let mut project = Project::free("Alarmes", "siemens")?;
     project.tags.insert("FALHA".into(), "M20.0".into());

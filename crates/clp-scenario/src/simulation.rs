@@ -1272,7 +1272,15 @@ impl Simulation {
                 self.alarms.state(token)?;
                 Ok(())
             }
-            Action::AckAll => Ok(()),
+            Action::AckAll => {
+                if !token.is_empty() {
+                    return Err(Error::Invalid(format!(
+                        "Evento ack_all não aceita target '{}'",
+                        event.target
+                    )));
+                }
+                Ok(())
+            }
             Action::Fault | Action::Clear => {
                 self.plant.validate_injection(token, event.fault)?;
                 Ok(())
@@ -1320,6 +1328,12 @@ impl Simulation {
                 Ok(())
             }
             Action::AckAll => {
+                if !token.is_empty() {
+                    return Err(Error::Invalid(format!(
+                        "Evento ack_all não aceita target '{}'",
+                        e.target
+                    )));
+                }
                 self.ack_all_alarms();
                 Ok(())
             }

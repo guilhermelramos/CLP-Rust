@@ -269,6 +269,12 @@ impl Event {
     /// Checks the time and the fields required by the action against the scenario duration.
     pub fn validate(&self, duration_ms: u64) -> Result<()> {
         let needs_target = self.action != Action::AckAll;
+        if self.action == Action::AckAll && !self.target.is_empty() {
+            return Err(Error::Invalid(format!(
+                "Evento ack_all em {} ms não aceita target '{}'",
+                self.at_ms, self.target
+            )));
+        }
         if self.at_ms > duration_ms
             || (needs_target && self.target.trim().is_empty())
             || matches!(self.action, Action::Set | Action::Force) != self.value.is_some()
