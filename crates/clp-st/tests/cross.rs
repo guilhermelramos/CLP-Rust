@@ -684,3 +684,305 @@ NO(T4:0/DN) COIL(O:0/2)
     }
     Ok(())
 }
+
+fn set_input_bits(plc: &mut Plc, values: &[bool]) -> Result<()> {
+    for (index, &value) in values.iter().enumerate() {
+        plc.memory
+            .set_input(Address::new(Area::Input, index), Value::Bool(value))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn st_ctud_matches_ladder_scan_by_scan() -> Result {
+    for name in ["iec", "siemens", "slc", "mitsubishi"] {
+        let profile = Profile::builtin(name)?;
+        let counter = profile.format(Address::new(Area::CounterQ, 0));
+        let up = profile.format(Address::new(Area::Input, 0));
+        let down = profile.format(Address::new(Area::Input, 1));
+        let reset = profile.format(Address::new(Area::Input, 2));
+        let load = profile.format(Address::new(Area::Input, 3));
+        let qu = profile.format(Address::new(Area::Output, 0));
+        let qd = profile.format(Address::new(Area::Output, 1));
+        let tags = tag_map(&[
+            ("Up", up.as_str()),
+            ("Down", down.as_str()),
+            ("Reset", reset.as_str()),
+            ("Load", load.as_str()),
+            ("Qu", qu.as_str()),
+            ("Qd", qd.as_str()),
+        ]);
+        let ladder_source = format!(
+            "NO(Up) CTUD({counter}, 3, Down, Reset, Load)\n\
+             NO({counter}.QU) COIL(Qu)\n\
+             NO({counter}.QD) COIL(Qd)"
+        );
+        let diagram = ladder_source.parse()?;
+        let ladder = clp_ladder::compile(&diagram, &profile, &tags)?;
+        let st = compile_stripped(
+            "\
+            VAR C : CTUD; END_VAR
+            C(CU := Up, CD := Down, PV := 3, R := Reset, LD := Load);
+            Qu := C.QU;
+            Qd := C.QD;
+            ",
+            &profile,
+            &tags,
+        )?;
+        let mut ladder_plc = plc_from(&profile, ladder.program)?;
+        let mut st_plc = plc_from(&profile, st.program)?;
+        let sequence = [
+            [true, false, false, false],
+            [true, false, false, false],
+            [false, false, false, false],
+            [false, true, false, false],
+            [false, true, false, false],
+            [true, false, false, false],
+            [true, false, false, false],
+            [false, false, false, false],
+            [true, true, false, false],
+            [false, false, false, false],
+            [true, false, false, false],
+            [false, false, false, false],
+            [true, false, false, false],
+            [false, false, false, false],
+            [false, false, true, false],
+            [false, false, false, true],
+            [false, false, true, true],
+        ];
+        let expected_cv = [1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 2, 2, 3, 3, 0, 3, 0];
+        let watched = [
+            Address::new(Area::CounterQ, 0),
+            Address::new(Area::CounterCv, 0),
+            Address::new(Area::CounterDown, 0),
+            Address::new(Area::Output, 0),
+            Address::new(Area::Output, 1),
+        ];
+        for (scan, bits) in sequence.iter().enumerate() {
+            set_input_bits(&mut ladder_plc, bits)?;
+            set_input_bits(&mut st_plc, bits)?;
+            ladder_plc.scan()?;
+            st_plc.scan()?;
+            for address in watched {
+                assert_eq!(
+                    ladder_plc.memory.read(address)?,
+                    st_plc.memory.read(address)?,
+                    "{name}: {address:?} divergiu no scan {scan} ({bits:?})"
+                );
+            }
+            let cv = st_plc.memory.read(Address::new(Area::CounterCv, 0))?;
+            assert_eq!(cv, Value::Int(expected_cv[scan]), "{name} CV scan {scan}");
+            assert_eq!(
+                st_plc.memory.read(Address::new(Area::Output, 0))?,
+                Value::Bool(expected_cv[scan] >= 3),
+                "{name} QU scan {scan}"
+            );
+            assert_eq!(
+                st_plc.memory.read(Address::new(Area::Output, 1))?,
+                Value::Bool(expected_cv[scan] <= 0),
+                "{name} QD scan {scan}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn st_sr_and_rs_match_ladder_in_all_profiles() -> Result {
+    for name in PROFILES {
+        let profile = Profile::builtin(name)?;
+        let set = profile.format(Address::new(Area::Input, 0));
+        let reset = profile.format(Address::new(Area::Input, 1));
+        let sr_out = profile.format(Address::new(Area::Output, 0));
+        let rs_out = profile.format(Address::new(Area::Output, 1));
+        let sr_bit = profile.format(Address::new(Area::Marker, 0));
+        let rs_bit = profile.format(Address::new(Area::Marker, 1));
+        let tags = tag_map(&[
+            ("Set", set.as_str()),
+            ("Reset", reset.as_str()),
+            ("SrOut", sr_out.as_str()),
+            ("RsOut", rs_out.as_str()),
+        ]);
+        let ladder_source = format!(
+            "NO(Set) SR({sr_bit}, Reset)\n\
+             NO(Set) RS({rs_bit}, Reset)\n\
+             NO({sr_bit}) COIL(SrOut)\n\
+             NO({rs_bit}) COIL(RsOut)"
+        );
+        let diagram = ladder_source.parse()?;
+        let ladder = clp_ladder::compile(&diagram, &profile, &tags)?;
+        let st = compile_stripped(
+            "\
+            VAR L_SR : SR; L_RS : RS; END_VAR
+            L_SR(S1 := Set, R := Reset);
+            L_RS(S := Set, R1 := Reset);
+            SrOut := L_SR.Q1;
+            RsOut := L_RS.Q1;
+            ",
+            &profile,
+            &tags,
+        )?;
+        let mut ladder_plc = plc_from(&profile, ladder.program)?;
+        let mut st_plc = plc_from(&profile, st.program)?;
+        let sequence = [
+            [false, false],
+            [true, false],
+            [false, false],
+            [true, true],
+            [false, true],
+            [false, false],
+            [true, false],
+            [true, true],
+            [false, true],
+            [true, true],
+            [true, false],
+            [false, false],
+        ];
+        let expected_sr = [
+            false, true, true, true, false, false, true, true, false, true, true, true,
+        ];
+        let expected_rs = [
+            false, true, true, false, false, false, true, false, false, false, true, true,
+        ];
+        for (scan, bits) in sequence.iter().enumerate() {
+            set_input_bits(&mut ladder_plc, bits)?;
+            set_input_bits(&mut st_plc, bits)?;
+            ladder_plc.scan()?;
+            st_plc.scan()?;
+            for index in 0..2 {
+                let address = Address::new(Area::Output, index);
+                assert_eq!(
+                    ladder_plc.memory.read(address)?,
+                    st_plc.memory.read(address)?,
+                    "{name}: saída {index} divergiu no scan {scan} ({bits:?})"
+                );
+            }
+            assert_eq!(
+                st_plc.memory.read(Address::new(Area::Output, 0))?,
+                Value::Bool(expected_sr[scan]),
+                "{name} SR scan {scan}"
+            );
+            assert_eq!(
+                st_plc.memory.read(Address::new(Area::Output, 1))?,
+                Value::Bool(expected_rs[scan]),
+                "{name} RS scan {scan}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn st_standard_functions_cover_min_max_limit_sel_and_mux() -> Result {
+    let profile = Profile::builtin("siemens")?;
+    let compiled = compile_stripped(
+        "\
+        VAR
+          A AT MW0 : INT; B AT MW2 : INT; C AT MW4 : INT; K AT MW6 : INT;
+          KD AT MD4 : DINT; G AT I0.0 : BOOL;
+          OutMin AT MW10 : INT; OutMax AT MW12 : INT; OutLimit AT MW14 : INT;
+          OutSel AT MW16 : INT; OutMux AT MW18 : INT; OutMuxD AT MW20 : INT;
+          OutReal AT MR8 : REAL; Flag AT Q0.0 : BOOL; Cond AT Q0.1 : BOOL;
+          MuxCond AT Q0.2 : BOOL;
+        END_VAR
+        OutMin := MIN(A, B, C);
+        OutMax := MAX(A, B, C);
+        OutLimit := LIMIT(A, B, C);
+        OutSel := SEL(G, A, C);
+        OutMux := MUX(K, A, B, C);
+        OutMuxD := MUX(KD, A, B, C);
+        OutReal := LIMIT(0, 1.5, 2.0);
+        Flag := MUX(K, TRUE, FALSE, TRUE);
+        Cond := SEL(G, FALSE, A > B);
+        IF MUX(K, FALSE, TRUE, FALSE) THEN
+          MuxCond := TRUE;
+        ELSE
+          MuxCond := FALSE;
+        END_IF;
+        ",
+        &profile,
+        &Tags::new(),
+    )?;
+    let mut plc = plc_from(&profile, compiled.program)?;
+    let w = |plc: &mut Plc, address: &str, value: Value| -> Result<()> {
+        let address = profile.address(address)?;
+        plc.memory.write(address, value)?;
+        Ok(())
+    };
+    let r = |plc: &Plc, address: &str| -> Result<Value> {
+        Ok(plc.memory.read(profile.address(address)?)?)
+    };
+    w(&mut plc, "MW0", Value::Int(5))?;
+    w(&mut plc, "MW2", Value::Int(-2))?;
+    w(&mut plc, "MW4", Value::Int(7))?;
+    w(&mut plc, "MW6", Value::Int(1))?;
+    w(&mut plc, "MD4", Value::DInt(2))?;
+    plc.memory
+        .set_input(profile.address("I0.0")?, Value::Bool(true))?;
+    plc.scan()?;
+    assert_eq!(r(&plc, "MW10")?, Value::Int(-2), "MIN");
+    assert_eq!(r(&plc, "MW12")?, Value::Int(7), "MAX");
+    assert_eq!(r(&plc, "MW14")?, Value::Int(5), "LIMIT");
+    assert_eq!(r(&plc, "MW16")?, Value::Int(7), "SEL true");
+    assert_eq!(r(&plc, "MW18")?, Value::Int(-2), "MUX K=1");
+    assert_eq!(r(&plc, "MW20")?, Value::Int(7), "MUX DINT K=2");
+    assert_eq!(r(&plc, "MR8")?, Value::Real(1.5), "LIMIT real");
+    assert_eq!(r(&plc, "Q0.0")?, Value::Bool(false), "bool MUX K=1");
+    assert_eq!(r(&plc, "Q0.1")?, Value::Bool(true), "SEL condition");
+    assert_eq!(r(&plc, "Q0.2")?, Value::Bool(true), "MUX condition");
+
+    plc.memory
+        .set_input(profile.address("I0.0")?, Value::Bool(false))?;
+    w(&mut plc, "MW6", Value::Int(0))?;
+    w(&mut plc, "MD4", Value::DInt(9))?;
+    plc.scan()?;
+    assert_eq!(r(&plc, "MW16")?, Value::Int(5), "SEL false");
+    assert_eq!(r(&plc, "MW18")?, Value::Int(5), "MUX K=0");
+    assert_eq!(r(&plc, "MW20")?, Value::Int(7), "MUX DINT out of range");
+    assert_eq!(r(&plc, "Q0.0")?, Value::Bool(true), "bool MUX K=0");
+    assert_eq!(r(&plc, "Q0.1")?, Value::Bool(false), "SEL condition false");
+    assert_eq!(r(&plc, "Q0.2")?, Value::Bool(false), "MUX condition K=0");
+
+    let profile = Profile::builtin("siemens")?;
+    let cases = [
+        (
+            "VAR X : INT; END_VAR X := MIN(1);",
+            "MIN espera de 2 a 8 valores",
+        ),
+        (
+            "VAR X : INT; END_VAR X := MAX(1, 2, 3, 4, 5, 6, 7, 8, 9);",
+            "MAX espera de 2 a 8 valores",
+        ),
+        (
+            "VAR X : INT; END_VAR X := LIMIT(1, 2);",
+            "LIMIT espera 3 argumentos",
+        ),
+        ("VAR X : INT; END_VAR X := SEL(1, 2, 3);", "esperado BOOL"),
+        (
+            "VAR X : INT; END_VAR X := MUX(TRUE, 1, 2);",
+            "Seletor de MUX precisa ser INT ou DINT",
+        ),
+        (
+            "VAR X : INT; END_VAR X := MUX(0, TRUE, 1);",
+            "Tipo incompatível",
+        ),
+        (
+            "VAR X : INT; END_VAR X := MIN(TRUE, FALSE);",
+            "MIN espera valores INT, DINT ou REAL",
+        ),
+        (
+            "VAR X : INT; END_VAR X := FOO(1);",
+            "Função 'FOO' não é suportada em expressão",
+        ),
+    ];
+    for (src, needle) in cases {
+        let Err(errors) = clp_st::compile(src, &profile, &Tags::new()) else {
+            return Err(format!("compilou, mas devia falhar: {src}").into());
+        };
+        assert!(
+            errors.iter().any(|error| error.msg.contains(needle)),
+            "{src}: {errors:?} (esperava {needle})"
+        );
+    }
+    Ok(())
+}
