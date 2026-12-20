@@ -259,3 +259,159 @@ fn lesson_report_converts_to_progress_and_records_best_attempt() -> Result {
     assert_eq!(status.last_attempt_ms, Some(3_000));
     Ok(())
 }
+
+#[test]
+fn practice_starter_is_blank_but_keeps_plant_panel_wiring_tags_and_profile() -> Result {
+    use clp_profiles::Profile;
+
+    let ladder = bundled("01_partida_direta_selo")?;
+    let starter = ladder.starter()?;
+    let practice = ladder.practice_starter()?;
+    assert_ne!(practice.program, starter.program);
+    assert_eq!(practice.program, Default::default());
+    assert_eq!(practice.st, starter.st);
+    assert_eq!(practice.profile, starter.profile);
+    assert_eq!(practice.tags, starter.tags);
+    assert_eq!(practice.wiring, starter.wiring);
+    assert_eq!(practice.panel, starter.panel);
+    assert_eq!(practice.scenarios[0].plant, starter.scenarios[0].plant);
+    assert_eq!(practice.scenarios[0].seed, starter.scenarios[0].seed);
+    assert_eq!(practice.scenarios[0].wiring, starter.scenarios[0].wiring);
+    assert_eq!(practice.scenarios[0].tags, starter.scenarios[0].tags);
+    assert!(!ladder.validate_solution(&practice)?.passed());
+
+    let st = bundled("08_texto_estruturado")?;
+    let st_starter = st.starter()?;
+    let st_practice = st.practice_starter()?;
+    assert!(
+        st_starter
+            .st
+            .as_deref()
+            .is_some_and(|source| !source.trim().is_empty())
+    );
+    assert!(
+        st_practice
+            .st
+            .as_deref()
+            .is_none_or(|source| source.trim().is_empty())
+    );
+    assert_eq!(st_practice.tags, st_starter.tags);
+    assert_eq!(st_practice.wiring, st_starter.wiring);
+    assert!(!st.validate_solution(&st_practice)?.passed());
+
+    let free = bundled("reversao")?;
+    let free_starter = free.starter()?;
+    let free_practice = free.practice_starter()?;
+    assert!(free_starter.panel.is_some());
+    assert_eq!(free_practice.panel, free_starter.panel);
+    assert_eq!(free_practice.tags, free_starter.tags);
+    assert_eq!(free_practice.wiring, free_starter.wiring);
+    assert_eq!(free_starter.program, Default::default());
+    assert_eq!(free_practice.program, free_starter.program);
+    assert!(!free.validate_solution(&free_practice)?.passed());
+
+    let converted = ladder.practice_starter_in(Profile::builtin("mitsubishi")?)?;
+    let converted_starter = ladder.starter_in(Profile::builtin("mitsubishi")?)?;
+    assert_eq!(converted.profile, converted_starter.profile);
+    assert_eq!(converted.wiring, converted_starter.wiring);
+    assert_eq!(converted.tags, converted_starter.tags);
+    assert_eq!(converted.program, Default::default());
+    assert!(!ladder.validate_solution(&converted)?.passed());
+    Ok(())
+}
+
+#[test]
+fn scenario_results_carry_structured_failures_and_scenario_hints() -> Result {
+    let spec = LessonSpec::parse(
+        r#"
+[meta]
+id = "falhas_estruturadas"
+titulo = "Falhas estruturadas"
+objetivo = "Expor mensagem, esperado, observado e tempo por asserção."
+marca_padrao = "iec"
+planta = "free"
+linguagem = "ladder"
+
+[[bornes]]
+porta = "lampada"
+simbolo = "LAMPADA"
+tipo = "lampada"
+
+[[cenarios_teste]]
+nome = "Duas asserções"
+falha_msg = "A lâmpada deveria acender."
+duracao_ms = 200
+dicas = ["Confira se a lâmpada está ligada.", "Use a expressão port.lampada."]
+passos = [
+  { assercao = "expressao", expr = "!port.lampada", tipo = "always" },
+  { assercao = "expressao", expr = "port.lampada", tipo = "at", em_ms = 100, mensagem = "Lâmpada acesa em 100 ms" },
+]
+"#,
+    )?;
+    let report = spec.validate_solution(&spec.starter()?)?;
+    let scenario = &report.scenarios[0];
+    assert_eq!(
+        scenario.dicas,
+        vec![
+            "Confira se a lâmpada está ligada.",
+            "Use a expressão port.lampada."
+        ]
+    );
+    assert_eq!(scenario.failures.len(), 1);
+    let failure = &scenario.failures[0];
+    assert_eq!(failure.mensagem, "Lâmpada acesa em 100 ms");
+    assert_eq!(failure.esperado, "port.lampada");
+    assert!(
+        failure
+            .observado
+            .iter()
+            .any(|value| value.contains("lampada")),
+        "observado inesperado: {:?}",
+        failure.observado
+    );
+    assert_eq!(failure.em_ms, 100);
+    assert_eq!(failure.observado, scenario.observed);
+    assert_eq!(scenario.failed_at_ms, Some(100));
+    assert!(!scenario.passed);
+
+    let spec_pass = LessonSpec::parse(
+        r#"
+[meta]
+id = "passa_com_dicas"
+titulo = "Passa com dicas"
+objetivo = "Cenário aprovado ainda traz as dicas do cenário."
+marca_padrao = "iec"
+planta = "free"
+linguagem = "ladder"
+
+[[bornes]]
+porta = "lampada"
+simbolo = "LAMPADA"
+tipo = "lampada"
+
+[[cenarios_teste]]
+nome = "Apagada"
+falha_msg = "A lâmpada deveria ficar apagada."
+duracao_ms = 100
+dicas = ["Mantenha a saída desligada."]
+passos = [
+  { assercao = "expressao", expr = "!port.lampada", tipo = "at", em_ms = 100 },
+]
+"#,
+    )?;
+    let passed = spec_pass.validate_solution(&spec_pass.starter()?)?;
+    let passed_scenario = &passed.scenarios[0];
+    assert!(passed_scenario.passed);
+    assert!(passed_scenario.failures.is_empty());
+    assert_eq!(passed_scenario.dicas, vec!["Mantenha a saída desligada."]);
+
+    let mut broken = spec.starter()?;
+    broken.program = "NO(NAO_EXISTE) COIL(KM)".parse()?;
+    let failed = spec.validate_solution(&broken)?;
+    let failed_scenario = &failed.scenarios[0];
+    assert!(!failed_scenario.passed);
+    assert!(failed_scenario.failures.is_empty());
+    assert_eq!(failed_scenario.dicas.len(), 2);
+    assert_eq!(failed_scenario.observed.len(), 1);
+    Ok(())
+}
