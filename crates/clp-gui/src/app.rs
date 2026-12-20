@@ -26,6 +26,7 @@ mod diagnostics;
 mod edit;
 mod electrical;
 mod experience;
+mod hardware;
 mod icons;
 mod inspector;
 mod lesson_screen;
@@ -166,6 +167,7 @@ pub struct Workbench {
     online: bool,
     online_window: bool,
     recipe_window: recipes::RecipeWindow,
+    hardware_window: hardware::HardwareWindow,
     alarms_edit_open: bool,
     alarms_edit: Vec<AlarmConfig>,
     hover_tool: Option<menubar::Tool>,
@@ -379,6 +381,7 @@ impl Workbench {
             online: true,
             online_window: false,
             recipe_window: recipes::RecipeWindow::default(),
+            hardware_window: hardware::HardwareWindow::default(),
             alarms_edit_open: false,
             alarms_edit: Vec::new(),
             hover_tool: None,
@@ -1457,6 +1460,7 @@ impl Workbench {
         self.experience_prompt_ui(ui.ctx());
         self.online_window_ui(ui.ctx());
         self.recipes_window_ui(ui.ctx());
+        self.hardware_window_ui(ui.ctx());
         self.alarms_window_ui(ui.ctx());
         self.wiring_window(ui.ctx());
         self.rename_tag_window(ui.ctx());

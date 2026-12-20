@@ -76,6 +76,7 @@ impl Workbench {
         self.wiring_edit.clone_from(&self.editor.project.wiring);
         self.reset_monitor();
         self.prepare_monitor();
+        self.hardware_window.reset();
         self.log("Projeto baixado para o CLP", false);
         for warning in self.sim.warnings.clone() {
             self.log(warning, true);
@@ -85,6 +86,7 @@ impl Workbench {
     pub(super) fn upload_from_plc(&mut self) {
         let project = self.sim.upload();
         self.editor = Editor::new(project);
+        self.hardware_window.reset();
         self.alarms_edit_open = false;
         self.clipboard = None;
         self.block = None;

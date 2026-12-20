@@ -560,6 +560,13 @@ impl Workbench {
         self.command(
             ui,
             true,
+            "Hardware e rack…",
+            "",
+            CommandAction::OpenHardware,
+        );
+        self.command(
+            ui,
+            true,
             "Receitas de parâmetros…",
             "",
             CommandAction::OpenRecipes,

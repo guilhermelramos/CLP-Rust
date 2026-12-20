@@ -179,3 +179,29 @@ common_errors = [
   "Escrever uma linha sem o sinal de igual ou repetir a mesma tag na receita.",
   "Esperar que aplicar uma receita no modo offline altere o CLP em execução antes de baixar o projeto.",
 ]
+
+[[cards]]
+id = "hardware_rack"
+name = "Hardware e rack"
+category = "Projeto"
+summary = "Monta o rack de módulos de E/S no projeto, com slots, endereços, consumo e parâmetros de canal."
+description = "A janela Hardware e rack configura até 8 módulos de E/S no projeto ativo. Cada cartão escolhe um slot livre, um modelo do catálogo e permite ajustar filtro das entradas digitais ou faixa dos canais analógicos. O resumo mostra o consumo em mA e os canais por área, e a validação avisa em texto quando o rack excede 800 mA, não cabe no perfil ou deixa tags e fiação existentes fora dos canais instalados. Aplicar configuração grava o rack no projeto com desfazer; Remover configuração volta a usar toda a memória do perfil. Fechar com alterações não aplicadas pede confirmação."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Projeto > Hardware e rack… ou busque o comando na paleta Ctrl+K." },
+  { name = "Módulos", kind = "Seleção", description = "Adicionar módulo ocupa o primeiro slot livre; cada cartão escolhe slot e modelo e tem o botão Remover." },
+  { name = "Parâmetros", kind = "Ajuste", description = "Ajuste o filtro dos canais digitais (1 a 100 ms) ou a faixa dos canais analógicos (0-10 V, 4-20 mA ou 0-20 mA)." },
+]
+outputs = [
+  { name = "Rack aplicado", kind = "Efeito", description = "O rack, os módulos e os parâmetros de canal ficam no projeto e valem para o painel livre, tags e fiação." },
+  { name = "Sem rack", kind = "Efeito", description = "Remover configuração apaga o rack do projeto e libera toda a memória de E/S do perfil." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Menu", description = "Menu Projeto e paleta de comandos Ctrl+K." },
+  { name = "Limites", kind = "Hardware", description = "8 slots, 800 mA de barramento e parâmetros de canal dentro das faixas aceitas pelo modelo." },
+  { name = "Atalho", kind = "Teclado", description = "Esc fecha a janela; com edições não aplicadas, pede confirmação para descartar." },
+]
+common_errors = [
+  "Aplicar um rack que não cobre uma tag ou fiação existente: a janela mostra o endereço fora dos canais e não altera o projeto.",
+  "Esperar que a mudança entre em um CLP em RUN sem baixar: o hot-swap é recusado, o CLP vai para PROGRAM e o download é necessário.",
+  "Somar módulos acima de 800 mA ou usar slot repetido: o resumo mostra o erro antes de aplicar.",
+]
