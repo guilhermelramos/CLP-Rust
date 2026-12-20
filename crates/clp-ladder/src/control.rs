@@ -4,7 +4,7 @@ use crate::{
     Diagram, Element, Error,
     compile::{identifier, literal},
 };
-use clp_core::{Address, Area};
+use clp_core::{Address, Area, Routine};
 use clp_profiles::Profile;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -138,6 +138,7 @@ pub(super) struct UnusedBlock {
 pub(super) struct Plan {
     pub rows: Vec<Row>,
     pub main_len: usize,
+    pub routines: Vec<Routine>,
     pub unused_blocks: Vec<UnusedBlock>,
     pub internal: InternalInstances,
 }
@@ -554,8 +555,10 @@ impl Plan {
         let main_len = main.rows.len();
         let mut offset = main_len;
         let mut starts = BTreeMap::new();
+        let mut routine_meta = Vec::with_capacity(routines.len());
         for (name, routine) in &routines {
             starts.insert(name.clone(), offset);
+            routine_meta.push(Routine::new(offset, name.strip_prefix('@').unwrap_or(name)));
             offset += routine.rows.len();
         }
         for (name, body) in &blocks {
@@ -614,6 +617,7 @@ impl Plan {
         Ok(Self {
             rows,
             main_len,
+            routines: routine_meta,
             unused_blocks,
             internal,
         })

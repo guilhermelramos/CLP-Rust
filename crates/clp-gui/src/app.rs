@@ -19,6 +19,7 @@ use std::{
 
 mod alarms;
 mod brand;
+mod call_stack;
 mod cards_view;
 mod challenge;
 mod cpu_diagnostics;

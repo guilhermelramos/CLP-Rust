@@ -1,4 +1,5 @@
 //! Complete PLC snapshots and periodic history for deterministic time travel.
+use crate::runtime::StackFrame;
 use crate::{
     Address, Clock, Error, Memory, Mode, Network, Node, Operation, Plc, ProcessImage, Program,
     ScanPhase, Value,
@@ -133,7 +134,7 @@ pub struct Snapshot {
     pub(crate) suspended: bool,
     pub(crate) phase_active: bool,
     pub(crate) last_phase: Option<ScanPhase>,
-    pub(crate) stack: Vec<usize>,
+    pub(crate) stack: Vec<StackFrame>,
     pub(crate) cost: u64,
     pub(crate) last_cost_us: u64,
     pub(crate) generation: u64,

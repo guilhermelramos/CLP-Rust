@@ -29,6 +29,7 @@ fn plc(period_ms: u64) -> Result<Plc> {
     let program = Program {
         networks: Vec::new(),
         main_len: 0,
+        routines: Vec::new(),
     };
     Ok(Plc::new(
         &layout(),

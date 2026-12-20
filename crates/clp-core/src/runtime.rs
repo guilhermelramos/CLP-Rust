@@ -42,10 +42,58 @@ pub struct Network {
     pub visited: bool,
 }
 
+/// A callable routine recorded in a compiled [`Program`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Routine {
+    /// First network index of the routine.
+    pub entry: usize,
+    /// Display name (SUBROUTINE name, FB instance or POU name).
+    pub name: String,
+    /// Implementation shim (for example a POU call wrapper) merged into its
+    /// caller in debugger frames instead of appearing as a frame of its own.
+    pub transparent: bool,
+}
+
+impl Routine {
+    pub fn new(entry: usize, name: impl Into<String>) -> Self {
+        Self {
+            entry,
+            name: name.into(),
+            transparent: false,
+        }
+    }
+
+    pub fn transparent(entry: usize, name: impl Into<String>) -> Self {
+        Self {
+            entry,
+            name: name.into(),
+            transparent: true,
+        }
+    }
+}
+
+/// One active frame of the current scan, as seen by a debugger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallFrame {
+    /// Routine name; `None` for the main program or an unnamed routine.
+    pub routine: Option<String>,
+    /// Routine entry network index; `None` for the main program.
+    pub entry: Option<usize>,
+    /// Source rung of the `CALL` network that entered this routine.
+    pub call_source: Option<usize>,
+    /// Source rung where the caller resumes when this routine returns.
+    pub return_source: Option<usize>,
+    /// Source rung where this frame is stopped (the CALL site for a waiting
+    /// caller, or the current network of the innermost frame).
+    pub source: Option<usize>,
+}
+
 #[derive(Default)]
 pub struct Program {
     pub networks: Vec<Network>,
     pub main_len: usize,
+    /// Named routines in this program, sorted by entry network index.
+    pub routines: Vec<Routine>,
 }
 
 fn shift_node_targets(node: &mut Node, threshold: usize, offset: usize) {
@@ -75,13 +123,22 @@ fn remap_node_targets(node: &mut Node, map: &mut dyn FnMut(usize) -> usize) {
 }
 
 impl Program {
-    /// Rewrites all jump/call targets in every network through `map`.
+    pub fn routine(&self, entry: usize) -> Option<&Routine> {
+        self.routines.iter().find(|routine| routine.entry == entry)
+    }
+
+    /// Rewrites all jump/call targets in every network through `map`, and
+    /// rebases routine entries with the same mapping.
     pub fn remap_targets(&mut self, mut map: impl FnMut(usize) -> usize) {
         for network in &mut self.networks {
             for node in &mut network.nodes {
                 remap_node_targets(node, &mut map);
             }
         }
+        for routine in &mut self.routines {
+            routine.entry = map(routine.entry);
+        }
+        self.routines.sort_by_key(|routine| routine.entry);
     }
 
     /// Appends `later`'s main networks to run right after this program's main
@@ -123,6 +180,16 @@ impl Program {
         networks.append(&mut self.networks);
         self.networks = networks;
         self.main_len = first_main.saturating_add(later.main_len);
+        for routine in &mut self.routines {
+            if routine.entry >= first_main {
+                routine.entry = routine.entry.saturating_add(later_total);
+            }
+        }
+        for mut routine in std::mem::take(&mut later.routines) {
+            routine.entry = routine.entry.saturating_add(first_main);
+            self.routines.push(routine);
+        }
+        self.routines.sort_by_key(|routine| routine.entry);
     }
 }
 
@@ -193,6 +260,16 @@ pub enum PhaseOutcome {
     Breakpoint(usize),
 }
 
+/// One entry of the active call stack. Only return PCs and the caller/entry
+/// networks are stored; routine names live once in [`Program::routines`], so a
+/// scan without calls never allocates and the hot path copies a small struct.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StackFrame {
+    pub(crate) entry: usize,
+    pub(crate) call_pc: usize,
+    pub(crate) return_pc: usize,
+}
+
 enum NetworkStep {
     Executed(usize),
     Breakpoint(usize),
@@ -216,7 +293,7 @@ pub struct Plc {
     suspended: bool,
     phase_active: bool,
     last_phase: Option<ScanPhase>,
-    stack: Vec<usize>,
+    stack: Vec<StackFrame>,
     cost: u64,
     generation: u64,
     pub metrics: ScanMetrics,
@@ -415,6 +492,92 @@ impl Plc {
             return None;
         }
         self.program.networks.get(self.pc).map(|n| n.source)
+    }
+
+    /// Active call frames of the paused scan, from the main program down to
+    /// the innermost routine. Returns an empty vector between scans (or when
+    /// the scan is neither suspended at a breakpoint nor stepping by phases),
+    /// so calling it has no per-scan allocation cost. Transparent compiler
+    /// shims (POU call wrappers) are merged into their visible caller.
+    pub fn call_stack(&self) -> Vec<CallFrame> {
+        if !self.suspended && !self.phase_active {
+            return Vec::new();
+        }
+        let source = |pc: usize| self.program.networks.get(pc).map(|n| n.source);
+        let routine_end = |entry: usize| {
+            self.program
+                .routines
+                .iter()
+                .map(|routine| routine.entry)
+                .filter(|&candidate| candidate > entry)
+                .min()
+                .unwrap_or(self.program.networks.len())
+        };
+        let visible_raw: Vec<Option<usize>> = std::iter::once(None)
+            .chain(self.stack.iter().enumerate().filter_map(|(index, frame)| {
+                let transparent = self
+                    .program
+                    .routine(frame.entry)
+                    .is_some_and(|routine| routine.transparent);
+                (!transparent).then_some(Some(index))
+            }))
+            .collect();
+
+        let frame_bounds = |raw: Option<usize>| match raw {
+            None => (0, self.program.main_len),
+            Some(index) => {
+                let entry = self.stack[index].entry;
+                (entry, routine_end(entry))
+            }
+        };
+        let mut frames = Vec::with_capacity(visible_raw.len());
+        for (visible, &raw) in visible_raw.iter().enumerate() {
+            let previous = if visible == 0 {
+                None
+            } else {
+                visible_raw[visible - 1]
+            };
+            let Some(&raw_index) = raw.as_ref() else {
+                frames.push(CallFrame {
+                    routine: None,
+                    entry: None,
+                    call_source: None,
+                    return_source: None,
+                    source: None,
+                });
+                continue;
+            };
+            let first_raw = previous.map_or(0, |index| index + 1);
+            let Some(frame) = self.stack.get(first_raw) else {
+                continue;
+            };
+            let routine = self.program.routine(self.stack[raw_index].entry);
+            let call_source = source(frame.call_pc);
+            let (caller_start, caller_end) = frame_bounds(previous);
+            let return_source = (frame.return_pc >= caller_start && frame.return_pc < caller_end)
+                .then(|| source(frame.return_pc))
+                .flatten();
+            frames.push(CallFrame {
+                routine: routine.map(|routine| routine.name.clone()),
+                entry: Some(self.stack[raw_index].entry),
+                call_source,
+                return_source,
+                source: None,
+            });
+        }
+
+        let top_raw = self.stack.len().checked_sub(1);
+        let last_visible_raw = visible_raw.last().copied().flatten();
+        for index in 0..frames.len() {
+            if index + 1 < frames.len() {
+                frames[index].source = frames[index + 1].call_source;
+            } else if top_raw == last_visible_raw {
+                let (start, end) = frame_bounds(last_visible_raw);
+                let in_bounds = self.pc >= start && self.pc < end;
+                frames[index].source = in_bounds.then(|| source(self.pc)).flatten();
+            }
+        }
+        frames
     }
     /// Last phase completed by [`Plc::step_phase`], or `None` after a normal
     /// scan, restart or mode change.
@@ -766,10 +929,17 @@ impl Plc {
                 if self.stack.len() >= 128 {
                     return Err(Error::Invalid("Pilha de chamadas excedida".into()));
                 }
-                self.stack.push(self.pc + 1);
+                self.stack.push(StackFrame {
+                    entry: target,
+                    call_pc: self.pc,
+                    return_pc: self.pc + 1,
+                });
                 target
             }
-            Flow::Return => self.stack.pop().unwrap_or(self.program.main_len),
+            Flow::Return => self
+                .stack
+                .pop()
+                .map_or(self.program.main_len, |frame| frame.return_pc),
         };
         Ok(NetworkStep::Executed(source))
     }

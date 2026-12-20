@@ -397,3 +397,25 @@ common_errors = [
   "Esperar que um alarme normalizado sem reconhecimento suma sozinho: ele fica pendente até alguém reconhecer.",
   "Usar uma tag que não é booleana ou tentar trocar a lista com o CLP em RUN: a validação recusa a tag e a troca exige STOP/offline.",
 ]
+
+[[cards]]
+id = "painel_pilha_chamadas"
+name = "Painel Pilha de chamadas"
+category = "Depurar"
+summary = "Mostra os quadros ativos da execução pausada, da Main até a rotina atual."
+description = "O painel Pilha de chamadas lista os quadros ativos do scan pausado num ponto de parada ou durante o avanço por fases. Cada linha traz o nome da rotina (Main, SUBROUTINE, instância de FB ou POU), a rede da chamada, a rede de retorno e a rede atual, com o quadro mais interno destacado. Clicar num quadro leva o Ladder à rede correspondente quando ela existe no diagrama principal; rotinas de POU ou Texto Estruturado sem rede no diagrama só exibem nome e origem. O painel nasce oculto e abre por Depurar > Pilha de chamadas, Exibir > Painéis ou Ctrl+K."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Pause num ponto de parada (F9) ou avance por fases e abra Depurar > Pilha de chamadas ou procure o painel em Ctrl+K." },
+]
+outputs = [
+  { name = "Resultado", kind = "Lista", description = "Os quadros ativos aparecem da Main ao quadro atual, com redes de chamada, retorno e atual; clicar num quadro salta para a rede no Ladder." },
+]
+parameters = [
+  { name = "Onde fica", kind = "Painel acoplável", description = "Grupo de depuração no painel inferior, menu Depurar > Pilha de chamadas, Exibir > Painéis e paleta Ctrl+K; nasce oculto." },
+  { name = "Sem parada", kind = "Estado", description = "Entre scans ou com o CLP parado sem pausa ativa o painel explica que não há chamada ativa." },
+]
+common_errors = [
+  "Procurar o painel aberto por padrão: como Diagnósticos, ele nasce oculto e abre por Depurar > Pilha de chamadas, Exibir > Painéis ou Ctrl+K.",
+  "Esperar quadros durante um scan concluído: a pilha mostra só o scan pausado por breakpoint ou por fases.",
+  "Achar que todo quadro salta no Ladder: rotinas de POU ou Texto Estruturado não têm rede no diagrama principal e só mostram nome e origem.",
+]

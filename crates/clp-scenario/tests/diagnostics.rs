@@ -182,6 +182,7 @@ fn install_fault_program(sim: &mut Simulation, message: &'static str) {
             visited: false,
         }],
         main_len: 1,
+        routines: Vec::new(),
     };
 }
 

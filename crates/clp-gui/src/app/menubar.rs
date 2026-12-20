@@ -709,6 +709,13 @@ impl Workbench {
         self.command(
             ui,
             true,
+            "Pilha de chamadas",
+            "",
+            CommandAction::Panel(Pane::CallStack),
+        );
+        self.command(
+            ui,
+            true,
             "Referência cruzada",
             "",
             CommandAction::Panel(Pane::Xref),

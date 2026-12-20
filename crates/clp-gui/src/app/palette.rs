@@ -567,6 +567,13 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
         ),
         item(
             "Visão",
+            "Painel: Pilha de chamadas",
+            "",
+            "pilha chamada chamadas call stack quadros rotinas sub-rotina retorno breakpoint fases main fb pou",
+            CommandAction::Panel(Pane::CallStack),
+        ),
+        item(
+            "Visão",
             "Restaurar layout padrão dos painéis",
             "",
             "layout paineis restaurar padrao resetar docas",

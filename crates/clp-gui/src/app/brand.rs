@@ -189,6 +189,10 @@ impl Brand {
                 Clic => "Diagnósticos",
                 _ => "Diagnostics",
             },
+            "Pilha de chamadas" => match self {
+                Clic => "Pilha de chamadas",
+                _ => "Call stack",
+            },
             "Paleta de instruções" => match self {
                 Clic => "Paleta de instruções",
                 _ => "Instructions",
