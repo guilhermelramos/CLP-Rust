@@ -12,6 +12,10 @@ pub(crate) const PROTOCOL_VERSION: u16 = 1;
 pub(crate) const DEFAULT_MAX_FRAME_DATA: usize = 1024;
 pub(crate) const DEFAULT_MAX_SESSIONS: usize = 32;
 pub(crate) const DEFAULT_MAX_CONNECTIONS: usize = 64;
+/// Token-bucket capacity and refill rate for TCP requests per connection.
+pub(crate) const DEFAULT_MAX_REQUESTS_PER_SECOND: u32 = 128;
+/// Token-bucket capacity and refill rate for UDP discovery per source IP.
+pub(crate) const DEFAULT_MAX_DISCOVERY_PER_SECOND: u32 = 32;
 
 pub(crate) const COMMAND_NOP: u16 = 0x0000;
 pub(crate) const COMMAND_LIST_SERVICES: u16 = 0x0004;
@@ -68,6 +72,8 @@ pub(crate) struct Limits {
     pub(crate) max_frame_data: usize,
     pub(crate) max_sessions: usize,
     pub(crate) max_connections: usize,
+    pub(crate) max_requests_per_second: u32,
+    pub(crate) max_discovery_per_second: u32,
 }
 
 impl Default for Limits {
@@ -76,6 +82,8 @@ impl Default for Limits {
             max_frame_data: DEFAULT_MAX_FRAME_DATA,
             max_sessions: DEFAULT_MAX_SESSIONS,
             max_connections: DEFAULT_MAX_CONNECTIONS,
+            max_requests_per_second: DEFAULT_MAX_REQUESTS_PER_SECOND,
+            max_discovery_per_second: DEFAULT_MAX_DISCOVERY_PER_SECOND,
         }
     }
 }
