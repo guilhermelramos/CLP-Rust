@@ -6,18 +6,23 @@ use super::{
         self, ANONYMOUS_IDENTITY_TOKEN, CHUNK_FINAL, Limits, MSG_CLO, MSG_HEL, MSG_MSG, MSG_OPN,
         NAMESPACE_INDEX, NodeId, Reader, SECURITY_POLICY_NONE, STATUS_BAD_ATTRIBUTE_ID_INVALID,
         STATUS_BAD_BROWSE_DIRECTION_INVALID, STATUS_BAD_CONTINUATION_POINT_INVALID,
-        STATUS_BAD_DATA_ENCODING_UNSUPPORTED, STATUS_BAD_DECODING_ERROR,
-        STATUS_BAD_IDENTITY_TOKEN_INVALID, STATUS_BAD_INDEX_RANGE_INVALID,
-        STATUS_BAD_INVALID_STATE, STATUS_BAD_NO_CONTINUATION_POINTS, STATUS_BAD_NODE_ID_UNKNOWN,
+        STATUS_BAD_DATA_ENCODING_UNSUPPORTED, STATUS_BAD_DEADBAND_FILTER_INVALID,
+        STATUS_BAD_DECODING_ERROR, STATUS_BAD_IDENTITY_TOKEN_INVALID,
+        STATUS_BAD_INDEX_RANGE_INVALID, STATUS_BAD_INVALID_STATE,
+        STATUS_BAD_MONITORED_ITEM_FILTER_INVALID, STATUS_BAD_MONITORED_ITEM_FILTER_UNSUPPORTED,
+        STATUS_BAD_MONITORED_ITEM_ID_INVALID, STATUS_BAD_MONITORING_MODE_INVALID,
+        STATUS_BAD_NO_CONTINUATION_POINTS, STATUS_BAD_NO_SUBSCRIPTION, STATUS_BAD_NODE_ID_UNKNOWN,
         STATUS_BAD_NOT_WRITABLE, STATUS_BAD_NOTHING_TO_DO, STATUS_BAD_OUT_OF_RANGE,
         STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED, STATUS_BAD_REQUEST_HEADER_INVALID,
         STATUS_BAD_RESPONSE_TOO_LARGE, STATUS_BAD_SECURITY_MODE_REJECTED,
         STATUS_BAD_SECURITY_POLICY_REJECTED, STATUS_BAD_SERVICE_UNSUPPORTED,
         STATUS_BAD_SESSION_ID_INVALID, STATUS_BAD_SESSION_NOT_ACTIVATED,
-        STATUS_BAD_TCP_ENDPOINT_URL_INVALID, STATUS_BAD_TCP_MESSAGE_TOO_LARGE,
-        STATUS_BAD_TCP_MESSAGE_TYPE_INVALID, STATUS_BAD_TCP_NOT_ENOUGH_RESOURCES,
-        STATUS_BAD_TCP_SECURE_CHANNEL_UNKNOWN, STATUS_BAD_TIMESTAMPS_TO_RETURN_INVALID,
-        STATUS_BAD_TOO_MANY_OPERATIONS, STATUS_BAD_TOO_MANY_SESSIONS, STATUS_BAD_TYPE_MISMATCH,
+        STATUS_BAD_SUBSCRIPTION_ID_INVALID, STATUS_BAD_TCP_ENDPOINT_URL_INVALID,
+        STATUS_BAD_TCP_MESSAGE_TOO_LARGE, STATUS_BAD_TCP_MESSAGE_TYPE_INVALID,
+        STATUS_BAD_TCP_NOT_ENOUGH_RESOURCES, STATUS_BAD_TCP_SECURE_CHANNEL_UNKNOWN,
+        STATUS_BAD_TIMESTAMPS_TO_RETURN_INVALID, STATUS_BAD_TOO_MANY_MONITORED_ITEMS,
+        STATUS_BAD_TOO_MANY_OPERATIONS, STATUS_BAD_TOO_MANY_PUBLISH_REQUESTS,
+        STATUS_BAD_TOO_MANY_SESSIONS, STATUS_BAD_TOO_MANY_SUBSCRIPTIONS, STATUS_BAD_TYPE_MISMATCH,
         STATUS_GOOD, TRANSPORT_PROFILE_URI, USER_TOKEN_POLICY_ID, WriteVariant, Writer,
         datetime_from_ms,
     },
@@ -216,11 +221,11 @@ impl Client {
         read_chunk(&mut self.stream).await
     }
 
-    async fn send_message(
+    async fn send_only(
         &mut self,
         service_id: u32,
         write_body: impl FnOnce(&mut Writer),
-    ) -> Result<Chunk> {
+    ) -> Result<()> {
         self.request_id = self.request_id.wrapping_add(1);
         self.sequence = self.sequence.wrapping_add(1);
         let mut writer = Writer::new();
@@ -230,7 +235,15 @@ impl Client {
         writer.u32(self.request_id);
         writer.node_id(&NodeId::numeric(0, service_id));
         write_body(&mut writer);
-        send_chunk(&mut self.stream, MSG_MSG, writer.as_slice()).await?;
+        send_chunk(&mut self.stream, MSG_MSG, writer.as_slice()).await
+    }
+
+    async fn send_message(
+        &mut self,
+        service_id: u32,
+        write_body: impl FnOnce(&mut Writer),
+    ) -> Result<Chunk> {
+        self.send_only(service_id, write_body).await?;
         read_chunk(&mut self.stream).await
     }
 
@@ -613,7 +626,7 @@ async fn get_endpoints(client: &mut Client, url: &str) -> Result<Vec<EndpointVie
     Ok(endpoints)
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum TestValue {
     Bool(bool),
     Int16(i16),
@@ -668,6 +681,7 @@ fn read_variant(reader: &mut Reader<'_>) -> Result<TestValue> {
     })
 }
 
+#[derive(Debug, Clone)]
 struct DataValueView {
     value: Option<TestValue>,
     status: u32,
@@ -3064,5 +3078,1050 @@ async fn session_tokens_belong_to_their_connection() -> Result<()> {
     let decoded = decode_msg(&chunk)?;
     assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
     assert_eq!(decoded.status, STATUS_BAD_SESSION_ID_INVALID);
+    Ok(())
+}
+
+#[derive(Debug)]
+struct SubscriptionReply {
+    id: u32,
+    revised_interval: f64,
+    revised_lifetime: u32,
+    revised_keep_alive: u32,
+}
+
+struct CreateSubscriptionParams {
+    interval: f64,
+    lifetime: u32,
+    keep_alive: u32,
+    max_notifications: u32,
+    enabled: bool,
+}
+
+fn write_create_subscription(
+    writer: &mut Writer,
+    token: &NodeId,
+    handle: u32,
+    params: &CreateSubscriptionParams,
+) {
+    request_header(writer, token, handle);
+    writer.f64(params.interval);
+    writer.u32(params.lifetime);
+    writer.u32(params.keep_alive);
+    writer.u32(params.max_notifications);
+    writer.bool(params.enabled);
+    writer.u8(0);
+}
+
+async fn create_subscription(
+    client: &mut Client,
+    token: &NodeId,
+    interval: f64,
+    lifetime: u32,
+    keep_alive: u32,
+    max_notifications: u32,
+    enabled: bool,
+) -> Result<SubscriptionReply> {
+    let chunk = client
+        .send_message(protocol::SERVICE_CREATE_SUBSCRIPTION_REQUEST, |writer| {
+            write_create_subscription(
+                writer,
+                token,
+                60,
+                &CreateSubscriptionParams {
+                    interval,
+                    lifetime,
+                    keep_alive,
+                    max_notifications,
+                    enabled,
+                },
+            );
+        })
+        .await?;
+    let mut decoded = decode_msg(&chunk)?;
+    if decoded.status != STATUS_GOOD {
+        bail!("CreateSubscription falhou: 0x{:08x}", decoded.status);
+    }
+    if decoded.service_id != protocol::SERVICE_CREATE_SUBSCRIPTION_RESPONSE {
+        bail!("resposta inesperada de CreateSubscription");
+    }
+    let reply = SubscriptionReply {
+        id: decoded.reader.u32()?,
+        revised_interval: decoded.reader.f64()?,
+        revised_lifetime: decoded.reader.u32()?,
+        revised_keep_alive: decoded.reader.u32()?,
+    };
+    decoded.reader.finish()?;
+    Ok(reply)
+}
+
+#[derive(Clone)]
+struct MonitoredRequest {
+    node: NodeId,
+    attribute: u32,
+    index_range: String,
+    encoding: String,
+    mode: u32,
+    client_handle: u32,
+    sampling_interval: f64,
+    filter: Option<(NodeId, Vec<u8>)>,
+    queue_size: u32,
+    discard_oldest: bool,
+}
+
+impl MonitoredRequest {
+    fn tag(name: &str, client_handle: u32) -> Self {
+        Self {
+            node: tag_node(name),
+            attribute: 13,
+            index_range: String::new(),
+            encoding: String::new(),
+            mode: 2,
+            client_handle,
+            sampling_interval: 0.0,
+            filter: None,
+            queue_size: 1,
+            discard_oldest: true,
+        }
+    }
+
+    fn filter(mut self, filter_type: NodeId, body: Vec<u8>) -> Self {
+        self.filter = Some((filter_type, body));
+        self
+    }
+
+    fn trigger(mut self, trigger: u32) -> Self {
+        let mut body = Writer::new();
+        body.u32(trigger);
+        body.u32(0);
+        body.f64(0.0);
+        self.filter = Some((
+            standard(protocol::DATA_CHANGE_FILTER_ENCODING_BINARY),
+            body.into_bytes(),
+        ));
+        self
+    }
+}
+
+fn write_monitored_request(writer: &mut Writer, request: &MonitoredRequest) {
+    writer.node_id(&request.node);
+    writer.u32(request.attribute);
+    writer.string(&request.index_range);
+    writer.qualified_name(0, &request.encoding);
+    writer.u32(request.mode);
+    writer.u32(request.client_handle);
+    writer.f64(request.sampling_interval);
+    match &request.filter {
+        Some((filter_type, body)) => {
+            writer.node_id(filter_type);
+            writer.u8(1);
+            writer.byte_string(body);
+        }
+        None => writer.null_extension_object(),
+    }
+    writer.u32(request.queue_size);
+    writer.bool(request.discard_oldest);
+}
+
+#[derive(Debug)]
+struct MonitoredItemReply {
+    status: u32,
+    id: u32,
+    sampling: f64,
+    queue_size: u32,
+}
+
+async fn create_monitored_items(
+    client: &mut Client,
+    token: &NodeId,
+    subscription_id: u32,
+    timestamps: u32,
+    requests: &[MonitoredRequest],
+) -> Result<Vec<MonitoredItemReply>> {
+    let chunk = client
+        .send_message(protocol::SERVICE_CREATE_MONITORED_ITEMS_REQUEST, |writer| {
+            request_header(writer, token, 61);
+            writer.u32(subscription_id);
+            writer.u32(timestamps);
+            writer.i32(i32::try_from(requests.len()).unwrap_or(i32::MAX));
+            for request in requests {
+                write_monitored_request(writer, request);
+            }
+        })
+        .await?;
+    let mut decoded = decode_msg(&chunk)?;
+    if decoded.status != STATUS_GOOD {
+        bail!("CreateMonitoredItems falhou: 0x{:08x}", decoded.status);
+    }
+    if decoded.service_id != protocol::SERVICE_CREATE_MONITORED_ITEMS_RESPONSE {
+        bail!("resposta inesperada de CreateMonitoredItems");
+    }
+    let count = decoded.reader.count()?;
+    let mut results = Vec::with_capacity(count);
+    for _ in 0..count {
+        let status = decoded.reader.u32()?;
+        let id = decoded.reader.u32()?;
+        let sampling = decoded.reader.f64()?;
+        let queue_size = decoded.reader.u32()?;
+        let (filter_type, filter_body) = decoded.reader.extension_object()?;
+        if !filter_type.is_null() || filter_body.is_some() {
+            bail!("filterResult inesperado");
+        }
+        results.push(MonitoredItemReply {
+            status,
+            id,
+            sampling,
+            queue_size,
+        });
+    }
+    let diagnostics = decoded.reader.count()?;
+    if diagnostics != 0 {
+        bail!("diagnósticos inesperados em CreateMonitoredItems");
+    }
+    decoded.reader.finish()?;
+    Ok(results)
+}
+
+async fn send_publish_pending(client: &mut Client, token: &NodeId, handle: u32) -> Result<()> {
+    client
+        .send_only(protocol::SERVICE_PUBLISH_REQUEST, |writer| {
+            request_header(writer, token, handle);
+            writer.i32(0);
+        })
+        .await
+}
+
+#[derive(Debug)]
+struct PublishReplyView {
+    request_handle: u32,
+    subscription_id: u32,
+    available_sequences: Vec<u32>,
+    more_notifications: bool,
+    sequence_number: u32,
+    publish_time: i64,
+    notifications: Vec<(u32, DataValueView)>,
+    results: Vec<u32>,
+}
+
+fn parse_publish_reply(chunk: &Chunk) -> Result<PublishReplyView> {
+    let mut decoded = decode_msg(chunk)?;
+    if decoded.status != STATUS_GOOD {
+        bail!("Publish falhou: 0x{:08x}", decoded.status);
+    }
+    if decoded.service_id != protocol::SERVICE_PUBLISH_RESPONSE {
+        bail!("resposta inesperada de Publish");
+    }
+    let request_handle = decoded.request_handle;
+    let subscription_id = decoded.reader.u32()?;
+    let available = decoded.reader.count()?;
+    let mut available_sequences = Vec::with_capacity(available);
+    for _ in 0..available {
+        available_sequences.push(decoded.reader.u32()?);
+    }
+    let more_notifications = decoded.reader.bool()?;
+    let sequence_number = decoded.reader.u32()?;
+    let publish_time = decoded.reader.i64()?;
+    let notification_data = decoded.reader.count()?;
+    let mut notifications = Vec::new();
+    for _ in 0..notification_data {
+        let type_id = decoded.reader.node_id()?;
+        let encoding = decoded.reader.u8()?;
+        if type_id != NodeId::numeric(0, protocol::DATA_CHANGE_NOTIFICATION_ENCODING_BINARY)
+            || encoding != 1
+        {
+            bail!("notificationData inesperado: {type_id:?}/{encoding}");
+        }
+        let body = decoded
+            .reader
+            .byte_string_opt()?
+            .ok_or_else(|| anyhow!("corpo ausente na notificação"))?;
+        let mut body = Reader::new(body);
+        let count = body.count()?;
+        for _ in 0..count {
+            let client_handle = body.u32()?;
+            let value = read_data_value(&mut body)?;
+            notifications.push((client_handle, value));
+        }
+        let diagnostics = body.count()?;
+        if diagnostics != 0 {
+            bail!("diagnósticos inesperados na notificação");
+        }
+        body.finish()?;
+    }
+    let result_count = decoded.reader.count()?;
+    let mut results = Vec::with_capacity(result_count);
+    for _ in 0..result_count {
+        results.push(decoded.reader.u32()?);
+    }
+    let diagnostics = decoded.reader.count()?;
+    if diagnostics != 0 {
+        bail!("diagnósticos inesperados em Publish");
+    }
+    decoded.reader.finish()?;
+    Ok(PublishReplyView {
+        request_handle,
+        subscription_id,
+        available_sequences,
+        more_notifications,
+        sequence_number,
+        publish_time,
+        notifications,
+        results,
+    })
+}
+
+fn device_now(device: &Device) -> Result<u64> {
+    let sim = device
+        .sim
+        .lock()
+        .map_err(|_| anyhow!("simulação indisponível"))?;
+    Ok(sim.now_ms)
+}
+
+fn tick_until(device: &Device, target_ms: u64) -> Result<()> {
+    for _ in 0..10_000 {
+        if device_now(device)? >= target_ms {
+            return Ok(());
+        }
+        device.tick(&mut VecDeque::new())?;
+    }
+    bail!("tempo virtual não avançou até {target_ms} ms");
+}
+
+#[tokio::test]
+async fn subscriptions_report_data_changes_and_keep_alives() -> Result<()> {
+    let project = test_project()?;
+    let (address, device) = start_server(&project, false, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+
+    let subscription = create_subscription(&mut client, &token, 1.0, 0, 2, 0, true).await?;
+    assert_eq!(subscription.id, 1);
+    assert_eq!(subscription.revised_interval, 50.0);
+    assert_eq!(subscription.revised_keep_alive, 2);
+    assert_eq!(subscription.revised_lifetime, 6);
+
+    let created = create_monitored_items(
+        &mut client,
+        &token,
+        subscription.id,
+        0,
+        &[
+            MonitoredRequest::tag("FLAG", 11),
+            MonitoredRequest::tag("COUNT", 12),
+        ],
+    )
+    .await?;
+    assert_eq!(created.len(), 2);
+    assert_eq!(created[0].id, 1);
+    assert_eq!(created[1].id, 2);
+    for result in &created {
+        assert_eq!(result.status, STATUS_GOOD);
+        assert_eq!(result.sampling, 50.0);
+        assert_eq!(result.queue_size, 1);
+    }
+
+    send_publish_pending(&mut client, &token, 100).await?;
+    // A pending Publish does not block another request on the same connection.
+    let values = read_attributes(&mut client, &token, 3, &[(tag_node("FLAG"), 13)]).await?;
+    assert_eq!(values[0].status, STATUS_GOOD);
+    assert_eq!(values[0].value, Some(TestValue::Bool(false)));
+
+    tick_until(&device, 50)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 100);
+    assert_eq!(reply.subscription_id, subscription.id);
+    assert_eq!(reply.sequence_number, 1);
+    assert_eq!(reply.publish_time, datetime_from_ms(50));
+    assert!(!reply.more_notifications);
+    assert!(reply.available_sequences.is_empty());
+    assert_eq!(reply.results, vec![STATUS_GOOD]);
+    assert_eq!(reply.notifications.len(), 2);
+    let flag = reply
+        .notifications
+        .iter()
+        .find(|(handle, _)| *handle == 11)
+        .ok_or_else(|| anyhow!("FLAG ausente na notificação"))?
+        .1
+        .clone();
+    assert_eq!(flag.value, Some(TestValue::Bool(false)));
+    assert_eq!(flag.status, STATUS_GOOD);
+    assert_eq!(flag.source_timestamp, Some(datetime_from_ms(0)));
+    let count = reply
+        .notifications
+        .iter()
+        .find(|(handle, _)| *handle == 12)
+        .ok_or_else(|| anyhow!("COUNT ausente na notificação"))?
+        .1
+        .clone();
+    assert_eq!(count.value, Some(TestValue::Int16(0)));
+    assert_eq!(count.status, STATUS_GOOD);
+
+    set_memory(&device, "FLAG", Value::Bool(true))?;
+    set_memory(&device, "COUNT", Value::Int(7))?;
+    send_publish_pending(&mut client, &token, 101).await?;
+    tick_until(&device, 100)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 101);
+    assert_eq!(reply.sequence_number, 2);
+    assert_eq!(reply.publish_time, datetime_from_ms(100));
+    assert_eq!(reply.results, vec![STATUS_GOOD]);
+    assert_eq!(reply.notifications.len(), 2);
+    let flag = reply
+        .notifications
+        .iter()
+        .find(|(handle, _)| *handle == 11)
+        .ok_or_else(|| anyhow!("FLAG ausente na segunda notificação"))?
+        .1
+        .clone();
+    assert_eq!(flag.value, Some(TestValue::Bool(true)));
+    assert_eq!(flag.source_timestamp, Some(datetime_from_ms(100)));
+    let count = reply
+        .notifications
+        .iter()
+        .find(|(handle, _)| *handle == 12)
+        .ok_or_else(|| anyhow!("COUNT ausente na segunda notificação"))?
+        .1
+        .clone();
+    assert_eq!(count.value, Some(TestValue::Int16(7)));
+
+    // No changes for maxKeepAliveCount cycles produce a keep-alive with the
+    // next sequence number and empty notification data.
+    send_publish_pending(&mut client, &token, 102).await?;
+    tick_until(&device, 200)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 102);
+    assert_eq!(reply.subscription_id, subscription.id);
+    assert_eq!(reply.sequence_number, 3);
+    assert_eq!(reply.publish_time, datetime_from_ms(200));
+    assert!(reply.notifications.is_empty());
+    assert!(reply.results.is_empty());
+    assert!(reply.available_sequences.is_empty());
+    Ok(())
+}
+
+fn parse_status_array(chunk: &Chunk, service_id: u32) -> Result<Vec<u32>> {
+    let mut decoded = decode_msg(chunk)?;
+    if decoded.status != STATUS_GOOD {
+        bail!("serviço de assinatura falhou: 0x{:08x}", decoded.status);
+    }
+    if decoded.service_id != service_id {
+        bail!("resposta inesperada de assinatura: {}", decoded.service_id);
+    }
+    let count = decoded.reader.count()?;
+    let mut results = Vec::with_capacity(count);
+    for _ in 0..count {
+        results.push(decoded.reader.u32()?);
+    }
+    let diagnostics = decoded.reader.count()?;
+    if diagnostics != 0 {
+        bail!("diagnósticos inesperados na assinatura");
+    }
+    decoded.reader.finish()?;
+    Ok(results)
+}
+
+#[tokio::test]
+async fn pending_publish_does_not_block_scan_or_other_clients() -> Result<()> {
+    let project = test_project()?;
+    let (address, device) = start_server(&project, false, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+    let subscription = create_subscription(&mut client, &token, 50.0, 0, 10, 0, true).await?;
+    let created = create_monitored_items(
+        &mut client,
+        &token,
+        subscription.id,
+        0,
+        &[MonitoredRequest::tag("FLAG", 1)],
+    )
+    .await?;
+    assert_eq!(created[0].status, STATUS_GOOD);
+
+    send_publish_pending(&mut client, &token, 200).await?;
+    let values = read_attributes(&mut client, &token, 3, &[(tag_node("FLAG"), 13)]).await?;
+    assert_eq!(values[0].value, Some(TestValue::Bool(false)));
+
+    let (mut other, other_token) = open_session(address).await?;
+    let other_values =
+        read_attributes(&mut other, &other_token, 3, &[(tag_node("COUNT"), 13)]).await?;
+    assert_eq!(other_values[0].value, Some(TestValue::Int16(0)));
+
+    let ticker = {
+        let device = Arc::clone(&device);
+        tokio::spawn(async move {
+            while device_now(&device)? < 50 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                device.tick(&mut VecDeque::new())?;
+            }
+            device_now(&device)
+        })
+    };
+    let chunk = timeout(Duration::from_secs(2), read_chunk(&mut client.stream)).await??;
+    let reply = parse_publish_reply(&chunk)?;
+    assert_eq!(reply.request_handle, 200);
+    assert_eq!(reply.subscription_id, subscription.id);
+    assert_eq!(reply.notifications.len(), 1);
+    assert_eq!(reply.notifications[0].1.value, Some(TestValue::Bool(false)));
+    let now = ticker.await??;
+    assert!(now >= 50, "o relógio virtual parou em {now} ms");
+
+    let values = read_attributes(&mut client, &token, 3, &[(tag_node("FLAG"), 13)]).await?;
+    assert_eq!(values[0].status, STATUS_GOOD);
+    Ok(())
+}
+
+#[tokio::test]
+async fn subscription_requests_validate_errors_and_limits() -> Result<()> {
+    let project = test_project()?;
+    let (address, _device) = start_server(&project, false, Limits::default()).await?;
+    let mut client = Client::connect_ready(address).await?;
+    let session = create_session(&mut client, address).await?;
+    let token = session.token;
+
+    // Subscription services require an activated session.
+    let chunk = client
+        .send_message(protocol::SERVICE_CREATE_SUBSCRIPTION_REQUEST, |writer| {
+            write_create_subscription(
+                writer,
+                &token,
+                70,
+                &CreateSubscriptionParams {
+                    interval: 50.0,
+                    lifetime: 3,
+                    keep_alive: 2,
+                    max_notifications: 0,
+                    enabled: true,
+                },
+            );
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SESSION_NOT_ACTIVATED);
+    activate_session(&mut client, &token).await?;
+
+    // Publish without any subscription fails at service level.
+    let chunk = client
+        .send_message(protocol::SERVICE_PUBLISH_REQUEST, |writer| {
+            request_header(writer, &token, 71);
+            writer.i32(0);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_NO_SUBSCRIPTION);
+
+    // Publishing interval, lifetime and keep-alive counts are revised.
+    let first = create_subscription(&mut client, &token, -5.0, 0, 50, 0, true).await?;
+    assert_eq!(first.revised_interval, 50.0);
+    assert_eq!(first.revised_keep_alive, 50);
+    assert_eq!(first.revised_lifetime, 150);
+    let second = create_subscription(&mut client, &token, f64::NAN, 1, 0, 0, true).await?;
+    assert_eq!(second.revised_interval, 50.0);
+    assert_eq!(second.revised_keep_alive, 1);
+    assert_eq!(second.revised_lifetime, 3);
+    let third = create_subscription(&mut client, &token, 999_999.0, 500, 101, 0, true).await?;
+    assert_eq!(third.revised_interval, 60_000.0);
+    assert_eq!(third.revised_keep_alive, 100);
+    assert_eq!(third.revised_lifetime, 500);
+    let fourth = create_subscription(&mut client, &token, 100.0, 20, 5, 0, true).await?;
+    assert_eq!(fourth.revised_interval, 100.0);
+    assert_eq!(fourth.revised_keep_alive, 5);
+    assert_eq!(fourth.revised_lifetime, 20);
+
+    let chunk = client
+        .send_message(protocol::SERVICE_CREATE_SUBSCRIPTION_REQUEST, |writer| {
+            write_create_subscription(
+                writer,
+                &token,
+                72,
+                &CreateSubscriptionParams {
+                    interval: 50.0,
+                    lifetime: 3,
+                    keep_alive: 2,
+                    max_notifications: 0,
+                    enabled: true,
+                },
+            );
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_TOO_MANY_SUBSCRIPTIONS);
+
+    let chunk = client
+        .send_message(protocol::SERVICE_DELETE_SUBSCRIPTIONS_REQUEST, |writer| {
+            request_header(writer, &token, 73);
+            writer.i32(2);
+            writer.u32(second.id);
+            writer.u32(999);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_DELETE_SUBSCRIPTIONS_RESPONSE)?,
+        vec![STATUS_GOOD, STATUS_BAD_SUBSCRIPTION_ID_INVALID]
+    );
+
+    // Deleting freed a slot and deleting all subscriptions clears the session.
+    let fifth = create_subscription(&mut client, &token, 50.0, 10, 2, 0, true).await?;
+    assert_eq!(fifth.id, 5);
+    let chunk = client
+        .send_message(protocol::SERVICE_SET_PUBLISHING_MODE_REQUEST, |writer| {
+            request_header(writer, &token, 74);
+            writer.bool(false);
+            writer.i32(2);
+            writer.u32(first.id);
+            writer.u32(999);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_SET_PUBLISHING_MODE_RESPONSE)?,
+        vec![STATUS_GOOD, STATUS_BAD_SUBSCRIPTION_ID_INVALID]
+    );
+    let chunk = client
+        .send_message(protocol::SERVICE_SET_PUBLISHING_MODE_REQUEST, |writer| {
+            request_header(writer, &token, 75);
+            writer.bool(true);
+            writer.i32(1);
+            writer.u32(first.id);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_SET_PUBLISHING_MODE_RESPONSE)?,
+        vec![STATUS_GOOD]
+    );
+
+    // CreateMonitoredItems errors are per item and leave valid siblings alive.
+    let chunk = client
+        .send_message(protocol::SERVICE_CREATE_MONITORED_ITEMS_REQUEST, |writer| {
+            request_header(writer, &token, 76);
+            writer.u32(first.id);
+            writer.u32(0);
+            writer.i32(0);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_NOTHING_TO_DO);
+
+    let chunk = client
+        .send_message(protocol::SERVICE_CREATE_MONITORED_ITEMS_REQUEST, |writer| {
+            request_header(writer, &token, 77);
+            writer.u32(999);
+            writer.u32(0);
+            writer.i32(1);
+            write_monitored_request(writer, &MonitoredRequest::tag("FLAG", 1));
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SUBSCRIPTION_ID_INVALID);
+
+    let chunk = client
+        .send_message(protocol::SERVICE_CREATE_MONITORED_ITEMS_REQUEST, |writer| {
+            request_header(writer, &token, 78);
+            writer.u32(first.id);
+            writer.u32(4);
+            writer.i32(1);
+            write_monitored_request(writer, &MonitoredRequest::tag("FLAG", 1));
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_TIMESTAMPS_TO_RETURN_INVALID);
+
+    let unknown = MonitoredRequest {
+        node: tag_node("NOPE"),
+        ..MonitoredRequest::tag("FLAG", 2)
+    };
+    let objects = MonitoredRequest {
+        node: map::OBJECTS_FOLDER.clone(),
+        ..MonitoredRequest::tag("FLAG", 3)
+    };
+    let wrong_attribute = MonitoredRequest {
+        attribute: 14,
+        ..MonitoredRequest::tag("FLAG", 4)
+    };
+    let index_range = MonitoredRequest {
+        index_range: "0:1".into(),
+        ..MonitoredRequest::tag("FLAG", 5)
+    };
+    let encoding = MonitoredRequest {
+        encoding: "Default Binary".into(),
+        ..MonitoredRequest::tag("FLAG", 6)
+    };
+    let wrong_mode = MonitoredRequest {
+        mode: 3,
+        ..MonitoredRequest::tag("FLAG", 7)
+    };
+    let unsupported_filter = MonitoredRequest::tag("FLAG", 8).filter(standard(999), Vec::new());
+    let bad_trigger = MonitoredRequest::tag("FLAG", 9).trigger(3);
+    let mut deadband_body = Writer::new();
+    deadband_body.u32(1);
+    deadband_body.u32(1);
+    deadband_body.f64(0.0);
+    let deadband = MonitoredRequest::tag("FLAG", 10).filter(
+        standard(protocol::DATA_CHANGE_FILTER_ENCODING_BINARY),
+        deadband_body.into_bytes(),
+    );
+    let malformed = MonitoredRequest::tag("FLAG", 11).filter(
+        standard(protocol::DATA_CHANGE_FILTER_ENCODING_BINARY),
+        vec![1, 0],
+    );
+    let timestamp_trigger = MonitoredRequest::tag("FLAG", 12).trigger(2);
+    let sampling = MonitoredRequest {
+        mode: 1,
+        queue_size: 5,
+        discard_oldest: false,
+        ..MonitoredRequest::tag("FLAG", 13)
+    };
+    let disabled = MonitoredRequest {
+        mode: 0,
+        ..MonitoredRequest::tag("FLAG", 14)
+    };
+    let status_trigger = MonitoredRequest::tag("FLAG", 15).trigger(0);
+    let requests = [
+        MonitoredRequest::tag("FLAG", 1),
+        unknown,
+        objects,
+        wrong_attribute,
+        index_range,
+        encoding,
+        wrong_mode,
+        unsupported_filter,
+        bad_trigger,
+        deadband,
+        malformed,
+        timestamp_trigger,
+        sampling,
+        disabled,
+        status_trigger,
+    ];
+    let results = create_monitored_items(&mut client, &token, first.id, 0, &requests).await?;
+    let statuses: Vec<_> = results.iter().map(|result| result.status).collect();
+    assert_eq!(
+        statuses,
+        vec![
+            STATUS_GOOD,
+            STATUS_BAD_NODE_ID_UNKNOWN,
+            STATUS_BAD_ATTRIBUTE_ID_INVALID,
+            STATUS_BAD_ATTRIBUTE_ID_INVALID,
+            STATUS_BAD_INDEX_RANGE_INVALID,
+            STATUS_BAD_DATA_ENCODING_UNSUPPORTED,
+            STATUS_BAD_MONITORING_MODE_INVALID,
+            STATUS_BAD_MONITORED_ITEM_FILTER_UNSUPPORTED,
+            STATUS_BAD_MONITORED_ITEM_FILTER_INVALID,
+            STATUS_BAD_DEADBAND_FILTER_INVALID,
+            STATUS_BAD_MONITORED_ITEM_FILTER_INVALID,
+            STATUS_GOOD,
+            STATUS_GOOD,
+            STATUS_GOOD,
+            STATUS_GOOD,
+        ]
+    );
+    assert_eq!(
+        results
+            .iter()
+            .filter(|r| r.status == STATUS_GOOD)
+            .map(|r| r.id)
+            .collect::<Vec<_>>(),
+        vec![1, 2, 3, 4, 5]
+    );
+    assert!(
+        results
+            .iter()
+            .filter(|r| r.status == STATUS_GOOD)
+            .all(|r| r.queue_size == 1)
+    );
+
+    let chunk = client
+        .send_message(protocol::SERVICE_DELETE_MONITORED_ITEMS_REQUEST, |writer| {
+            request_header(writer, &token, 79);
+            writer.u32(999);
+            writer.i32(1);
+            writer.u32(1);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SUBSCRIPTION_ID_INVALID);
+    let chunk = client
+        .send_message(protocol::SERVICE_DELETE_MONITORED_ITEMS_REQUEST, |writer| {
+            request_header(writer, &token, 80);
+            writer.u32(first.id);
+            writer.i32(2);
+            writer.u32(1);
+            writer.u32(999);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_DELETE_MONITORED_ITEMS_RESPONSE)?,
+        vec![STATUS_GOOD, STATUS_BAD_MONITORED_ITEM_ID_INVALID]
+    );
+
+    // Closing the session drops its subscriptions; a new session starts clean.
+    close_session(&mut client, &token).await?;
+    let renewed = create_session(&mut client, address).await?;
+    activate_session(&mut client, &renewed.token).await?;
+    let chunk = client
+        .send_message(protocol::SERVICE_DELETE_SUBSCRIPTIONS_REQUEST, |writer| {
+            request_header(writer, &renewed.token, 81);
+            writer.i32(1);
+            writer.u32(first.id);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_DELETE_SUBSCRIPTIONS_RESPONSE)?,
+        vec![STATUS_BAD_SUBSCRIPTION_ID_INVALID]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn subscription_monitored_item_and_publish_queues_are_bounded() -> Result<()> {
+    let project = test_project()?;
+    let (address, _device) = start_server(&project, false, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+    let subscription = create_subscription(&mut client, &token, 50.0, 0, 10, 0, true).await?;
+    let requests: Vec<_> = (0..257)
+        .map(|index| MonitoredRequest::tag("FLAG", 1000 + index))
+        .collect();
+    let results =
+        create_monitored_items(&mut client, &token, subscription.id, 0, &requests).await?;
+    assert_eq!(results.len(), 257);
+    assert!(results[..256].iter().all(|r| r.status == STATUS_GOOD));
+    assert_eq!(results[255].id, 256);
+    assert_eq!(results[256].status, STATUS_BAD_TOO_MANY_MONITORED_ITEMS);
+    assert_eq!(results[256].id, 0);
+    let refused = create_monitored_items(
+        &mut client,
+        &token,
+        subscription.id,
+        0,
+        &[MonitoredRequest::tag("FLAG", 1)],
+    )
+    .await?;
+    assert_eq!(refused[0].status, STATUS_BAD_TOO_MANY_MONITORED_ITEMS);
+
+    let chunk = client
+        .send_message(protocol::SERVICE_DELETE_MONITORED_ITEMS_REQUEST, |writer| {
+            request_header(writer, &token, 90);
+            writer.u32(subscription.id);
+            writer.i32(1);
+            writer.u32(1);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_DELETE_MONITORED_ITEMS_RESPONSE)?,
+        vec![STATUS_GOOD]
+    );
+    let created = create_monitored_items(
+        &mut client,
+        &token,
+        subscription.id,
+        0,
+        &[MonitoredRequest::tag("FLAG", 1)],
+    )
+    .await?;
+    assert_eq!(created[0].status, STATUS_GOOD);
+    assert_eq!(created[0].id, 257);
+
+    // A session can hold at most eight queued Publish requests.
+    let second = create_subscription(&mut client, &token, 50.0, 0, 50, 0, true).await?;
+    for handle in 0..8 {
+        send_publish_pending(&mut client, &token, 120 + handle).await?;
+    }
+    let chunk = client
+        .send_message(protocol::SERVICE_PUBLISH_REQUEST, |writer| {
+            request_header(writer, &token, 128);
+            writer.i32(0);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_TOO_MANY_PUBLISH_REQUESTS);
+    assert_eq!(decoded.request_handle, 128);
+    assert_ne!(second.id, subscription.id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn set_publishing_mode_and_sampling_mode_gate_data_changes() -> Result<()> {
+    let project = test_project()?;
+    let (address, device) = start_server(&project, false, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+    let subscription = create_subscription(&mut client, &token, 50.0, 0, 2, 0, true).await?;
+    let created = create_monitored_items(
+        &mut client,
+        &token,
+        subscription.id,
+        0,
+        &[
+            MonitoredRequest::tag("FLAG", 1),
+            MonitoredRequest {
+                mode: 1,
+                ..MonitoredRequest::tag("COUNT", 2)
+            },
+        ],
+    )
+    .await?;
+    assert_eq!(created[0].status, STATUS_GOOD);
+    assert_eq!(created[1].status, STATUS_GOOD);
+
+    send_publish_pending(&mut client, &token, 300).await?;
+    tick_until(&device, 50)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.sequence_number, 1);
+    assert_eq!(reply.notifications.len(), 1);
+    assert_eq!(reply.notifications[0].0, 1);
+
+    let chunk = client
+        .send_message(protocol::SERVICE_SET_PUBLISHING_MODE_REQUEST, |writer| {
+            request_header(writer, &token, 301);
+            writer.bool(false);
+            writer.i32(1);
+            writer.u32(subscription.id);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_SET_PUBLISHING_MODE_RESPONSE)?,
+        vec![STATUS_GOOD]
+    );
+
+    set_memory(&device, "FLAG", Value::Bool(true))?;
+    send_publish_pending(&mut client, &token, 302).await?;
+    tick_until(&device, 150)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 302);
+    assert_eq!(reply.sequence_number, 2);
+    assert!(reply.notifications.is_empty());
+    assert!(reply.results.is_empty());
+
+    let chunk = client
+        .send_message(protocol::SERVICE_SET_PUBLISHING_MODE_REQUEST, |writer| {
+            request_header(writer, &token, 303);
+            writer.bool(true);
+            writer.i32(1);
+            writer.u32(subscription.id);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_SET_PUBLISHING_MODE_RESPONSE)?,
+        vec![STATUS_GOOD]
+    );
+    send_publish_pending(&mut client, &token, 304).await?;
+    tick_until(&device, 250)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 304);
+    assert_eq!(reply.sequence_number, 2);
+    assert_eq!(reply.notifications.len(), 1);
+    assert_eq!(reply.notifications[0].0, 1);
+    assert_eq!(reply.notifications[0].1.value, Some(TestValue::Bool(true)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn max_notifications_per_publish_splits_messages() -> Result<()> {
+    let project = test_project()?;
+    let (address, device) = start_server(&project, false, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+    let subscription = create_subscription(&mut client, &token, 50.0, 0, 10, 1, true).await?;
+    let created = create_monitored_items(
+        &mut client,
+        &token,
+        subscription.id,
+        0,
+        &[
+            MonitoredRequest::tag("FLAG", 11),
+            MonitoredRequest::tag("COUNT", 12),
+        ],
+    )
+    .await?;
+    assert!(created.iter().all(|r| r.status == STATUS_GOOD));
+
+    send_publish_pending(&mut client, &token, 500).await?;
+    tick_until(&device, 50)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 500);
+    assert_eq!(reply.sequence_number, 1);
+    assert_eq!(reply.notifications.len(), 1);
+    assert_eq!(reply.notifications[0].0, 11);
+    assert_eq!(reply.results, vec![STATUS_GOOD]);
+    assert!(reply.more_notifications);
+
+    send_publish_pending(&mut client, &token, 501).await?;
+    tick_until(&device, 100)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 501);
+    assert_eq!(reply.sequence_number, 2);
+    assert_eq!(reply.notifications.len(), 1);
+    assert_eq!(reply.notifications[0].0, 12);
+    assert_eq!(reply.results, vec![STATUS_GOOD]);
+    assert!(!reply.more_notifications);
+    Ok(())
+}
+
+#[tokio::test]
+async fn set_publishing_mode_disable_keeps_unsent_initial_change_and_sequence() -> Result<()> {
+    let project = test_project()?;
+    let (address, device) = start_server(&project, false, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+    let subscription = create_subscription(&mut client, &token, 50.0, 0, 2, 0, true).await?;
+    let created = create_monitored_items(
+        &mut client,
+        &token,
+        subscription.id,
+        0,
+        &[MonitoredRequest::tag("FLAG", 11)],
+    )
+    .await?;
+    assert_eq!(created[0].status, STATUS_GOOD);
+
+    // Let the server build the initial DataChange without any Publish pending.
+    tick_until(&device, 50)?;
+    let _ = read_attributes(&mut client, &token, 3, &[(tag_node("FLAG"), 13)]).await?;
+
+    // Disabling drops the unsent message, resamples the item and does not
+    // consume sequence number 1.
+    let chunk = client
+        .send_message(protocol::SERVICE_SET_PUBLISHING_MODE_REQUEST, |writer| {
+            request_header(writer, &token, 900);
+            writer.bool(false);
+            writer.i32(1);
+            writer.u32(subscription.id);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_SET_PUBLISHING_MODE_RESPONSE)?,
+        vec![STATUS_GOOD]
+    );
+    send_publish_pending(&mut client, &token, 901).await?;
+    tick_until(&device, 150)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 901);
+    assert_eq!(reply.sequence_number, 1);
+    assert!(reply.notifications.is_empty());
+    assert!(reply.results.is_empty());
+
+    // Re-enabling reports the resampled value as the first DataChange (seq 1).
+    let chunk = client
+        .send_message(protocol::SERVICE_SET_PUBLISHING_MODE_REQUEST, |writer| {
+            request_header(writer, &token, 902);
+            writer.bool(true);
+            writer.i32(1);
+            writer.u32(subscription.id);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_SET_PUBLISHING_MODE_RESPONSE)?,
+        vec![STATUS_GOOD]
+    );
+    send_publish_pending(&mut client, &token, 903).await?;
+    tick_until(&device, 250)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 903);
+    assert_eq!(reply.sequence_number, 1);
+    assert_eq!(reply.results, vec![STATUS_GOOD]);
+    assert_eq!(reply.notifications.len(), 1);
+    assert_eq!(reply.notifications[0].0, 11);
+    assert_eq!(reply.notifications[0].1.value, Some(TestValue::Bool(false)));
     Ok(())
 }
