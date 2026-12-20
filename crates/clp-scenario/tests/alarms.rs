@@ -738,6 +738,58 @@ fn scenario_runner_accepts_ack_ack_all_and_alarm_assertions() -> Result<()> {
 }
 
 #[test]
+fn ack_all_rejects_non_empty_target() -> Result<()> {
+    let project = motor(vec![alarm(
+        "Sobrecarga",
+        "Motor em sobrecarga",
+        AlarmPriority::High,
+        "FALHA_A",
+    )])?;
+    for target in ["Sobrecarga", "   "] {
+        let event = Event {
+            at_ms: 10,
+            action: Action::AckAll,
+            target: target.into(),
+            value: None,
+            fault: None,
+        };
+        let error = event
+            .validate(100)
+            .err()
+            .ok_or("ack_all with target accepted")?;
+        assert!(error.to_string().contains("não aceita target"), "{error}");
+        let mut sim = Simulation::new(&project)?;
+        let error = sim
+            .validate_event(&event)
+            .err()
+            .ok_or("validate_event accepted ack_all with target")?;
+        assert!(error.to_string().contains("não aceita target"), "{error}");
+        assert!(sim.event(&event).is_err());
+    }
+
+    let mut scenario = project.scenarios[0].clone();
+    scenario.events = vec![Event {
+        at_ms: 10,
+        action: Action::AckAll,
+        target: String::new(),
+        value: None,
+        fault: None,
+    }];
+    let valid = scenario.to_toml()?;
+    assert!(!valid.contains("target ="), "{valid}");
+    assert!(Scenario::parse(&valid).is_ok());
+    let invalid = valid.replace(
+        "action = \"ack_all\"",
+        "action = \"ack_all\"\ntarget = \"Sobrecarga\"",
+    );
+    let error = Scenario::parse(&invalid)
+        .err()
+        .ok_or("TOML ack_all with target accepted")?;
+    assert!(error.to_string().contains("não aceita target"), "{error}");
+    Ok(())
+}
+
+#[test]
 fn alarm_assertions_require_existing_alarms_and_valid_fields() -> Result<()> {
     let mut project = motor(vec![alarm(
         "Porta aberta",

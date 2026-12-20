@@ -1098,10 +1098,9 @@ impl Workbench {
                 clp_scenario::Action::Ack => format!("alarme '{}' reconhecido", event.target),
                 clp_scenario::Action::AckAll => "todos os alarmes reconhecidos".to_owned(),
             };
-            let text = if event.action == clp_scenario::Action::AckAll {
-                label
-            } else {
-                format!("{} · {}", event.target, label)
+            let text = match event.action {
+                clp_scenario::Action::Ack | clp_scenario::Action::AckAll => label,
+                _ => format!("{} · {}", event.target, label),
             };
             self.log(text, false);
         }
