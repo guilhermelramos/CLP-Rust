@@ -3,6 +3,26 @@ use super::*;
 use crate::st_editor::{
     StDiagnostic, StEditor, StMonitor, StMonitorLine, StMonitorToken, StSeverity,
 };
+use clp_scenario::{PouBody, PouOrigin};
+
+/// Which ST source buffer the editor tab shows: the Main ST source
+/// (`Project.st`, shown as `Main`/`Main_ST` in the POU tree) or a user POU's
+/// Structured Text body (`PouBody::St`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum StTarget {
+    #[default]
+    Main,
+    Pou(String),
+}
+
+impl StTarget {
+    fn origin(&self) -> PouOrigin {
+        match self {
+            Self::Main => PouOrigin::Main,
+            Self::Pou(name) => PouOrigin::Pou(name.clone()),
+        }
+    }
+}
 
 #[derive(Clone)]
 struct StMonitorRef {
@@ -97,29 +117,19 @@ fn compare_values(left: EvalValue, right: EvalValue, operator: &str) -> Option<b
 }
 
 impl Workbench {
-    /// Compiles the current ST source with the same reservations the simulation
-    /// will use, so preview diagnostics match what RUN accepts.
-    pub(super) fn st_compile(&self) -> Result<clp_st::Compiled, Vec<clp_st::Diagnostic>> {
-        let project = &self.editor.project;
-        let mut reserved = BTreeSet::new();
-        if let Ok(ladder) = clp_ladder::compile_with_udts(
-            &project.program,
-            &project.profile,
-            &project.tags,
-            &project.udts,
-        ) {
-            reserved.clone_from(&ladder.addresses);
-            for (address, _) in ladder.internal_instances.iter() {
-                reserved.insert(address);
-            }
+    fn st_target_source(project: &Project, target: &StTarget) -> Option<String> {
+        match target {
+            StTarget::Main => Some(project.st.clone().unwrap_or_default()),
+            StTarget::Pou(name) => project.pous.iter().find_map(|pou| {
+                if pou.name != *name {
+                    return None;
+                }
+                match &pou.body {
+                    PouBody::St(source) => Some(source.clone()),
+                    PouBody::Ladder(_) => None,
+                }
+            }),
         }
-        clp_st::compile_with_reservations(
-            project.st.as_deref().unwrap_or(""),
-            &project.profile,
-            &project.tags,
-            &project.udts,
-            &reserved,
-        )
     }
 
     fn st_source_key(&self) -> (u64, u64) {
@@ -129,53 +139,116 @@ impl Workbench {
         )
     }
 
-    /// Reloads the ST editor buffer from `project.st` after undo/redo restored a
-    /// different project, so diagnostics and the tab never show a stale draft.
+    /// Reloads the active ST buffer (Main or the selected POU body) from the
+    /// project after undo/redo, open or target change, so the tab never shows
+    /// a stale draft. Falls back to Main when the target POU no longer exists
+    /// or its body is not ST.
     pub(super) fn sync_st_from_project(&mut self) {
-        self.st_source = self.editor.project.st.clone().unwrap_or_default();
+        if let Some(source) = Self::st_target_source(&self.editor.project, &self.st_target) {
+            self.st_source = source;
+        } else {
+            self.st_target = StTarget::Main;
+            self.st_source = self.editor.project.st.clone().unwrap_or_default();
+        }
+        self.st_monitor_cache = None;
         self.refresh_st_diagnostics();
     }
 
+    /// Recomputes POU, interface and ST diagnostics with their origins and
+    /// keeps only the active buffer's entries for the inline editor and tab
+    /// list. The same project compile feeds the global diagnostics panel.
     pub(super) fn refresh_st_diagnostics(&mut self) {
-        self.st_diagnostics = match self.st_compile() {
-            Ok(compiled) => compiled
-                .warnings
-                .iter()
-                .map(|diagnostic| {
-                    StDiagnostic::warning(diagnostic.line, diagnostic.col, diagnostic.msg.clone())
-                })
-                .collect(),
-            Err(errors) => errors
-                .iter()
-                .map(|error| StDiagnostic::error(error.line, error.col, error.msg.clone()))
-                .collect(),
-        };
+        let origin = self.st_target.origin();
+        self.st_diagnostics = self
+            .editor
+            .project
+            .diagnose_pous_and_st()
+            .into_iter()
+            .filter(|diagnostic| diagnostic.origin == origin)
+            .map(|diagnostic| match diagnostic.severity {
+                clp_ladder::Severity::Error => {
+                    StDiagnostic::error(diagnostic.line, diagnostic.col, diagnostic.msg)
+                }
+                clp_ladder::Severity::Warning => {
+                    StDiagnostic::warning(diagnostic.line, diagnostic.col, diagnostic.msg)
+                }
+            })
+            .collect();
         self.st_diag_key = Some(self.st_source_key());
     }
 
-    /// Applies an edited ST source to the project (one undo step) and refreshes
-    /// compiler diagnostics and simulation staleness.
+    /// Applies the edited ST buffer to the project (one undo step) and refreshes
+    /// diagnostics and simulation staleness. Writes `Project.st` for Main or
+    /// the selected POU's `PouBody::St` body.
     pub(super) fn apply_st_edit(&mut self) {
         let source = self.st_source.clone();
-        self.editor.change(|project, _| {
-            project.st = if source.trim().is_empty() {
-                None
-            } else {
-                Some(source)
-            };
+        let target = self.st_target.clone();
+        self.editor.change(move |project, _| match target {
+            StTarget::Main => {
+                project.st = if source.trim().is_empty() {
+                    None
+                } else {
+                    Some(source)
+                };
+            }
+            StTarget::Pou(name) => {
+                if let Some(pou) = project.pous.iter_mut().find(|pou| pou.name == name)
+                    && matches!(pou.body, PouBody::St(_))
+                {
+                    pou.body = PouBody::St(source);
+                }
+            }
         });
         self.refresh_st_diagnostics();
         self.refresh_diagnostics_now();
         self.edited();
     }
 
+    fn select_st_target(&mut self, target: StTarget) -> bool {
+        if !self.commit_text() {
+            return false;
+        }
+        self.st_target = target;
+        self.page = Page::St;
+        self.st_diag_key = None;
+        self.sync_st_from_project();
+        true
+    }
+
+    /// Opens the Main ST source (`Project.st`) in the Structured Text tab.
+    pub(super) fn open_st_main(&mut self) {
+        if self.select_st_target(StTarget::Main) {
+            self.refresh_diagnostics_now();
+        }
+    }
+
+    /// Opens a user POU's Structured Text body in the Structured Text tab.
+    /// Returns false when the POU does not exist or its body is Ladder.
+    pub(super) fn open_st_pou(&mut self, name: &str) -> bool {
+        let has_st_body = self
+            .editor
+            .project
+            .pous
+            .iter()
+            .any(|pou| pou.name == name && matches!(pou.body, PouBody::St(_)));
+        if !has_st_body || !self.select_st_target(StTarget::Pou(name.to_owned())) {
+            return false;
+        }
+        self.refresh_diagnostics_now();
+        true
+    }
+
     /// Switches the central editor tab, committing a pending Ladder text draft.
+    /// Entering the ST tab from another page always shows the Main ST source;
+    /// POU bodies are opened explicitly with [`Self::open_st_pou`].
     pub(super) fn switch_page(&mut self, page: Page) -> bool {
         if self.page == page || !self.commit_text() {
             return false;
         }
         self.page = page;
         if page == Page::St {
+            self.st_target = StTarget::Main;
+            self.st_diag_key = None;
             self.sync_st_from_project();
             self.refresh_diagnostics_now();
         } else {
@@ -716,6 +789,11 @@ impl Workbench {
     }
 
     fn st_monitor_view(&mut self) -> Option<StMonitor> {
+        // Live monitoring resolves names against the Main ST bindings; POU
+        // bodies keep diagnostics only for now.
+        if self.st_target != StTarget::Main {
+            return None;
+        }
         if self.sim.plc.mode() != Mode::Run || self.compiled != Some(self.editor.revision) {
             return None;
         }
@@ -736,6 +814,8 @@ impl Workbench {
             self.refresh_st_diagnostics();
         }
         let p = palette(ui);
+        let target = self.st_target.clone();
+        let mut back_to_main = false;
         let errors = self
             .st_diagnostics
             .iter()
@@ -756,17 +836,37 @@ impl Workbench {
                         ("Compila ao editar · sem erros".to_owned(), p.live)
                     };
                     ui.label(label(text, 13.0, color));
-                    ui.label(
-                        RichText::new(
-                            "O programa roda no mesmo scan do Ladder (Ladder e depois ST).",
-                        )
-                        .size(12.0)
-                        .color(p.sub),
-                    );
+                    match &target {
+                        StTarget::Main => {
+                            ui.label(
+                                RichText::new(
+                                    "O programa roda no mesmo scan do Ladder (Ladder e depois ST).",
+                                )
+                                .size(12.0)
+                                .color(p.sub),
+                            );
+                        }
+                        StTarget::Pou(name) => {
+                            ui.label(
+                                RichText::new(format!(
+                                    "POU {name} · corpo em Texto Estruturado"
+                                ))
+                                .size(12.0)
+                                .color(p.amber),
+                            );
+                            if ui
+                                .small_button("Voltar ao Main ST")
+                                .on_hover_text("Abrir o fonte ST do programa principal")
+                                .clicked()
+                            {
+                                back_to_main = true;
+                            }
+                        }
+                    }
                     let running = self.sim.plc.mode() == Mode::Run
                         && self.compiled == Some(self.editor.revision);
                     let toggle = ui
-                        .add_enabled_ui(running, |ui| {
+                        .add_enabled_ui(running && target == StTarget::Main, |ui| {
                             ui.selectable_label(self.st_show_values, "Valores")
                                 .on_hover_text(
                                     "Mostrar o valor efetivo ao lado de cada atribuição e condição em RUN",
@@ -778,6 +878,10 @@ impl Workbench {
                     }
                 });
             });
+        if back_to_main {
+            self.open_st_main();
+            return;
+        }
         if !self.st_diagnostics.is_empty() {
             Frame::NONE
                 .fill(p.pale)
@@ -1212,6 +1316,152 @@ mod tests {
                     || notice.contains("Texto Estruturado")
                     || notice.contains("Linha 1"))
         );
+        Ok(())
+    }
+
+    fn project_with_st_pou() -> Result<Project, Box<dyn Error>> {
+        let mut project = Project::free("POU na GUI", "siemens")?;
+        project.program = Diagram::default();
+        project.st = Some("VAR Inst : Latch; END_VAR\nInst(In := I0.0, Out => Q0.0);".into());
+        let interface = clp_scenario::PouInterface {
+            inputs: vec![clp_scenario::PouVar::new("In", clp_scenario::PouType::Bool)],
+            outputs: vec![clp_scenario::PouVar::new(
+                "Out",
+                clp_scenario::PouType::Bool,
+            )],
+            locals: vec![
+                clp_scenario::PouVar::new("Count", clp_scenario::PouType::Int).with_initial("1"),
+            ],
+            ..clp_scenario::PouInterface::default()
+        };
+        project.pous = vec![clp_scenario::Pou::function_block(
+            "Latch",
+            interface,
+            PouBody::St("Out := In OR (Count > 0);".into()),
+        )];
+        Ok(project)
+    }
+
+    #[test]
+    fn st_tab_compiles_user_pous_and_edits_pou_body_with_origin_diagnostics() -> TestResult {
+        let project = project_with_st_pou()?;
+        let mut app = Workbench::new(project)?;
+        let ctx = Context::default();
+        Workbench::configure(&ctx);
+        for _ in 0..2 {
+            render(&mut app, &ctx);
+        }
+        assert!(app.switch_page(Page::St));
+        assert!(
+            app.st_diagnostics.is_empty(),
+            "Main ST calls a user FB through the POU host: {:?}",
+            app.st_diagnostics
+        );
+        assert!(app.program_compiles());
+        let shapes = render(&mut app, &ctx);
+        assert!(has_text(&shapes, "sem erros"));
+
+        // Opening the user POU switches the ST tab to its ST body.
+        assert!(app.open_st_pou("Latch"));
+        assert_eq!(app.st_target, StTarget::Pou("Latch".into()));
+        assert_eq!(app.st_source, "Out := In OR (Count > 0);");
+        assert!(app.st_diagnostics.is_empty());
+        let shapes = render(&mut app, &ctx);
+        assert!(has_text(&shapes, "POU Latch · corpo em Texto Estruturado"));
+        assert!(has_text(&shapes, "Voltar ao Main ST"));
+
+        // Editing writes project.pous[0].body, keeps Main ST intact, and
+        // reports line/column in the active buffer and diagnostics panel.
+        app.st_source = "Out := ;".into();
+        app.apply_st_edit();
+        assert_eq!(
+            app.editor.project.pous[0].body,
+            PouBody::St("Out := ;".into())
+        );
+        assert_eq!(
+            app.editor.project.st.as_deref(),
+            Some("VAR Inst : Latch; END_VAR\nInst(In := I0.0, Out => Q0.0);")
+        );
+        assert_eq!(app.st_diagnostics.len(), 1);
+        assert_eq!(app.st_diagnostics[0].line, 1);
+        assert!(app.st_diagnostics[0].column > 1);
+        assert_eq!(app.diagnostic_counts().0, 1);
+        assert!(app.diagnostics.has_st_issue_from("Latch", 1));
+        let shapes = render(&mut app, &ctx);
+        assert!(has_text(&shapes, "Linha 1, coluna"));
+        assert!(has_text(&shapes, "erro(s) de compilação"));
+        // Online edit: an invalid POU draft never stops the running PLC.
+        assert_eq!(app.sim.plc.mode(), Mode::Run);
+        assert!(app.playing);
+        assert_ne!(app.compiled, Some(app.editor.revision));
+        assert_eq!(app.edit_rejected, Some(app.editor.revision));
+
+        // Fixing the body clears diagnostics and hot-swaps the project online.
+        app.st_source = "Out := In;".into();
+        app.apply_st_edit();
+        assert!(app.st_diagnostics.is_empty());
+        assert_eq!(app.compiled, Some(app.editor.revision));
+        assert_eq!(app.sim.plc.mode(), Mode::Run);
+        assert!(
+            app.logs
+                .iter()
+                .any(|entry| entry.text.contains("Programa atualizado em RUN"))
+        );
+
+        // Back to Main ST and invalid POU targets.
+        app.open_st_main();
+        assert_eq!(app.st_target, StTarget::Main);
+        assert_eq!(
+            app.st_source,
+            app.editor.project.st.clone().unwrap_or_default()
+        );
+        assert!(!app.open_st_pou("Missing"));
+        assert!(!app.open_st_pou("Inst"));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_pou_project_opens_for_fixing_and_lists_interface_errors() -> TestResult {
+        let mut project = project_with_st_pou()?;
+        project.pous[0]
+            .interface
+            .inputs
+            .push(clp_scenario::PouVar::new("In", clp_scenario::PouType::Bool));
+        project.pous[0]
+            .interface
+            .locals
+            .push(clp_scenario::PouVar::new("Bad", clp_scenario::PouType::Int).with_initial("abc"));
+        let mut app = Workbench::new(project)?;
+        let ctx = Context::default();
+        Workbench::configure(&ctx);
+        for _ in 0..2 {
+            render(&mut app, &ctx);
+        }
+        // The draft simulation degrades to no POUs so the editor still opens
+        // in PROGRAM with the interface errors visible.
+        assert_eq!(app.sim.plc.mode(), Mode::Program);
+        assert!(
+            app.last_notice.as_deref().is_some_and(|notice| {
+                notice.contains("duplicada") || notice.contains("Valor inicial")
+            }),
+            "{:?}",
+            app.last_notice
+        );
+        assert!(app.switch_page(Page::St));
+        assert!(app.st_diagnostics.is_empty(), "Main buffer has no errors");
+        let (errors, _) = app.diagnostic_counts();
+        assert!(errors >= 2, "expected interface errors, got {errors}");
+
+        // Opening the POU shows both field issues in the active buffer list.
+        assert!(app.open_st_pou("Latch"));
+        assert_eq!(app.st_diagnostics.len(), 2, "{:?}", app.st_diagnostics);
+        assert!(app.st_diagnostics.iter().all(|d| d.line == 1));
+        let shapes = render(&mut app, &ctx);
+        assert!(has_text(&shapes, "erro(s) de compilação"));
+        assert!(has_text(&shapes, "Variável duplicada"));
+        assert!(has_text(&shapes, "Valor inicial"));
+        // The editable project keeps the original interface, not the degraded draft.
+        assert_eq!(app.editor.project.pous[0].interface.inputs.len(), 2);
         Ok(())
     }
 }

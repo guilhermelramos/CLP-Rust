@@ -2120,3 +2120,64 @@ fn pou_tree_lists_programs_blocks_functions_and_interfaces() -> TestResult {
     assert!(matches!(app.page, Page::St));
     Ok(())
 }
+
+#[test]
+fn pou_tree_opens_st_pou_body_and_returns_to_main_st() -> TestResult {
+    use super::super::st::StTarget;
+    use clp_scenario::{Pou, PouBody, PouInterface, PouType, PouVar};
+    let mut project = clp_scenario::Project::free("POUs ST", "siemens")?;
+    project.program = "NO(I0.0) COIL(Q0.0)".parse()?;
+    project.st = Some("Q0.1 := I0.1;".into());
+    let interface = PouInterface {
+        inputs: vec![PouVar::new("In", PouType::Bool)],
+        outputs: vec![PouVar::new("Out", PouType::Bool)],
+        ..PouInterface::default()
+    };
+    project.pous = vec![Pou::function_block(
+        "Latch",
+        interface,
+        PouBody::St("Out := In;".into()),
+    )];
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.reveal(Pane::Pous);
+    let size = vec2(1400.0, 1600.0);
+    let mut shapes = Vec::new();
+    for _ in 0..4 {
+        shapes = frame_shapes_sized(&mut app, &ctx, vec![], size);
+    }
+    assert_eq!(text_rects(&shapes, "Abrir no editor").len(), 3);
+    let mut buttons = text_rects(&shapes, "Abrir no editor");
+    buttons.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    // Main Ladder, Main_ST, then the Latch ST POU.
+    let latch = *buttons.last().ok_or("missing POU editor button")?;
+    shapes = click_at_sized(&mut app, &ctx, latch.center(), size);
+    assert!(matches!(app.page, Page::St));
+    assert_eq!(app.st_target, StTarget::Pou("Latch".into()));
+    assert_eq!(app.st_source, "Out := In;");
+    let texts = shapes_texts(&shapes);
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("POU Latch · corpo em Texto Estruturado")),
+        "{texts:?}"
+    );
+    assert!(texts.iter().any(|text| text == "Voltar ao Main ST"));
+
+    // Main_ST resets the target to Main even while a POU body is open.
+    let mut buttons = text_rects(&shapes, "Abrir no editor");
+    buttons.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    let main_st = *buttons.get(1).ok_or("missing Main_ST editor button")?;
+    shapes = click_at_sized(&mut app, &ctx, main_st.center(), size);
+    assert!(matches!(app.page, Page::St));
+    assert_eq!(app.st_target, StTarget::Main);
+    assert_eq!(app.st_source, "Q0.1 := I0.1;");
+    let texts = shapes_texts(&shapes);
+    assert!(
+        texts.iter().any(|text| text.contains("sem erros")),
+        "Main ST should open clean: {texts:?}"
+    );
+    assert!(!texts.iter().any(|text| text.contains("POU Latch · corpo")));
+    Ok(())
+}

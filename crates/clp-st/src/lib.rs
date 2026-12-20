@@ -8,9 +8,13 @@
 //!
 //! # Language subset
 //!
-//! - Declarations in `VAR`, `VAR_INPUT` and `VAR_OUTPUT` blocks with `BOOL`,
-//!   `INT`, `DINT`, `REAL`, `TIME` scalars and `TON`, `TOF`, `TP`, `CTU`,
-//!   `CTD`, `R_TRIG`, `F_TRIG` instances. `AT <endereço>` is optional:
+//! - Declarations in `VAR`, `VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT` and
+//!   `VAR_TEMP` blocks with `BOOL`, `INT`, `DINT`, `REAL`, `TIME` scalars and
+//!   `TON`, `TOF`, `TP`, `CTU`, `CTD`, `R_TRIG`, `F_TRIG` instances. A
+//!   declaration may list several names (`A, B : INT;`) and accepts an
+//!   optional constant initial value after `:=` (`Count : INT := 5;`,
+//!   `Start : BOOL := TRUE;`, `Delay : TIME := T#250ms;`); `AT <endereço>` is
+//!   optional and applies to a single name:
 //!   without it, the project `tags` map binds the name to an address; without
 //!   a matching tag the compiler allocates the first free address in the
 //!   bank for the type/direction, deterministically in declaration order.
@@ -127,6 +131,10 @@ pub struct Compiled {
     /// direct addresses and temporaries; useful for monitoring and to avoid
     /// collisions with another program sharing the same PLC memory.
     pub addresses: std::collections::BTreeSet<Address>,
+    /// Initial values declared with `:=` in the Main source, keyed by bound
+    /// address. The scenario simulator applies them on startup and warm starts;
+    /// POU body interfaces carry their initials in their DB/prologue instead.
+    pub initials: BTreeMap<Address, clp_core::Value>,
     /// Non-blocking warnings (same diagnostic shape as errors).
     pub warnings: Vec<Diagnostic>,
     ir: String,
@@ -191,9 +199,11 @@ fn parse_source(src: &str) -> Result<ast::Ast, Vec<Diagnostic>> {
 /// through `host`.
 ///
 /// Declarations accept `VAR`, `VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT` and
-/// `VAR_TEMP`; a local declared with a user FB type (`Inst : MyFB;`) is
-/// registered through [`PouCallHost::declare_fb_instance`]. Calls to user FB
-/// instances and user functions are lowered through the host into the same IR.
+/// `VAR_TEMP`, comma-separated names and constant initial values (`:=`, also
+/// exposed in [`Compiled::initials`]); a local declared with a user FB type
+/// (`Inst : MyFB;`) is registered through [`PouCallHost::declare_fb_instance`].
+/// Calls to user FB instances and user functions are lowered through the host
+/// into the same IR.
 pub fn compile_with_host(
     src: &str,
     profile: &Profile,
@@ -211,6 +221,8 @@ pub fn compile_with_host(
 /// The body contains statements only; interface variables come from
 /// `interface` and their PLC addresses and FB instance DBs come from
 /// `bindings`. Calls to user FBs and FCs are lowered through `host`.
+/// Interface-level problems (duplicate names and invalid or unsupported
+/// initial values) are diagnosed before looking up `bindings`.
 #[allow(clippy::too_many_arguments)]
 pub fn compile_pou_body_with_host(
     source: &str,

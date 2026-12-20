@@ -6,7 +6,7 @@
 //! blocks are called with an instance data block (DB); functions have no
 //! persistent instance and receive per-call scratch cells.
 use crate::compile::{identifier, literal};
-use crate::{Diagram, Error};
+use crate::{Diagram, Error, Severity};
 use clp_core::{Address, DataType, Operand, Value};
 use clp_profiles::{Profile, Syntax};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -79,6 +79,61 @@ impl fmt::Display for PouSection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// Which editable source buffer a POU diagnostic belongs to: the Main source
+/// (`Project.st`) or a named user POU body.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PouOrigin {
+    Main,
+    Pou(String),
+}
+
+impl fmt::Display for PouOrigin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Main => f.write_str("Main"),
+            Self::Pou(name) => f.write_str(name),
+        }
+    }
+}
+
+/// Editor-facing diagnostic with 1-based line and character column, optional
+/// end position and the buffer it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PouDiagnostic {
+    pub severity: Severity,
+    pub origin: PouOrigin,
+    pub line: u32,
+    pub col: u32,
+    pub end_line: Option<u32>,
+    pub end_col: Option<u32>,
+    pub msg: String,
+}
+
+impl PouDiagnostic {
+    /// Builds an error at `line:col` (1-based) in `origin`.
+    pub fn error(origin: PouOrigin, line: u32, col: u32, msg: impl Into<String>) -> Self {
+        Self {
+            severity: Severity::Error,
+            origin,
+            line,
+            col,
+            end_line: None,
+            end_col: None,
+            msg: msg.into(),
+        }
+    }
+}
+
+/// Validation issue for one interface variable, addressed by section and field
+/// name so a field-level editor can mark the exact entry without source text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterfaceDiagnostic {
+    pub severity: Severity,
+    pub section: PouSection,
+    pub var: String,
+    pub msg: String,
 }
 
 /// Type of an interface variable. Scalar types map to PLC data types; built-in
@@ -384,6 +439,67 @@ impl PouInterface {
         }
         Ok(())
     }
+
+    /// Collects every problem in this interface (invalid or duplicate names,
+    /// misplaced non-scalar pins or named FB instances and invalid or
+    /// unsupported initial values) as field-level diagnostics, without
+    /// compiling any body. Order follows the sections in [`Self::iter`].
+    /// Named FB types are checked against the project POUs by
+    /// [`diagnose_pous`].
+    pub fn diagnose(&self, kind: PouKind, profile: &Profile) -> Vec<InterfaceDiagnostic> {
+        let mut out = Vec::new();
+        let mut names: BTreeMap<&str, PouSection> = BTreeMap::new();
+        for (section, var) in self.iter() {
+            let mut push = |msg: String| {
+                out.push(InterfaceDiagnostic {
+                    severity: Severity::Error,
+                    section,
+                    var: var.name.clone(),
+                    msg,
+                });
+            };
+            if let Err(msg) = validate_var_name(&var.name, profile) {
+                push(msg);
+            }
+            if let Some(first) = names.insert(var.name.as_str(), section) {
+                push(format!(
+                    "Variável duplicada na interface: '{}' (já declarada em {})",
+                    var.name, first
+                ));
+            }
+            match &var.ty {
+                ty if ty.is_scalar() => {}
+                ty if ty.is_named() => {
+                    if kind != PouKind::FunctionBlock || section != PouSection::Local {
+                        push(format!(
+                            "Instância '{}' de tipo {} só pode ser declarada em VAR de um FB",
+                            var.name, ty
+                        ));
+                    }
+                }
+                ty => {
+                    if kind == PouKind::Function
+                        && section != PouSection::Local
+                        && section != PouSection::Temp
+                    {
+                        push(format!(
+                            "Pino '{}' de função precisa ser escalar, não {}",
+                            var.name, ty
+                        ));
+                    } else if section != PouSection::Local && section != PouSection::Temp {
+                        push(format!(
+                            "Pino '{}' precisa ser escalar, não {}",
+                            var.name, ty
+                        ));
+                    }
+                }
+            }
+            if let Err(error) = var.initial_value() {
+                push(format!("{} em {}: {error}", section, var.name));
+            }
+        }
+        out
+    }
 }
 
 fn validate_var_name(name: &str, profile: &Profile) -> Result<(), String> {
@@ -535,6 +651,70 @@ impl Pou {
         }
         self.interface.validate(self.kind, profile)
     }
+
+    /// Collects every problem in this POU without compiling its body: name,
+    /// kind (`PROGRAM` is rejected in `pous`), duplicate name, interface
+    /// fields and named FB types. `all` is the POU list it belongs to
+    /// (`project.pous`, including `self` when saved, or the project list for a
+    /// new candidate); each diagnostic has origin `Pou(name)`, line/column 1:1.
+    pub fn diagnose(&self, all: &[Pou], profile: &Profile) -> Vec<PouDiagnostic> {
+        let origin = PouOrigin::Pou(self.name.clone());
+        let mut out = Vec::new();
+        let mut push = |msg: String| {
+            out.push(PouDiagnostic::error(origin.clone(), 1, 1, msg));
+        };
+        if !identifier(&self.name) {
+            push(format!("Nome de POU inválido: '{}'", self.name));
+        } else if literal(&self.name).is_some()
+            || profile.address(&self.name).is_ok()
+            || profile.timer_bit(&self.name).is_some()
+            || PouType::reserved_word(&self.name)
+            || profile
+                .instructions
+                .iter()
+                .any(|op| op.eq_ignore_ascii_case(&self.name))
+        {
+            push(format!("Nome de POU reservado: '{}'", self.name));
+        }
+        if self.kind == PouKind::Program {
+            if self.name != "Main" {
+                push(format!(
+                    "O POU de programa deve se chamar Main, não '{}'",
+                    self.name
+                ));
+            }
+            push(format!(
+                "POU '{}' é um PROGRAM; o Main fica em program/st, não em pous",
+                self.name
+            ));
+        }
+        let duplicate = all
+            .iter()
+            .any(|other| !std::ptr::eq(other, self) && other.name == self.name);
+        if duplicate {
+            push(format!("POU duplicado: '{}'", self.name));
+        }
+        for issue in self.interface.diagnose(self.kind, profile) {
+            push(issue.msg);
+        }
+        for (_, var) in self.interface.iter() {
+            if let PouType::Named(type_name) = &var.ty {
+                let target = all.iter().find(|other| other.name == *type_name);
+                match target.map(|pou| pou.kind) {
+                    Some(PouKind::FunctionBlock) => {}
+                    Some(_) => push(format!(
+                        "'{type_name}' não é um bloco de função (FB) para a instância '{}' de '{}'",
+                        var.name, self.name
+                    )),
+                    None => push(format!(
+                        "POU '{}' declara '{}' com tipo de FB desconhecido '{}'",
+                        self.name, var.name, type_name
+                    )),
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Validates `Project.pous`: unique names, valid schemas and only function
@@ -577,6 +757,19 @@ pub fn validate_pous(pous: &[Pou], profile: &Profile) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// Collects every problem in a project POU list (`Project.pous`) without
+/// compiling any body, each tagged with origin `Pou(name)`. Unlike
+/// [`validate_pous`], it reports all POUs, duplicate names, invalid or
+/// duplicate interface fields, incompatible initial values and unknown or
+/// non-FB types instead of stopping at the first error.
+pub fn diagnose_pous(pous: &[Pou], profile: &Profile) -> Vec<PouDiagnostic> {
+    let mut out = Vec::new();
+    for pou in pous {
+        out.extend(pou.diagnose(pous, profile));
+    }
+    out
 }
 
 /// A variable bound to a concrete hidden PLC address for one POU instance.

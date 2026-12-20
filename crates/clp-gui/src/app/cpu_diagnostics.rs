@@ -456,6 +456,46 @@ mod tests {
     }
 
     #[test]
+    fn cpu_origin_st_jump_returns_from_pou_body_to_main_st() -> TestResult {
+        use super::super::st::StTarget;
+        use clp_scenario::{Pou, PouBody, PouInterface, PouType, PouVar};
+
+        let mut project = Project::free("Diagnóstico CPU POU", "siemens")?;
+        project.program = Diagram::default();
+        project.st = Some("VAR Inst : Latch; END_VAR\nInst(In := I0.0, Out => Q0.0);".into());
+        let interface = PouInterface {
+            inputs: vec![PouVar::new("In", PouType::Bool)],
+            outputs: vec![PouVar::new("Out", PouType::Bool)],
+            ..PouInterface::default()
+        };
+        project.pous = vec![Pou::function_block(
+            "Latch",
+            interface,
+            PouBody::St("Out := In;".into()),
+        )];
+        let mut app = Workbench::new(project)?;
+        let ctx = Context::default();
+        Workbench::configure(&ctx);
+        assert!(app.open_st_pou("Latch"));
+        assert_eq!(app.st_target, StTarget::Pou("Latch".into()));
+
+        assert!(app.jump_to_cpu_origin(&DiagnosticOrigin::line(2)));
+        assert!(matches!(app.page, Page::St));
+        assert_eq!(app.st_target, StTarget::Main);
+        assert_eq!(app.st_jump_line, Some(2));
+        render_shapes(&mut app, &ctx, vec![]);
+        assert_eq!(
+            app.st_jump_line, None,
+            "the Main ST editor consumes the jump"
+        );
+        assert_eq!(
+            app.st_source,
+            app.editor.project.st.clone().unwrap_or_default()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn empty_diagnostics_panel_explains_the_ring() -> TestResult {
         let mut app = Workbench::new(project(None)?)?;
         let ctx = Context::default();

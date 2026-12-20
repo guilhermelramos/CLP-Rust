@@ -33,6 +33,9 @@ pub struct Simulation {
     pub instance_dbs: InstanceDbs,
     /// Address bound to each Structured Text declaration, when the project has ST.
     pub st_bindings: BTreeMap<String, Address>,
+    /// Initial values (`:=`) declared in the Main ST source; applied on startup,
+    /// cold/warm starts and STOP→RUN like tag and DB field initials.
+    st_initials: BTreeMap<Address, Value>,
     pub used: BTreeSet<Address>,
     pub warnings: Vec<String>,
     pub now_ms: u64,
@@ -125,6 +128,7 @@ struct CompiledPrograms {
     instance_dbs: InstanceDbs,
     addresses: BTreeSet<Address>,
     st_bindings: BTreeMap<String, Address>,
+    st_initials: BTreeMap<Address, Value>,
     warnings: Vec<String>,
 }
 
@@ -152,6 +156,7 @@ fn compile_programs(project: &Project, profile: &Profile) -> Result<CompiledProg
     let mut warnings = ladder.warnings;
     let internal_instances = ladder.internal_instances;
     let mut st_bindings = BTreeMap::new();
+    let mut st_initials = BTreeMap::new();
     if let Some(source) = project
         .st
         .as_deref()
@@ -176,6 +181,7 @@ fn compile_programs(project: &Project, profile: &Profile) -> Result<CompiledProg
         addresses.extend(st_addresses);
         warnings.extend(st_warnings.iter().map(ToString::to_string));
         st_bindings = compiled_st.bindings;
+        st_initials = compiled_st.initials;
     }
     Ok(CompiledPrograms {
         program,
@@ -184,6 +190,7 @@ fn compile_programs(project: &Project, profile: &Profile) -> Result<CompiledProg
         instance_dbs: InstanceDbs::default(),
         addresses,
         st_bindings,
+        st_initials,
         warnings,
     })
 }
@@ -191,6 +198,7 @@ fn compile_programs(project: &Project, profile: &Profile) -> Result<CompiledProg
 fn compile_pou_programs(project: &Project, profile: &Profile) -> Result<CompiledPrograms> {
     let mut compiler = PouCompiler::new(profile, &project.tags, &project.udts, &project.pous)?;
     compiler.compile_main_ladder(&project.program)?;
+    let mut st_initials = BTreeMap::new();
     if let Some(source) = project
         .st
         .as_deref()
@@ -206,6 +214,7 @@ fn compile_pou_programs(project: &Project, profile: &Profile) -> Result<Compiled
             &mut compiler,
         )
         .map_err(|errors| st_error(&errors))?;
+        st_initials = compiled_st.initials;
         compiler.append_st_main(
             compiled_st.program,
             compiled_st.addresses,
@@ -256,6 +265,7 @@ fn compile_pou_programs(project: &Project, profile: &Profile) -> Result<Compiled
         instance_dbs: linked.instance_dbs,
         addresses: linked.addresses,
         st_bindings: linked.st_bindings,
+        st_initials,
         warnings: linked.warnings,
     })
 }
@@ -281,6 +291,7 @@ impl Simulation {
             instance_dbs,
             addresses: compiled_addresses,
             st_bindings,
+            st_initials,
             warnings: compiled_warnings,
         } = compiled;
         let mut plc = Plc::new(&layout, program, profile.timing(scenario.scan_ms))?;
@@ -398,6 +409,7 @@ impl Simulation {
             internal_instances,
             instance_dbs,
             st_bindings,
+            st_initials,
             warnings: compiled_warnings,
             now_ms: 0,
             next_scan_ms: 0,
@@ -424,9 +436,16 @@ impl Simulation {
         self.apply_initial_values(cold, true)
     }
 
-    /// Write the initial values of the tags; `inputs` false leaves the input tags as they are.
+    /// Write the initial values of tags, DB fields and Main ST declarations;
+    /// `inputs` false leaves the input tags as they are.
     fn apply_initial_values(&mut self, cold: bool, inputs: bool) -> Result<()> {
-        for &(address, value) in &self.initials {
+        let mut values: Vec<(Address, Value)> = self.initials.clone();
+        values.extend(
+            self.st_initials
+                .iter()
+                .map(|(&address, &value)| (address, value)),
+        );
+        for (address, value) in values {
             if !cold && self.retained.contains(&address) {
                 continue;
             }
@@ -776,6 +795,7 @@ impl Simulation {
         self.internal_instances = compiled.internal_instances;
         self.instance_dbs = compiled.instance_dbs;
         self.st_bindings = compiled.st_bindings;
+        self.st_initials = compiled.st_initials;
         self.warnings = compiled.warnings;
         self.tags = project.tags.clone();
         self.udts = project.udts.clone();
@@ -789,6 +809,7 @@ impl Simulation {
         used.extend(self.links.values().copied());
         used.extend(self.retained.iter().copied());
         used.extend(self.initials.iter().map(|(address, _)| *address));
+        used.extend(self.st_initials.keys().copied());
         self.used = used;
         Ok(())
     }

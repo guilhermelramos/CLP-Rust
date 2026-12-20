@@ -68,6 +68,10 @@ pub struct Decl {
     pub type_span: Span,
     pub at: Option<(String, Span)>,
     pub ty: DeclType,
+    /// Constant initial value written after `:=`, if any.
+    pub initial: Option<Expr>,
+    /// Position of the initial value expression (or `:=` when present).
+    pub initial_span: Option<Span>,
 }
 
 #[derive(Debug, Clone)]

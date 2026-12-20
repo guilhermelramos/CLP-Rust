@@ -182,16 +182,12 @@ impl<'a> Parser<'a> {
             .bump()
             .ok_or_else(|| self.diag(self.eof, "Esperado bloco VAR."))?;
         let start = self.span(start_token);
-        let section = if keyword.eq_ignore_ascii_case("VAR_INPUT") {
-            Section::VarInput
-        } else if keyword.eq_ignore_ascii_case("VAR_OUTPUT") {
-            Section::VarOutput
-        } else if keyword.eq_ignore_ascii_case("VAR_IN_OUT") {
-            Section::VarInOut
-        } else if keyword.eq_ignore_ascii_case("VAR_TEMP") {
-            Section::VarTemp
-        } else {
-            Section::Var
+        let section = match keyword.to_ascii_uppercase().as_str() {
+            "VAR_INPUT" => Section::VarInput,
+            "VAR_OUTPUT" => Section::VarOutput,
+            "VAR_IN_OUT" => Section::VarInOut,
+            "VAR_TEMP" => Section::VarTemp,
+            _ => Section::Var,
         };
         loop {
             if self.word_is("END_VAR") {
@@ -208,29 +204,46 @@ impl<'a> Parser<'a> {
                     ),
                 ));
             }
-            let name_token = self
-                .token()
-                .ok_or_else(|| self.diag(self.here(), "Esperado nome de variável no bloco VAR."))?;
-            if name_token.kind != TokenKind::Identifier {
-                return Err(self.diag(
-                    self.span(name_token),
-                    format!("Esperado nome de variável, encontrado {}.", self.found()),
-                ));
+            // A declaration may list several names separated by commas; the
+            // type and optional initial value apply to every name in the list
+            // (`A, B : INT := 5;`).
+            let mut names = Vec::new();
+            loop {
+                let name_token = self.token().ok_or_else(|| {
+                    self.diag(self.here(), "Esperado nome de variável no bloco VAR.")
+                })?;
+                if name_token.kind != TokenKind::Identifier {
+                    return Err(self.diag(
+                        self.span(name_token),
+                        format!("Esperado nome de variável, encontrado {}.", self.found()),
+                    ));
+                }
+                self.pos += 1;
+                names.push((self.text(name_token).to_string(), self.span(name_token)));
+                if !self.eat_punct(",") {
+                    break;
+                }
             }
-            self.pos += 1;
-            let name = self.text(name_token).to_string();
-            let name_span = self.span(name_token);
-            let at = if self.eat_word("AT") {
+            let first_name = names.first().map_or("", |(name, _)| name.as_str());
+            let at = if self.word_is("AT") {
+                let at_span = self.here();
+                self.pos += 1;
+                if names.len() > 1 {
+                    return Err(self.diag(
+                        at_span,
+                        "AT só pode ser usado com um único nome por declaração.",
+                    ));
+                }
                 let address_token = self.token().ok_or_else(|| {
                     self.diag(
                         self.here(),
-                        format!("Esperado endereço após AT na declaração de '{name}'."),
+                        format!("Esperado endereço após AT na declaração de '{first_name}'."),
                     )
                 })?;
                 if !Self::is_word_kind(address_token) {
                     return Err(self.diag(
                         self.span(address_token),
-                        format!("Esperado endereço após AT na declaração de '{name}'."),
+                        format!("Esperado endereço após AT na declaração de '{first_name}'."),
                     ));
                 }
                 self.pos += 1;
@@ -245,7 +258,7 @@ impl<'a> Parser<'a> {
             let type_token = self.token().ok_or_else(|| {
                 self.diag(
                     self.here(),
-                    format!("Esperado tipo após ':' na declaração de '{name}'."),
+                    format!("Esperado tipo após ':' na declaração de '{first_name}'."),
                 )
             })?;
             let type_span = self.span(type_token);
@@ -270,21 +283,34 @@ impl<'a> Parser<'a> {
                     return Err(self.diag(
                         type_span,
                         format!(
-                            "Tipo desconhecido '{type_text}' para '{name}'. Use BOOL, INT, DINT, REAL, TIME ou TON/TOF/TP/CTU/CTD/R_TRIG/F_TRIG."
+                            "Tipo desconhecido '{type_text}' para '{first_name}'. Use BOOL, INT, DINT, REAL, TIME ou TON/TOF/TP/CTU/CTD/R_TRIG/F_TRIG."
                         ),
                     ));
                 }
             };
             self.pos += 1;
+            let (initial, initial_span) = match self.token() {
+                Some(token) if token.kind == TokenKind::Operator && self.text(token) == ":=" => {
+                    self.pos += 1;
+                    let expr = self.expression()?;
+                    let span = expr.span();
+                    (Some(expr), Some(span))
+                }
+                _ => (None, None),
+            };
             self.expect_punct(";")?;
-            decls.push(Decl {
-                section,
-                name,
-                span: name_span,
-                type_span,
-                at,
-                ty,
-            });
+            for (name, name_span) in names {
+                decls.push(Decl {
+                    section,
+                    name,
+                    span: name_span,
+                    type_span,
+                    at: at.clone(),
+                    ty: ty.clone(),
+                    initial: initial.clone(),
+                    initial_span,
+                });
+            }
         }
     }
 

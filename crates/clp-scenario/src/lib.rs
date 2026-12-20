@@ -12,6 +12,7 @@ pub mod hunt;
 pub mod lesson;
 mod online;
 mod panel;
+mod pou_diag;
 pub mod progress;
 mod ron_error;
 mod runner;
@@ -24,8 +25,9 @@ pub mod tours;
 use clp_core::{DataType, Value};
 use clp_ladder::pou::validate_pous;
 pub use clp_ladder::pou::{
-    BoundVar, DbField, DbInstance, FbInstance, InstanceDbs, Pou, PouBindings, PouBody, PouCallArg,
-    PouCallBlock, PouCallHost, PouInterface, PouJob, PouKind, PouSection, PouType, PouVar,
+    BoundVar, DbField, DbInstance, FbInstance, InstanceDbs, InterfaceDiagnostic, Pou, PouBindings,
+    PouBody, PouCallArg, PouCallBlock, PouCallHost, PouDiagnostic, PouInterface, PouJob, PouKind,
+    PouOrigin, PouSection, PouType, PouVar,
 };
 use clp_ladder::{Diagram, Tags};
 pub use clp_plant::{

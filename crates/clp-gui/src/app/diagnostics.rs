@@ -1,5 +1,6 @@
 use super::*;
 use clp_ladder::{Diagnostic as LadderDiagnostic, Severity, UdtDefs, diagnose_with_udts};
+use clp_scenario::PouOrigin;
 use std::hash::{Hash, Hasher};
 
 const DEBOUNCE_SECONDS: f64 = 0.18;
@@ -16,6 +17,8 @@ struct Issue {
     column: Option<u32>,
     /// True when the diagnostic comes from the Structured Text compiler.
     st: bool,
+    /// Source buffer for POU/ST diagnostics (`Main` or a POU name).
+    origin: Option<PouOrigin>,
     message: String,
 }
 
@@ -54,6 +57,15 @@ impl DiagnosticsState {
             .any(|issue| issue.st && issue.line == Some(line) && issue.column.is_some())
     }
 
+    #[cfg(test)]
+    pub(super) fn has_st_issue_from(&self, name: &str, line: usize) -> bool {
+        self.issues.iter().any(|issue| {
+            issue.st
+                && issue.line == Some(line)
+                && matches!(&issue.origin, Some(PouOrigin::Pou(pou)) if pou == name)
+        })
+    }
+
     fn apply(&mut self, key: Key, issues: Vec<Issue>) {
         self.errors = issues
             .iter()
@@ -83,43 +95,20 @@ impl Workbench {
     }
 
     fn st_issues(&self) -> Vec<Issue> {
-        if self.page == Page::St && self.st_source.trim().is_empty() {
-            return Vec::new();
-        }
-        if self
-            .editor
+        self.editor
             .project
-            .st
-            .as_deref()
-            .is_none_or(|source| source.trim().is_empty())
-        {
-            return Vec::new();
-        }
-        match self.st_compile() {
-            Ok(compiled) => compiled
-                .warnings
-                .iter()
-                .map(|diagnostic| Issue {
-                    severity: Severity::Warning,
-                    rung: None,
-                    line: Some(diagnostic.line as usize),
-                    column: Some(diagnostic.col),
-                    st: true,
-                    message: diagnostic.msg.clone(),
-                })
-                .collect(),
-            Err(errors) => errors
-                .iter()
-                .map(|error| Issue {
-                    severity: Severity::Error,
-                    rung: None,
-                    line: Some(error.line as usize),
-                    column: Some(error.col),
-                    st: true,
-                    message: error.msg.clone(),
-                })
-                .collect(),
-        }
+            .diagnose_pous_and_st()
+            .into_iter()
+            .map(|diagnostic| Issue {
+                severity: diagnostic.severity,
+                rung: None,
+                line: Some(diagnostic.line as usize),
+                column: Some(diagnostic.col),
+                st: true,
+                origin: Some(diagnostic.origin),
+                message: diagnostic.msg,
+            })
+            .collect()
     }
 
     fn compute_issues(&self) -> Vec<Issue> {
@@ -137,6 +126,7 @@ impl Workbench {
                     line: Some(line.max(1)),
                     column: None,
                     st: false,
+                    origin: None,
                     message: reason,
                 }],
                 Err(error) => vec![Issue {
@@ -145,6 +135,7 @@ impl Workbench {
                     line: None,
                     column: None,
                     st: false,
+                    origin: None,
                     message: error.to_string(),
                 }],
             }
@@ -225,9 +216,15 @@ impl Workbench {
         self.diagnostics.selected = Some(index);
         if issue.st {
             self.reveal(Pane::Editor);
-            if self.page != Page::St && self.commit_text() {
-                self.page = Page::St;
-                self.sync_st_from_project();
+            let opened = match issue.origin {
+                Some(PouOrigin::Pou(name)) => self.open_st_pou(&name),
+                _ => {
+                    self.open_st_main();
+                    true
+                }
+            };
+            if opened {
+                self.diagnostics.selected = Some(index);
             }
             return;
         }
@@ -272,9 +269,19 @@ impl Workbench {
         true
     }
 
-    /// Opens the Structured Text tab and asks its editor to reveal a 1-based line.
+    /// Opens the Structured Text tab on the Main ST source and asks its editor
+    /// to reveal a 1-based line. If a user POU body is open in the ST tab, the
+    /// tab returns to Main first so main-origin diagnostics never land in the
+    /// POU buffer.
     pub(super) fn jump_to_st_line(&mut self, line: usize) -> bool {
-        if self.page != Page::St && !self.switch_page(Page::St) {
+        if self.page != Page::St {
+            if !self.switch_page(Page::St) {
+                return false;
+            }
+        } else if self.st_target != super::st::StTarget::Main {
+            self.open_st_main();
+        }
+        if self.page != Page::St || self.st_target != super::st::StTarget::Main {
             return false;
         }
         self.reveal(Pane::Editor);
@@ -433,6 +440,7 @@ fn issue_from_diagnostic(diagnostic: LadderDiagnostic, source: Option<&str>) -> 
         line,
         column: None,
         st: false,
+        origin: None,
         message: diagnostic.message,
     }
 }
@@ -463,9 +471,13 @@ fn line_start_char(source: &str, line: usize) -> usize {
 fn location_label(issue: &Issue, text_mode: bool, look: Look) -> Option<String> {
     let line = look.term("Linha");
     if issue.st {
-        return issue.line.map(|source_line| {
+        let location = issue.line.map(|source_line| {
             let column = issue.column.unwrap_or(1);
             format!("{line} {source_line}, coluna {column}")
+        })?;
+        return Some(match &issue.origin {
+            Some(PouOrigin::Pou(name)) => format!("POU {name} · {location}"),
+            _ => location,
         });
     }
     let rung = |index: usize| {
@@ -797,6 +809,54 @@ END()"
             texts.iter().any(|text| text.contains("Rede 1")),
             "{texts:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn clicking_pou_diagnostic_opens_pou_st_buffer_with_origin_label() -> TestResult {
+        let mut project = Project::free("Diagnóstico POU", "siemens")?;
+        project.program = Diagram::default();
+        project.st = Some("VAR Inst : Latch; END_VAR\nInst(In := I0.0, Out => Q0.0);".into());
+        let interface = clp_scenario::PouInterface {
+            inputs: vec![clp_scenario::PouVar::new("In", clp_scenario::PouType::Bool)],
+            outputs: vec![clp_scenario::PouVar::new(
+                "Out",
+                clp_scenario::PouType::Bool,
+            )],
+            ..clp_scenario::PouInterface::default()
+        };
+        project.pous = vec![clp_scenario::Pou::function_block(
+            "Latch",
+            interface,
+            clp_scenario::PouBody::St("Out := ;".into()),
+        )];
+        let mut app = Workbench::new(project)?;
+        app.refresh_diagnostics_now();
+        let index = app
+            .diagnostics
+            .issues
+            .iter()
+            .position(|issue| issue.st && issue.origin == Some(PouOrigin::Pou("Latch".into())))
+            .ok_or("missing POU diagnostic")?;
+        assert_eq!(
+            location_label(&app.diagnostics.issues[index], false, Look::default()).as_deref(),
+            Some("POU Latch · Linha 1, coluna 8")
+        );
+        app.reveal(Pane::Diagnostics);
+        let ctx = egui::Context::default();
+        Workbench::configure(&ctx);
+        let texts = frame_texts(&mut app, &ctx);
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.contains("POU Latch · Linha 1, coluna 8")),
+            "{texts:?}"
+        );
+        app.jump_to_issue(index);
+        assert!(matches!(app.page, Page::St));
+        assert_eq!(app.st_source, "Out := ;");
+        assert_eq!(app.st_diagnostics.len(), 1);
+        assert_eq!(app.diagnostics.selected, Some(index));
         Ok(())
     }
 }
