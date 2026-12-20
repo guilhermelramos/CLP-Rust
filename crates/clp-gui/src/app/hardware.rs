@@ -945,22 +945,25 @@ mod tests {
         let ctx = Context::default();
         Workbench::configure(&ctx);
         for _ in 0..3 {
-            frame(&mut app, &ctx, vec![], 640, 760);
+            frame(&mut app, &ctx, vec![], 640, 480);
         }
         app.execute_command(&ctx, palette::CommandAction::OpenHardware);
-        for _ in 0..2 {
-            frame(&mut app, &ctx, vec![], 640, 760);
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![], 640, 480);
         }
-        let shapes = frame(&mut app, &ctx, vec![], 640, 760);
+        let shapes = frame(&mut app, &ctx, vec![], 640, 480);
         for needle in [
             "Hardware e rack",
             "Consumo 210 / 800 mA",
-            "Endereços I0.0 a I0.7",
-            "Endereços AI0 a AI3",
             "Filtro dos canais",
-            "Faixa dos canais",
+            "Aplicar configuração",
+            "Remover configuração",
         ] {
-            assert!(has_text(&shapes, needle), "missing {needle}");
+            assert!(
+                has_text(&shapes, needle),
+                "missing {needle}; texts={:?}",
+                all_texts(&shapes)
+            );
         }
 
         // Edit the draft, then try to close: the discard confirmation appears first.
@@ -970,13 +973,13 @@ mod tests {
             &ctx,
             vec![key_event(Key::Escape, true), key_event(Key::Escape, false)],
             640,
-            760,
+            480,
         );
-        let shapes = frame(&mut app, &ctx, vec![], 640, 760);
+        let shapes = frame(&mut app, &ctx, vec![], 640, 480);
         let shapes = if has_text(&shapes, "Descartar alterações do rack?") {
             shapes
         } else {
-            frame(&mut app, &ctx, vec![], 640, 760)
+            frame(&mut app, &ctx, vec![], 640, 480)
         };
         assert!(app.hardware_window.open);
         assert!(app.hardware_window.confirm_discard);
@@ -985,8 +988,8 @@ mod tests {
             "texts={:?}",
             all_texts(&shapes)
         );
-        click(&mut app, &ctx, "Continuar editando", 640, 760)?;
-        let shapes = frame(&mut app, &ctx, vec![], 640, 760);
+        click(&mut app, &ctx, "Continuar editando", 640, 480)?;
+        let shapes = frame(&mut app, &ctx, vec![], 640, 480);
         assert!(app.hardware_window.open);
         assert!(!app.hardware_window.confirm_discard);
         assert!(has_text(&shapes, "Bancada nova"));
@@ -996,10 +999,10 @@ mod tests {
             &ctx,
             vec![key_event(Key::Escape, true), key_event(Key::Escape, false)],
             640,
-            760,
+            480,
         );
-        frame(&mut app, &ctx, vec![], 640, 760);
-        click(&mut app, &ctx, "Descartar e fechar", 640, 760)?;
+        frame(&mut app, &ctx, vec![], 640, 480);
+        click(&mut app, &ctx, "Descartar e fechar", 640, 480)?;
         assert!(!app.hardware_window.open);
         assert_eq!(
             app.editor
