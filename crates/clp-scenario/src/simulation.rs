@@ -907,6 +907,7 @@ impl Simulation {
                 "Hot-swap não altera a lista de alarmes".into(),
             ));
         }
+        self.alarms.validate_hot_swap(project)?;
         if project.scenario()?.plant != self.blueprint.plant
             || project.wiring.len() != self.links.len()
         {

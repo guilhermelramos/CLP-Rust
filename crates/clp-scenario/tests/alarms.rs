@@ -417,6 +417,69 @@ fn alarm_restart_resets_state_and_download_or_hot_swap_replace_config() -> Resul
 }
 
 #[test]
+fn hot_swap_refuses_moving_retyping_or_removing_alarm_tags() -> Result<()> {
+    let project = motor(vec![alarm(
+        "Sobrecarga",
+        "Motor em sobrecarga",
+        AlarmPriority::High,
+        "FALHA_A",
+    )])?;
+    let mut sim = Simulation::new(&project)?;
+    let old_tag = sim.profile.address("M20.0")?;
+    let moved_tag = sim.profile.address("M20.2")?;
+    sim.mode(Mode::Run)?;
+    write_bit(&mut sim, old_tag, true)?;
+    sim.tick(false)?;
+    assert_eq!(sim.alarm_snapshot().unacknowledged_count(), 1);
+
+    // Moving the tag symbol to another bit is refused: the alarm keeps
+    // reading the address it was bound to, so the running state stays coherent.
+    let mut moved = project.clone();
+    moved.tags.insert("FALHA_A".into(), "M20.2".into());
+    let error = match sim.hot_swap(&moved) {
+        Ok(()) => return Err("hot-swap accepted moving an alarm tag".into()),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("FALHA_A"), "{error}");
+    assert_eq!(sim.alarm_snapshot().active_count(), 1);
+    assert_eq!(sim.alarm_snapshot().unacknowledged_count(), 1);
+    write_bit(&mut sim, old_tag, false)?;
+    write_bit(&mut sim, moved_tag, true)?;
+    sim.tick(false)?;
+    assert_eq!(sim.alarm_snapshot().active_count(), 0);
+    assert_eq!(
+        sim.alarm_history().last().map(|event| event.kind),
+        Some(AlarmEventKind::Cleared)
+    );
+
+    // Turning the tag non-boolean is refused as an invalid alarm project.
+    let mut non_bool = project.clone();
+    non_bool.tags.insert("FALHA_A".into(), "MW30".into());
+    let error = match sim.hot_swap(&non_bool) {
+        Ok(()) => return Err("hot-swap accepted a non-boolean alarm tag".into()),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("booleana"), "{error}");
+    assert!(error.contains("FALHA_A"), "{error}");
+
+    // Removing the tag used by an alarm is refused instead of leaving the
+    // editor project unloadable on the next parse.
+    let mut removed = project.clone();
+    removed.tags.remove("FALHA_A");
+    let error = match sim.hot_swap(&removed) {
+        Ok(()) => return Err("hot-swap accepted removing an alarm tag".into()),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("FALHA_A"), "{error}");
+    assert_eq!(sim.alarms()[0].tag, "FALHA_A");
+    assert_eq!(
+        clp_ladder::resolve_typed(&sim.profile, &sim.tags, &sim.udts, "FALHA_A")?,
+        old_tag
+    );
+    Ok(())
+}
+
+#[test]
 fn online_compare_reports_alarm_object_changes() -> Result<()> {
     let machine = motor(vec![alarm(
         "Sobrecarga",

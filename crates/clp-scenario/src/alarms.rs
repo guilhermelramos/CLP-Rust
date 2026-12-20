@@ -333,6 +333,35 @@ impl AlarmRuntime {
         self.history.clear();
     }
 
+    /// Revalidates the resolved tag bindings against a hot-swap candidate.
+    /// The alarm list must match the running one and every tag must still
+    /// resolve to the same boolean address; a moved, retyped or removed tag
+    /// refuses the swap so the running manager never reads a stale address.
+    pub(crate) fn validate_hot_swap(&self, project: &Project) -> Result<()> {
+        let mut seen = BTreeSet::new();
+        if project.alarms.len() != self.entries.len() {
+            return Err(Error::Invalid(
+                "Hot-swap não altera a lista de alarmes".into(),
+            ));
+        }
+        for (entry, alarm) in self.entries.iter().zip(&project.alarms) {
+            if alarm != &entry.config {
+                return Err(Error::Invalid(
+                    "Hot-swap não altera a lista de alarmes".into(),
+                ));
+            }
+            let address = resolve_alarm(project, alarm, &mut seen)?;
+            if address != entry.address {
+                return Err(Error::Invalid(format!(
+                    "Hot-swap não altera o endereço da tag '{}' usada pelo alarme '{}'",
+                    alarm.tag.trim(),
+                    alarm.name.trim()
+                )));
+            }
+        }
+        Ok(())
+    }
+
     fn push_history(&mut self, event: AlarmEvent) {
         if self.history.len() >= self.history_capacity {
             self.history.pop_front();
