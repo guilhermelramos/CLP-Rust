@@ -11,14 +11,14 @@ use super::{
 };
 use crate::device::Device;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -28,6 +28,110 @@ use tokio::{
 
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const MAX_UDP_PEERS: usize = 128;
+const UDP_PEER_IDLE: Duration = Duration::from_secs(60);
+
+pub(super) struct TokenBucket {
+    tokens: f64,
+    capacity: f64,
+    refill_per_second: f64,
+    last: Instant,
+}
+
+impl TokenBucket {
+    pub(super) fn new(rate_per_second: u32, now: Instant) -> Self {
+        let capacity = f64::from(rate_per_second.max(1));
+        Self {
+            tokens: capacity,
+            capacity,
+            refill_per_second: capacity,
+            last: now,
+        }
+    }
+
+    fn allow(&mut self) -> bool {
+        self.allow_at(Instant::now())
+    }
+
+    pub(super) fn allow_at(&mut self, now: Instant) -> bool {
+        if now > self.last {
+            let elapsed = now.saturating_duration_since(self.last).as_secs_f64();
+            self.tokens = (self.tokens + elapsed * self.refill_per_second).min(self.capacity);
+            self.last = now;
+        }
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+pub(super) struct UdpRateLimiter {
+    rate_per_second: u32,
+    peers: BTreeMap<IpAddr, TokenBucket>,
+}
+
+impl UdpRateLimiter {
+    pub(super) fn new(rate_per_second: u32) -> Self {
+        Self {
+            rate_per_second,
+            peers: BTreeMap::new(),
+        }
+    }
+
+    fn allow(&mut self, peer: IpAddr) -> bool {
+        self.allow_at(peer, Instant::now())
+    }
+
+    pub(super) fn allow_at(&mut self, peer: IpAddr, now: Instant) -> bool {
+        if !self.peers.contains_key(&peer) {
+            if self.peers.len() >= MAX_UDP_PEERS {
+                self.peers
+                    .retain(|_, bucket| now.saturating_duration_since(bucket.last) < UDP_PEER_IDLE);
+            }
+            if self.peers.len() >= MAX_UDP_PEERS
+                && let Some(oldest) = self
+                    .peers
+                    .iter()
+                    .min_by_key(|(_, bucket)| bucket.last)
+                    .map(|(ip, _)| *ip)
+            {
+                self.peers.remove(&oldest);
+            }
+            self.peers
+                .insert(peer, TokenBucket::new(self.rate_per_second, now));
+        }
+        self.peers
+            .get_mut(&peer)
+            .is_some_and(|bucket| bucket.allow_at(now))
+    }
+
+    #[cfg(test)]
+    pub(super) fn tracked_peers(&self) -> usize {
+        self.peers.len()
+    }
+}
+
+fn routed_local_ipv4(peer: SocketAddr) -> Option<Ipv4Addr> {
+    // Connecting an unbound UDP socket only selects the outgoing interface;
+    // it sends no packet.
+    let probe = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    probe.connect(peer).ok()?;
+    match probe.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_unspecified() => Some(ip),
+        _ => None,
+    }
+}
+
+fn identity_ipv4(bound: Option<SocketAddr>, peer: SocketAddr) -> Ipv4Addr {
+    match bound.map(|address| address.ip()) {
+        Some(IpAddr::V4(ip)) if !ip.is_unspecified() => ip,
+        Some(IpAddr::V4(_)) => routed_local_ipv4(peer).unwrap_or(Ipv4Addr::UNSPECIFIED),
+        _ => Ipv4Addr::UNSPECIFIED,
+    }
+}
 
 #[derive(Default)]
 struct SessionTable {
@@ -271,6 +375,7 @@ async fn handle_connection(mut stream: TcpStream, shared: Arc<Shared>) {
         .local_addr()
         .unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], protocol::DEFAULT_PORT)));
     let mut session = None;
+    let mut limiter = TokenBucket::new(shared.limits.max_requests_per_second, Instant::now());
     let mut header_buf = [0_u8; HEADER_LEN];
     loop {
         let header_read = timeout(READ_TIMEOUT, stream.read_exact(&mut header_buf)).await;
@@ -278,6 +383,9 @@ async fn handle_connection(mut stream: TcpStream, shared: Arc<Shared>) {
             break;
         }
         let header = Header::parse(&header_buf);
+        if !limiter.allow() {
+            break;
+        }
         if usize::from(header.length) > shared.limits.max_frame_data {
             let Some(reply) = protocol::encode(
                 header.command,
@@ -334,8 +442,12 @@ async fn udp_loop(socket: UdpSocket, shared: Arc<Shared>) -> io::Result<()> {
     let capacity = HEADER_LEN + shared.limits.max_frame_data.max(1) + 1;
     let mut buf = vec![0_u8; capacity];
     let local = socket.local_addr().ok();
+    let mut limiter = UdpRateLimiter::new(shared.limits.max_discovery_per_second);
     loop {
         let (read, peer) = socket.recv_from(&mut buf).await?;
+        if !limiter.allow(peer.ip()) {
+            continue;
+        }
         if read < HEADER_LEN {
             continue;
         }
@@ -350,10 +462,7 @@ async fn udp_loop(socket: UdpSocket, shared: Arc<Shared>) -> io::Result<()> {
         let payload = match header.command {
             COMMAND_LIST_SERVICES => protocol::list_services_data(),
             COMMAND_LIST_IDENTITY => {
-                let ip = match local.map(|address| address.ip()) {
-                    Some(IpAddr::V4(ip)) => ip,
-                    _ => Ipv4Addr::UNSPECIFIED,
-                };
+                let ip = identity_ipv4(local, peer);
                 let port = local.map_or(protocol::DEFAULT_PORT, |address| address.port());
                 protocol::list_identity_data(ip, port)
             }

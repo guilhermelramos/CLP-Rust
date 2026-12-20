@@ -175,7 +175,7 @@ As chaves criam o paralelo de partida e realimentação. Os contatos seguintes v
 - **Telemetria MQTT** publica os sinais em JSON com o recurso opcional `mqtt`. O exemplo usa um servidor local na porta `1883`. A conexão não usa TLS e só aceita senha com servidor local.
 - **Trace CSV** registra memória, símbolos, portas e estados físicos em ordem estável.
 - **Modbus TCP** expõe o CLP virtual para uma IHM ou SCADA, com porta padrão `5020` e escrita opcional.
-- **EtherNet/IP** expõe as tags do projeto por mensagens explícitas CIP em TCP/UDP `44818`, escuta local `127.0.0.1` por padrão e escrita opcional com `--write`. O [mapa de tags e limites](docs/interoperabilidade.md) fica no guia de interoperabilidade.
+- **EtherNet/IP** expõe as tags do projeto por mensagens explícitas CIP em TCP/UDP `44818`, escuta local `127.0.0.1` por padrão, escrita opcional com `--write` e limites de conexões, sessões e taxa. O [mapa de tags e limites](docs/interoperabilidade.md) fica no guia de interoperabilidade.
 - **PLCopen XML** exporta o subconjunto LD suportado. Instruções sem tradução portátil geram diagnóstico. Consulte o [escopo e o mapa de registradores](docs/interoperabilidade.md).
 
 <details>

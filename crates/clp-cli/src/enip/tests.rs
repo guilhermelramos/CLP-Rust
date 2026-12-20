@@ -9,9 +9,9 @@ use clp_core::{ProcessImage, Value};
 use clp_scenario::{LESSONS, Project, Simulation, Variable};
 use std::{
     collections::VecDeque,
-    net::{Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -79,9 +79,18 @@ async fn start_server(
     writable: bool,
     limits: Limits,
 ) -> Result<(SocketAddr, Arc<Device>)> {
+    start_server_on(project, writable, limits, IpAddr::V4(Ipv4Addr::LOCALHOST)).await
+}
+
+async fn start_server_on(
+    project: &Project,
+    writable: bool,
+    limits: Limits,
+    bind: IpAddr,
+) -> Result<(SocketAddr, Arc<Device>)> {
     let device = Arc::new(Device::new(project, writable)?);
     for _ in 0..8 {
-        let tcp = TcpListener::bind("127.0.0.1:0").await?;
+        let tcp = TcpListener::bind(SocketAddr::new(bind, 0)).await?;
         let address = tcp.local_addr()?;
         let Ok(udp) = UdpSocket::bind(address).await else {
             continue;
@@ -652,6 +661,7 @@ async fn session_and_frame_limits_are_enforced() -> Result<()> {
         max_frame_data: 128,
         max_sessions: 1,
         max_connections: 2,
+        ..Limits::default()
     };
     let address = start_server(&project, true, limits).await?.0;
     let (mut first, first_session) = connect_and_register(address).await?;
@@ -774,6 +784,7 @@ async fn connection_limit_rejects_extra_clients_and_recovers_after_disconnect() 
         max_frame_data: 1024,
         max_sessions: 2,
         max_connections: 1,
+        ..Limits::default()
     };
     let address = start_server(&project, true, limits).await?.0;
     let (mut first, session) = connect_and_register(address).await?;
@@ -825,6 +836,7 @@ async fn malformed_frames_and_abrupt_disconnect_release_sessions() -> Result<()>
         max_frame_data: 1024,
         max_sessions: 1,
         max_connections: 4,
+        ..Limits::default()
     };
     let address = start_server(&project, true, limits).await?.0;
     let (mut first, first_session) = connect_and_register(address).await?;
@@ -902,5 +914,126 @@ async fn malformed_frames_and_abrupt_disconnect_release_sessions() -> Result<()>
         protocol::CIP_TYPE_BOOL,
         &[0],
     )?;
+    Ok(())
+}
+
+#[test]
+fn rate_limit_token_buckets_bound_burst_refill_and_peer_table() {
+    let start = Instant::now();
+    let mut bucket = server::TokenBucket::new(2, start);
+    assert!(bucket.allow_at(start));
+    assert!(bucket.allow_at(start));
+    assert!(!bucket.allow_at(start));
+    let half = start + Duration::from_millis(500);
+    assert!(bucket.allow_at(half));
+    assert!(!bucket.allow_at(half));
+    let much_later = start + Duration::from_secs(10);
+    assert!(bucket.allow_at(much_later));
+    assert!(bucket.allow_at(much_later));
+    assert!(!bucket.allow_at(much_later));
+
+    let mut limiter = server::UdpRateLimiter::new(2);
+    let peer_a = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+    let peer_b = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2));
+    assert!(limiter.allow_at(peer_a, start));
+    assert!(limiter.allow_at(peer_a, start));
+    assert!(!limiter.allow_at(peer_a, start));
+    assert!(limiter.allow_at(peer_b, start));
+    assert!(limiter.allow_at(peer_a, half));
+    for index in 0..140_u32 {
+        let peer = IpAddr::V4(Ipv4Addr::from(0x0A00_0000 + index));
+        assert!(limiter.allow_at(peer, much_later));
+    }
+    assert_eq!(limiter.tracked_peers(), server::MAX_UDP_PEERS);
+}
+
+#[tokio::test]
+async fn wildcard_bind_identity_reports_routed_interface_ip() -> Result<()> {
+    let project = test_project()?;
+    let (bound, _) = start_server_on(
+        &project,
+        false,
+        Limits::default(),
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+    )
+    .await?;
+    assert!(bound.ip().is_unspecified());
+    let target = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), bound.port());
+    let client = UdpSocket::bind("127.0.0.1:0").await?;
+    client.connect(target).await?;
+    let mut buf = [0_u8; 512];
+    let request = protocol::encode(protocol::COMMAND_LIST_IDENTITY, 0, 0, &CTX, &[])
+        .context("identity request")?;
+    timeout(Duration::from_secs(2), client.send(&request)).await??;
+    let read = timeout(Duration::from_secs(2), client.recv(&mut buf)).await??;
+    let reply = parse_reply(&buf[..read])?;
+    assert_eq!(reply.header.command, protocol::COMMAND_LIST_IDENTITY);
+    assert_eq!(reply.header.status, protocol::ENCAP_STATUS_SUCCESS);
+    assert_eq!(&reply.data[12..16], &[127, 0, 0, 1]);
+    assert_eq!(
+        u16::from_be_bytes([reply.data[10], reply.data[11]]),
+        bound.port()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn rate_limits_close_flooding_tcp_connection_and_reset_per_connection() -> Result<()> {
+    let project = test_project()?;
+    let limits = Limits {
+        max_requests_per_second: 1,
+        ..Limits::default()
+    };
+    let address = start_server(&project, false, limits).await?.0;
+    let mut stream = TcpStream::connect(address).await?;
+    let mut pipelined = protocol::encode(
+        protocol::COMMAND_REGISTER_SESSION,
+        0,
+        0,
+        &CTX,
+        &[1, 0, 0, 0],
+    )
+    .context("register")?;
+    let list =
+        protocol::encode(protocol::COMMAND_LIST_SERVICES, 0, 0, &CTX, &[]).context("list")?;
+    pipelined.extend_from_slice(&list);
+    write_frame(&mut stream, &pipelined).await?;
+    let reply = parse_reply(&read_frame(&mut stream).await?)?;
+    assert_eq!(reply.header.status, protocol::ENCAP_STATUS_SUCCESS);
+    let mut byte = [0_u8; 1];
+    let read = timeout(Duration::from_secs(2), stream.read(&mut byte)).await??;
+    assert_eq!(
+        read, 0,
+        "request above the token bucket closes the connection"
+    );
+
+    let (_fresh, session) = connect_and_register(address).await?;
+    assert_ne!(session, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn rate_limits_udp_discovery_per_source_ip() -> Result<()> {
+    let project = test_project()?;
+    let limits = Limits {
+        max_discovery_per_second: 1,
+        ..Limits::default()
+    };
+    let address = start_server(&project, false, limits).await?.0;
+    let client = UdpSocket::bind("127.0.0.1:0").await?;
+    client.connect(address).await?;
+    let mut buf = [0_u8; 512];
+    let request =
+        protocol::encode(protocol::COMMAND_LIST_SERVICES, 0, 0, &CTX, &[]).context("list")?;
+    timeout(Duration::from_secs(2), client.send(&request)).await??;
+    let read = timeout(Duration::from_secs(2), client.recv(&mut buf)).await??;
+    let reply = parse_reply(&buf[..read])?;
+    assert_eq!(reply.header.status, protocol::ENCAP_STATUS_SUCCESS);
+    timeout(Duration::from_secs(2), client.send(&request)).await??;
+    let wait = timeout(Duration::from_millis(150), client.recv(&mut buf)).await;
+    assert!(
+        wait.is_err(),
+        "datagrams above the token bucket are dropped"
+    );
     Ok(())
 }

@@ -53,9 +53,9 @@ Não há autenticação nem TLS, como no Modbus TCP; use uma rede de laboratóri
 
 ### Descoberta e encapsulamento
 
-- **UDP e TCP:** `ListIdentity` (`0x0063`) responde com um item de identidade CIP: versão de encapsulamento 1, endereço local da escuta, vendor ID didático `0x1337` (não registrado na ODVA), tipo de dispositivo PLC `0x000E`, código de produto `0x0001`, revisão `1.0`, número de série `1`, nome `clpsim virtual PLC` e estado `3` (Operational). `ListServices` (`0x0004`) anuncia o serviço CIP (`0x0100`), nome `Communications`, versão 1 e capacidade `0x0020` (CIP sobre TCP). O endereço IPv4 no item de identidade vai em ordem de rede (big-endian), como pede o formato.
+- **UDP e TCP:** `ListIdentity` (`0x0063`) responde com um item de identidade CIP: versão de encapsulamento 1, endereço IPv4 local da escuta (com `--bind 0.0.0.0`, o IP da interface de saída escolhida para o cliente), vendor ID didático `0x1337` (não registrado na ODVA), tipo de dispositivo PLC `0x000E`, código de produto `0x0001`, revisão `1.0`, número de série `1`, nome `clpsim virtual PLC` e estado `3` (Operational). `ListServices` (`0x0004`) anuncia o serviço CIP (`0x0100`), nome `Communications`, versão 1 e capacidade `0x0020` (CIP sobre TCP). O endereço IPv4 no item de identidade vai em ordem de rede (big-endian), como pede o formato.
 - **TCP:** `RegisterSession` (`0x0065`, versão de protocolo 1 e flags 0) devolve um identificador de sessão; `UnRegisterSession` (`0x0066`) encerra; `SendRRData` (`0x006F`) leva um item de endereço nulo e um item de dados não conectados (`0x00B2`) com a mensagem CIP; `NOP` (`0x0000`) não responde. `SendUnitData` (`0x0070`) com sessão válida e comandos desconhecidos respondem status de encapsulamento `0x0001`; sem sessão válida, `SendUnitData` responde `0x0064`.
-- **Limites de proteção:** cada pacote de encapsulamento aceita até 1.024 bytes de dados (acima disso responde `0x0065` e fecha a conexão); até 32 sessões ativas; até 64 conexões TCP simultâneas (as excedentes são fechadas na aceitação); leitura parada por 30 s encerra a conexão. Há limite de 30 s para receber cada cabeçalho ou corpo e 5 s para escrever uma resposta.
+- **Limites de proteção:** cada pacote de encapsulamento aceita até 1.024 bytes de dados (acima disso responde `0x0065` e fecha a conexão); até 32 sessões ativas; até 64 conexões TCP simultâneas (as excedentes são fechadas na aceitação); leitura parada por 30 s encerra a conexão. Há limite de 30 s para receber cada cabeçalho ou corpo e 5 s para escrever uma resposta. Cada conexão TCP aceita uma rajada de 128 requisições e repõe 128 por segundo; ao exceder, a conexão é fechada. A descoberta UDP aceita rajada de 32 datagramas por IP de origem e repõe 32 por segundo; excedentes são descartados e a tabela de clientes UDP é limitada a 128 endereços.
 
 Status de encapsulamento: `0x0000` sucesso, `0x0001` comando inválido/não suportado, `0x0002` memória insuficiente (limite de sessões), `0x0003` dados malformados (inclusive CPF com itens errados ou versão/flags inválidas), `0x0064` sessão inválida ou de outra conexão, `0x0065` comprimento inválido (quadro acima do limite), `0x0069` versão de protocolo não suportada.
 
@@ -84,7 +84,7 @@ Erros CIP têm o formato `serviço|0x80`, byte reservado `0x00`, status geral e 
 | `0x0F` | Permissão negada: servidor somente leitura, saída ou entrada de sensor protegida |
 | `0x10` | Conflito de estado: planta desligada |
 
-Testes em `crates/clp-cli/src/enip/tests.rs` cobrem layout dos quadros, descoberta UDP, leitura/escrita de todos os tipos, erros CIP e de encapsulamento, somente leitura, limites de sessão, conexões e quadro, desconexão abrupta e o servidor Modbus via loopback (`modbus/tests.rs`).
+Testes em `crates/clp-cli/src/enip/tests.rs` cobrem layout dos quadros, descoberta UDP (inclusive identidade com bind wildcard), leitura/escrita de todos os tipos, erros CIP e de encapsulamento, somente leitura, limites de taxa, sessão, conexões e quadro, desconexão abrupta e o servidor Modbus via loopback (`modbus/tests.rs`).
 
 ## PLCopen XML
 
