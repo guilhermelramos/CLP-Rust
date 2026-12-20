@@ -698,6 +698,7 @@ impl Workbench {
             "Ctrl+8",
             CommandAction::Diagnostics,
         );
+        self.command(ui, true, "Alarmes", "", CommandAction::Panel(Pane::Alarms));
         self.command(
             ui,
             true,

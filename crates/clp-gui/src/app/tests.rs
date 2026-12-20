@@ -1,6 +1,6 @@
 use super::*;
 use clp_plant::{ContactForm, IoElement, IoKind};
-use clp_scenario::DeviceSymbol;
+use clp_scenario::{AlarmPriority, DeviceSymbol};
 use egui::{Context, RawInput, Rect, pos2};
 use std::fs;
 use std::{error::Error, io::BufWriter, path::Path};
@@ -5894,6 +5894,114 @@ fn online_offline_window_compares_downloads_and_uploads_project() -> TestResult 
         vec![key_event(Key::Escape, true), key_event(Key::Escape, false)],
     );
     assert!(!app.online_window);
+    Ok(())
+}
+
+#[test]
+fn alarms_panel_acknowledges_and_edits_alarm_list() -> TestResult {
+    let mut project = Project::free("Alarmes", "siemens")?;
+    project.tags.insert("FALHA".into(), "M20.0".into());
+    project.alarms.push(AlarmConfig {
+        name: "Sobrecarga".into(),
+        message: "Motor em sobrecarga".into(),
+        priority: AlarmPriority::High,
+        tag: "FALHA".into(),
+    });
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.reveal(Pane::Alarms);
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for needle in [
+        "Alarmes",
+        "Sobrecarga",
+        "Motor em sobrecarga",
+        "Normal",
+        "Configurar alarmes…",
+        "Sem eventos de alarme nesta sessão.",
+    ] {
+        assert!(has_text(&shapes, needle), "missing {needle}");
+    }
+
+    // A true condition activates the alarm on the next scan; the panel exposes acknowledgment.
+    let addr = app.sim.profile.address("M20.0")?;
+    app.sim.mode(Mode::Run)?;
+    app.sim.plc.memory.write(addr, Value::Bool(true))?;
+    app.sim.tick(false)?;
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for needle in [
+        "1 ativo(s) · 1 não reconhecido(s)",
+        "Prioridade máxima: Alta",
+        "Ativo",
+        "Reconhecer",
+        "Ativado · Alta — Sobrecarga: Motor em sobrecarga",
+    ] {
+        assert!(has_text(&shapes, needle), "missing {needle}");
+    }
+    let pos = text_center(&shapes, "Reconhecer").ok_or("missing acknowledge button")?;
+    click_at(&mut app, &ctx, pos);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    for needle in [
+        "1 ativo(s) · 0 não reconhecido(s)",
+        "Ativo · reconhecido",
+        "Reconhecido · Alta — Sobrecarga: Motor em sobrecarga",
+    ] {
+        assert!(has_text(&shapes, needle), "missing {needle}");
+    }
+    assert!(
+        app.logs
+            .iter()
+            .any(|entry| entry.text.contains("Alarme 'Sobrecarga' reconhecido"))
+    );
+
+    // When the condition clears the acknowledged alarm returns to normal and logs it.
+    app.sim.plc.memory.write(addr, Value::Bool(false))?;
+    app.sim.tick(false)?;
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Normal"));
+    assert!(has_text(
+        &shapes,
+        "Normalizado · Alta — Sobrecarga: Motor em sobrecarga"
+    ));
+
+    // The list editor adds a row and applies a valid new alarm to the project.
+    let pos = text_center(&shapes, "Configurar alarmes…").ok_or("missing configure button")?;
+    click_at(&mut app, &ctx, pos);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Lista de alarmes"));
+    assert!(has_text(&shapes, "Aplicar lista"));
+    let pos = text_center(&shapes, "Adicionar alarme").ok_or("missing add button")?;
+    click_at(&mut app, &ctx, pos);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.alarms_edit.len(), 2);
+    assert!(has_text(&shapes, "Alarme 2"));
+    app.alarms_edit[1] = AlarmConfig {
+        name: "Porta".into(),
+        message: "Porta aberta".into(),
+        priority: AlarmPriority::Critical,
+        tag: "FALHA".into(),
+    };
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let pos = text_center(&shapes, "Aplicar lista").ok_or("missing apply button")?;
+    click_at(&mut app, &ctx, pos);
+    assert_eq!(app.editor.project.alarms.len(), 2);
+    assert_eq!(app.editor.project.alarms[1].name, "Porta");
+    assert!(!app.alarms_edit_open);
+    assert!(
+        app.logs
+            .iter()
+            .any(|entry| entry.text.contains("Lista de alarmes atualizada"))
+    );
+
+    // Applying in online STOP mode rebuilds the PLC simulation with the new alarm list.
+    app.execute_command(&ctx, palette::CommandAction::Validate);
+    app.reveal(Pane::Alarms);
+    let shapes = frame(&mut app, &ctx, vec![]);
+    assert!(has_text(&shapes, "Porta"));
+    assert_eq!(app.sim.alarms().len(), 2);
     Ok(())
 }
 

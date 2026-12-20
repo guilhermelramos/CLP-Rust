@@ -75,10 +75,16 @@ pub enum DiagnosticCode {
     ModbusRefused,
     /// Modbus communication failed (connect, protocol or decode error).
     ModbusError,
+    /// An alarm object was activated by its boolean tag.
+    AlarmActivated,
+    /// An alarm object was acknowledged by the operator.
+    AlarmAcknowledged,
+    /// An alarm condition returned to normal.
+    AlarmCleared,
 }
 
 impl DiagnosticCode {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 21] = [
         Self::Mode,
         Self::Pause,
         Self::Step,
@@ -97,6 +103,9 @@ impl DiagnosticCode {
         Self::BackendChanged,
         Self::ModbusRefused,
         Self::ModbusError,
+        Self::AlarmActivated,
+        Self::AlarmAcknowledged,
+        Self::AlarmCleared,
     ];
 
     /// Stable machine-readable code (`MODE`, `WATCHDOG`, ...).
@@ -120,6 +129,9 @@ impl DiagnosticCode {
             Self::BackendChanged => "BACKEND_CHANGED",
             Self::ModbusRefused => "MODBUS_REFUSED",
             Self::ModbusError => "MODBUS_ERROR",
+            Self::AlarmActivated => "ALARM_ACTIVATED",
+            Self::AlarmAcknowledged => "ALARM_ACKNOWLEDGED",
+            Self::AlarmCleared => "ALARM_CLEARED",
         }
     }
 
@@ -133,12 +145,15 @@ impl DiagnosticCode {
             | Self::ForceOn
             | Self::ForceOff
             | Self::ForcesCleared
-            | Self::BackendChanged => DiagnosticClass::Info,
+            | Self::BackendChanged
+            | Self::AlarmAcknowledged
+            | Self::AlarmCleared => DiagnosticClass::Info,
             Self::ArithmeticWarning
             | Self::ScanOverrun
             | Self::HotSwapRefused
             | Self::DownloadRefused
-            | Self::ModbusRefused => DiagnosticClass::Warning,
+            | Self::ModbusRefused
+            | Self::AlarmActivated => DiagnosticClass::Warning,
             Self::Watchdog | Self::ArithmeticFault | Self::ScanFault | Self::ModbusError => {
                 DiagnosticClass::Fault
             }

@@ -372,3 +372,28 @@ common_errors = [
   "Esperar horário de parede: o painel mostra o relógio virtual da simulação, que pode voltar a zero num reinício.",
   "Achar que clicar num evento sem origem, como um modo alterado em RUN, leva a alguma rede: só eventos com rede ou linha saltam no editor.",
 ]
+
+[[cards]]
+id = "painel_alarmes"
+name = "Painel Alarmes"
+category = "Exibir"
+summary = "Lista os alarmes do projeto com prioridade, estado, reconhecimento e histórico."
+description = "O painel Alarmes mostra cada objeto de alarme configurado no projeto com prioridade, nome, mensagem, tag booleana e estado (Normal, Ativo, Ativo reconhecido ou Pendente normalizado). O botão Reconhecer reconhece um alarme sem apagá-lo enquanto a condição existir; Reconhecer todos reconhece os pendentes de uma vez. O histórico registra Ativado, Reconhecido e Normalizado com o tempo virtual e fica limitado a 256 eventos. Configurar alarmes… abre a lista editável de nome, mensagem, tag e prioridade. O painel nasce oculto e pode ser aberto por Depurar > Alarmes, Exibir > Painéis ou Ctrl+K."
+inputs = [
+  { name = "Condição", kind = "Tag booleana", description = "Cada alarme liga quando a tag booleana escolhida fica verdadeira após um scan." },
+  { name = "Acionar", kind = "Ação", description = "Abra Depurar > Alarmes ou procure Alarmes em Ctrl+K; use Reconhecer, Reconhecer todos e Configurar alarmes…" },
+]
+outputs = [
+  { name = "Estado", kind = "Lista", description = "Cada alarme mostra prioridade, mensagem, estado, tag, tempos de ativação e reconhecimento." },
+  { name = "Histórico", kind = "Log", description = "Ativado, Reconhecido e Normalizado ficam no histórico com o tempo virtual, além dos diagnósticos da CPU." },
+]
+parameters = [
+  { name = "Prioridades", kind = "Classificação", description = "Baixa, Média, Alta ou Crítica; a lista destaca a prioridade máxima pendente." },
+  { name = "Limite", kind = "Histórico", description = "Os 256 eventos mais recentes ficam no histórico de alarmes." },
+  { name = "Onde fica", kind = "Painel acoplável", description = "Monitor inferior, menu Depurar > Alarmes, Exibir > Painéis e paleta Ctrl+K." },
+]
+common_errors = [
+  "Achar que Reconhecer apaga o alarme: enquanto a condição booleana continuar verdadeira o alarme fica ativo, apenas reconhecido.",
+  "Esperar que um alarme normalizado sem reconhecimento suma sozinho: ele fica pendente até alguém reconhecer.",
+  "Usar uma tag que não é booleana ou tentar trocar a lista com o CLP em RUN: a validação recusa a tag e a troca exige STOP/offline.",
+]

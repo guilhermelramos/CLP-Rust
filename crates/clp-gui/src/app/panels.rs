@@ -39,13 +39,14 @@ pub(super) enum Pane {
     Bits,
     Watch,
     Forces,
+    Alarms,
     Events,
     Exercise,
 }
 
 impl Pane {
     /// Every panel that can be hidden, in the order of the menu.
-    pub(super) const OPTIONAL: [Self; 18] = [
+    pub(super) const OPTIONAL: [Self; 19] = [
         Self::Plant,
         Self::Instructions,
         Self::Diagnostics,
@@ -62,6 +63,7 @@ impl Pane {
         Self::Bits,
         Self::Watch,
         Self::Forces,
+        Self::Alarms,
         Self::Events,
         Self::Exercise,
     ];
@@ -85,6 +87,7 @@ impl Pane {
             Self::Bits => "Diagrama de bits",
             Self::Watch => "Observação e força",
             Self::Forces => "Tabela de forçamentos",
+            Self::Alarms => "Alarmes",
             Self::Events => "Eventos",
             Self::Exercise => "Exercício",
         }
@@ -110,7 +113,13 @@ impl Pane {
     const fn is_monitor(self) -> bool {
         matches!(
             self,
-            Self::Trend | Self::Bits | Self::Watch | Self::Forces | Self::Events | Self::Exercise
+            Self::Trend
+                | Self::Bits
+                | Self::Watch
+                | Self::Forces
+                | Self::Alarms
+                | Self::Events
+                | Self::Exercise
         )
     }
 }
@@ -217,6 +226,7 @@ fn default_tree() -> Tree<Pane> {
         Pane::Bits,
         Pane::Watch,
         Pane::Forces,
+        Pane::Alarms,
         Pane::Events,
         Pane::Exercise,
         Pane::CpuDiagnostics,
@@ -226,7 +236,10 @@ fn default_tree() -> Tree<Pane> {
         let id = tiles.insert_pane(pane);
         tiles.set_visible(
             id,
-            !matches!(pane, Pane::Diagnostics | Pane::CpuDiagnostics),
+            !matches!(
+                pane,
+                Pane::Diagnostics | Pane::CpuDiagnostics | Pane::Alarms
+            ),
         );
         id
     })
@@ -723,6 +736,7 @@ impl Workbench {
                 Pane::Bits => self.bits(ui),
                 Pane::Watch => self.watch(ui),
                 Pane::Forces => self.forces_panel(ui),
+                Pane::Alarms => self.alarms_panel(ui),
                 Pane::Events => self.events_panel(ui),
                 Pane::Exercise => self.exercise_and_hunt_ui(ui),
                 Pane::Xref => self.xref_panel(ui),

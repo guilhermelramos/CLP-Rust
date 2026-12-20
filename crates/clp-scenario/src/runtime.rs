@@ -6,7 +6,9 @@
 //! an internal three-slot buffer whose slots have exclusive ownership, so the
 //! reader and the worker never contend for the same `Mutex`. The wasm build
 //! keeps using [`Simulation`] synchronously.
-use super::{DiagnosticSnapshot, Error, Event, ForceEntry, Project, Result, Simulation};
+use super::{
+    AlarmSnapshot, DiagnosticSnapshot, Error, Event, ForceEntry, Project, Result, Simulation,
+};
 mod backend;
 #[cfg(feature = "modbus-backend")]
 mod modbus;
@@ -64,6 +66,8 @@ pub enum RuntimeCommand {
     Restart { cold: bool },
     HotSwap(Box<Project>),
     Download(Box<Project>),
+    AckAlarm(String),
+    AckAllAlarms,
     SetBreakpoints(BTreeSet<usize>),
     Shutdown,
 }
@@ -109,6 +113,8 @@ pub struct FrameSnapshot {
     pub diagnostics: DiagnosticSnapshot,
     /// Global force table rows (active and disabled) in stable I/O order.
     pub force_table: Vec<ForceEntry>,
+    /// Alarm rows and bounded history in project order.
+    pub alarms: AlarmSnapshot,
 }
 
 impl FrameSnapshot {
@@ -140,6 +146,7 @@ impl FrameSnapshot {
             snapshot,
             diagnostics: sim.diagnostics(),
             force_table: sim.force_table(),
+            alarms: sim.alarm_snapshot(),
         }
     }
 
@@ -529,6 +536,14 @@ impl Worker {
                     self.due = None;
                 }
                 self.report(result);
+            }
+            RuntimeCommand::AckAlarm(name) => {
+                let result = self.backend.ack_alarm(&name);
+                self.report(result.map(|_| ()));
+            }
+            RuntimeCommand::AckAllAlarms => {
+                let result = self.backend.ack_all_alarms();
+                self.report(result.map(|_| ()));
             }
             RuntimeCommand::SetBreakpoints(breakpoints) => {
                 let result = self.backend.set_breakpoints(breakpoints);

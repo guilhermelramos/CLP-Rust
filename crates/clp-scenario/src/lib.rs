@@ -1,4 +1,5 @@
 //! One time base for the headless runner, programming exercises and live GUI.
+mod alarms;
 mod assertions;
 pub mod cards;
 pub mod challenge;
@@ -23,6 +24,11 @@ mod schematic;
 mod simulation;
 mod storage;
 pub mod tours;
+use alarms::validate_alarms;
+pub use alarms::{
+    ALARM_HISTORY_CAPACITY, AlarmConfig, AlarmEvent, AlarmEventKind, AlarmPriority, AlarmRow,
+    AlarmSnapshot,
+};
 use clp_core::{DataType, Value};
 use clp_ladder::pou::validate_pous;
 pub use clp_ladder::pou::{
@@ -93,13 +99,16 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Version written in `.clpsim` project files and accepted by [`Project::parse_clpsim`].
 /// Version 1 stored normally closed control events as electrical levels; version 2 stores the
-/// device position (`true` = operated), and version 3 adds plant parameter recipes. Older
-/// versions are migrated on load.
-pub const CLPSIM_FORMAT_VERSION: u32 = 3;
+/// device position (`true` = operated), version 3 adds plant parameter recipes and version 4
+/// adds alarm objects. Older versions are migrated on load.
+pub const CLPSIM_FORMAT_VERSION: u32 = 4;
 /// Legacy `.clpsim` format version accepted for automatic migration.
 pub const CLPSIM_FORMAT_VERSION_V1: u32 = 1;
-/// Version 2 (user POUs/ST) is accepted without migration and upgraded to version 3 on save.
+/// Version 2 (user POUs/ST) is accepted without migration and upgraded to version 4 on save.
 pub const CLPSIM_FORMAT_VERSION_V2: u32 = 2;
+/// Version 3 (plant parameter recipes) is accepted without migration and upgraded to version 4
+/// on save.
+pub const CLPSIM_FORMAT_VERSION_V3: u32 = 3;
 const CLPSIM_LEGACY_VERSION: u32 = 1;
 
 /// Flips boolean `set` events that target normally closed field contacts. Legacy project files
@@ -521,6 +530,10 @@ pub struct Project {
     /// Named plant parameter recipes saved with the project.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recipes: Vec<Recipe>,
+    /// Alarm objects shown in the alarm panel: name, operator message,
+    /// priority and the boolean tag that activates each one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alarms: Vec<AlarmConfig>,
 }
 
 impl Project {
@@ -539,6 +552,7 @@ impl Project {
             panel: None,
             challenge: None,
             recipes: Vec::new(),
+            alarms: Vec::new(),
         }
     }
 
@@ -692,6 +706,7 @@ impl Project {
             )));
         }
         if version != CLPSIM_FORMAT_VERSION
+            && version != CLPSIM_FORMAT_VERSION_V3
             && version != CLPSIM_FORMAT_VERSION_V2
             && version != CLPSIM_FORMAT_VERSION_V1
         {
@@ -721,6 +736,7 @@ impl Project {
         clp_ladder::validate_udts(&self.profile, &self.udts)?;
         validate_pous(&self.pous, &self.profile)?;
         self.validate_recipes()?;
+        validate_alarms(&self)?;
         let plant = self.scenario()?.plant.clone();
         match (&self.panel, plant == FREE) {
             (Some(_), false) => {

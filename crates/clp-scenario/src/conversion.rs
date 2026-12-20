@@ -150,6 +150,9 @@ impl Project {
         for value in next.wiring.values_mut() {
             *value = mapping.translate(value)?;
         }
+        for alarm in &mut next.alarms {
+            alarm.tag = mapping.translate(&alarm.tag)?;
+        }
         let syntax = match profile.syntax {
             Syntax::Iec => "iec",
             Syntax::Siemens => "siemens",
@@ -243,6 +246,13 @@ impl Project {
         let operand = |token: &str| clp_ladder::rename_operand(token.trim(), old, new, profile);
         for token in next.wiring.values_mut() {
             *token = operand(token);
+        }
+        for alarm in &mut next.alarms {
+            let trimmed = alarm.tag.trim();
+            let renamed = operand(trimmed);
+            if renamed != trimmed {
+                alarm.tag = renamed;
+            }
         }
         for s in &mut next.scenarios {
             if let Some(value) = s.tags.remove(old) {

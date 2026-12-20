@@ -56,6 +56,7 @@ fn feature_card_lookup_covers_toolbar_and_menu_cards() -> clp_scenario::Result<(
         "liberar_forcas",
         "modo_online_offline",
         "comparar_online",
+        "painel_alarmes",
         "diagnosticos",
         "colecao_cartas",
         "paleta_comandos",

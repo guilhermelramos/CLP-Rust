@@ -165,18 +165,37 @@ Com isso, enquanto a bobina `delta` estiver energizada, a saída `star` não fec
 
 O projeto do editor é o **projeto offline**; o CLP executa o **projeto da máquina**, que é o último carregado ou baixado. No modo **Online** (padrão), uma edição válida entra no CLP em RUN ou na recompilação, mantendo o comportamento anterior. No modo **Offline**, as edições ficam apenas no editor e o CLP segue rodando o projeto carregado, inclusive em RUN; o download é a etapa explícita para transferir o projeto local ao CLP.
 
-O selo **Online/Offline** da barra de status, o menu **Projeto** e a paleta **Ctrl+K** alternam o modo e abrem a janela **Online/offline e comparação**. A janela mostra o projeto que está no CLP, o resumo e a lista determinística de diferenças entre o editor e a máquina (perfil, planta, fiação, painel, programa rede a rede, texto estruturado, POUs, tags, metadados, UDTs, receitas, cenários e desafio). **Baixar para o CLP** exige o CLP em STOP ou PROGRAM e recomeça a simulação com relógio e forçamentos zerados; em RUN o download é recusado com aviso e diagnóstico `DOWNLOAD_REFUSED`. **Carregar do CLP** substitui o projeto do editor pelo projeto da máquina sem reiniciar o CLP e deixa o projeto marcado como alterado para salvar. O runtime desktop recebe o download por `RuntimeCommand::Download`, e o download aceito registra `DOWNLOAD_ACCEPTED` no buffer de diagnóstico da CPU.
+O selo **Online/Offline** da barra de status, o menu **Projeto** e a paleta **Ctrl+K** alternam o modo e abrem a janela **Online/offline e comparação**. A janela mostra o projeto que está no CLP, o resumo e a lista determinística de diferenças entre o editor e a máquina (perfil, planta, fiação, painel, programa rede a rede, texto estruturado, POUs, tags, metadados, UDTs, receitas, cenários, desafio e alarmes). **Baixar para o CLP** exige o CLP em STOP ou PROGRAM e recomeça a simulação com relógio e forçamentos zerados; em RUN o download é recusado com aviso e diagnóstico `DOWNLOAD_REFUSED`. **Carregar do CLP** substitui o projeto do editor pelo projeto da máquina sem reiniciar o CLP e deixa o projeto marcado como alterado para salvar. O runtime desktop recebe o download por `RuntimeCommand::Download`, e o download aceito registra `DOWNLOAD_ACCEPTED` no buffer de diagnóstico da CPU.
 
 ---
 
 ## Receitas de parâmetros por planta
 
-O projeto `.clpsim` pode guardar receitas nomeadas por planta em `Project.recipes: Vec<Recipe>`, com `Recipe { name, description, plant, parameters }`, onde `parameters` associa o nome de uma tag gravável (memória ou saída, nunca entrada nem bit de sistema) ao literal no mesmo formato do valor inicial da tag (`TRUE`, `40`, `12.5`, `T#2s`). O formato sobe para `CLPSIM_FORMAT_VERSION = 3`; arquivos v1 e v2 continuam abrindo e as receitas são omitidas quando vazias. O exemplo [`examples/projects/misturador_receitas.clpsim`](../examples/projects/misturador_receitas.clpsim) traz o misturador com duas receitas para `MIX_TIME` (`T#2s` e `T#4s`).
+O projeto `.clpsim` pode guardar receitas nomeadas por planta em `Project.recipes: Vec<Recipe>`, com `Recipe { name, description, plant, parameters }`, onde `parameters` associa o nome de uma tag gravável (memória ou saída, nunca entrada nem bit de sistema) ao literal no mesmo formato do valor inicial da tag (`TRUE`, `40`, `12.5`, `T#2s`). As receitas do `Project.recipes` entraram na v3 e hoje o formato está em `CLPSIM_FORMAT_VERSION = 4` (os alarmes são a v4); arquivos v1, v2 e v3 continuam abrindo e as receitas são omitidas quando vazias. O exemplo [`examples/projects/misturador_receitas.clpsim`](../examples/projects/misturador_receitas.clpsim) traz o misturador com duas receitas para `MIX_TIME` (`T#2s` e `T#4s`).
 
 - **API do projeto:** `recipe(nome)`, `recipes_for_plant(planta)`, `upsert_recipe(Recipe)`, `remove_recipe(nome)` e `apply_recipe(nome)`. Aplicar valida a planta ativa, grava os literais em `tag_meta[tag].initial` preservando comentários e devolve `RecipeChange { tag, previous, value }`. `rename_tag` acompanha os nomes das tags nas receitas, e remover um dispositivo do painel livre limpa os parâmetros órfãos.
 - **API da simulação:** `Simulation::apply_recipe(nome)` grava os valores diretamente nas tags do CLP (inclusive em RUN), atualiza os valores iniciais para partidas a quente/fria e sincroniza o projeto da máquina usado por upload e comparação. A receita precisa ser da planta que o CLP executa. No comparativo online/offline, mudanças em receitas aparecem na seção **Receitas**.
 - **CLI:** `clp-cli recipe projeto.clpsim` lista as receitas da planta ativa; `--all` inclui outras plantas e `--apply "Nome"` aplica ao projeto e salva (ou use `-o saida.clpsim`).
 - **GUI:** **Projeto → Receitas de parâmetros…** (ou `Ctrl+K` → *Receitas de parâmetros…*) abre a janela com as receitas da planta ativa, campos de nome, descrição e parâmetros (`TAG = valor` por linha) e os botões **Salvar receita**, **Remover** e **Aplicar receita**. No modo online, aplicar atualiza o projeto e grava nas tags do CLP; no modo offline, altera apenas o projeto local até o download.
+
+---
+
+## Alarmes
+
+Alarmes são objetos do projeto (`Project.alarms`), não lâmpadas desenhadas na planta: cada alarme tem **nome**, **mensagem** ao operador, **prioridade** (`Baixa`, `Média`, `Alta` ou `Crítica`) e uma **tag booleana** que o aciona (símbolo do projeto ou endereço do perfil; tags inexistentes, não booleanas, nomes vazios/duplicados e mensagens vazias são recusados ao validar e ao carregar no CLP). O projeto aberto guarda a lista no `.clpsim`/RON (o `.clpsim` sobe para `CLPSIM_FORMAT_VERSION = 4` e aceita v1, v2 e v3; a lista é omitida quando vazia); o conversor de perfil e o Renomear tag acompanham a tag do alarme.
+
+A cada scan o gerenciador de alarmes lê as tags configuradas e aplica a mesma rotina de campo:
+
+| Estado | Quando aparece | O que o operador vê |
+| --- | --- | --- |
+| **Normal** | Condição falsa e sem pendência | Nada a reconhecer |
+| **Ativo** | Borda de subida da tag; ainda sem reconhecimento | Alarme soa/lista como não reconhecido |
+| **Ativo · reconhecido** | Reconhecido enquanto a condição continua verdadeira | Continua ativo até a condição sumir |
+| **Pendente · normalizado** | A condição sumiu antes do reconhecimento | Fica na lista até alguém reconhecer |
+
+Reconhecer um alarme não o apaga enquanto a condição persistir; se a condição cair e voltar antes do reconhecimento, uma nova ocorrência é registrada e ele continua pendente. O **histórico** guarda até 256 eventos com o tempo virtual, alternando **Ativado**, **Reconhecido** e **Normalizado**; os mesmos eventos também entram no buffer de diagnósticos da CPU (`ALARM_ACTIVATED` como aviso, `ALARM_ACKNOWLEDGED` e `ALARM_CLEARED` como informação). Reiniciar o CLP zera os estados dos alarmes (o histórico fica); baixar um projeto recria a lista e o histórico do zero.
+
+O painel acoplável **Alarmes** (menu **Depurar → Alarmes**, **Exibir → Painéis** ou **Ctrl+K**) mostra contagem de ativos e não reconhecidos, prioridade máxima pendente, a lista com prioridade, nome/mensagem, estado, tag e tempos de ativação/reconhecimento, o histórico e os botões **Reconhecer**, **Reconhecer todos** e **Configurar alarmes…**. A janela **Lista de alarmes** edita nome, mensagem, tag e prioridade, adiciona ou remove linhas e valida a lista ao aplicar; como altera a configuração do CLP, passar a nova lista para a máquina em execução exige STOP ou o modo offline seguido de download. O painel nasce oculto, como Diagnósticos.
 
 ---
 

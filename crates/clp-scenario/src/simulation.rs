@@ -1,4 +1,5 @@
 use super::{Action, Error, Event, Project, RecipeChange, Result, parse_initial_value};
+use crate::alarms::{AlarmEvent, AlarmEventKind, AlarmRow, AlarmRuntime, AlarmSnapshot};
 use crate::diagnostics::{DiagnosticBuffer, DiagnosticCode, DiagnosticOrigin, DiagnosticSnapshot};
 use crate::force_table::{ForceEntry, ForceTable};
 use clp_core::{Address, Area, Layout, Mode, Outcome, Plc, ProcessImage, Value};
@@ -57,6 +58,7 @@ pub struct Simulation {
     blueprint: Blueprint,
     diagnostics: DiagnosticBuffer,
     force_table: ForceTable,
+    alarms: AlarmRuntime,
     backend: String,
     /// Last observed `$OVERFLOW` and `$DIV0` system bits, to log rising edges.
     math_faults: [bool; 2],
@@ -391,6 +393,7 @@ impl Simulation {
         }
         let state = plant.state();
         let commands = plant.applied().clone();
+        let alarms = AlarmRuntime::new(project)?;
         let mut sim = Self {
             plc,
             plant,
@@ -424,6 +427,7 @@ impl Simulation {
             },
             diagnostics: DiagnosticBuffer::default(),
             force_table: ForceTable::default(),
+            alarms,
             backend: "Rust embarcado".into(),
             math_faults: [false; 2],
         };
@@ -481,6 +485,87 @@ impl Simulation {
 
     pub fn diagnostic_count(&self) -> usize {
         self.diagnostics.len()
+    }
+
+    /// Alarm rows and bounded history, oldest event first.
+    pub fn alarm_snapshot(&self) -> AlarmSnapshot {
+        self.alarms.snapshot()
+    }
+
+    /// Current state of every alarm object configured in the project, in project order.
+    pub fn alarms(&self) -> Vec<AlarmRow> {
+        self.alarms.snapshot().rows
+    }
+
+    /// Bounded alarm history, oldest first.
+    pub fn alarm_history(&self) -> Vec<AlarmEvent> {
+        self.alarms.snapshot().history
+    }
+
+    /// Empties the alarm history without changing alarm states.
+    pub fn clear_alarm_history(&mut self) {
+        self.alarms.clear_history();
+    }
+
+    /// Acknowledges one alarm by name. Returns `true` when an acknowledgment
+    /// was recorded, `false` when the alarm was already acknowledged and an
+    /// error when no alarm with that name exists.
+    pub fn ack_alarm(&mut self, name: &str) -> Result<bool> {
+        let clock = self.plc.clock;
+        let Some(event) = self.alarms.acknowledge(name, clock)? else {
+            return Ok(false);
+        };
+        self.record_alarm_events(vec![event]);
+        Ok(true)
+    }
+
+    /// Acknowledges every pending alarm, returning how many were acknowledged.
+    pub fn ack_all_alarms(&mut self) -> usize {
+        let clock = self.plc.clock;
+        let events = self.alarms.acknowledge_all(clock);
+        let count = events.len();
+        self.record_alarm_events(events);
+        count
+    }
+
+    fn evaluate_alarms(&mut self) {
+        let clock = self.plc.clock;
+        let events = {
+            let memory = &self.plc.memory;
+            self.alarms.evaluate(
+                |address| match memory.read(address) {
+                    Ok(Value::Bool(value)) => Some(value),
+                    _ => None,
+                },
+                clock,
+            )
+        };
+        self.record_alarm_events(events);
+    }
+
+    fn record_alarm_events(&mut self, events: Vec<AlarmEvent>) {
+        for event in events {
+            let (code, message) = match event.kind {
+                AlarmEventKind::Activated => (
+                    DiagnosticCode::AlarmActivated,
+                    format!(
+                        "Alarme '{}' ativado ({}): {}",
+                        event.alarm,
+                        event.priority.label(),
+                        event.message
+                    ),
+                ),
+                AlarmEventKind::Acknowledged => (
+                    DiagnosticCode::AlarmAcknowledged,
+                    format!("Alarme '{}' reconhecido", event.alarm),
+                ),
+                AlarmEventKind::Cleared => (
+                    DiagnosticCode::AlarmCleared,
+                    format!("Alarme '{}' normalizado", event.alarm),
+                ),
+            };
+            self.record_diagnostic(code, message, DiagnosticOrigin::default());
+        }
     }
 
     /// Name of the active execution backend (`Rust embarcado` by default).
@@ -759,6 +844,7 @@ impl Simulation {
         self.next_scan_ms = 0;
         self.plc.restart(cold);
         self.math_faults = [false; 2];
+        self.alarms.reset();
         if previous_mode != Mode::Stop {
             let kind = if cold { "frio" } else { "quente" };
             self.record_diagnostic(
@@ -816,6 +902,12 @@ impl Simulation {
                 "Hot-swap exige o mesmo perfil do CLP".into(),
             ));
         }
+        if project.alarms != self.machine_project.alarms {
+            return Err(Error::Invalid(
+                "Hot-swap não altera a lista de alarmes".into(),
+            ));
+        }
+        self.alarms.validate_hot_swap(project)?;
         if project.scenario()?.plant != self.blueprint.plant
             || project.wiring.len() != self.links.len()
         {
@@ -850,6 +942,7 @@ impl Simulation {
         self.machine_project.tag_meta = project.tag_meta.clone();
         self.machine_project.udts = project.udts.clone();
         self.machine_project.recipes = project.recipes.clone();
+        self.machine_project.alarms = project.alarms.clone();
         let mut used = compiled.addresses;
         used.extend(self.links.values().copied());
         used.extend(self.retained.iter().copied());
@@ -1349,6 +1442,7 @@ impl Simulation {
                 return Err(error);
             }
             self.next_scan_ms = self.next_scan_ms.saturating_add(self.plc.timing.period_ms);
+            self.evaluate_alarms();
         }
         self.record_scan_overrun_since(overruns);
         Ok(outcome)
@@ -1416,6 +1510,9 @@ impl Simulation {
         }
         if !matches!(outcome, Outcome::Breakpoint(_)) {
             self.next_scan_ms = self.next_scan_ms.saturating_add(self.plc.timing.period_ms);
+        }
+        if !matches!(outcome, Outcome::Idle | Outcome::Breakpoint(_)) {
+            self.evaluate_alarms();
         }
         self.record_scan_overrun_since(overruns);
         Ok(outcome)

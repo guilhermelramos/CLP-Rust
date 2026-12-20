@@ -48,7 +48,7 @@ fn recipes_roundtrip_in_clpsim_and_v2_upgrades_without_recipes() -> Result {
     assert_eq!(reparsed.recipes.len(), 2);
     assert_eq!(reparsed.recipe("Lote A")?.parameters["MIX_TIME"], "T#2s");
 
-    // A version 2 project with no recipes opens unchanged and rewrites as v3.
+    // A version 2 project with no recipes opens unchanged and rewrites with the current version.
     let mut v2 = project.clone();
     v2.recipes.clear();
     let v2_text = v2
