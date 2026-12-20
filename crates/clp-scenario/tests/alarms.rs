@@ -2,8 +2,9 @@
 use clp_core::{Address, Mode, ProcessImage, Value};
 use clp_profiles::Profile;
 use clp_scenario::{
-    AlarmConfig, AlarmEventKind, AlarmPriority, DiagnosticCode, DiffKind, LESSONS, Project,
-    ProjectSection, Simulation, compare_projects,
+    AlarmConfig, AlarmEventKind, AlarmPriority, CLPSIM_FORMAT_VERSION, CLPSIM_FORMAT_VERSION_V3,
+    DiagnosticCode, DiffKind, LESSONS, Project, ProjectSection, Recipe, Simulation,
+    compare_projects,
 };
 use std::error::Error;
 
@@ -476,6 +477,55 @@ fn hot_swap_refuses_moving_retyping_or_removing_alarm_tags() -> Result<()> {
         clp_ladder::resolve_typed(&sim.profile, &sim.tags, &sim.udts, "FALHA_A")?,
         old_tag
     );
+    Ok(())
+}
+
+#[test]
+fn alarms_roundtrip_in_clpsim_v4_and_v3_loads_with_recipes_only() -> Result<()> {
+    let mut project = Project::free("Alarmes v4", "siemens")?;
+    project.tags.insert("FALHA".into(), "M20.0".into());
+    project.tags.insert("SETPOINT".into(), "MW0".into());
+    project.alarms = vec![alarm(
+        "Sobrecarga",
+        "Motor em sobrecarga",
+        AlarmPriority::Critical,
+        "FALHA",
+    )];
+    project.upsert_recipe(Recipe::new("Lote A", "free").with_parameter("SETPOINT", "40"))?;
+
+    let text = project.to_clpsim()?;
+    assert!(text.contains(&format!("format_version: {CLPSIM_FORMAT_VERSION}")));
+    assert!(text.contains("alarms:"));
+    assert!(text.contains("Sobrecarga"));
+    assert!(text.contains("recipes:"));
+    let reparsed = Project::parse_clpsim(&text)?;
+    assert_eq!(reparsed, project);
+    assert_eq!(reparsed.alarms.len(), 1);
+    assert_eq!(reparsed.alarms[0].priority, AlarmPriority::Critical);
+
+    // Version 3 files carry recipes but no alarm objects: they still load and resave as v4.
+    let mut v3_project = project.clone();
+    v3_project.alarms.clear();
+    let v3_text = v3_project.to_clpsim()?.replacen(
+        &format!("format_version: {CLPSIM_FORMAT_VERSION}"),
+        &format!("format_version: {CLPSIM_FORMAT_VERSION_V3}"),
+        1,
+    );
+    assert!(!v3_text.contains("alarms:"));
+    let migrated = Project::parse_clpsim(&v3_text)?;
+    assert_eq!(migrated, v3_project);
+    assert!(migrated.alarms.is_empty());
+    assert_eq!(migrated.recipes.len(), 1);
+    assert!(
+        migrated
+            .to_clpsim()?
+            .contains(&format!("format_version: {CLPSIM_FORMAT_VERSION}"))
+    );
+
+    // Clean projects omit the optional alarm list in both serializations.
+    let clean = Project::free("Sem alarmes", "siemens")?;
+    assert!(!clean.to_clpsim()?.contains("alarms:"));
+    assert!(!clean.to_ron()?.contains("alarms:"));
     Ok(())
 }
 

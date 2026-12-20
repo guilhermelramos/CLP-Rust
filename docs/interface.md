@@ -172,7 +172,7 @@ Os filtros **Todos**, **Info**, **Aviso** e **Falha** mostram a contagem de cada
 
 ## Alarmes
 
-O painel acoplável **Alarmes** mostra os objetos de alarme do projeto com prioridade, nome, mensagem, tag booleana, estado, tempos de ativação/reconhecimento e histórico com o tempo virtual. Abra por **Depurar → Alarmes**, **Exibir → Painéis → Alarmes** ou **Ctrl+K**; como Diagnósticos, ele nasce oculto. **Reconhecer** e **Reconhecer todos** limpam a pendência sem apagar o alarme enquanto a condição existir; **Configurar alarmes…** abre a janela **Lista de alarmes** para editar nome, mensagem, tag e prioridade, adicionar/remover e aplicar a lista validada. Trocar a lista em um CLP em RUN é recusado pelo hot-swap: pare o CLP ou use o modo offline e baixe o projeto.
+O painel acoplável **Alarmes** mostra os objetos de alarme do projeto com prioridade, nome, mensagem, tag booleana, estado, tempos de ativação/reconhecimento e histórico com o tempo virtual; a lista fica em `Project.alarms` no `.clpsim` (formato v4, que aceita v1, v2 e v3, omitida quando vazia). Abra por **Depurar → Alarmes**, **Exibir → Painéis → Alarmes** ou **Ctrl+K**; como Diagnósticos, ele nasce oculto. **Reconhecer** e **Reconhecer todos** limpam a pendência sem apagar o alarme enquanto a condição existir; **Configurar alarmes…** abre a janela **Lista de alarmes** para editar nome, mensagem, tag e prioridade, adicionar/remover e aplicar a lista validada. Trocar a lista em um CLP em RUN é recusado pelo hot-swap: pare o CLP ou use o modo offline e baixe o projeto.
 
 ## Modo da interface: Educativo ou Industrial
 

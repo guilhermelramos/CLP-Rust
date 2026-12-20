@@ -99,13 +99,16 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Version written in `.clpsim` project files and accepted by [`Project::parse_clpsim`].
 /// Version 1 stored normally closed control events as electrical levels; version 2 stores the
-/// device position (`true` = operated), and version 3 adds plant parameter recipes. Older
-/// versions are migrated on load.
-pub const CLPSIM_FORMAT_VERSION: u32 = 3;
+/// device position (`true` = operated), version 3 adds plant parameter recipes and version 4
+/// adds alarm objects. Older versions are migrated on load.
+pub const CLPSIM_FORMAT_VERSION: u32 = 4;
 /// Legacy `.clpsim` format version accepted for automatic migration.
 pub const CLPSIM_FORMAT_VERSION_V1: u32 = 1;
-/// Version 2 (user POUs/ST) is accepted without migration and upgraded to version 3 on save.
+/// Version 2 (user POUs/ST) is accepted without migration and upgraded to version 4 on save.
 pub const CLPSIM_FORMAT_VERSION_V2: u32 = 2;
+/// Version 3 (plant parameter recipes) is accepted without migration and upgraded to version 4
+/// on save.
+pub const CLPSIM_FORMAT_VERSION_V3: u32 = 3;
 const CLPSIM_LEGACY_VERSION: u32 = 1;
 
 /// Flips boolean `set` events that target normally closed field contacts. Legacy project files
@@ -703,6 +706,7 @@ impl Project {
             )));
         }
         if version != CLPSIM_FORMAT_VERSION
+            && version != CLPSIM_FORMAT_VERSION_V3
             && version != CLPSIM_FORMAT_VERSION_V2
             && version != CLPSIM_FORMAT_VERSION_V1
         {
