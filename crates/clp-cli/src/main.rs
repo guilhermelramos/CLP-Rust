@@ -10,7 +10,14 @@ use clp_cli::{Cli, Command};
 use clp_core::{Address, Area, Mode, Plc, Value};
 use clp_ladder::{Diagram, Tags, compile};
 use clp_profiles::Profile;
-use std::{fs, path::Path};
+use clp_scenario::{
+    AnalogRange, HARDWARE_BACKPLANE_MA, HARDWARE_DEFAULT_FILTER_MS, HARDWARE_MAX_FILTER_MS,
+    HARDWARE_SLOTS, HardwareConfig, HardwareMap, HardwareModule, MODULE_CATALOG,
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 fn main() -> Result<()> {
     match Cli::parse().command {
@@ -262,7 +269,238 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Command::Hardware {
+            project,
+            catalog,
+            modules,
+            channels,
+            rack,
+            clear,
+            output,
+        } => hardware_command(project, catalog, modules, channels, rack, clear, output),
     }
+}
+
+fn hardware_command(
+    project: Option<PathBuf>,
+    catalog: bool,
+    modules: Vec<String>,
+    channels: Vec<String>,
+    rack: Option<String>,
+    clear: bool,
+    output: Option<PathBuf>,
+) -> Result<()> {
+    if catalog {
+        anyhow::ensure!(
+            modules.is_empty()
+                && channels.is_empty()
+                && rack.is_none()
+                && !clear
+                && output.is_none(),
+            "Use --catalog sem opções de alteração"
+        );
+        print_hardware_catalog();
+        return Ok(());
+    }
+    let Some(project_path) = project else {
+        anyhow::bail!("Informe o projeto (.clpsim ou .ron); use --catalog para ver os módulos");
+    };
+    let mut loaded = clp_scenario::Project::load(&project_path)?;
+    if clear && (!modules.is_empty() || !channels.is_empty() || rack.is_some()) {
+        anyhow::bail!("--clear não combina com --module, --channel ou --rack");
+    }
+    if !modules.is_empty() || !channels.is_empty() || rack.is_some() || clear {
+        if clear {
+            loaded.clear_hardware();
+            let destination = output.unwrap_or(project_path);
+            loaded.save(&destination)?;
+            println!(
+                "Configuração de hardware removida · {}",
+                destination.display()
+            );
+            return Ok(());
+        }
+        anyhow::ensure!(
+            !modules.is_empty(),
+            "Informe ao menos um --module SLOT:MODELO para configurar o hardware"
+        );
+        let mut config = HardwareConfig::new();
+        if let Some(rack_name) = rack {
+            config.rack = rack_name;
+        }
+        for module in &modules {
+            config.modules.push(parse_hardware_module(module)?);
+        }
+        for channel in &channels {
+            apply_hardware_channel(&mut config, channel)?;
+        }
+        loaded.set_hardware(config)?;
+        let map = loaded.hardware_map()?;
+        let destination = output.unwrap_or(project_path);
+        loaded.save(&destination)?;
+        println!(
+            "Configuração de hardware gravada · {}",
+            destination.display()
+        );
+        print_hardware_map(&map);
+        return Ok(());
+    }
+    anyhow::ensure!(
+        output.is_none(),
+        "-o só se aplica ao alterar a configuração; use --module, --channel ou --clear"
+    );
+    if loaded.hardware.is_some() {
+        print_hardware_map(&loaded.hardware_map()?);
+    } else {
+        let profile = &loaded.profile;
+        println!(
+            "Sem configuração de hardware · o perfil {} usa os limites totais ({} DI · {} DO · {} AI · {} AO)",
+            profile.name,
+            profile.memory.inputs,
+            profile.memory.outputs,
+            profile.memory.analog_inputs,
+            profile.memory.analog_outputs
+        );
+        println!("Use --catalog para ver os módulos ou --module SLOT:MODELO para montar o rack.");
+    }
+    Ok(())
+}
+
+fn parse_hardware_module(text: &str) -> Result<HardwareModule> {
+    let (slot, model) = text
+        .split_once(':')
+        .ok_or_else(|| anyhow::anyhow!("Módulo inválido '{text}'; use SLOT:MODELO, como 1:di8"))?;
+    let slot: u8 = slot.trim().parse().map_err(|_| {
+        anyhow::anyhow!("Slot inválido em '{text}'; use um número de 1 a {HARDWARE_SLOTS}")
+    })?;
+    let model = model.trim();
+    anyhow::ensure!(!model.is_empty(), "Modelo de módulo ausente em '{text}'");
+    Ok(HardwareModule::new(slot, model))
+}
+
+fn apply_hardware_channel(config: &mut HardwareConfig, text: &str) -> Result<()> {
+    let mut parts = text.splitn(3, ':');
+    let slot = parts
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("Canal inválido '{text}'; use SLOT:CANAL:PARAM=VALOR"))?;
+    let channel = parts
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("Canal inválido '{text}'; use SLOT:CANAL:PARAM=VALOR"))?;
+    let rest = parts
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("Canal inválido '{text}'; use SLOT:CANAL:PARAM=VALOR"))?;
+    let slot: u8 = slot
+        .trim()
+        .parse()
+        .map_err(|_| anyhow::anyhow!("Slot inválido em '{text}'"))?;
+    let channel: u8 = channel
+        .trim()
+        .parse()
+        .map_err(|_| anyhow::anyhow!("Canal inválido em '{text}'"))?;
+    let (key, value) = rest
+        .split_once('=')
+        .ok_or_else(|| anyhow::anyhow!("Canal inválido '{text}'; use SLOT:CANAL:PARAM=VALOR"))?;
+    let module = config
+        .modules
+        .iter_mut()
+        .find(|module| module.slot == slot)
+        .ok_or_else(|| {
+            anyhow::anyhow!("Módulo do slot {slot} não informado; use --module {slot}:MODELO")
+        })?;
+    match key.trim().to_ascii_lowercase().as_str() {
+        "filter" | "filtro" => {
+            let filter_ms: u16 = value.trim().parse().map_err(|_| {
+                anyhow::anyhow!(
+                    "Filtro inválido '{}' em '{text}'; use milissegundos inteiros",
+                    value.trim()
+                )
+            })?;
+            module.channel_config_mut(channel).filter_ms = Some(filter_ms);
+        }
+        "range" | "faixa" => {
+            let range = value.trim().parse::<AnalogRange>()?;
+            module.channel_config_mut(channel).range = Some(range);
+        }
+        _ => anyhow::bail!(
+            "Parâmetro de canal desconhecido '{}' em '{text}'; use filter=MS ou range=0-10v|4-20ma|0-20ma",
+            key.trim()
+        ),
+    }
+    Ok(())
+}
+
+fn print_hardware_catalog() {
+    println!(
+        "Catálogo de módulos · rack de {HARDWARE_SLOTS} slots · barramento de {HARDWARE_BACKPLANE_MA} mA"
+    );
+    for spec in MODULE_CATALOG {
+        let params = if spec.supports_filter() {
+            format!("filtro 1-{HARDWARE_MAX_FILTER_MS} ms (padrão {HARDWARE_DEFAULT_FILTER_MS} ms)")
+        } else if spec.supports_range() {
+            let ranges = spec
+                .ranges()
+                .iter()
+                .map(|range| range.id())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let default = spec.default_range().map_or("-", |range| range.id());
+            format!("faixas {ranges} (padrão {default})")
+        } else {
+            "sem parâmetros de canal".to_owned()
+        };
+        println!(
+            "{:<4} · {} · {} mA · {params}",
+            spec.id, spec.name, spec.backplane_ma
+        );
+    }
+}
+
+fn print_hardware_map(map: &HardwareMap) {
+    let rack = if map.rack.is_empty() {
+        "Rack padrão"
+    } else {
+        map.rack.as_str()
+    };
+    println!(
+        "Hardware · {rack} · {} módulo(s) · {}/{} mA",
+        map.slots.len(),
+        map.total_ma,
+        HARDWARE_BACKPLANE_MA
+    );
+    for slot in &map.slots {
+        let first = slot.channels.first().map_or("-", |ch| ch.token.as_str());
+        let last = slot.channels.last().map_or("-", |ch| ch.token.as_str());
+        println!(
+            "Slot {} · {} · {} · {first}..{last} · {} mA",
+            slot.slot, slot.model, slot.name, slot.backplane_ma
+        );
+        for channel in &slot.channels {
+            let mut params = Vec::new();
+            if let Some(filter_ms) = channel.filter_ms {
+                params.push(format!("filtro {filter_ms} ms"));
+            }
+            if let Some(range) = channel.range {
+                params.push(format!("faixa {}", range.label()));
+            }
+            if params.is_empty() {
+                println!("  Canal {} · {}", channel.channel, channel.token);
+            } else {
+                println!(
+                    "  Canal {} · {} · {}",
+                    channel.channel,
+                    channel.token,
+                    params.join(" · ")
+                );
+            }
+        }
+    }
+    println!(
+        "Capacidade instalada · {} DI · {} DO · {} AI · {} AO",
+        map.capacity(Area::Input),
+        map.capacity(Area::Output),
+        map.capacity(Area::AnalogInput),
+        map.capacity(Area::AnalogOutput)
+    );
 }
 
 #[cfg(feature = "mqtt")]

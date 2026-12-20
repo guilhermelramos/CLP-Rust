@@ -46,6 +46,7 @@ O editor mostra o fluxo de energia em tempo real. Ao lado, a planta responde aos
 Além das 18 aulas, o **clpsim** funciona como bancada livre para projetos próprios e treino no padrão da indústria. Pressione **Ctrl+N** (**Arquivo → Novo projeto…**) para começar com um programa vazio no perfil de CLP desejado, escolhendo uma das 15 plantas ou o **Painel de E/S livre**.
 
 - **Painel de E/S livre:** monte sua bancada com botões NA/NF (com ou sem retenção), chaves, seletoras, potenciômetros (`AI`), lâmpadas, displays numéricos (`AO`), buzina, motor e cilindros com fins de curso — cada dispositivo aloca endereço e tag automaticamente e pode ser religado a qualquer momento.
+- **Hardware e rack:** configure até 8 módulos de E/S (digitais e analógicos) no `.clpsim`, com consumo de barramento, endereçamento por slot, filtro de entrada digital e faixa analógica; o painel livre passa a respeitar os canais instalados. Use `clp-cli hardware` ou a API `Project::set_hardware`.
 - **Editor Ladder completo:** arraste contatos, bobinas e blocos da paleta para a rede (inclusive criando ramos paralelos), reordene redes arrastando pelo título com **Desfazer/Refazer**, veja valores ao vivo em timers, contadores, comparadores, `MOVE` e blocos matemáticos, e use os mnemônicos nativos do perfil ativo.
 - **Tags, arrays e tipos personalizados (UDTs):** gerencie nome, endereço, valor inicial e comentário em **Tags** e **Propriedades**; declare arrays (`ARRAY[a..b] OF tipo`) com índice constante ou variável e proteções de limite, além de tipos estruturados (`Motor1.Run`) salvos no `.ron` e expansíveis em **Observação e força**.
 - **Diagnósticos em tempo real:** clique em **`Erros N · Avisos N`** na barra de status para listar bobinas duplicadas, tags sem uso, leituras sem escrita, saltos sem rótulo e erros de endereço/perfil, saltando direto para a rede ou linha associada.
@@ -194,6 +195,9 @@ cargo run -p clp-cli -- challenge partida_direta --profile slc --program solucao
 cargo run -p clp-cli -- grade entregas --scenario motor -o notas.csv
 cargo run -p clp-cli -- recipe examples/projects/misturador_receitas.clpsim
 cargo run -p clp-cli -- recipe examples/projects/misturador_receitas.clpsim --apply "Lote longo" -o saida.clpsim
+cargo run -p clp-cli -- hardware --catalog
+cargo run -p clp-cli -- hardware examples/projects/misturador_rack.clpsim
+cargo run -p clp-cli -- hardware examples/projects/misturador_receitas.clpsim --rack "Rack da bancada" --module 1:di8 --module 2:do4 --channel 1:2:filter=10 -o saida.clpsim
 cargo run -p clp-cli --features mqtt -- telemetry examples/scenarios/tank.toml --play
 cargo run -p clp-cli -- serve examples/scenarios/motor.toml --port 5020 --play
 cargo run -p clp-cli -- enip examples/scenarios/motor.toml --write --play

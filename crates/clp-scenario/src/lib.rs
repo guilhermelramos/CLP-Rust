@@ -9,6 +9,7 @@ pub mod equipment;
 pub mod features;
 mod force_table;
 pub mod grade;
+mod hardware;
 pub mod hunt;
 pub mod lesson;
 mod online;
@@ -48,6 +49,11 @@ pub use diagnostics::{
     DiagnosticSnapshot,
 };
 pub use force_table::ForceEntry;
+pub use hardware::{
+    AnalogRange, ChannelConfig, HARDWARE_BACKPLANE_MA, HARDWARE_DEFAULT_FILTER_MS,
+    HARDWARE_MAX_FILTER_MS, HARDWARE_SLOTS, HardwareChannel, HardwareConfig, HardwareMap,
+    HardwareModule, HardwareSlot, MODULE_CATALOG, ModuleKind, ModuleSpec, module_spec,
+};
 pub use online::{DiffKind, ProjectDiff, ProjectDiffEntry, ProjectSection, compare_projects};
 pub use recipes::{Recipe, RecipeChange};
 pub use runner::*;
@@ -99,16 +105,18 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Version written in `.clpsim` project files and accepted by [`Project::parse_clpsim`].
 /// Version 1 stored normally closed control events as electrical levels; version 2 stores the
-/// device position (`true` = operated), version 3 adds plant parameter recipes and version 4
-/// adds alarm objects. Older versions are migrated on load.
-pub const CLPSIM_FORMAT_VERSION: u32 = 4;
+/// device position (`true` = operated), version 3 adds plant parameter recipes, version 4 adds
+/// alarm objects and version 5 adds the hardware rack configuration. Older versions are migrated on load.
+pub const CLPSIM_FORMAT_VERSION: u32 = 5;
 /// Legacy `.clpsim` format version accepted for automatic migration.
 pub const CLPSIM_FORMAT_VERSION_V1: u32 = 1;
-/// Version 2 (user POUs/ST) is accepted without migration and upgraded to version 4 on save.
+/// Version 2 (user POUs/ST) is accepted without migration and upgraded to version 5 on save.
 pub const CLPSIM_FORMAT_VERSION_V2: u32 = 2;
-/// Version 3 (plant parameter recipes) is accepted without migration and upgraded to version 4
+/// Version 3 (plant parameter recipes) is accepted without migration and upgraded to version 5
 /// on save.
 pub const CLPSIM_FORMAT_VERSION_V3: u32 = 3;
+/// Version 4 (alarm objects) is accepted without migration and upgraded to version 5 on save.
+pub const CLPSIM_FORMAT_VERSION_V4: u32 = 4;
 const CLPSIM_LEGACY_VERSION: u32 = 1;
 
 /// Flips boolean `set` events that target normally closed field contacts. Legacy project files
@@ -534,6 +542,9 @@ pub struct Project {
     /// priority and the boolean tag that activates each one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alarms: Vec<AlarmConfig>,
+    /// Optional hardware rack configuration (slots, modules and channel parameters).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware: Option<HardwareConfig>,
 }
 
 impl Project {
@@ -553,6 +564,7 @@ impl Project {
             challenge: None,
             recipes: Vec::new(),
             alarms: Vec::new(),
+            hardware: None,
         }
     }
 
@@ -705,11 +717,7 @@ impl Project {
                 "format_version {version} é mais novo que o suportado (versão atual {CLPSIM_FORMAT_VERSION}); atualize o clpsim para abrir este projeto"
             )));
         }
-        if version != CLPSIM_FORMAT_VERSION
-            && version != CLPSIM_FORMAT_VERSION_V3
-            && version != CLPSIM_FORMAT_VERSION_V2
-            && version != CLPSIM_FORMAT_VERSION_V1
-        {
+        if !(CLPSIM_FORMAT_VERSION_V1..=CLPSIM_FORMAT_VERSION).contains(&version) {
             return Err(Error::Clpsim(format!(
                 "format_version {version} não é suportado (versão atual {CLPSIM_FORMAT_VERSION})"
             )));
@@ -737,6 +745,7 @@ impl Project {
         validate_pous(&self.pous, &self.profile)?;
         self.validate_recipes()?;
         validate_alarms(&self)?;
+        self.validate_hardware()?;
         let plant = self.scenario()?.plant.clone();
         match (&self.panel, plant == FREE) {
             (Some(_), false) => {

@@ -197,4 +197,41 @@ CLPSIM_MQTT_USER e CLPSIM_MQTT_PASSWORD. Esta versão não usa TLS: a senha só 
         )]
         output: Option<PathBuf>,
     },
+    #[command(
+        about = "Mostra, valida ou grava a configuração de hardware (rack, módulos e canais) do projeto."
+    )]
+    Hardware {
+        #[arg(help = "Projeto .clpsim ou .ron. Opcional apenas com --catalog.")]
+        project: Option<PathBuf>,
+        #[arg(long, help = "Lista o catálogo de módulos disponível.")]
+        catalog: bool,
+        #[arg(
+            long = "module",
+            value_name = "SLOT:MODELO",
+            action = clap::ArgAction::Append,
+            help = "Instala um módulo no slot (1 a 8), como 1:di8. Repita para vários módulos."
+        )]
+        modules: Vec<String>,
+        #[arg(
+            long = "channel",
+            value_name = "SLOT:CANAL:PARAM=VALOR",
+            action = clap::ArgAction::Append,
+            help = "Define parâmetro de canal: filter=10 (ms) ou range=4-20ma. Repita para vários canais."
+        )]
+        channels: Vec<String>,
+        #[arg(
+            long,
+            value_name = "NOME",
+            help = "Nome do rack ao configurar o hardware."
+        )]
+        rack: Option<String>,
+        #[arg(long, help = "Remove a configuração de hardware do projeto.")]
+        clear: bool,
+        #[arg(
+            short,
+            long,
+            help = "Arquivo de saída ao alterar. Padrão: sobrescreve o próprio projeto."
+        )]
+        output: Option<PathBuf>,
+    },
 }
