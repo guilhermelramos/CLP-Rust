@@ -8,9 +8,10 @@ use super::{
         STATUS_BAD_BROWSE_DIRECTION_INVALID, STATUS_BAD_CONTINUATION_POINT_INVALID,
         STATUS_BAD_DATA_ENCODING_UNSUPPORTED, STATUS_BAD_DECODING_ERROR,
         STATUS_BAD_IDENTITY_TOKEN_INVALID, STATUS_BAD_INDEX_RANGE_INVALID,
-        STATUS_BAD_INVALID_STATE, STATUS_BAD_NODE_ID_UNKNOWN, STATUS_BAD_NOT_WRITABLE,
-        STATUS_BAD_NOTHING_TO_DO, STATUS_BAD_OUT_OF_RANGE, STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED,
-        STATUS_BAD_REQUEST_HEADER_INVALID, STATUS_BAD_SECURITY_MODE_REJECTED,
+        STATUS_BAD_INVALID_STATE, STATUS_BAD_NO_CONTINUATION_POINTS, STATUS_BAD_NODE_ID_UNKNOWN,
+        STATUS_BAD_NOT_WRITABLE, STATUS_BAD_NOTHING_TO_DO, STATUS_BAD_OUT_OF_RANGE,
+        STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED, STATUS_BAD_REQUEST_HEADER_INVALID,
+        STATUS_BAD_RESPONSE_TOO_LARGE, STATUS_BAD_SECURITY_MODE_REJECTED,
         STATUS_BAD_SECURITY_POLICY_REJECTED, STATUS_BAD_SERVICE_UNSUPPORTED,
         STATUS_BAD_SESSION_ID_INVALID, STATUS_BAD_SESSION_NOT_ACTIVATED,
         STATUS_BAD_TCP_ENDPOINT_URL_INVALID, STATUS_BAD_TCP_MESSAGE_TOO_LARGE,
@@ -932,6 +933,31 @@ fn protocol_roundtrips_node_ids_chunks_and_variants() -> Result<()> {
             id: 70_000
         }
     );
+    reader.finish()?;
+
+    // Equivalent numeric encodings are canonicalized to the shortest form.
+    let mut equivalent = Writer::new();
+    equivalent.node_id(&NodeId::FourByte {
+        namespace: 0,
+        id: 85,
+    });
+    equivalent.node_id(&NodeId::Numeric {
+        namespace: 0,
+        id: 85,
+    });
+    equivalent.node_id(&NodeId::Numeric {
+        namespace: 1,
+        id: 1,
+    });
+    equivalent.node_id(&NodeId::FourByte {
+        namespace: 0,
+        id: 2254,
+    });
+    let mut reader = Reader::new(equivalent.as_slice());
+    assert_eq!(reader.node_id()?, NodeId::TwoByte(85));
+    assert_eq!(reader.node_id()?, NodeId::TwoByte(85));
+    assert_eq!(reader.node_id()?, map::CLPSIM_FOLDER);
+    assert_eq!(reader.node_id()?, NodeId::numeric(0, 2254));
     reader.finish()?;
 
     let frame =
@@ -1876,6 +1902,7 @@ async fn abrupt_disconnect_releases_sessions() -> Result<()> {
 }
 
 enum TestWriteVariant {
+    Null,
     Bool(bool),
     Int16(i16),
     Int32(i32),
@@ -1884,11 +1911,13 @@ enum TestWriteVariant {
     Int64(i64),
     Text(String),
     Int16Array(Vec<i16>),
+    Int16ArrayWithDimensions(Vec<i16>),
 }
 
 impl TestWriteVariant {
     fn encode(&self, writer: &mut Writer) {
         match self {
+            Self::Null => writer.u8(0),
             Self::Bool(value) => {
                 writer.u8(1);
                 writer.bool(*value);
@@ -1923,6 +1952,15 @@ impl TestWriteVariant {
                 for value in values {
                     writer.i16(*value);
                 }
+            }
+            Self::Int16ArrayWithDimensions(values) => {
+                writer.u8(0xC0 | 4);
+                writer.i32(i32::try_from(values.len()).unwrap_or(i32::MAX));
+                for value in values {
+                    writer.i16(*value);
+                }
+                writer.i32(1);
+                writer.i32(i32::try_from(values.len()).unwrap_or(i32::MAX));
             }
         }
     }
@@ -2115,6 +2153,9 @@ fn write_data_value_decodes_scalars_skips_other_types_and_rejects_bad_input() ->
     // Unsupported scalar types, arrays and nested structures become Other.
     for bytes in [
         single(&|writer| {
+            writer.u8(0);
+        }),
+        single(&|writer| {
             writer.u8(8);
             writer.i64(5);
         }),
@@ -2172,6 +2213,21 @@ fn write_data_value_decodes_scalars_skips_other_types_and_rejects_bad_input() ->
             writer.u8(1);
             writer.bool(false);
         }),
+        single(&|writer| {
+            writer.u8(0xC0 | 4);
+            writer.i32(2);
+            writer.i16(1);
+            writer.i16(2);
+            writer.i32(1);
+            writer.i32(2);
+        }),
+        single(&|writer| {
+            writer.u8(0xC0 | 12);
+            writer.i32(1);
+            writer.string("a");
+            writer.i32(1);
+            writer.i32(1);
+        }),
     ] {
         assert_eq!(parse(&bytes)?, Some(WriteVariant::Other));
     }
@@ -2206,6 +2262,10 @@ fn write_data_value_decodes_scalars_skips_other_types_and_rejects_bad_input() ->
         vec![0x01, 12, 0x05, 0x00, 0x00, 0x00, b'a'],
         vec![0x01, 0x80 | 6, 0x10, 0x00, 0x00, 0x00],
         vec![0x01, 0x80 | 6, 0xFE, 0xFF, 0xFF, 0xFF],
+        vec![0x01, 0x40 | 4, 2, 0, 0, 0, 1, 0, 2, 0],
+        vec![0x01, 0xC0 | 4, 2, 0, 0, 0, 1, 0, 2, 0, 1, 0, 0, 0],
+        vec![0x01, 0xC0 | 1, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0x7F],
+        vec![0x01, 0x80, 0, 0, 0, 0],
         vec![0x01, 0x3F, 0x01, 0x01],
         vec![0x01, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 1, 1],
     ] {
@@ -2467,15 +2527,21 @@ async fn write_reports_errors_protects_tags_and_refuses_power_loss() -> Result<(
         ]
     );
 
-    // Missing or mismatched types do not write and do not break later items.
+    // Missing, null variants, arrays with dimensions and mismatched types do
+    // not write and do not break later items.
     let results = write_values(
         &mut client,
         &session.token,
         &[
             WriteInput::at(tag_node("FLAG"), 13, None),
+            WriteInput::value("FLAG", TestWriteVariant::Null),
             WriteInput::value("FLAG", TestWriteVariant::Int32(1)),
             WriteInput::value("COUNT", TestWriteVariant::Double(1.0)),
             WriteInput::value("COUNT", TestWriteVariant::Int16Array(vec![1, 2])),
+            WriteInput::value(
+                "COUNT",
+                TestWriteVariant::Int16ArrayWithDimensions(vec![1, 2]),
+            ),
             WriteInput::value("LEVEL", TestWriteVariant::Int64(7)),
             WriteInput::value("TOTAL", TestWriteVariant::Text("abc".into())),
             WriteInput::value("FLAG", TestWriteVariant::Bool(true)),
@@ -2485,6 +2551,8 @@ async fn write_reports_errors_protects_tags_and_refuses_power_loss() -> Result<(
     assert_eq!(
         results,
         vec![
+            STATUS_BAD_TYPE_MISMATCH,
+            STATUS_BAD_TYPE_MISMATCH,
             STATUS_BAD_TYPE_MISMATCH,
             STATUS_BAD_TYPE_MISMATCH,
             STATUS_BAD_TYPE_MISMATCH,
@@ -2594,18 +2662,43 @@ async fn write_reports_errors_protects_tags_and_refuses_power_loss() -> Result<(
     assert_eq!(mixed[0].value, Some(TestValue::Bool(false)));
     assert_eq!(mixed[1].value, Some(TestValue::Int16(42)));
 
-    // A powered-off plant refuses writes with BadInvalidState.
+    // A powered-off plant refuses every tag write with BadInvalidState,
+    // including outputs and sensors; non-tag attributes stay BadNotWritable.
     apply_power_event(&device, false)?;
     let results = write_values(
         &mut client,
         &session.token,
-        &[WriteInput::value("FLAG", TestWriteVariant::Bool(true))],
+        &[
+            WriteInput::value("FLAG", TestWriteVariant::Bool(true)),
+            WriteInput::value("LAMP", TestWriteVariant::Bool(true)),
+            WriteInput::value("THERMAL", TestWriteVariant::Bool(true)),
+            WriteInput::at(map::CLPSIM_FOLDER.clone(), 1, None),
+        ],
     )
     .await?;
-    assert_eq!(results, vec![STATUS_BAD_INVALID_STATE]);
-    let powered_off =
-        read_attributes(&mut client, &session.token, 3, &[(tag_node("FLAG"), 13)]).await?;
-    assert_eq!(powered_off[0].value, Some(TestValue::Bool(false)));
+    assert_eq!(
+        results,
+        vec![
+            STATUS_BAD_INVALID_STATE,
+            STATUS_BAD_INVALID_STATE,
+            STATUS_BAD_INVALID_STATE,
+            STATUS_BAD_NOT_WRITABLE,
+        ]
+    );
+    let powered_off = read_attributes(
+        &mut client,
+        &session.token,
+        3,
+        &[
+            (tag_node("FLAG"), 13),
+            (tag_node("LAMP"), 13),
+            (tag_node("THERMAL"), 13),
+        ],
+    )
+    .await?;
+    for view in powered_off {
+        assert_eq!(view.value, Some(TestValue::Bool(false)));
+    }
 
     apply_power_event(&device, true)?;
     let results = write_values(
@@ -2618,6 +2711,225 @@ async fn write_reports_errors_protects_tags_and_refuses_power_loss() -> Result<(
     let restored =
         read_attributes(&mut client, &session.token, 3, &[(tag_node("FLAG"), 13)]).await?;
     assert_eq!(restored[0].value, Some(TestValue::Bool(true)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn numeric_node_ids_accept_non_canonical_encodings() -> Result<()> {
+    let project = test_project()?;
+    let (address, _device) = start_server(&project, false, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+    let objects_four_byte = NodeId::FourByte {
+        namespace: 0,
+        id: 85,
+    };
+    let objects_numeric = NodeId::Numeric {
+        namespace: 0,
+        id: 85,
+    };
+    let folder_numeric = NodeId::Numeric {
+        namespace: 1,
+        id: 1,
+    };
+    let server_array_numeric = NodeId::Numeric {
+        namespace: 0,
+        id: 2254,
+    };
+    let values = read_attributes(
+        &mut client,
+        &token,
+        3,
+        &[
+            (objects_four_byte, 1),
+            (objects_numeric, 2),
+            (folder_numeric.clone(), 3),
+            (server_array_numeric, 13),
+        ],
+    )
+    .await?;
+    assert_eq!(values[0].status, STATUS_GOOD);
+    assert_eq!(
+        values[0].value,
+        Some(TestValue::NodeId(NodeId::TwoByte(85)))
+    );
+    assert_eq!(values[1].status, STATUS_GOOD);
+    assert_eq!(values[1].value, Some(TestValue::Int32(1)));
+    assert_eq!(values[2].status, STATUS_GOOD);
+    assert_eq!(
+        values[2].value,
+        Some(TestValue::QualifiedName(NAMESPACE_INDEX, "clpsim".into()))
+    );
+    assert_eq!(values[3].status, STATUS_GOOD);
+    assert_eq!(
+        values[3].value,
+        Some(TestValue::StringArray(vec![
+            protocol::APPLICATION_URI.into()
+        ]))
+    );
+
+    let result = browse(
+        &mut client,
+        &token,
+        &folder_numeric,
+        0,
+        &NodeId::FourByte {
+            namespace: 0,
+            id: 33,
+        },
+        true,
+        0,
+        63,
+        0,
+    )
+    .await?;
+    assert_eq!(result.status, STATUS_GOOD);
+    assert!(
+        result
+            .references
+            .iter()
+            .any(|reference| reference.node_id == Some(tag_node("FLAG")))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn browse_continuation_points_are_bounded_per_session() -> Result<()> {
+    let project = test_project()?;
+    let (address, _device) = start_server(&project, false, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+    let mut points = Vec::new();
+    for _ in 0..protocol::MAX_CONTINUATIONS_PER_SESSION {
+        let page = browse(
+            &mut client,
+            &token,
+            &map::CLPSIM_FOLDER,
+            0,
+            &standard(33),
+            true,
+            0,
+            63,
+            1,
+        )
+        .await?;
+        assert_eq!(page.status, STATUS_GOOD);
+        assert_eq!(page.references.len(), 1);
+        points.push(
+            page.continuation
+                .ok_or_else(|| anyhow!("continuation point missing"))?,
+        );
+    }
+
+    // A new point beyond the per-session cap is refused by the service.
+    let chunk = client
+        .send_message(protocol::SERVICE_BROWSE_REQUEST, |writer| {
+            request_header(writer, &token, 26);
+            writer.node_id(&NodeId::TwoByte(0));
+            writer.i64(0);
+            writer.u32(0);
+            writer.u32(1);
+            writer.i32(1);
+            write_browse_description(writer, &map::CLPSIM_FOLDER, 0, &standard(33), true, 0, 63);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_NO_CONTINUATION_POINTS);
+    assert_eq!(decoded.request_handle, 26);
+
+    // The refusal did not consume or invalidate the existing points.
+    let next = browse_next(&mut client, &token, false, &[Some(points[0].as_slice())]).await?;
+    assert_eq!(next[0].status, STATUS_GOOD);
+    assert!(!next[0].references.is_empty());
+
+    // Releasing one point frees its slot for a new Browse.
+    let released = browse_next(&mut client, &token, true, &[Some(points[1].as_slice())]).await?;
+    assert_eq!(released[0].status, STATUS_GOOD);
+    let page = browse(
+        &mut client,
+        &token,
+        &map::CLPSIM_FOLDER,
+        0,
+        &standard(33),
+        true,
+        0,
+        63,
+        1,
+    )
+    .await?;
+    assert_eq!(page.status, STATUS_GOOD);
+    assert!(page.continuation.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn oversized_responses_fail_without_closing_the_connection() -> Result<()> {
+    let project = test_project()?;
+    let (address, _device) = start_server(&project, false, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+    let max_references = u32::try_from(protocol::MAX_BROWSE_REFERENCES)?;
+    let max_operations = i32::try_from(protocol::MAX_OPERATIONS)?;
+    let chunk = client
+        .send_message(protocol::SERVICE_BROWSE_REQUEST, |writer| {
+            request_header(writer, &token, 27);
+            writer.node_id(&NodeId::TwoByte(0));
+            writer.i64(0);
+            writer.u32(0);
+            writer.u32(max_references);
+            writer.i32(max_operations);
+            for _ in 0..protocol::MAX_OPERATIONS {
+                write_browse_description(writer, &tag_node("FLAG"), 2, &standard(31), true, 0, 63);
+            }
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_RESPONSE_TOO_LARGE);
+    assert_eq!(decoded.request_handle, 27);
+
+    let values = read_attributes(&mut client, &token, 3, &[(tag_node("FLAG"), 13)]).await?;
+    assert_eq!(values[0].status, STATUS_GOOD);
+    assert_eq!(values[0].value, Some(TestValue::Bool(false)));
+
+    // An oversized paged Browse fails on the response size before committing
+    // continuation points, so the session is not filled by the failed call.
+    let chunk = client
+        .send_message(protocol::SERVICE_BROWSE_REQUEST, |writer| {
+            request_header(writer, &token, 28);
+            writer.node_id(&NodeId::TwoByte(0));
+            writer.i64(0);
+            writer.u32(0);
+            writer.u32(8);
+            writer.i32(300);
+            for _ in 0..300 {
+                write_browse_description(
+                    writer,
+                    &map::CLPSIM_FOLDER,
+                    2,
+                    &standard(31),
+                    true,
+                    0,
+                    63,
+                );
+            }
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_RESPONSE_TOO_LARGE);
+    let page = browse(
+        &mut client,
+        &token,
+        &map::CLPSIM_FOLDER,
+        0,
+        &standard(33),
+        true,
+        0,
+        63,
+        1,
+    )
+    .await?;
+    assert_eq!(page.status, STATUS_GOOD);
+    assert!(page.continuation.is_some());
     Ok(())
 }
 

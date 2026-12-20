@@ -15,6 +15,7 @@ pub(crate) const DEFAULT_MAX_CONNECTIONS: usize = 64;
 pub(crate) const DEFAULT_MAX_REQUESTS_PER_SECOND: u32 = 128;
 pub(crate) const MAX_OPERATIONS: usize = 1024;
 pub(crate) const MAX_BROWSE_REFERENCES: usize = 64;
+pub(crate) const MAX_CONTINUATIONS_PER_SESSION: usize = 16;
 
 pub(crate) const SECURITY_POLICY_NONE: &str = "http://opcfoundation.org/UA/SecurityPolicy#None";
 pub(crate) const TRANSPORT_PROFILE_URI: &str =
@@ -84,6 +85,7 @@ pub(crate) const STATUS_BAD_DATA_ENCODING_UNSUPPORTED: u32 = 0x8039_0000;
 pub(crate) const STATUS_BAD_NOT_WRITABLE: u32 = 0x803B_0000;
 pub(crate) const STATUS_BAD_OUT_OF_RANGE: u32 = 0x803C_0000;
 pub(crate) const STATUS_BAD_CONTINUATION_POINT_INVALID: u32 = 0x804A_0000;
+pub(crate) const STATUS_BAD_NO_CONTINUATION_POINTS: u32 = 0x804B_0000;
 pub(crate) const STATUS_BAD_BROWSE_DIRECTION_INVALID: u32 = 0x804D_0000;
 pub(crate) const STATUS_BAD_SECURITY_MODE_REJECTED: u32 = 0x8054_0000;
 pub(crate) const STATUS_BAD_SECURITY_POLICY_REJECTED: u32 = 0x8055_0000;
@@ -96,6 +98,7 @@ pub(crate) const STATUS_BAD_TCP_ENDPOINT_URL_INVALID: u32 = 0x8083_0000;
 pub(crate) const STATUS_BAD_SECURE_CHANNEL_TOKEN_UNKNOWN: u32 = 0x8087_0000;
 pub(crate) const STATUS_BAD_TYPE_MISMATCH: u32 = 0x8074_0000;
 pub(crate) const STATUS_BAD_INVALID_STATE: u32 = 0x80AF_0000;
+pub(crate) const STATUS_BAD_RESPONSE_TOO_LARGE: u32 = 0x80B9_0000;
 pub(crate) const STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED: u32 = 0x80BE_0000;
 
 /// Hard limits applied to every new OPC UA server instance.
@@ -136,8 +139,8 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
-/// OPC UA `NodeId`, kept in the variant that was read or in the canonical
-/// shortest form when built by the server.
+/// OPC UA `NodeId`; numeric ids are canonicalized to their shortest form when
+/// built by the server or read from the wire, so equivalent encodings match.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum NodeId {
     TwoByte(u8),
@@ -315,14 +318,16 @@ impl<'a> Reader<'a> {
         let kind = encoding & 0x3F;
         let node = match kind {
             0x00 => NodeId::TwoByte(self.u8()?),
-            0x01 => NodeId::FourByte {
-                namespace: self.u8()?,
-                id: self.u16()?,
-            },
-            0x02 => NodeId::Numeric {
-                namespace: self.u16()?,
-                id: self.u32()?,
-            },
+            0x01 => {
+                let namespace = self.u8()?;
+                let id = self.u16()?;
+                NodeId::numeric(u16::from(namespace), u32::from(id))
+            }
+            0x02 => {
+                let namespace = self.u16()?;
+                let id = self.u32()?;
+                NodeId::numeric(namespace, id)
+            }
             0x03 => NodeId::String {
                 namespace: self.u16()?,
                 id: self.string()?,
@@ -419,10 +424,12 @@ impl<'a> Reader<'a> {
             return Err(DecodeError);
         }
         let type_id = self.u8()?;
-        if type_id & 0x40 != 0 {
+        let array = type_id & 0x80 != 0;
+        let dimensions = type_id & 0x40 != 0;
+        if dimensions && !array {
             return Err(DecodeError);
         }
-        if type_id & 0x80 != 0 {
+        if array {
             let element = type_id & 0x3F;
             if element == 0 || element > 25 {
                 return Err(DecodeError);
@@ -436,10 +443,13 @@ impl<'a> Reader<'a> {
             for _ in 0..count {
                 self.skip_builtin(element, depth)?;
             }
+            if dimensions {
+                self.skip_array_dimensions()?;
+            }
             return Ok(WriteVariant::Other);
         }
         match type_id {
-            0 => Err(DecodeError),
+            0 => Ok(WriteVariant::Other),
             1 => Ok(WriteVariant::Boolean(self.bool()?)),
             4 => Ok(WriteVariant::Int16(self.u16()? as i16)),
             6 => Ok(WriteVariant::Int32(self.i32()?)),
@@ -449,6 +459,19 @@ impl<'a> Reader<'a> {
                 Ok(WriteVariant::Other)
             }
         }
+    }
+
+    /// Consumes the `ArrayDimensions` tail present when the array dimensions
+    /// bit (`0x40`) is set: an `Int32` count followed by that many `Int32`.
+    fn skip_array_dimensions(&mut self) -> Result<(), DecodeError> {
+        let count = self.count()?;
+        if count > self.remaining() / 4 {
+            return Err(DecodeError);
+        }
+        for _ in 0..count {
+            let _ = self.i32()?;
+        }
+        Ok(())
     }
 
     fn skip_builtin(&mut self, type_id: u8, depth: u8) -> Result<(), DecodeError> {
@@ -705,9 +728,9 @@ impl Writer {
 const MAX_VARIANT_DEPTH: u8 = 8;
 
 /// Scalar value supplied to `Write`, reduced to the PLC-writable types.
-/// Any other well-formed built-in scalar or array is consumed and reported as
-/// `Other`, so a type mismatch is a per-item error without breaking the rest
-/// of the request.
+/// The null variant and any other well-formed built-in scalar or array, with
+/// or without array dimensions, is consumed and reported as `Other`, so a type
+/// mismatch is a per-item error without breaking the rest of the request.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum WriteVariant {
     Boolean(bool),
