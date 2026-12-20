@@ -260,6 +260,28 @@ pub enum PhaseOutcome {
     Breakpoint(usize),
 }
 
+/// Kind of debug step executed from a pause inside a scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepKind {
+    /// Execute one network, entering a called routine (including hidden wrappers).
+    Into,
+    /// Execute one network, running any called routine to completion.
+    Over,
+    /// Run to the end of the current routine and stop in its visible caller.
+    Out,
+}
+
+/// Result of [`Plc::step_debug`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepOutcome {
+    /// No scan is paused inside the PLC; nothing changed.
+    Idle,
+    /// Stopped before the 0-based source network.
+    Paused(usize),
+    /// The step finished the scan; outputs are published and the clock advanced.
+    Complete,
+}
+
 /// One entry of the active call stack. Only return PCs and the caller/entry
 /// networks are stored; routine names live once in [`Program::routines`], so a
 /// scan without calls never allocates and the hot path copies a small struct.
@@ -292,6 +314,7 @@ pub struct Plc {
     pc: usize,
     suspended: bool,
     phase_active: bool,
+    step_paused: bool,
     last_phase: Option<ScanPhase>,
     stack: Vec<StackFrame>,
     cost: u64,
@@ -367,6 +390,7 @@ impl Plc {
             pc: 0,
             suspended: false,
             phase_active: false,
+            step_paused: false,
             last_phase: None,
             stack: Vec::new(),
             cost: 0,
@@ -496,11 +520,12 @@ impl Plc {
 
     /// Active call frames of the paused scan, from the main program down to
     /// the innermost routine. Returns an empty vector between scans (or when
-    /// the scan is neither suspended at a breakpoint nor stepping by phases),
-    /// so calling it has no per-scan allocation cost. Transparent compiler
-    /// shims (POU call wrappers) are merged into their visible caller.
+    /// the scan is neither suspended at a breakpoint, stepping by phases nor
+    /// paused by a debug step), so calling it has no per-scan allocation cost.
+    /// Transparent compiler shims (POU call wrappers) are merged into their
+    /// visible caller.
     pub fn call_stack(&self) -> Vec<CallFrame> {
-        if !self.suspended && !self.phase_active {
+        if !self.suspended && !self.phase_active && !self.step_paused {
             return Vec::new();
         }
         let source = |pc: usize| self.program.networks.get(pc).map(|n| n.source);
@@ -590,6 +615,16 @@ impl Plc {
     pub fn phase_active(&self) -> bool {
         self.phase_active
     }
+    /// Whether the paused scan is waiting at a network boundary produced by
+    /// [`Plc::step_debug`].
+    pub fn step_paused(&self) -> bool {
+        self.step_paused
+    }
+    /// Whether the PLC is in RUN with a scan paused for debug stepping
+    /// (breakpoint, phase or a previous debug step).
+    pub fn can_debug_step(&self) -> bool {
+        self.mode == Mode::Run && (self.suspended || self.phase_active || self.step_paused)
+    }
 
     pub fn set_mode(&mut self, mode: Mode) -> Result<(), Error> {
         if mode == Mode::Run
@@ -602,6 +637,7 @@ impl Plc {
         if mode != Mode::Run {
             self.suspended = false;
             self.phase_active = false;
+            self.step_paused = false;
             self.last_phase = None;
             self.stack.clear();
             self.scan_timing_us = 0;
@@ -629,6 +665,7 @@ impl Plc {
             pc: self.pc,
             suspended: self.suspended,
             phase_active: self.phase_active,
+            step_paused: self.step_paused,
             last_phase: self.last_phase,
             stack: self.stack.clone(),
             cost: self.cost,
@@ -655,6 +692,7 @@ impl Plc {
         self.pc = snapshot.pc;
         self.suspended = snapshot.suspended;
         self.phase_active = snapshot.phase_active;
+        self.step_paused = snapshot.step_paused;
         self.last_phase = snapshot.last_phase;
         self.stack = snapshot.stack.clone();
         self.cost = snapshot.cost;
@@ -670,6 +708,7 @@ impl Plc {
         self.paused = false;
         self.suspended = false;
         self.phase_active = false;
+        self.step_paused = false;
         self.last_phase = None;
         self.first = true;
         self.fault = None;
@@ -695,6 +734,7 @@ impl Plc {
     pub fn warm_start(&mut self) {
         self.suspended = false;
         self.phase_active = false;
+        self.step_paused = false;
         self.last_phase = None;
         self.first = true;
         self.stack.clear();
@@ -711,13 +751,13 @@ impl Plc {
 
     /// Replaces the compiled program atomically between two scans in RUN,
     /// preserving the process image, forces, clock, mode, timing and pause
-    /// state. A scan in progress (phases or a suspended breakpoint) or another
+    /// state. A scan in progress (phases, breakpoint or debug step) or another
     /// mode is refused, as is a program that does not fit the current memory.
     pub fn hot_swap(&mut self, program: Program) -> Result<(), Error> {
         if self.mode != Mode::Run {
             return Err(Error::Invalid("Hot-swap só é permitido em RUN".into()));
         }
-        if self.suspended || self.phase_active {
+        if self.suspended || self.phase_active || self.step_paused {
             return Err(Error::Invalid(
                 "Hot-swap só é permitido entre dois scans".into(),
             ));
@@ -737,6 +777,7 @@ impl Plc {
         self.stack.clear();
         self.suspended = false;
         self.phase_active = false;
+        self.step_paused = false;
         self.last_phase = None;
         self.cost = 0;
         self.last_cost_us = 0;
@@ -789,6 +830,7 @@ impl Plc {
             self.mode = Mode::Stop;
             self.suspended = false;
             self.phase_active = false;
+            self.step_paused = false;
             self.last_phase = None;
             self.stack.clear();
             self.memory.publish(false);
@@ -805,24 +847,125 @@ impl Plc {
         result
     }
 
+    /// Executes one debugger step from a scan paused by breakpoint, phase or
+    /// a previous debug step. Returns `Idle` when the PLC is not in RUN or no
+    /// scan is paused inside it. The step ignores breakpoints while moving,
+    /// never triggers `Outcome::Breakpoint`, and preserves the call stack so
+    /// [`Plc::call_stack`] reflects the paused network. Transparent POU
+    /// wrappers are never stopping points.
+    pub fn step_debug(&mut self, kind: StepKind) -> Result<StepOutcome, Error> {
+        let started = self.timing_start();
+        let result = self.step_debug_inner(kind);
+        if let Err(error) = &result {
+            self.last_cost_us = self.cost;
+            self.fault = Some(error.to_string());
+            self.mode = Mode::Stop;
+            self.suspended = false;
+            self.phase_active = false;
+            self.step_paused = false;
+            self.last_phase = None;
+            self.stack.clear();
+            self.memory.publish(false);
+        }
+        if !matches!(&result, Ok(StepOutcome::Idle)) {
+            self.add_scan_timing(started);
+            if matches!(&result, Ok(StepOutcome::Complete) | Err(_)) {
+                self.record_scan_metrics();
+            }
+        }
+        result
+    }
+
+    fn step_debug_inner(&mut self, kind: StepKind) -> Result<StepOutcome, Error> {
+        if self.mode != Mode::Run || !(self.suspended || self.phase_active || self.step_paused) {
+            return Ok(StepOutcome::Idle);
+        }
+        self.timing.validate()?;
+        let start_depth = self.visible_depth();
+        self.suspended = false;
+        self.phase_active = false;
+        self.step_paused = false;
+        self.paused = true;
+        self.last_phase = None;
+        loop {
+            if !self.has_pending_networks() {
+                self.finish_scan();
+                self.paused = true;
+                return Ok(StepOutcome::Complete);
+            }
+            self.execute_network(true)?;
+            if !self.has_pending_networks() {
+                self.finish_scan();
+                self.paused = true;
+                return Ok(StepOutcome::Complete);
+            }
+            let visible = self.top_raw_visible();
+            let depth = self.visible_depth();
+            let stop = match kind {
+                StepKind::Into => visible,
+                StepKind::Over => visible && depth <= start_depth,
+                StepKind::Out => start_depth > 0 && visible && depth < start_depth,
+            };
+            if stop {
+                let source = self
+                    .program
+                    .networks
+                    .get(self.pc)
+                    .map(|network| network.source)
+                    .ok_or_else(|| Error::Invalid("Desvio fora do programa".into()))?;
+                self.step_paused = true;
+                self.paused = true;
+                return Ok(StepOutcome::Paused(source));
+            }
+        }
+    }
+
+    fn is_transparent_entry(&self, entry: usize) -> bool {
+        self.program
+            .routine(entry)
+            .is_some_and(|routine| routine.transparent)
+    }
+
+    fn visible_depth(&self) -> usize {
+        self.stack
+            .iter()
+            .filter(|frame| !self.is_transparent_entry(frame.entry))
+            .count()
+    }
+
+    fn top_raw_visible(&self) -> bool {
+        match self.stack.last() {
+            Some(frame) => !self.is_transparent_entry(frame.entry),
+            None => true,
+        }
+    }
+
     fn advance_phase(&mut self) -> Result<PhaseOutcome, Error> {
         if self.mode != Mode::Run {
             return Ok(PhaseOutcome::Idle);
         }
         self.timing.validate()?;
         if !self.phase_active {
-            self.paused = true;
-            self.suspended = false;
-            self.begin()?;
-            self.phase_active = true;
-            self.last_phase = Some(ScanPhase::ReadInputs);
-            return Ok(PhaseOutcome::Phase(ScanPhase::ReadInputs));
+            if self.step_paused {
+                self.step_paused = false;
+                self.suspended = false;
+                self.phase_active = true;
+                self.paused = true;
+            } else {
+                self.paused = true;
+                self.suspended = false;
+                self.begin()?;
+                self.phase_active = true;
+                self.last_phase = Some(ScanPhase::ReadInputs);
+                return Ok(PhaseOutcome::Phase(ScanPhase::ReadInputs));
+            }
         }
         self.paused = true;
         if !self.has_pending_networks() {
             self.finish_scan();
             self.phase_active = false;
             self.suspended = false;
+            self.step_paused = false;
             self.last_phase = Some(ScanPhase::WriteOutputs);
             return Ok(PhaseOutcome::Phase(ScanPhase::WriteOutputs));
         }
@@ -844,6 +987,7 @@ impl Plc {
             self.mode = Mode::Stop;
             self.suspended = false;
             self.phase_active = false;
+            self.step_paused = false;
             self.last_phase = None;
             self.stack.clear();
             self.memory.publish(false);
@@ -855,6 +999,7 @@ impl Plc {
         self.memory.capture();
         self.pc = 0;
         self.cost = 0;
+        self.step_paused = false;
         self.stack.clear();
         for n in &mut self.program.networks {
             n.visited = false;
@@ -884,6 +1029,9 @@ impl Plc {
     }
 
     fn finish_scan(&mut self) {
+        self.suspended = false;
+        self.phase_active = false;
+        self.step_paused = false;
         self.memory.publish(true);
         self.first = false;
         self.last_cost_us = self.cost;
@@ -949,8 +1097,9 @@ impl Plc {
 
     fn run(&mut self, stepping: bool) -> Result<Outcome, Error> {
         self.timing.validate()?;
-        let resuming = self.suspended || self.phase_active;
+        let resuming = self.suspended || self.phase_active || self.step_paused;
         self.phase_active = false;
+        self.step_paused = false;
         self.last_phase = None;
         if !resuming {
             self.begin()?;
@@ -1116,6 +1265,21 @@ mod tests {
         plc.set_mode(Mode::Run)?;
         assert_eq!(plc.scan()?, Outcome::Complete);
         assert!(plc.stack.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn debug_step_fault_clears_stack_and_pause() -> Result {
+        let mut plc = Plc::new(&layout(), bad_call_program()?, timing())?;
+        plc.breakpoints.insert(0);
+        plc.set_mode(Mode::Run)?;
+        assert_eq!(plc.scan()?, Outcome::Breakpoint(0));
+        assert!(plc.step_debug(crate::StepKind::Into).is_err());
+        assert_eq!(plc.mode(), Mode::Stop);
+        assert!(plc.stack.is_empty());
+        assert!(!plc.step_paused);
+        assert!(plc.snapshot().stack.is_empty());
+        assert!(plc.call_stack().is_empty());
         Ok(())
     }
 }

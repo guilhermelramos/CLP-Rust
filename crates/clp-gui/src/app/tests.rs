@@ -9328,3 +9328,218 @@ END()"
     assert!(app.page == Page::Ladder);
     Ok(())
 }
+
+#[test]
+fn debug_step_commands_menu_palette_shortcuts_and_feature_cards() -> TestResult {
+    let mut project = Project::free("Passo depurado", "siemens")?;
+    project.program = "\
+NO($ON) CALL(outer)
+SUBROUTINE(outer)
+NO($ON) CALL(inner)
+ADD(MW0, 1, MW0)
+END()
+SUBROUTINE(inner)
+ADD(MW0, 1, MW0)
+END()"
+        .parse::<Diagram>()?;
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+
+    let all_commands = palette::all_commands();
+    for (query, shortcut, card, action) in [
+        (
+            "entrar na rotina",
+            "F11",
+            "passo_entrar",
+            palette::CommandAction::StepInto,
+        ),
+        (
+            "pular chamada",
+            "Ctrl+F10",
+            "passo_pular",
+            palette::CommandAction::StepOver,
+        ),
+        (
+            "sair da rotina",
+            "Shift+F11",
+            "passo_sair",
+            palette::CommandAction::StepOut,
+        ),
+    ] {
+        let commands = palette::filter_commands(&all_commands, query);
+        assert!(
+            commands
+                .iter()
+                .any(|command| command.shortcut == shortcut && command.action == action),
+            "palette missing {query} with {shortcut}: {:?}",
+            commands
+                .iter()
+                .map(|c| (&c.title, c.shortcut))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            clp_scenario::features::find(card)?.is_some(),
+            "feature card {card} missing"
+        );
+    }
+    assert_eq!(
+        cards_view::feature_for_command(&palette::CommandAction::StepInto),
+        Some("passo_entrar")
+    );
+    assert_eq!(
+        cards_view::feature_for_command(&palette::CommandAction::StepOver),
+        Some("passo_pular")
+    );
+    assert_eq!(
+        cards_view::feature_for_command(&palette::CommandAction::StepOut),
+        Some("passo_sair")
+    );
+
+    // Outside a paused scan the command is idle and logs an explanation.
+    app.execute_command(&ctx, palette::CommandAction::StepInto);
+    assert!(
+        app.logs
+            .front()
+            .is_some_and(|entry| entry.text.contains("Pause num ponto de parada")),
+        "{:?}",
+        app.logs.front().map(|entry| entry.text.clone())
+    );
+    assert!(!app.sim.plc.can_debug_step());
+
+    let outer = app
+        .sim
+        .plc
+        .program
+        .routines
+        .iter()
+        .find(|routine| !routine.transparent && routine.name == "outer")
+        .ok_or("missing outer routine")?
+        .entry;
+    let outer_source = app
+        .sim
+        .plc
+        .program
+        .networks
+        .get(outer)
+        .ok_or("missing outer entry")?
+        .source;
+    let inner = app
+        .sim
+        .plc
+        .program
+        .routines
+        .iter()
+        .find(|routine| !routine.transparent && routine.name == "inner")
+        .ok_or("missing inner routine")?
+        .entry;
+    let inner_source = app
+        .sim
+        .plc
+        .program
+        .networks
+        .get(inner)
+        .ok_or("missing inner entry")?
+        .source;
+    let main_source = app
+        .sim
+        .plc
+        .program
+        .networks
+        .first()
+        .ok_or("missing main network")?
+        .source;
+    app.sim.plc.breakpoints.insert(main_source);
+    app.scan(false);
+    assert_eq!(app.sim.plc.breakpoint(), Some(main_source));
+    assert!(app.sim.plc.can_debug_step());
+
+    let depressed = |key: Key, modifiers: egui::Modifiers, pressed: bool| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    let send = |app: &mut Workbench, key: Key, modifiers: egui::Modifiers| {
+        frame(
+            app,
+            &ctx,
+            vec![
+                depressed(key, modifiers, true),
+                depressed(key, modifiers, false),
+            ],
+        );
+    };
+
+    // F11 = Entrar: stops before the called routine entry and shows it in the stack panel.
+    send(&mut app, Key::F11, egui::Modifiers::NONE);
+    assert!(app.sim.plc.step_paused());
+    assert_eq!(app.editor.selected.rung, outer_source);
+    let frames = app.sim.plc.call_stack();
+    assert_eq!(
+        frames
+            .iter()
+            .map(|f| f.routine.as_deref())
+            .collect::<Vec<_>>(),
+        vec![None, Some("outer")]
+    );
+    assert_eq!(frames[1].source, Some(outer_source));
+
+    // F11 again enters the inner routine.
+    send(&mut app, Key::F11, egui::Modifiers::NONE);
+    let frames = app.sim.plc.call_stack();
+    assert_eq!(
+        frames
+            .iter()
+            .map(|f| f.routine.as_deref())
+            .collect::<Vec<_>>(),
+        vec![None, Some("outer"), Some("inner")]
+    );
+    assert_eq!(app.editor.selected.rung, inner_source);
+
+    // Shift+F11 = Sair: runs the rest of inner and stops back in outer.
+    send(&mut app, Key::F11, egui::Modifiers::SHIFT);
+    let frames = app.sim.plc.call_stack();
+    assert_eq!(
+        frames
+            .iter()
+            .map(|f| f.routine.as_deref())
+            .collect::<Vec<_>>(),
+        vec![None, Some("outer")]
+    );
+    let mw0 = app.sim.profile.address("MW0")?;
+    assert_eq!(app.sim.plc.memory.image(mw0)?, Value::Int(1));
+
+    // Ctrl+F10 = Pular: advances outer's ADD and stays in outer before its RET.
+    send(&mut app, Key::F10, egui::Modifiers::COMMAND);
+    assert_eq!(app.sim.plc.memory.image(mw0)?, Value::Int(2));
+    assert!(!app.sim.plc.call_stack().is_empty());
+
+    // Shift+F11 on outer returns to Main and completes the scan.
+    send(&mut app, Key::F11, egui::Modifiers::SHIFT);
+    assert!(app.sim.plc.call_stack().is_empty());
+    assert_eq!(app.sim.plc.clock.scans, 1);
+    assert_eq!(app.sim.plc.mode(), Mode::Run);
+
+    // The Depurar menu exposes the three commands with their shortcuts.
+    click(&mut app, &ctx, "Depurar")?;
+    let texts = all_rendered_texts(&frame(&mut app, &ctx, vec![]));
+    for expected in [
+        "Entrar na rotina",
+        "Pular chamada",
+        "Sair da rotina",
+        "F11",
+        "Ctrl+F10",
+        "Shift+F11",
+    ] {
+        assert!(
+            texts.iter().any(|text| text == expected),
+            "missing {expected} in Depurar menu: {texts:?}"
+        );
+    }
+    Ok(())
+}

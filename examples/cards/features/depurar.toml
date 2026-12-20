@@ -173,3 +173,69 @@ common_errors = [
   "Clicar num aviso global e esperar que o Ladder salte para uma rede, pois nem todo aviso tem rede ou linha.",
   "Confundir diagnóstico de compilação com falha injetada na planta.",
 ]
+
+[[cards]]
+id = "passo_entrar"
+name = "Entrar na rotina"
+category = "Depurar"
+summary = "Dá um passo dentro da rotina chamada pela rede atual."
+description = "Disponível quando o scan está pausado num ponto de parada, numa fase ou depois de outro passo de depuração. Executa uma rede e, quando ela faz um CALL tomado, para antes da primeira rede da rotina chamada, empilhando o quadro na Pilha de chamadas. Invólucros internos de POU não aparecem como parada. Se a chamada não for tomada, para na próxima rede do mesmo bloco. Use para acompanhar de perto uma SUBROUTINE, um FB ou uma POU chamada."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Depurar > Entrar na rotina, a paleta Ctrl+K ou pressione F11." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A execução para antes da primeira rede da rotina chamada e o quadro novo aparece na Pilha de chamadas." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "F11." },
+  { name = "Onde fica", kind = "Menu e paleta", description = "Menu Depurar, paleta Ctrl+K e atalhos; fora de pausa fica indisponível e explica o motivo." },
+]
+common_errors = [
+  "Pressionar F11 com o CLP rodando sem pausa: o comando só age sobre um scan pausado por ponto de parada ou fase.",
+  "Achar que Entrar executa a rotina inteira: ele para antes da primeira rede da chamada.",
+  "Confundir Entrar com Passo (F10): o Passo completa o scan inteiro.",
+]
+
+[[cards]]
+id = "passo_pular"
+name = "Pular chamada"
+category = "Depurar"
+summary = "Dá um passo executando a chamada inteira e para no chamador."
+description = "Disponível quando o scan está pausado num ponto de parada, numa fase ou depois de outro passo de depuração. Executa uma rede e, quando ela faz um CALL tomado, roda a rotina chamada até o retorno, incluindo chamadas aninhadas, e para na rede seguinte do chamador. Invólucros transparentes de POU são atravessados sem parada intermediária. Se a rede não chama outra rotina, comporta-se como Entrar. Use para passar por uma chamada já conhecida sem completar o scan inteiro."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Depurar > Pular chamada, a paleta Ctrl+K ou pressione Ctrl+F10." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A chamada inteira roda e a execução para na próxima rede do chamador, com a Pilha de chamadas atualizada." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Ctrl+F10." },
+  { name = "Onde fica", kind = "Menu e paleta", description = "Menu Depurar, paleta Ctrl+K e atalhos; o F10 continua sendo o Passo de um scan inteiro." },
+]
+common_errors = [
+  "Usar Ctrl+F10 achando que é o Passo de um scan: o Passo continua em F10.",
+  "Esperar parar dentro da rotina pulada: use Entrar (F11) para acompanhar rede a rede.",
+  "Usar Pular fora de pausa: o comando fica indisponível e explica que é preciso pausar antes.",
+]
+
+[[cards]]
+id = "passo_sair"
+name = "Sair da rotina"
+category = "Depurar"
+summary = "Executa até o retorno da rotina atual e para no chamador."
+description = "Disponível quando o scan está pausado num ponto de parada, numa fase ou depois de outro passo de depuração. Executa as redes restantes da rotina atual até o RET e para na rede seguinte do chamador visível, desempilhando o quadro. Se a rotina foi chamada por um invólucro transparente de POU, o passo atravessa o invólucro até o chamador. Na Main, conclui o scan inteiro como o Passo. Use para voltar rápido de uma sub-rotina profunda sem percorrer o resto do programa."
+inputs = [
+  { name = "Acionar", kind = "Ação", description = "Use Depurar > Sair da rotina, a paleta Ctrl+K ou pressione Shift+F11." },
+]
+outputs = [
+  { name = "Resultado", kind = "Efeito", description = "A rotina atual termina, o quadro sai da Pilha de chamadas e a execução para na próxima rede do chamador; na Main, o scan é concluído." },
+]
+parameters = [
+  { name = "Atalho", kind = "Teclado", description = "Shift+F11." },
+  { name = "Onde fica", kind = "Menu e paleta", description = "Menu Depurar, paleta Ctrl+K e atalhos; fora de pausa fica indisponível e explica o motivo." },
+]
+common_errors = [
+  "Esperar que Sair pare antes do RET da rotina: ele executa o restante da rotina até o retorno.",
+  "Confundir Sair com Fases: Shift+F10 avança uma fase do scan, não retorna ao chamador.",
+  "Achar que Sair publica saídas parciais no meio do caminho: a planta e as saídas físicas só são atualizadas quando o scan completa.",
+]

@@ -1493,6 +1493,46 @@ impl Simulation {
         Ok(outcome)
     }
 
+    /// Executes one debugger step (enter, over or out) inside a scan already
+    /// paused at a breakpoint, phase or previous step. Plant time and physical
+    /// outputs stay frozen while the step leaves the scan partial; outputs are
+    /// driven, the scan period advances and alarms are evaluated only when the
+    /// step completes the scan.
+    pub fn step_debug(&mut self, kind: clp_core::StepKind) -> Result<clp_core::StepOutcome> {
+        let overruns = self.plc.metrics.overrun_count;
+        if self.plc.mode() != Mode::Run || !self.plant.powered() {
+            return Ok(clp_core::StepOutcome::Idle);
+        }
+        let outcome = match self.plc.step_debug(kind) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                let error = Error::from(error);
+                self.record_execution_fault(&error);
+                self.observe_arithmetic_flags(false);
+                self.record_scan_overrun_since(overruns);
+                return Err(error);
+            }
+        };
+        if matches!(outcome, clp_core::StepOutcome::Idle) {
+            return Ok(outcome);
+        }
+        self.observe_arithmetic_flags(true);
+        if matches!(outcome, clp_core::StepOutcome::Complete) {
+            let write_result = self.write_outputs();
+            if let Err(error) = &write_result {
+                self.record_execution_fault(error);
+            }
+            if let Err(error) = write_result {
+                self.record_scan_overrun_since(overruns);
+                return Err(error);
+            }
+            self.next_scan_ms = self.next_scan_ms.saturating_add(self.plc.timing.period_ms);
+            self.evaluate_alarms();
+        }
+        self.record_scan_overrun_since(overruns);
+        Ok(outcome)
+    }
+
     /// Advance to the next PLC tick. A breakpoint keeps the same timestamp
     /// until the suspended scan commits, even if controls change meanwhile.
     pub fn tick(&mut self, single_step: bool) -> Result<Outcome> {

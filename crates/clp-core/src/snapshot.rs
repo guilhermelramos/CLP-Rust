@@ -133,6 +133,7 @@ pub struct Snapshot {
     pub(crate) pc: usize,
     pub(crate) suspended: bool,
     pub(crate) phase_active: bool,
+    pub(crate) step_paused: bool,
     pub(crate) last_phase: Option<ScanPhase>,
     pub(crate) stack: Vec<StackFrame>,
     pub(crate) cost: u64,

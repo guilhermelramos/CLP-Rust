@@ -5,6 +5,9 @@ pub(super) enum CommandAction {
     Run,
     Pause,
     Step,
+    StepInto,
+    StepOver,
+    StepOut,
     Stop,
     WarmRestart,
     ColdRestart,
@@ -700,6 +703,27 @@ pub(super) fn fixed_commands() -> Vec<CommandItem> {
         ),
         item(
             "Depurar",
+            "Entrar na rotina",
+            "F11",
+            "entrar step into rotina chamada subrotina pou pilha passo",
+            CommandAction::StepInto,
+        ),
+        item(
+            "Depurar",
+            "Pular chamada",
+            "Ctrl+F10",
+            "pular step over chamada rotina subrotina pou passo",
+            CommandAction::StepOver,
+        ),
+        item(
+            "Depurar",
+            "Sair da rotina",
+            "Shift+F11",
+            "sair step out rotina retorno chamador pilha passo",
+            CommandAction::StepOut,
+        ),
+        item(
+            "Depurar",
             "Alternar ponto de parada na rede selecionada",
             "F9",
             "breakpoint ponto parada depurar rede",
@@ -1214,6 +1238,9 @@ impl Workbench {
             CommandAction::Run => self.mode(Mode::Run),
             CommandAction::Pause => self.pause(),
             CommandAction::Step => self.step(),
+            CommandAction::StepInto => self.step_debug(StepKind::Into),
+            CommandAction::StepOver => self.step_debug(StepKind::Over),
+            CommandAction::StepOut => self.step_debug(StepKind::Out),
             CommandAction::Stop => self.mode(Mode::Stop),
             CommandAction::WarmRestart | CommandAction::ColdRestart => {
                 let cold = matches!(action, CommandAction::ColdRestart);
