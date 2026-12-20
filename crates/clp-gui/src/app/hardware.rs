@@ -44,11 +44,9 @@ impl HardwareWindow {
     }
 
     fn add_module(&mut self) {
-        let Some(slot) = (1..=HARDWARE_SLOTS).find(|slot| {
-            self.modules
-                .iter()
-                .all(|module| module.slot != *slot)
-        }) else {
+        let Some(slot) = (1..=HARDWARE_SLOTS)
+            .find(|slot| self.modules.iter().all(|module| module.slot != *slot))
+        else {
             return;
         };
         self.modules.push(HardwareModule::new(slot, "di8"));
@@ -59,12 +57,7 @@ impl HardwareWindow {
 fn model_label(model: &str) -> String {
     module_spec(model).map_or_else(
         || model.to_owned(),
-        |spec| {
-            format!(
-                "{} · {} ({} mA)",
-                spec.id, spec.name, spec.backplane_ma
-            )
-        },
+        |spec| format!("{} · {} ({} mA)", spec.id, spec.name, spec.backplane_ma),
     )
 }
 
@@ -597,27 +590,20 @@ impl Workbench {
 
         if win.confirm_discard {
             let p = palette_ctx(ctx);
-            let modal = egui::Modal::new(egui::Id::unique("hardware-discard-confirm")).show(
-                ctx,
-                |ui| {
+            let modal =
+                egui::Modal::new(egui::Id::unique("hardware-discard-confirm")).show(ctx, |ui| {
                     ui.heading("Descartar alterações do rack?");
-                    ui.label(
-                        "Há mudanças no rack que ainda não foram aplicadas ao projeto.",
-                    );
+                    ui.label("Há mudanças no rack que ainda não foram aplicadas ao projeto.");
                     ui.horizontal(|ui| {
                         if ui.button("Continuar editando").clicked() {
                             win.confirm_discard = false;
                         }
-                        if ui
-                            .add(button("Descartar e fechar", p.red))
-                            .clicked()
-                        {
+                        if ui.add(button("Descartar e fechar", p.red)).clicked() {
                             win.confirm_discard = false;
                             win.open = false;
                         }
                     });
-                },
-            );
+                });
             if modal.should_close() {
                 win.confirm_discard = false;
             }
@@ -690,13 +676,7 @@ mod tests {
         })
     }
 
-    fn click_at(
-        app: &mut Workbench,
-        ctx: &Context,
-        pos: egui::Pos2,
-        width: usize,
-        height: usize,
-    ) {
+    fn click_at(app: &mut Workbench, ctx: &Context, pos: egui::Pos2, width: usize, height: usize) {
         for pressed in [true, false] {
             frame(
                 app,
@@ -822,10 +802,7 @@ mod tests {
             &shapes,
             "O projeto ainda não tem rack configurado"
         ));
-        assert!(has_text(
-            &shapes,
-            "Aplicar altera o hardware do projeto"
-        ));
+        assert!(has_text(&shapes, "Aplicar altera o hardware do projeto"));
 
         // The rack name field receives focus when the window opens.
         frame(
@@ -856,10 +833,11 @@ mod tests {
         assert_eq!(config.modules.len(), 1);
         assert_eq!(config.modules[0].model, "di8");
         assert!(app.hardware_window.error.is_none());
-        assert!(app
-            .logs
-            .iter()
-            .any(|entry| entry.text.contains("Configuração de hardware aplicada")));
+        assert!(
+            app.logs
+                .iter()
+                .any(|entry| entry.text.contains("Configuração de hardware aplicada"))
+        );
 
         // A project with hardware can clear its rack; the draft and project stay in sync.
         click(&mut app, &ctx, "Remover configuração", 1100, 760)?;
@@ -928,8 +906,8 @@ mod tests {
         );
         let before = app.editor.project.clone();
         let revision = app.editor.revision;
-        let pos = text_center(&shapes, "Aplicar configuração")
-            .ok_or("missing disabled apply button")?;
+        let pos =
+            text_center(&shapes, "Aplicar configuração").ok_or("missing disabled apply button")?;
         click_at(&mut app, &ctx, pos, 1100, 760);
         frame(&mut app, &ctx, vec![], 1100, 760);
         assert_eq!(app.editor.project, before);
@@ -958,9 +936,7 @@ mod tests {
         project.set_hardware(
             HardwareConfig::new()
                 .with_rack("Bancada")
-                .with_module(
-                    HardwareModule::new(1, "di8").with_filter(2, 10),
-                )
+                .with_module(HardwareModule::new(1, "di8").with_filter(2, 10))
                 .with_module(
                     HardwareModule::new(2, "ai4").with_range(1, AnalogRange::Current4To20),
                 ),
@@ -1026,7 +1002,8 @@ mod tests {
         click(&mut app, &ctx, "Descartar e fechar", 640, 760)?;
         assert!(!app.hardware_window.open);
         assert_eq!(
-            app.editor.project
+            app.editor
+                .project
                 .hardware
                 .as_ref()
                 .map(|config| config.rack.as_str()),
@@ -1045,11 +1022,8 @@ mod tests {
         }
         app.execute_command(&ctx, palette::CommandAction::OpenHardware);
         let mut win = std::mem::take(&mut app.hardware_window);
-        win.modules = vec![
-            HardwareModule::new(1, "di8"),
-            HardwareModule::new(2, "ai4"),
-        ];
-        let di = module_spec("di8").ok_or("missing di8")?.clone();
+        win.modules = vec![HardwareModule::new(1, "di8"), HardwareModule::new(2, "ai4")];
+        let di = *module_spec("di8").ok_or("missing di8")?;
         set_filter_override(&mut win.modules[0], &di, 2, 12);
         set_range_override(&mut win.modules[1], 1, AnalogRange::Current4To20);
         app.hardware_window = win;
@@ -1061,9 +1035,20 @@ mod tests {
         assert_eq!(map.total_ma, 210);
         assert_eq!(map.channel(1, 2).and_then(|ch| ch.filter_ms), Some(12));
         assert_eq!(map.channel(1, 3).and_then(|ch| ch.filter_ms), Some(3));
-        assert_eq!(map.channel(2, 1).and_then(|ch| ch.range), Some(AnalogRange::Current4To20));
-        assert_eq!(map.channel(2, 2).and_then(|ch| ch.range), Some(AnalogRange::Voltage0To10));
-        let saved = app.editor.project.hardware.as_ref().ok_or("missing hardware")?;
+        assert_eq!(
+            map.channel(2, 1).and_then(|ch| ch.range),
+            Some(AnalogRange::Current4To20)
+        );
+        assert_eq!(
+            map.channel(2, 2).and_then(|ch| ch.range),
+            Some(AnalogRange::Voltage0To10)
+        );
+        let saved = app
+            .editor
+            .project
+            .hardware
+            .as_ref()
+            .ok_or("missing hardware")?;
         assert_eq!(saved.modules[0].channels.len(), 1);
         assert_eq!(saved.modules[1].channels.len(), 1);
         Ok(())
