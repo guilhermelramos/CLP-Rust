@@ -134,7 +134,6 @@ struct ChangeNotification {
 }
 
 struct NotificationMessage {
-    sequence_number: u32,
     publish_time_ms: u64,
     changes: Vec<ChangeNotification>,
 }
@@ -1738,8 +1737,17 @@ fn handle_set_publishing_mode(
             Some(subscription) => {
                 subscription.publishing_enabled = publishing_enabled;
                 if !publishing_enabled {
+                    // Drop only messages that were prepared but never sent and
+                    // resample the items on re-enable, so the latest value is
+                    // reported with the next sequence number.
                     subscription.pending_messages.clear();
+                    subscription.pending_changes.clear();
                     subscription.keep_alive_due = false;
+                    subscription.keep_alive_counter = 0;
+                    for item in subscription.monitored_items.values_mut() {
+                        item.last_sample = None;
+                        item.next_sample_ms = 0;
+                    }
                 }
                 results.push(STATUS_GOOD);
             }
@@ -2192,10 +2200,7 @@ fn advance_publishing_cycle(subscription: &mut Subscription, now_ms: u64) {
             });
         }
         if !changes.is_empty() {
-            let sequence_number = subscription.next_sequence_number;
-            subscription.next_sequence_number = next_positive(sequence_number);
             let message = NotificationMessage {
-                sequence_number,
                 publish_time_ms: now_ms,
                 changes,
             };
@@ -2229,9 +2234,11 @@ fn next_publish_outcome(
             let Some(message) = subscription.pending_messages.pop_front() else {
                 continue;
             };
+            let sequence_number = subscription.next_sequence_number;
+            subscription.next_sequence_number = next_positive(sequence_number);
             return Some(PublishOutcome {
                 subscription_id: id,
-                sequence_number: message.sequence_number,
+                sequence_number,
                 publish_time_ms: message.publish_time_ms,
                 changes: Some(message.changes),
                 more_notifications: !subscription.pending_messages.is_empty()

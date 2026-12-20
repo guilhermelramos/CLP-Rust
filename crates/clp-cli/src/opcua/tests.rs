@@ -4058,3 +4058,70 @@ async fn max_notifications_per_publish_splits_messages() -> Result<()> {
     assert!(!reply.more_notifications);
     Ok(())
 }
+
+#[tokio::test]
+async fn set_publishing_mode_disable_keeps_unsent_initial_change_and_sequence() -> Result<()> {
+    let project = test_project()?;
+    let (address, device) = start_server(&project, false, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+    let subscription = create_subscription(&mut client, &token, 50.0, 0, 2, 0, true).await?;
+    let created = create_monitored_items(
+        &mut client,
+        &token,
+        subscription.id,
+        0,
+        &[MonitoredRequest::tag("FLAG", 11)],
+    )
+    .await?;
+    assert_eq!(created[0].status, STATUS_GOOD);
+
+    // Let the server build the initial DataChange without any Publish pending.
+    tick_until(&device, 50)?;
+    let _ = read_attributes(&mut client, &token, 3, &[(tag_node("FLAG"), 13)]).await?;
+
+    // Disabling drops the unsent message, resamples the item and does not
+    // consume sequence number 1.
+    let chunk = client
+        .send_message(protocol::SERVICE_SET_PUBLISHING_MODE_REQUEST, |writer| {
+            request_header(writer, &token, 900);
+            writer.bool(false);
+            writer.i32(1);
+            writer.u32(subscription.id);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_SET_PUBLISHING_MODE_RESPONSE)?,
+        vec![STATUS_GOOD]
+    );
+    send_publish_pending(&mut client, &token, 901).await?;
+    tick_until(&device, 150)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 901);
+    assert_eq!(reply.sequence_number, 1);
+    assert!(reply.notifications.is_empty());
+    assert!(reply.results.is_empty());
+
+    // Re-enabling reports the resampled value as the first DataChange (seq 1).
+    let chunk = client
+        .send_message(protocol::SERVICE_SET_PUBLISHING_MODE_REQUEST, |writer| {
+            request_header(writer, &token, 902);
+            writer.bool(true);
+            writer.i32(1);
+            writer.u32(subscription.id);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_SET_PUBLISHING_MODE_RESPONSE)?,
+        vec![STATUS_GOOD]
+    );
+    send_publish_pending(&mut client, &token, 903).await?;
+    tick_until(&device, 250)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 903);
+    assert_eq!(reply.sequence_number, 1);
+    assert_eq!(reply.results, vec![STATUS_GOOD]);
+    assert_eq!(reply.notifications.len(), 1);
+    assert_eq!(reply.notifications[0].0, 11);
+    assert_eq!(reply.notifications[0].1.value, Some(TestValue::Bool(false)));
+    Ok(())
+}
