@@ -26,6 +26,7 @@ pub(super) enum Pane {
     Instructions,
     Diagnostics,
     CpuDiagnostics,
+    CallStack,
     Plant,
     Io,
     Faults,
@@ -46,11 +47,12 @@ pub(super) enum Pane {
 
 impl Pane {
     /// Every panel that can be hidden, in the order of the menu.
-    pub(super) const OPTIONAL: [Self; 19] = [
+    pub(super) const OPTIONAL: [Self; 20] = [
         Self::Plant,
         Self::Instructions,
         Self::Diagnostics,
         Self::CpuDiagnostics,
+        Self::CallStack,
         Self::Io,
         Self::Faults,
         Self::Tags,
@@ -74,6 +76,7 @@ impl Pane {
             Self::Instructions => "Paleta de instruções",
             Self::Diagnostics => "Diagnósticos",
             Self::CpuDiagnostics => "Diagnóstico da CPU",
+            Self::CallStack => "Pilha de chamadas",
             Self::Plant => "Planta",
             Self::Io => "E/S",
             Self::Faults => "Falhas",
@@ -230,6 +233,7 @@ fn default_tree() -> Tree<Pane> {
         Pane::Events,
         Pane::Exercise,
         Pane::CpuDiagnostics,
+        Pane::CallStack,
     ]
     .into_iter()
     .map(|pane| {
@@ -238,7 +242,7 @@ fn default_tree() -> Tree<Pane> {
             id,
             !matches!(
                 pane,
-                Pane::Diagnostics | Pane::CpuDiagnostics | Pane::Alarms
+                Pane::Diagnostics | Pane::CpuDiagnostics | Pane::Alarms | Pane::CallStack
             ),
         );
         id
@@ -732,6 +736,7 @@ impl Workbench {
                 Pane::Instructions => self.instruction_panel(ui),
                 Pane::Diagnostics => self.diagnostics_panel(ui),
                 Pane::CpuDiagnostics => self.cpu_diagnostics_panel(ui),
+                Pane::CallStack => self.call_stack_panel(ui),
                 Pane::Trend => self.trend(ui),
                 Pane::Bits => self.bits(ui),
                 Pane::Watch => self.watch(ui),

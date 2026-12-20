@@ -3448,6 +3448,7 @@ impl<'a, 'h> Compiler<'a, 'h> {
         Ok(Program {
             main_len: networks.len(),
             networks,
+            routines: Vec::new(),
         })
     }
 }

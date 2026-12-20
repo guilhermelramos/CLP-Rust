@@ -377,6 +377,7 @@ pub(crate) fn compile_with_context(
         program: Program {
             main_len: plan.main_len,
             networks,
+            routines: plan.routines,
         },
         warnings: compiler.warnings,
         addresses: compiler.addresses,

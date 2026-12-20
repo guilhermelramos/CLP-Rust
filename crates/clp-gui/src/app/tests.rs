@@ -9246,3 +9246,85 @@ fn lesson_screen_lists_catalog_and_switches_lessons() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn call_stack_panel_lists_frames_and_jumps_to_caller_rung() -> TestResult {
+    let mut project = Project::free("Pilha de chamadas", "siemens")?;
+    project.program = "\
+NO($ON) CALL(outer)
+SUBROUTINE(outer)
+NO($ON) CALL(inner)
+END()
+SUBROUTINE(inner)
+ADD(MW0, 1, MW0)
+END()"
+        .parse::<Diagram>()?;
+    let mut app = Workbench::new(project)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    for _ in 0..2 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let all_commands = palette::all_commands();
+    let commands = palette::filter_commands(&all_commands, "pilha de chamadas");
+    assert!(
+        commands.iter().any(|command| matches!(
+            command.action,
+            palette::CommandAction::Panel(Pane::CallStack)
+        )),
+        "call stack missing from Ctrl+K"
+    );
+    assert!(
+        clp_scenario::features::find("painel_pilha_chamadas")?.is_some(),
+        "call stack feature card missing"
+    );
+    assert!(!app.is_pane_visible(Pane::CallStack));
+    app.execute_command(&ctx, palette::CommandAction::Panel(Pane::CallStack));
+    assert!(app.is_pane_active(Pane::CallStack));
+    let texts = all_rendered_texts(&frame(&mut app, &ctx, vec![]));
+    assert!(texts.iter().any(|text| text == "Pilha de chamadas"));
+    assert!(
+        texts.iter().any(|text| text.contains("Sem chamada ativa")),
+        "{texts:?}"
+    );
+
+    app.sim.plc.breakpoints.insert(5);
+    app.editor.selected = Cursor::root(5, 0);
+    app.scan(false);
+    assert_eq!(app.sim.plc.breakpoint(), Some(5));
+    let shapes = frame(&mut app, &ctx, vec![]);
+    let texts = all_rendered_texts(&shapes);
+    for expected in ["Pilha de chamadas", "Main", "outer", "inner"] {
+        assert!(
+            texts.iter().any(|text| text == expected),
+            "missing {expected}: {texts:?}"
+        );
+    }
+    assert!(
+        texts.iter().any(|text| text.contains("chamada rede 3")),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|text| text.contains("retorno rede 4")),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|text| text.contains("atual rede 6")),
+        "{texts:?}"
+    );
+    assert_eq!(app.editor.selected.rung, 5);
+    let narrow = frame_at(&mut app, &ctx, 420, 600);
+    let narrow_texts = all_rendered_texts(&narrow);
+    assert!(
+        narrow_texts.iter().any(|text| text == "Pilha de chamadas"),
+        "{narrow_texts:?}"
+    );
+    assert!(
+        narrow_texts.iter().any(|text| text == "Main"),
+        "{narrow_texts:?}"
+    );
+    click_lowest(&mut app, &ctx, "outer")?;
+    assert_eq!(app.editor.selected.rung, 2);
+    assert!(app.page == Page::Ladder);
+    Ok(())
+}

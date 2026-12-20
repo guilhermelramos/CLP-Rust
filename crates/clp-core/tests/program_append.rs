@@ -48,6 +48,7 @@ fn append_main_rebases_jumps_calls_and_sources() -> Result {
             network(1, vec![write_word0]),
             network(2, vec![subroutine_value, ret]),
         ],
+        routines: Vec::new(),
     };
     // Later program: main jumps over a write and then writes Word3.
     let jump = block("JMP", &[Operand::Target(2)])?;
@@ -72,6 +73,7 @@ fn append_main_rebases_jumps_calls_and_sources() -> Result {
             network(11, vec![skipped]),
             network(12, vec![later_value]),
         ],
+        routines: Vec::new(),
     };
     first.append_main(later);
     assert_eq!(first.main_len, 5);

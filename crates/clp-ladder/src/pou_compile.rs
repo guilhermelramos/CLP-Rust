@@ -8,7 +8,8 @@ use crate::pou::{
 };
 use crate::{Diagram, Element, Error, Rung, Tags, UdtDefs};
 use clp_core::{
-    Address, Area, DataType, Layout, Network, Node, Operand, Operation, Program, Registry, Value,
+    Address, Area, DataType, Layout, Network, Node, Operand, Operation, Program, Registry, Routine,
+    Value,
 };
 use clp_profiles::Profile;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -79,6 +80,7 @@ pub struct PouCompiler {
     resets: BTreeMap<usize, Vec<(Address, Value)>>,
     expected_ids: Vec<usize>,
     fragments: BTreeMap<usize, Fragment>,
+    transparent_wrappers: BTreeMap<usize, String>,
     main_ladder: Option<Image>,
     main_st: Option<Image>,
     scope: String,
@@ -134,6 +136,7 @@ impl PouCompiler {
             resets: BTreeMap::new(),
             expected_ids: Vec::new(),
             fragments: BTreeMap::new(),
+            transparent_wrappers: BTreeMap::new(),
             main_ladder: None,
             main_st: None,
             scope: String::new(),
@@ -431,6 +434,21 @@ impl PouCompiler {
             visited: false,
         });
         program.main_len = program.networks.len();
+        let routine = if let Some(job) = self.jobs.get(&id) {
+            let name = match job.kind {
+                PouKind::FunctionBlock => job.key.clone(),
+                PouKind::Function | PouKind::Program => job.pou_name.clone(),
+            };
+            Some(Routine::new(0, name))
+        } else {
+            self.transparent_wrappers
+                .get(&id)
+                .map(|name| Routine::transparent(0, name.clone()))
+        };
+        if let Some(routine) = routine {
+            program.routines.push(routine);
+            program.routines.sort_by_key(|routine| routine.entry);
+        }
         self.fragments.insert(
             id,
             Fragment {
@@ -981,6 +999,14 @@ impl PouCompiler {
             };
             let wrapper_id = self.new_id()?;
             self.expected_ids.push(wrapper_id);
+            self.transparent_wrappers.insert(
+                wrapper_id,
+                if is_use {
+                    instance.key.clone()
+                } else {
+                    callee.clone()
+                },
+            );
             let mut tokens = caller_tokens.clone();
             let mut before = Vec::new();
             let mut after = Vec::new();
@@ -1078,6 +1104,7 @@ impl PouCompiler {
             program: Program {
                 networks: Vec::new(),
                 main_len: 0,
+                routines: Vec::new(),
             },
             main_len: 0,
             addresses: BTreeSet::new(),
@@ -1088,6 +1115,7 @@ impl PouCompiler {
             program: Program {
                 networks: Vec::new(),
                 main_len: 0,
+                routines: Vec::new(),
             },
             main_len: 0,
             addresses: BTreeSet::new(),
@@ -1110,7 +1138,11 @@ impl PouCompiler {
             bindings: st_bindings,
             ..
         } = st;
-        let mut ladder_networks = ladder_program.networks;
+        let Program {
+            networks: mut ladder_networks,
+            routines: ladder_routines,
+            ..
+        } = ladder_program;
         let legacy: Vec<Network> = ladder_networks.split_off(lm);
         let fragments: Vec<(usize, Fragment)> =
             std::mem::take(&mut self.fragments).into_iter().collect();
@@ -1126,6 +1158,7 @@ impl PouCompiler {
         let mut ladder_main = Program {
             networks: ladder_networks,
             main_len: lm,
+            routines: ladder_routines,
         };
         ladder_main.remap_targets(|target| {
             if is_pou_call_target(target) {
@@ -1144,12 +1177,15 @@ impl PouCompiler {
                 target.saturating_add(lm)
             }
         });
+        let mut routines = std::mem::take(&mut ladder_main.routines);
+        routines.extend(std::mem::take(&mut st_program.routines));
         // Legacy Ladder routines (SUBROUTINE/FB bodies) sit after the ST main in
         // the final layout, so their own internal targets must shift by the ST
         // size just like targets into them from the Ladder main already did.
         let mut legacy_program = Program {
             networks: legacy,
             main_len: 0,
+            routines: Vec::new(),
         };
         legacy_program.remap_targets(|target| {
             if is_pou_call_target(target) {
@@ -1195,10 +1231,12 @@ impl PouCompiler {
                 network.source = next_source;
                 next_source = next_source.saturating_add(1);
             }
+            routines.extend(std::mem::take(&mut fragment.program.routines));
             networks.extend(fragment.program.networks);
             addresses.extend(fragment.addresses);
             warnings.extend(fragment.warnings);
         }
+        routines.sort_by_key(|routine| routine.entry);
         self.layout.timers = self.layout.timers.max(self.slots.next_timer);
         self.layout.counters = self.layout.counters.max(self.slots.next_counter);
         addresses.extend(self.dbs.addresses());
@@ -1209,6 +1247,7 @@ impl PouCompiler {
             program: Program {
                 networks,
                 main_len: lm.saturating_add(st_main),
+                routines,
             },
             layout: self.layout,
             addresses,
