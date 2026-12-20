@@ -173,6 +173,7 @@ As chaves criam o paralelo de partida e realimentação. Os contatos seguintes v
 - **Ladder em texto** permite revisar e versionar a lógica com arquivos `.ld`.
 - **GIF** registra até seis segundos do experimento em **Arquivo → Exportar → GIF do experimento**.
 - **Esquema elétrico** gera um SVG dos circuitos de comando e força a partir da fiação.
+- **Relatório de projeto** gera Markdown imprimível ou CSV com a lista completa de tags, mapa de E/S, rack e canais, alarmes, receitas e referência cruzada de leituras/escritas por degrau, sem alterar o projeto.
 - **Telemetria MQTT** publica os sinais em JSON com o recurso opcional `mqtt`. O exemplo usa um servidor local na porta `1883`. A conexão não usa TLS e só aceita senha com servidor local.
 - **Trace CSV** registra memória, símbolos, portas e estados físicos em ordem estável.
 - **Modbus TCP** expõe o CLP virtual para uma IHM ou SCADA, com porta padrão `5020` e escrita opcional.
@@ -202,6 +203,8 @@ cargo run -p clp-cli -- recipe examples/projects/misturador_receitas.clpsim --ap
 cargo run -p clp-cli -- hardware --catalog
 cargo run -p clp-cli -- hardware examples/projects/misturador_rack.clpsim
 cargo run -p clp-cli -- hardware examples/projects/misturador_receitas.clpsim --rack "Rack da bancada" --module 1:di8 --module 2:do4 --channel 1:2:filter=10 -o saida.clpsim
+cargo run -p clp-cli -- report examples/projects/misturador_rack.clpsim
+cargo run -p clp-cli -- report examples/projects/misturador_rack.clpsim --format csv -o relatorio.csv
 cargo run -p clp-cli --features mqtt -- telemetry examples/scenarios/tank.toml --play
 cargo run -p clp-cli -- serve examples/scenarios/motor.toml --port 5020 --play
 cargo run -p clp-cli -- enip examples/scenarios/motor.toml --write --play
@@ -209,7 +212,7 @@ cargo run -p clp-cli -- opcua examples/scenarios/motor.toml --write --play
 cargo run -p clp-cli -- pid-tune examples/scenarios/oven.toml
 ```
 
-O exemplo de `grade` usa uma pasta `entregas` com um programa `.ld` por aluno. Para responder ao desafio de `hunt`, repita o comando com a mesma seed e acrescente `--answer porta:falha`.
+O exemplo de `grade` usa uma pasta `entregas` com um programa `.ld` por aluno. O `report` aceita `--format md` (padrão) ou `--format csv` e, com `-o`, grava o relatório sem modificar o projeto. Para responder ao desafio de `hunt`, repita o comando com a mesma seed e acrescente `--answer porta:falha`.
 
 `run` retorna erro quando alguma asserção falha. `serve`, `enip` e `opcua` permanecem ativos até Ctrl+C. Use `--write` para permitir escrita nos comandos e na memória do usuário. Cada servidor inicia uma simulação independente da janela gráfica. O `enip` usa TCP/UDP `44818` e só escuta fora de `127.0.0.1` com `--bind` explícito; o `opcua` usa `4840`, é somente leitura por padrão, aceita escrita com `--write` (saídas e sensores da planta continuam protegidos) e aceita `--bind` explícito para laboratório. O `pid-tune` é offline: imprime os ganhos sugeridos e a faixa de validade sem modificar o projeto; o [guia Ladder](docs/ladder.md) detalha os métodos de degrau e relé.
 

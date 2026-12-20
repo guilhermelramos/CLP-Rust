@@ -2,6 +2,7 @@ mod device;
 mod enip;
 mod modbus;
 mod opcua;
+mod report;
 #[cfg(feature = "mqtt")]
 mod telemetry;
 
@@ -32,6 +33,22 @@ fn main() -> Result<()> {
                 clp_scenario::Project::load(&input)?.converted(load_profile(&profile)?)?;
             project.save(&output)?;
             println!("{} · {}", project.profile.name, output.display());
+            Ok(())
+        }
+        Command::Report {
+            project,
+            format,
+            output,
+        } => {
+            let loaded = clp_scenario::Project::load(&project)?;
+            let text = report::render(&loaded, format)?;
+            if let Some(output) = output {
+                ensure_output(&project, &output, format.extension())?;
+                clp_scenario::save_text(&output, &text)?;
+                println!("{} · {}", format.label(), output.display());
+            } else {
+                print!("{text}");
+            }
             Ok(())
         }
         Command::Export {

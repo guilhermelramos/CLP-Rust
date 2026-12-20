@@ -222,6 +222,22 @@ O rack tem 8 slots e orçamento de 800 mA no barramento. Os endereços saem em o
 
 ---
 
+## Relatório de projeto (Markdown e CSV)
+
+O comando `clp-cli report projeto.clpsim` (ou `.ron`) gera um relatório somente leitura do projeto carregado, sem alterar o arquivo, o `.clpsim`, a GUI ou o modelo:
+
+```text
+cargo run -p clp-cli -- report examples/projects/misturador_rack.clpsim
+cargo run -p clp-cli -- report examples/projects/misturador_rack.clpsim --format csv -o relatorio.csv
+```
+
+- **Formato:** `--format md` (padrão) gera Markdown imprimível; `--format csv` gera CSV com seções `[projeto]`, `[tags]`, `[membros]`, `[es]`, `[hardware]`, `[hardware_slots]`, `[hardware_canais]`, `[alarmes]`, `[receitas]`, `[receita_parametros]` e `[referencia_cruzada]`, cada uma com cabeçalho próprio. Seções opcionais sem conteúdo (membros, alarmes, receitas, hardware, parâmetros de receita) são omitidas. Sem `-o`, escreve na tela; com `-o Arquivo`, grava no arquivo respeitando a extensão do formato e sem sobrescrever o projeto.
+- **Conteúdo:** cabeçalho com nome, descrição, perfil e planta ativa; tabela de tags com nome, tipo, endereço, valor inicial e comentário; tabela de membros expandidos de arrays e UDTs; mapa de E/S ligando cada porta da planta ao tipo (DI/DO/AI/AO), endereço, tag e slot/canal; rack, módulos, consumo e canais com filtro e faixa quando configurados; alarmes com prioridade, tag, endereço e mensagem; receitas de todas as plantas com seus parâmetros; e referência cruzada com os degraus Ladder (numerados a partir de 1) que leem e escrevem cada tag ou membro, mais os endereços usados pelo programa sem tag.
+- **Referência cruzada:** reaproveita `clp_ladder::compile_with_udts` e `Compiled::references`, o mesmo xref do painel da GUI, incluindo instâncias internas de blocos de função. Como no painel, o xref cobre o Ladder; texto estruturado não entra.
+- **CSV:** campos com vírgula, aspas ou quebra de linha usam aspas duplas e aspas internas duplicadas; textos de uma linha em célula substituem quebras de linha por espaço e o arquivo usa apenas LF. No Markdown, `|` vira `\|` e quebras de linha viram `<br>`.
+
+---
+
 ## Ferramentas de depuração
 
 Todas as ferramentas de depuração funcionam tanto nas aulas quanto nos projetos livres e desafios:
