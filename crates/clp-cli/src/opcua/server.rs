@@ -20,8 +20,9 @@ use super::protocol::{
     SERVICE_OPEN_SECURE_CHANNEL_RESPONSE, SERVICE_READ_REQUEST, SERVICE_READ_RESPONSE,
     SERVICE_WRITE_REQUEST, SERVICE_WRITE_RESPONSE, STATUS_BAD_CONTINUATION_POINT_INVALID,
     STATUS_BAD_DECODING_ERROR, STATUS_BAD_IDENTITY_TOKEN_INVALID, STATUS_BAD_INTERNAL_ERROR,
-    STATUS_BAD_NOTHING_TO_DO, STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED,
-    STATUS_BAD_REQUEST_HEADER_INVALID, STATUS_BAD_SECURE_CHANNEL_TOKEN_UNKNOWN,
+    STATUS_BAD_NO_CONTINUATION_POINTS, STATUS_BAD_NOTHING_TO_DO,
+    STATUS_BAD_PROTOCOL_VERSION_UNSUPPORTED, STATUS_BAD_REQUEST_HEADER_INVALID,
+    STATUS_BAD_RESPONSE_TOO_LARGE, STATUS_BAD_SECURE_CHANNEL_TOKEN_UNKNOWN,
     STATUS_BAD_SECURITY_MODE_REJECTED, STATUS_BAD_SECURITY_POLICY_REJECTED,
     STATUS_BAD_SERVICE_UNSUPPORTED, STATUS_BAD_SESSION_ID_INVALID,
     STATUS_BAD_SESSION_NOT_ACTIVATED, STATUS_BAD_TCP_ENDPOINT_URL_INVALID,
@@ -51,6 +52,8 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const APP_URI_MAX: usize = 4096;
 const MAX_DRAIN: usize = 64 * 1024;
+/// Channel id, token id, sequence number and request id of a `MSG` frame.
+const SECURE_MESSAGE_HEADER_LEN: usize = 16;
 
 type ServiceResult<T> = Result<T, ServiceError>;
 
@@ -551,14 +554,20 @@ impl Connection {
             let body = service_fault_body(0, STATUS_BAD_REQUEST_HEADER_INVALID);
             return self.send_msg(request_id, &body).await;
         };
-        let outcome = match dispatch(&self.shared, self.id, service_id, &header, &mut reader) {
+        let (_, mut body) = match dispatch(&self.shared, self.id, service_id, &header, &mut reader)
+        {
             Ok(reply) => reply,
             Err(ServiceError(status)) => (
                 SERVICE_FAULT,
                 service_fault_body(header.request_handle, status),
             ),
         };
-        self.send_msg(request_id, &outcome.1).await
+        // Responses travel in a single final chunk and share the message limit
+        // advertised to clients; an oversized reply becomes a ServiceFault.
+        if SECURE_MESSAGE_HEADER_LEN + body.len() > self.shared.limits.max_message_size {
+            body = service_fault_body(header.request_handle, STATUS_BAD_RESPONSE_TOO_LARGE);
+        }
+        self.send_msg(request_id, &body).await
     }
 }
 
@@ -899,24 +908,42 @@ impl BrowseOutcome {
     }
 }
 
+fn next_continuation_key(session: &mut Session) -> Vec<u8> {
+    let next = session.next_continuation.wrapping_add(1);
+    session.next_continuation = next;
+    format!("cp-{next}").into_bytes()
+}
+
 fn allocate_continuation(
     session: &mut Session,
+    pending: &mut Vec<(Vec<u8>, Continuation)>,
     references: Vec<Reference>,
     max: usize,
     result_mask: u32,
-) -> ServiceResult<Vec<u8>> {
-    let next = session.next_continuation.wrapping_add(1);
-    session.next_continuation = next;
-    let key = format!("cp-{next}").into_bytes();
-    session.continuations.insert(
+) -> Vec<u8> {
+    let key = next_continuation_key(session);
+    pending.push((
         key.clone(),
         Continuation {
             references,
             max,
             result_mask,
         },
-    );
-    Ok(key)
+    ));
+    key
+}
+
+/// Commits the continuation points of one request only when the whole request
+/// fits the per-session cap, so a refused Browse leaves no orphan points.
+fn commit_continuations(
+    session: &mut Session,
+    pending: Vec<(Vec<u8>, Continuation)>,
+) -> ServiceResult<()> {
+    if session.continuations.len() + pending.len() > protocol::MAX_CONTINUATIONS_PER_SESSION {
+        return Err(ServiceError(STATUS_BAD_NO_CONTINUATION_POINTS));
+    }
+    session.continuations.extend(pending);
+    Ok(())
 }
 
 fn handle_browse(
@@ -944,6 +971,7 @@ fn handle_browse(
             .clamp(1, protocol::MAX_BROWSE_REFERENCES)
     };
     let mut outcomes = Vec::with_capacity(count);
+    let mut pending = Vec::new();
     for _ in 0..count {
         let node = reader.node_id()?;
         let direction = reader.u32()?;
@@ -970,7 +998,13 @@ fn handle_browse(
                         .into_iter()
                         .skip(max_references)
                         .collect::<Vec<_>>();
-                    let key = allocate_continuation(session, rest, max_references, result_mask)?;
+                    let key = allocate_continuation(
+                        session,
+                        &mut pending,
+                        rest,
+                        max_references,
+                        result_mask,
+                    );
                     outcomes.push(BrowseOutcome {
                         status: STATUS_GOOD,
                         continuation: Some(key),
@@ -992,7 +1026,12 @@ fn handle_browse(
     reader.finish()?;
     let mut writer = response_writer(SERVICE_BROWSE_RESPONSE, header.request_handle, STATUS_GOOD);
     write_browse_results(&mut writer, &outcomes);
-    Ok((SERVICE_BROWSE_RESPONSE, writer.into_bytes()))
+    let body = writer.into_bytes();
+    if SECURE_MESSAGE_HEADER_LEN + body.len() > shared.limits.max_message_size {
+        return Err(ServiceError(STATUS_BAD_RESPONSE_TOO_LARGE));
+    }
+    commit_continuations(session, pending)?;
+    Ok((SERVICE_BROWSE_RESPONSE, body))
 }
 
 fn handle_browse_next(
@@ -1001,7 +1040,6 @@ fn handle_browse_next(
     header: &RequestHeader,
     reader: &mut Reader<'_>,
 ) -> ServiceResult<(u32, Vec<u8>)> {
-    let _ = shared;
     let release = reader.bool()?;
     let count = reader.count()?;
     if count == 0 {
@@ -1017,6 +1055,7 @@ fn handle_browse_next(
     }
     reader.finish()?;
     let mut outcomes = Vec::with_capacity(count);
+    let mut pending = Vec::new();
     for point in points {
         let Some(key) = point else {
             outcomes.push(BrowseOutcome::failed(
@@ -1060,8 +1099,13 @@ fn handle_browse_next(
                 .into_iter()
                 .skip(continuation.max)
                 .collect::<Vec<_>>();
-            let next_key =
-                allocate_continuation(session, rest, continuation.max, continuation.result_mask)?;
+            let next_key = allocate_continuation(
+                session,
+                &mut pending,
+                rest,
+                continuation.max,
+                continuation.result_mask,
+            );
             outcomes.push(BrowseOutcome {
                 status: STATUS_GOOD,
                 continuation: Some(next_key),
@@ -1083,7 +1127,12 @@ fn handle_browse_next(
         STATUS_GOOD,
     );
     write_browse_results(&mut writer, &outcomes);
-    Ok((SERVICE_BROWSE_NEXT_RESPONSE, writer.into_bytes()))
+    let body = writer.into_bytes();
+    if SECURE_MESSAGE_HEADER_LEN + body.len() > shared.limits.max_message_size {
+        return Err(ServiceError(STATUS_BAD_RESPONSE_TOO_LARGE));
+    }
+    commit_continuations(session, pending)?;
+    Ok((SERVICE_BROWSE_NEXT_RESPONSE, body))
 }
 
 fn write_browse_results(writer: &mut Writer, outcomes: &[BrowseOutcome]) {

@@ -520,7 +520,8 @@ fn attribute_exists(target: &Resolved<'_>, attribute_id: u32) -> bool {
 
 /// Writes the `Value` attribute of a writable tag under the same protections
 /// as the Modbus and EtherNet/IP servers: `--write` is required, outputs and
-/// sensor inputs are refused, and a powered-off plant refuses all writes.
+/// sensor inputs are refused, and a powered-off plant refuses every tag write
+/// (including outputs and sensors, checked before `tag.writable`).
 /// Per-item failures leave the rest of the request and the memory intact.
 pub(crate) fn write_attribute(
     sim: &mut Simulation,
@@ -546,11 +547,11 @@ pub(crate) fn write_attribute(
             });
         }
     };
-    if !tag.writable {
-        return Err(STATUS_BAD_NOT_WRITABLE);
-    }
     if !sim.plant.powered() {
         return Err(STATUS_BAD_INVALID_STATE);
+    }
+    if !tag.writable {
+        return Err(STATUS_BAD_NOT_WRITABLE);
     }
     let converted = match (tag.data_type, value) {
         (DataType::Bool, Some(WriteVariant::Boolean(value))) => Value::Bool(value),

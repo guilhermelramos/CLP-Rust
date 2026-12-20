@@ -104,7 +104,7 @@ Não há TLS, certificados nem usuários: o servidor aceita somente `SecurityPol
 
 ### Espaço de endereços e tipos
 
-A hierarquia é fixa e determinística: `Objects` (`i=85`) → pasta `clpsim` (`ns=1;i=1`) → uma variável por tag escalar (`ns=1;s=<NomeDaTag>`). O namespace 1 usa `urn:clpsim:virtual-plc`; o namespace 0 é o padrão OPC UA. Tags de array e de UDT ficam de fora.
+A hierarquia é fixa e determinística: `Objects` (`i=85`) → pasta `clpsim` (`ns=1;i=1`) → uma variável por tag escalar (`ns=1;s=<NomeDaTag>`). O namespace 1 usa `urn:clpsim:virtual-plc`; o namespace 0 é o padrão OPC UA. Tags de array e de UDT ficam de fora. `NodeId`s numéricos são normalizados para a forma canônica mais curta na leitura, então `Objects` e a pasta também são encontrados nas codificações `FourByte`/`Numeric` equivalentes (`ns=0;i=85`, `ns=1;i=1`).
 
 | Tipo no clpsim | Tipo OPC UA | `DataType` | Codificação |
 | --- | --- | --- | --- |
@@ -118,20 +118,20 @@ Sem `--write`, todas as variáveis têm `AccessLevel` e `UserAccessLevel` = 1 (`
 
 ### Write
 
-`Write` grava o atributo `Value` (`13`) das tags escalares com o mesmo recorte de tipos da leitura: Boolean em BOOL, Int16 em INT, Int32 em DINT, Float finito em REAL e Int32 não negativo em milissegundos para TIME. Não há conversão implícita: outro tipo, array, valor ausente ou variante não escalar devolve `BadTypeMismatch`; NaN/infinito em REAL e milissegundos negativos em TIME devolvem `BadOutOfRange`. `Status`, timestamps e picoseconds do `DataValue` são validados e ignorados.
+`Write` grava o atributo `Value` (`13`) das tags escalares com o mesmo recorte de tipos da leitura: Boolean em BOOL, Int16 em INT, Int32 em DINT, Float finito em REAL e Int32 não negativo em milissegundos para TIME. Não há conversão implícita: outro tipo, array (inclusive codificado com o bit de dimensões), variante nula ou valor ausente devolve `BadTypeMismatch`; NaN/infinito em REAL e milissegundos negativos em TIME devolvem `BadOutOfRange`. `Status`, timestamps e picoseconds do `DataValue` são validados e ignorados.
 
 O `WriteRequest` é processado por item, na ordem recebida, com a simulação travada durante a requisição inteira; a escrita acontece entre scans, no mesmo `Device` e com a mesma trava dos outros servidores. Cada `WriteValue` tem seu próprio status na resposta: um item recusado não desfaz os válidos. Se o corpo estiver truncado ou malformado, o serviço inteiro falha com `BadDecodingError` antes de aplicar qualquer escrita.
 
 - Nó desconhecido: `BadNodeIdUnknown`. Atributo inexistente no nó: `BadAttributeIdInvalid`. Atributo existente que não seja `Value` (ou `Value` em nó somente leitura, como as variáveis padrão e os nós de tipo): `BadNotWritable`.
 - `IndexRange` não vazio em escalar: `BadIndexRangeInvalid`.
 - Sem `--write`: `BadServiceUnsupported` no serviço. Com `--write`, tag de saída, entrada ligada a sensor da planta ou qualquer tag não gravável: `BadNotWritable`.
-- Planta desligada: `BadInvalidState` para qualquer escrita. Requisição com zero itens devolve `BadNothingToDo`; acima de 1.024 itens, `BadTooManyOperations`.
+- Planta desligada: `BadInvalidState` para qualquer escrita no `Value` de uma tag, inclusive saídas e sensores (a energia é conferida antes de a tag ser gravável); nós que não são tag ou outros atributos continuam `BadNotWritable`/`BadAttributeIdInvalid`. Requisição com zero itens devolve `BadNothingToDo`; acima de 1.024 itens, `BadTooManyOperations`.
 
 ### Browse e limites
 
-`Browse` filtra por direção (`Forward`, `Inverse`, `Both`), tipo de referência com subtipos (`Organizes` `i=35` sob `HierarchicalReferences` `i=33` sob `References` `i=31`; `HasTypeDefinition` `i=40` sob `NonHierarchicalReferences` `i=32` sob `References` `i=31`), máscara de classe (`Object`, `Variable`) e máscara de resultado. Quando há mais referências do que `RequestedMaxReferencesPerNode` (ou do que o teto interno de 64 por resposta), o servidor devolve um `ContinuationPoint`; `BrowseNext` continua a lista ou libera o ponto com `releaseContinuationPoints = true`.
+`Browse` filtra por direção (`Forward`, `Inverse`, `Both`), tipo de referência com subtipos (`Organizes` `i=35` sob `HierarchicalReferences` `i=33` sob `References` `i=31`; `HasTypeDefinition` `i=40` sob `NonHierarchicalReferences` `i=32` sob `References` `i=31`), máscara de classe (`Object`, `Variable`) e máscara de resultado. Quando há mais referências do que `RequestedMaxReferencesPerNode` (ou do que o teto interno de 64 por resposta), o servidor devolve um `ContinuationPoint`; `BrowseNext` continua a lista ou libera o ponto com `releaseContinuationPoints = true`. Cada sessão guarda no máximo 16 pontos pendentes: pedir um novo acima disso devolve `ServiceFault`/`BadNoContinuationPoints` sem invalidar os existentes, e `BrowseNext`/`releaseContinuationPoints` liberam espaço.
 
-Limites padrão: mensagem de até 64 KiB, 64 conexões TCP simultâneas, 32 sessões, 1.024 operações por `Browse`/`BrowseNext`/`Read`/`Write`, rajada de 128 mensagens por conexão com reposição de 128 por segundo, 30 s para ler cada cabeçalho ou corpo e 5 s para escrever a resposta. Exceder o tamanho devolve `ERR` `BadTcpMessageTooLarge`; exceder a taxa devolve `ERR` `BadTcpNotEnoughResources` e fecha a conexão; exceder conexões fecha o cliente extra na aceitação. O limite de mensagens, sessões, conexões e taxa pode ser reduzido nos testes; o recorte é o mesmo para todos os clientes. Alterar o loop de varredura ou a configuração do servidor não muda `clp-cli serve` (Modbus TCP) nem `clp-cli enip` (EtherNet/IP), que têm testes de regressão próprios.
+Limites padrão: mensagem de até 64 KiB, 64 conexões TCP simultâneas, 32 sessões, 16 pontos de continuação pendentes por sessão, 1.024 operações por `Browse`/`BrowseNext`/`Read`/`Write`, rajada de 128 mensagens por conexão com reposição de 128 por segundo, 30 s para ler cada cabeçalho ou corpo e 5 s para escrever a resposta. Resposta codificada acima do limite de mensagem (por exemplo, um `Browse` com muitas operações) devolve `ServiceFault`/`BadResponseTooLarge` e mantém a conexão aberta; exceder o tamanho na entrada devolve `ERR` `BadTcpMessageTooLarge` e fecha a conexão. Exceder a taxa devolve `ERR` `BadTcpNotEnoughResources` e fecha a conexão; exceder conexões fecha o cliente extra na aceitação. O limite de mensagens, sessões, conexões e taxa pode ser reduzido nos testes; o recorte é o mesmo para todos os clientes. Alterar o loop de varredura ou a configuração do servidor não muda `clp-cli serve` (Modbus TCP) nem `clp-cli enip` (EtherNet/IP), que têm testes de regressão próprios.
 
 ## PLCopen XML
 
