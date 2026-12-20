@@ -1,4 +1,4 @@
-use clp_scenario::{LESSONS, Project, Recipe};
+use clp_scenario::{AnalogRange, LESSONS, Project, Recipe};
 use std::{error::Error, fs, path::Path, process::Command};
 
 type Result = std::result::Result<(), Box<dyn Error>>;
@@ -400,6 +400,113 @@ fn recipe_lists_and_applies_values_in_clpsim() -> Result {
         "{stderr}"
     );
     assert_eq!(Project::load(&path)?, saved);
+    Ok(())
+}
+
+#[test]
+fn hardware_prints_catalog_configures_slots_and_clears_clpsim() -> Result {
+    let tmp = tempfile::tempdir()?;
+    let project = Project::free("Hardware CLI", "siemens")?;
+    let path = tmp.path().join("hardware.clpsim");
+    project.save(&path)?;
+
+    let catalog = cli().arg("hardware").arg(&path).arg("--catalog").output()?;
+    assert!(catalog.status.success(), "{catalog:?}");
+    let stdout = String::from_utf8(catalog.stdout)?;
+    assert!(stdout.contains("Catálogo de módulos"), "{stdout}");
+    assert!(stdout.contains("di8") && stdout.contains("ai4"), "{stdout}");
+    assert!(stdout.contains("filtro 1-100 ms"), "{stdout}");
+    assert!(stdout.contains("4-20ma"), "{stdout}");
+
+    let listing = cli().arg("hardware").arg(&path).output()?;
+    assert!(listing.status.success(), "{listing:?}");
+    let stdout = String::from_utf8(listing.stdout)?;
+    assert!(
+        stdout.contains("Sem configuração de hardware") && stdout.contains("limites totais"),
+        "{stdout}"
+    );
+
+    let configured = tmp.path().join("configurado.clpsim");
+    let saved = cli()
+        .arg("hardware")
+        .arg(&path)
+        .args([
+            "--rack",
+            "Rack da bancada",
+            "--module",
+            "1:di8",
+            "--module",
+            "2:do4",
+            "--module",
+            "3:ai4",
+            "--channel",
+            "1:2:filter=10",
+            "--channel",
+            "3:1:range=4-20ma",
+            "-o",
+        ])
+        .arg(&configured)
+        .output()?;
+    assert!(saved.status.success(), "{saved:?}");
+    let stdout = String::from_utf8(saved.stdout)?;
+    assert!(
+        stdout.contains("Configuração de hardware gravada"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Slot 1 · di8 · 8 entradas digitais · I0.0..I0.7"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("Canal 2 · I0.1 · filtro 10 ms"), "{stdout}");
+    assert!(stdout.contains("Canal 1 · AI0 · faixa 4-20 mA"), "{stdout}");
+    assert!(
+        stdout.contains("Capacidade instalada · 8 DI · 4 DO · 4 AI · 0 AO"),
+        "{stdout}"
+    );
+    assert!(Project::load(&path)?.hardware.is_none());
+    let loaded = Project::load(&configured)?;
+    let map = loaded.hardware_map()?;
+    assert_eq!(map.rack, "Rack da bancada");
+    assert_eq!(map.slots.len(), 3);
+    assert_eq!(map.channel(1, 2).and_then(|ch| ch.filter_ms), Some(10));
+    assert_eq!(
+        map.channel(3, 1).and_then(|ch| ch.range),
+        Some(AnalogRange::Current4To20)
+    );
+
+    let cleared = cli()
+        .arg("hardware")
+        .arg(&configured)
+        .arg("--clear")
+        .output()?;
+    assert!(cleared.status.success(), "{cleared:?}");
+    let stdout = String::from_utf8(cleared.stdout)?;
+    assert!(
+        stdout.contains("Configuração de hardware removida"),
+        "{stdout}"
+    );
+    assert!(Project::load(&configured)?.hardware.is_none());
+
+    let before = fs::read(&configured)?;
+    let duplicate = cli()
+        .arg("hardware")
+        .arg(&configured)
+        .args(["--module", "1:di8", "--module", "1:do4"])
+        .output()?;
+    assert!(!duplicate.status.success());
+    let stderr = String::from_utf8(duplicate.stderr)?;
+    assert!(stderr.contains("mais de uma vez"), "{stderr}");
+    assert_eq!(fs::read(&configured)?, before);
+
+    let bad_param = cli()
+        .arg("hardware")
+        .arg(&configured)
+        .args(["--module", "1:do4", "--channel", "1:1:filter=5"])
+        .output()?;
+    assert!(!bad_param.status.success());
+    let stderr = String::from_utf8(bad_param.stderr)?;
+    assert!(stderr.contains("entradas digitais"), "{stderr}");
+    assert_eq!(fs::read(&configured)?, before);
     Ok(())
 }
 

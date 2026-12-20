@@ -307,6 +307,7 @@ fn infer_sibling_kind(
     None
 }
 
+#[cfg(test)]
 pub(super) fn suggest_next_free_address_for(
     op: &str,
     args_text: &str,
@@ -314,6 +315,27 @@ pub(super) fn suggest_next_free_address_for(
     profile: &Profile,
     tags: &BTreeMap<String, String>,
     used: &BTreeSet<Address>,
+) -> String {
+    suggest_next_free_address_for_with_capacity(
+        op,
+        args_text,
+        arg_index,
+        profile,
+        tags,
+        used,
+        |area| profile.memory.count(area),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn suggest_next_free_address_for_with_capacity(
+    op: &str,
+    args_text: &str,
+    arg_index: Option<usize>,
+    profile: &Profile,
+    tags: &BTreeMap<String, String>,
+    used: &BTreeSet<Address>,
+    capacity: impl Fn(Area) -> usize,
 ) -> String {
     let op = clp_ladder::canonical_op(profile, op);
     let base = preferred_areas(&op, arg_index);
@@ -340,7 +362,7 @@ pub(super) fn suggest_next_free_address_for(
         }
     }
     for &area in &candidates {
-        let count = profile.memory.count(area);
+        let count = capacity(area);
         for idx in 0..count {
             let candidate = Address::new(area, idx);
             if !occupied.contains(&candidate) {
@@ -349,18 +371,45 @@ pub(super) fn suggest_next_free_address_for(
         }
     }
     for &area in &candidates {
-        if profile.memory.count(area) > 0 {
+        if capacity(area) > 0 {
             return profile.format(Address::new(area, 0));
         }
     }
     for area in [Area::Word, Area::Marker, Area::Output, Area::Input] {
-        if profile.memory.count(area) > 0 {
+        if capacity(area) > 0 {
             return profile.format(Address::new(area, 0));
         }
     }
     String::new()
 }
 
+pub(super) fn suggest_next_free_address_for_project(
+    project: &Project,
+    op: &str,
+    args_text: &str,
+    arg_index: Option<usize>,
+    used: &BTreeSet<Address>,
+) -> String {
+    suggest_next_free_address_for_with_capacity(
+        op,
+        args_text,
+        arg_index,
+        &project.profile,
+        &project.tags,
+        used,
+        |area| project.hardware_capacity(area),
+    )
+}
+
+pub(super) fn suggest_next_free_address_project(
+    project: &Project,
+    op: &str,
+    used: &BTreeSet<Address>,
+) -> String {
+    suggest_next_free_address_for_project(project, op, "", None, used)
+}
+
+#[cfg(test)]
 pub(super) fn suggest_next_free_address(
     op: &str,
     profile: &Profile,
@@ -456,6 +505,7 @@ fn rename_tag_project(
         }
         structured::validate_members(&next, &next.tags, &next.udts)?;
     }
+    next.validate_hardware().map_err(|e| e.to_string())?;
     Ok(next)
 }
 
@@ -552,6 +602,9 @@ impl Workbench {
             }
             parse_initial_value(initial_trimmed, addr.area.kind()).map_err(|e| e.to_string())?;
         }
+        let mut candidate = project.clone();
+        candidate.tags.clone_from(&tags);
+        candidate.validate_hardware().map_err(|e| e.to_string())?;
         let meta = TagMeta {
             initial: (!initial_trimmed.is_empty()).then(|| initial_trimmed.to_owned()),
             comment: comment_trimmed.to_owned(),
@@ -780,14 +833,15 @@ impl Workbench {
                 .clicked()
             {
                 self.inspector.quick_tag_name = Some(candidate.to_owned());
-                self.inspector.quick_tag_address = suggest_next_free_address_for(
+                let occupied = self.occupied_addresses();
+                let address = suggest_next_free_address_for_project(
+                    &self.editor.project,
                     op,
                     args_text,
                     Some(arg_index),
-                    &self.editor.project.profile,
-                    &self.editor.project.tags,
-                    &self.occupied_addresses(),
+                    &occupied,
                 );
+                self.inspector.quick_tag_address = address;
                 self.inspector.quick_tag_initial.clear();
                 self.inspector.quick_tag_comment.clear();
                 self.inspector.quick_tag_error = None;
@@ -904,13 +958,10 @@ impl Workbench {
     }
 
     pub(super) fn start_new_tag(&mut self) {
+        let occupied = self.occupied_addresses();
+        let address = suggest_next_free_address_project(&self.editor.project, "NO", &occupied);
         self.inspector.clear_tag_form();
-        self.inspector.tag_address = suggest_next_free_address(
-            "NO",
-            &self.editor.project.profile,
-            &self.editor.project.tags,
-            &self.occupied_addresses(),
-        );
+        self.inspector.tag_address = address;
         self.inspector.focus_tag_name = true;
     }
 
@@ -2107,6 +2158,33 @@ mod tests {
             assert_eq!(form.selected_tag_initial, initial);
             assert_eq!(form.selected_tag_comment, comment);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn rename_tag_form_rejects_address_outside_installed_hardware()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use clp_scenario::{HardwareConfig, HardwareModule};
+
+        let mut project = Project::free("Rack rename", "siemens")?;
+        project.tags.insert("FALHA".into(), "I0.0".into());
+        project.set_hardware(HardwareConfig::new().with_module(HardwareModule::new(1, "di8")))?;
+        let mut app = Workbench::new(project)?;
+        let before = app.editor.project.clone();
+        let revision = app.editor.revision;
+        let error = app
+            .apply_tag_rename("FALHA", "FALHA_2", Some(("I2.0", "", "")))
+            .err()
+            .ok_or("renomear tag para fora do rack deveria falhar")?;
+        assert!(error.contains("configuração de hardware"), "{error}");
+        assert_eq!(app.editor.project, before);
+        assert_eq!(app.editor.revision, revision);
+
+        app.apply_tag_rename("FALHA", "FALHA_2", Some(("I0.7", "", "")))?;
+        assert_eq!(
+            app.editor.project.tags.get("FALHA_2").map(String::as_str),
+            Some("I0.7")
+        );
         Ok(())
     }
 

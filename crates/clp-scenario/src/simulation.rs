@@ -285,6 +285,7 @@ impl Simulation {
         }
         let profile = &project.profile;
         profile.validate()?;
+        project.validate_hardware()?;
         let compiled = compile_programs(project, profile)?;
         let CompiledPrograms {
             program,
@@ -907,6 +908,12 @@ impl Simulation {
                 "Hot-swap não altera a lista de alarmes".into(),
             ));
         }
+        if project.hardware != self.machine_project.hardware {
+            return Err(Error::Invalid(
+                "Hot-swap não altera a configuração de hardware".into(),
+            ));
+        }
+        project.validate_hardware()?;
         self.alarms.validate_hot_swap(project)?;
         if project.scenario()?.plant != self.blueprint.plant
             || project.wiring.len() != self.links.len()
@@ -943,6 +950,7 @@ impl Simulation {
         self.machine_project.udts = project.udts.clone();
         self.machine_project.recipes = project.recipes.clone();
         self.machine_project.alarms = project.alarms.clone();
+        self.machine_project.hardware = project.hardware.clone();
         let mut used = compiled.addresses;
         used.extend(self.links.values().copied());
         used.extend(self.retained.iter().copied());

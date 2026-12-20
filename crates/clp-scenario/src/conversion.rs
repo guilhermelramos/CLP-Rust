@@ -179,6 +179,7 @@ impl Project {
             }
         }
         next.profile = profile;
+        next.validate_hardware()?;
         let sim = Simulation::new(&next)?;
         for check in &next.scenario()?.assertions {
             Expr::parse(&check.expr, &sim)?;

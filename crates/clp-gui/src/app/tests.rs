@@ -1,6 +1,6 @@
 use super::*;
 use clp_plant::{ContactForm, IoElement, IoKind};
-use clp_scenario::{AlarmPriority, DeviceSymbol};
+use clp_scenario::{AlarmPriority, DeviceSymbol, HardwareConfig, HardwareModule};
 use egui::{Context, RawInput, Rect, pos2};
 use std::fs;
 use std::{error::Error, io::BufWriter, path::Path};
@@ -6287,6 +6287,107 @@ fn lesson_wiring_apply_moves_signal_tag_and_undoes_both_in_one_step() -> TestRes
     assert_eq!(
         app.wiring_edit.get("start").map(String::as_str),
         Some("I0.5")
+    );
+    Ok(())
+}
+
+#[test]
+fn gui_tag_forms_and_suggestions_respect_installed_hardware() -> TestResult {
+    let mut project = Project::free("Rack nas tags", "siemens")?;
+    project.set_hardware(
+        HardwareConfig::new()
+            .with_module(HardwareModule::new(1, "di8"))
+            .with_module(HardwareModule::new(2, "do4")),
+    )?;
+    let mut app = Workbench::new(project)?;
+    let before = app.editor.project.clone();
+    let revision = app.editor.revision;
+
+    // Tag creation and editing refuse I/O addresses beyond the installed channels.
+    for (name, token) in [("AUX_IN", "I1.0"), ("AUX_OUT", "Q0.4")] {
+        let error = app
+            .upsert_tag(name, token, "", "")
+            .err()
+            .ok_or_else(|| format!("{name} em {token} deveria ser recusada"))?;
+        assert!(
+            error.contains("configuração de hardware"),
+            "{name} em {token}: {error}"
+        );
+        assert_eq!(app.editor.project, before);
+        assert_eq!(app.editor.revision, revision);
+    }
+
+    // Editing an existing tag to an out-of-rack address is refused without changes.
+    app.upsert_tag("FALHA", "I0.0", "", "")?;
+    let before_edit = app.editor.project.clone();
+    let revision_edit = app.editor.revision;
+    let error = app
+        .upsert_tag("FALHA", "I2.0", "", "")
+        .err()
+        .ok_or("editar tag para fora do rack deveria falhar")?;
+    assert!(error.contains("configuração de hardware"), "{error}");
+    assert_eq!(app.editor.project, before_edit);
+    assert_eq!(app.editor.revision, revision_edit);
+
+    // Suggestions stay inside the installed capacities.
+    let empty = BTreeSet::new();
+    let rack = Project::free("Sugestões", "siemens")?;
+    let co_only = {
+        let mut p = rack.clone();
+        p.set_hardware(HardwareConfig::new().with_module(HardwareModule::new(1, "do4")))?;
+        p
+    };
+    assert_eq!(
+        inspector::suggest_next_free_address_project(&co_only, "COIL", &empty),
+        "Q0.0"
+    );
+    let full_outputs: BTreeSet<Address> = (0..4)
+        .map(|index| Address::new(Area::Output, index))
+        .collect();
+    assert_eq!(
+        inspector::suggest_next_free_address_project(&co_only, "COIL", &full_outputs),
+        "M0.0"
+    );
+    let inputs_only = {
+        let mut p = rack;
+        p.set_hardware(HardwareConfig::new().with_module(HardwareModule::new(1, "di8")))?;
+        p
+    };
+    assert_eq!(
+        inspector::suggest_next_free_address_project(&inputs_only, "COIL", &empty),
+        "M0.0"
+    );
+    Ok(())
+}
+
+#[test]
+fn lesson_wiring_apply_rejects_addresses_outside_installed_hardware() -> TestResult {
+    let lesson = LESSONS
+        .iter()
+        .find(|lesson| lesson.id == "motor")
+        .ok_or("missing motor lesson")?;
+    let mut project = lesson.project()?;
+    project.set_hardware(
+        HardwareConfig::new()
+            .with_module(HardwareModule::new(1, "di8"))
+            .with_module(HardwareModule::new(2, "do4")),
+    )?;
+    let mut app = Workbench::new(project)?;
+    let before = app.editor.project.clone();
+    let revision = app.editor.revision;
+    app.wiring_edit.insert("start".into(), "I1.0".into());
+    app.apply_wiring_edit();
+    assert_eq!(app.editor.project, before);
+    assert_eq!(app.editor.revision, revision);
+    assert_eq!(
+        app.wiring_edit.get("start").map(String::as_str),
+        Some("I1.0")
+    );
+    assert!(
+        app.logs.iter().any(|entry| entry.warning
+            && entry.text.contains("configuração de hardware")
+            && entry.text.contains("I1.0")),
+        "missing hardware warning in the log"
     );
     Ok(())
 }

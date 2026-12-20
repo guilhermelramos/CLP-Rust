@@ -15,6 +15,7 @@ use std::fmt;
 pub enum ProjectSection {
     Profile,
     Plant,
+    Hardware,
     Wiring,
     Panel,
     Program,
@@ -30,9 +31,10 @@ pub enum ProjectSection {
 }
 
 impl ProjectSection {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Profile,
         Self::Plant,
+        Self::Hardware,
         Self::Wiring,
         Self::Panel,
         Self::Program,
@@ -51,6 +53,7 @@ impl ProjectSection {
         match self {
             Self::Profile => "Perfil",
             Self::Plant => "Planta",
+            Self::Hardware => "Hardware",
             Self::Wiring => "Fiação",
             Self::Panel => "Painel de E/S",
             Self::Program => "Programa",
@@ -157,6 +160,7 @@ pub fn compare_projects(offline: &Project, machine: &Project) -> ProjectDiff {
             format!("Planta: {} → {}", old.plant, new.plant),
         );
     }
+    compare_hardware(offline, machine, &mut entries);
     compare_wiring(offline, machine, &mut entries);
     compare_panel(offline, machine, &mut entries);
     compare_program(offline, machine, &mut entries);
@@ -206,6 +210,103 @@ fn compare_profile(offline: &Project, machine: &Project, entries: &mut Vec<Proje
         "perfil",
         description,
     );
+}
+
+fn compare_hardware(offline: &Project, machine: &Project, entries: &mut Vec<ProjectDiffEntry>) {
+    match (&machine.hardware, &offline.hardware) {
+        (None, Some(_)) => push(
+            entries,
+            ProjectSection::Hardware,
+            DiffKind::Added,
+            "hardware",
+            "Configuração de hardware adicionada",
+        ),
+        (Some(_), None) => push(
+            entries,
+            ProjectSection::Hardware,
+            DiffKind::Removed,
+            "hardware",
+            "Configuração de hardware removida",
+        ),
+        (Some(old), Some(new)) if old != new => {
+            let before = entries.len();
+            if old.rack != new.rack {
+                let old_rack = if old.rack.is_empty() {
+                    "sem nome"
+                } else {
+                    &old.rack
+                };
+                let new_rack = if new.rack.is_empty() {
+                    "sem nome"
+                } else {
+                    &new.rack
+                };
+                push(
+                    entries,
+                    ProjectSection::Hardware,
+                    DiffKind::Changed,
+                    "rack",
+                    format!("Rack: {old_rack} → {new_rack}"),
+                );
+            }
+            let old_slots: BTreeMap<u8, _> = old
+                .modules
+                .iter()
+                .map(|module| (module.slot, module))
+                .collect();
+            let new_slots: BTreeMap<u8, _> = new
+                .modules
+                .iter()
+                .map(|module| (module.slot, module))
+                .collect();
+            let mut slots: Vec<u8> = old_slots.keys().chain(new_slots.keys()).copied().collect();
+            slots.sort_unstable();
+            slots.dedup();
+            for slot in slots {
+                match (old_slots.get(&slot), new_slots.get(&slot)) {
+                    (None, Some(module)) => push(
+                        entries,
+                        ProjectSection::Hardware,
+                        DiffKind::Added,
+                        format!("slot {slot}"),
+                        format!("Slot {slot}: módulo {} adicionado", module.model),
+                    ),
+                    (Some(module), None) => push(
+                        entries,
+                        ProjectSection::Hardware,
+                        DiffKind::Removed,
+                        format!("slot {slot}"),
+                        format!("Slot {slot}: módulo {} removido", module.model),
+                    ),
+                    (Some(a), Some(b)) if a != b => {
+                        let description = if a.model != b.model {
+                            format!("Slot {slot}: módulo {} → {}", a.model, b.model)
+                        } else {
+                            format!("Slot {slot}: parâmetros do módulo {} alterados", a.model)
+                        };
+                        push(
+                            entries,
+                            ProjectSection::Hardware,
+                            DiffKind::Changed,
+                            format!("slot {slot}"),
+                            description,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            if entries.len() == before {
+                push(
+                    entries,
+                    ProjectSection::Hardware,
+                    DiffKind::Changed,
+                    "hardware",
+                    "Configuração de hardware alterada",
+                );
+            }
+        }
+        _ => {}
+    }
 }
 
 fn compare_wiring(offline: &Project, machine: &Project, entries: &mut Vec<ProjectDiffEntry>) {

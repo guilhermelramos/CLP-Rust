@@ -89,12 +89,7 @@ impl Project {
                 )));
             }
             let area = area_of(&port);
-            let capacity = match area {
-                Area::Input => self.profile.memory.inputs,
-                Area::Output => self.profile.memory.outputs,
-                Area::AnalogInput => self.profile.memory.analog_inputs,
-                _ => self.profile.memory.analog_outputs,
-            };
+            let capacity = self.hardware_capacity(area);
             // A tag that already exists keeps its address, so the program and the wiring agree.
             let address = if let Some(existing) = tags.get(&tag) {
                 let address = resolve_typed(&self.profile, &tags, &self.udts, existing)?;
@@ -104,25 +99,47 @@ impl Project {
                         port.name
                     )));
                 }
+                if !self.hardware_allows(address) {
+                    return Err(Error::Invalid(format!(
+                        "O endereço {existing} da etiqueta {tag} não pertence à configuração de hardware"
+                    )));
+                }
                 address
             } else if capacity == 0 {
-                return Err(Error::Invalid(format!(
-                    "O perfil {} não tem {} para '{}'",
-                    self.profile.name,
-                    area_label(area),
-                    port.name
-                )));
+                let message = if self.hardware.is_some() {
+                    format!(
+                        "A configuração de hardware não tem {} para '{}'",
+                        area_label(area),
+                        port.name
+                    )
+                } else {
+                    format!(
+                        "O perfil {} não tem {} para '{}'",
+                        self.profile.name,
+                        area_label(area),
+                        port.name
+                    )
+                };
+                return Err(Error::Invalid(message));
             } else {
                 (0..capacity)
                     .map(|index| Address::new(area, index))
                     .find(|a| !taken.contains(a))
                     .ok_or_else(|| {
-                        Error::Invalid(format!(
-                            "O perfil {} não tem mais endereços livres ({}) para '{}'",
-                            self.profile.name,
-                            area_label(area),
-                            port.name
-                        ))
+                        if self.hardware.is_some() {
+                            Error::Invalid(format!(
+                                "A configuração de hardware não tem mais endereços livres ({}) para '{}'",
+                                area_label(area),
+                                port.name
+                            ))
+                        } else {
+                            Error::Invalid(format!(
+                                "O perfil {} não tem mais endereços livres ({}) para '{}'",
+                                self.profile.name,
+                                area_label(area),
+                                port.name
+                            ))
+                        }
                     })?
             };
             let token = self.profile.format(address);
@@ -191,6 +208,11 @@ impl Project {
         if !fits {
             return Err(Error::Invalid(format!(
                 "Fiação incompatível: {port} → {token}"
+            )));
+        }
+        if !self.hardware_allows(address) {
+            return Err(Error::Invalid(format!(
+                "{token} não pertence à configuração de hardware"
             )));
         }
         let others: BTreeSet<_> = self
