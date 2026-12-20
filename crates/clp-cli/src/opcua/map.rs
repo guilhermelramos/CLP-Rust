@@ -518,6 +518,32 @@ fn attribute_exists(target: &Resolved<'_>, attribute_id: u32) -> bool {
     }
 }
 
+/// Validates a monitored item target: only the `Value` attribute of a scalar
+/// tag in the address space can be monitored. Other known nodes (folder,
+/// server variables, types) are not monitorable; unknown node ids fail with
+/// `BadNodeIdUnknown`.
+pub(crate) fn validate_monitored_value(
+    space: &AddressSpace,
+    node: &NodeId,
+    attribute_id: u32,
+    index_range: &str,
+    data_encoding: &str,
+) -> Result<(), u32> {
+    let Some(target) = resolved(space, node) else {
+        return Err(STATUS_BAD_NODE_ID_UNKNOWN);
+    };
+    if !matches!(target, Resolved::Tag(_)) || attribute_id != ATTR_VALUE {
+        return Err(STATUS_BAD_ATTRIBUTE_ID_INVALID);
+    }
+    if !index_range.is_empty() {
+        return Err(STATUS_BAD_INDEX_RANGE_INVALID);
+    }
+    if !data_encoding.is_empty() {
+        return Err(STATUS_BAD_DATA_ENCODING_UNSUPPORTED);
+    }
+    Ok(())
+}
+
 /// Writes the `Value` attribute of a writable tag under the same protections
 /// as the Modbus and EtherNet/IP servers: `--write` is required, outputs and
 /// sensor inputs are refused, and a powered-off plant refuses every tag write
