@@ -2961,7 +2961,7 @@ mod tests {
         let total_features = features::all().map_or(0, |list| list.len());
         assert!(total_features >= 17, "expected feature cards for ALL_TOOLS");
         let all = matching_cards("", CardFilter::All);
-        assert_eq!(all.len(), 64 + 18 + total_features);
+        assert_eq!(all.len(), 66 + 18 + total_features);
         let feature_cards = matching_cards("", CardFilter::Features);
         assert_eq!(feature_cards.len(), total_features);
         let feature_search = matching_cards("passo scan", CardFilter::All);

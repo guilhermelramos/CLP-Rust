@@ -6761,7 +6761,7 @@ fn cards_library_opens_from_ctrl_k_filters_and_opens_sheet() -> TestResult {
     assert!(
         texts
             .iter()
-            .any(|t| t.contains("64 instruções") && t.contains("18 equipamentos"))
+            .any(|t| t.contains("66 instruções") && t.contains("18 equipamentos"))
     );
 
     app.cards.query = "temporizador".into();
@@ -6777,7 +6777,7 @@ fn cards_library_opens_from_ctrl_k_filters_and_opens_sheet() -> TestResult {
             .iter()
             .any(|t| t.contains("Contato NA (normalmente aberto)"))
     );
-    let total_cards = 64 + 18 + cards_view::feature_cards().len();
+    let total_cards = 66 + 18 + cards_view::feature_cards().len();
     assert!(
         texts
             .iter()

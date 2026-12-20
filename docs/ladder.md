@@ -49,6 +49,8 @@ Os tipos devem coincidir. `MOVE(1, MR0)` falha porque 1 é INT. Escreva `MOVE(1.
 | `NORM_X(min,x,max,d)` | Escreve a fração REAL `(x-min)/(max-min)` |
 | `SCALE_X(min,f,max,d)` | Escreve `min+f*(max-min)` no tipo dos limites |
 | `PID(sp,pv,kp,ki,kd,auto,manual,d [,min,max])` | `auto` é BOOL. Demais operandos são REAL. A saída padrão vai de 0 a 100 |
+| `RTC(ano,mês,dia,hora,minuto,segundo,dia_semana [,timestamp])` | Lê o relógio de calendário em destinos INT ou DINT: ano (1970–9999), mês (1–12), dia, hora (0–23), minuto e segundo (0–59) e dia da semana (`0` domingo a `6` sábado). O destino TIME opcional recebe os milissegundos desde `1970-01-01 00:00:00 UTC` |
+| `SET_RTC(ano,mês,dia,hora,minuto,segundo)` | Com continuidade, acerta o relógio de calendário para a data/hora UTC no instante do scan. Aceita operandos INT ou DINT, valida a data (inclusive ano bissexto) e falha com mensagem clara se for inválida |
 
 Em `NORM_X` e `SCALE_X`, `min >= max` é faixa inválida: o destino recebe zero e o bloco devolve ENO falso; em `NORM_X` com `min = max`, `$DIV0` também é ligado.
 
@@ -72,6 +74,22 @@ Os ganhos sugeridos valem na **faixa de validade** de PV e de saída coberta pel
 - **Relé (`--method rele`):** realimenta um relé com histerese em torno de `--setpoint`, mede pelo menos 3 ciclos estáveis após descartar o transitório e aplica Tyreus-Luyben (`Kp = Ku / 2.2`, `Ti = 2.2 * Pu`, `Td = Pu / 6.3`, `Ki = Kp / Ti`, `Kd = Kp * Td`). Exige um processo com atraso ou dinâmica de ordem superior para sustentar a oscilação; por isso as plantas `oven` e `tank`, ambas de primeira ordem, são recusadas com orientação para usar o degrau. O teste de relé é validado no núcleo em processo de terceira ordem.
 
 Os experimentos usam a seed, o passo e a variação do cenário, portanto repetem o mesmo resultado. A CLI imprime também o modelo identificado (FOPDT no degrau; `Ku` e `Pu` no relé).
+
+### Data/hora determinística
+
+O relógio de calendário usa a época fixa `1970-01-01T00:00:00 UTC` e só avança com o relógio virtual da simulação (`Clock.now_ms`), em UTC, sem horário de verão, segundo intercalar nem leitura do relógio do sistema. A semana segue `0` = domingo … `6` = sábado. `clp_core::DateTime` expõe as conversões puras (`from_epoch_ms`, `from_fields`, `to_epoch_ms` e `weekday`) e o `Plc` oferece `rtc_ms`, `rtc_datetime`, `set_rtc_ms` e `set_rtc`.
+
+- **`RTC`** copia os campos do relógio para sete destinos INT ou DINT; o oitavo argumento, opcional e do tipo TIME, recebe o carimbo em milissegundos desde a época. Sem continuidade, nada é escrito.
+- **`SET_RTC`** acerta o relógio para a data/hora informada no instante do scan em que a rung conduz; o tempo decorrido para timers e histórico continua o mesmo. Datas inválidas (por exemplo `29/02` em ano não bissexto, ano antes de 1970, hora 24 ou minuto 60) param o CLP com falha `SET_RTC: ...` sem alterar o relógio. Um acerto anterior ao tempo virtual já decorrido não recua o relógio além disso: o valor é limitado (`clamp`) a `1970-01-01T00:00:00 UTC` mais o tempo virtual decorrido desde o início da simulação.
+- O exemplo abaixo acerta o relógio no primeiro scan e compara o horário com o expediente das 8 às 18 h; `DINT#` mantém o tipo dos destinos DINT:
+
+```text
+NO($FIRST) SET_RTC(2026, 12, 20, 8, 0, 0)
+NO($ON) RTC(MD0, MD1, MD2, MD3, MD4, MD5, MD6, MT0)
+GE(MD3, DINT#8) LT(MD3, DINT#18) COIL(Q0.0)
+```
+
+Reiniciar o CLP (`Plc::restart`, frio ou a quente) zera o acerto e o relógio volta à época padrão até o programa chamar `SET_RTC` de novo. Partida a quente, hot-swap e snapshots preservam o relógio. O acerto vale só para a simulação em memória: não é gravado no projeto `.clpsim` nem em `.ron`; ao reabrir o projeto, o relógio começa em `1970-01-01 00:00:00 UTC` até o programa acertá-lo. Persistir o horário no arquivo do projeto fica para depois. `RTC` e `SET_RTC` estão nos cinco perfis, não têm tradução portátil no PLCopen XML (a exportação avisa) e continuam inteiros no projeto RON e no texto `.ld`.
 
 ### Fluxo de execução
 

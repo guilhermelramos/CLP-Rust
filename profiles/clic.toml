@@ -5,7 +5,7 @@ watchdog_us = 5000
 instructions = [
   "NO", "NC", "P", "N", "COIL", "NOT_COIL", "SET", "RESET", "SR",
   "RS", "TON", "TOF", "TP", "CTU", "CTD", "EQ", "NE", "GT",
-  "GE", "LT", "LE", "ADD", "SUB", "MOVE",
+  "GE", "LT", "LE", "ADD", "SUB", "MOVE", "RTC", "SET_RTC",
 ]
 
 [memory]

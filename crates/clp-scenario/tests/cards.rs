@@ -43,7 +43,7 @@ fn every_instruction_has_a_card_and_matches_profile_mnemonics() -> Result {
     let expected: BTreeSet<String> = iec.instructions.iter().map(|s| s.to_string()).collect();
     let actual: BTreeSet<String> = cards.iter().map(|c| c.instruction.clone()).collect();
     assert_eq!(actual, expected, "cards must cover every IEC instruction");
-    assert_eq!(cards.len(), 64, "unexpected number of cards");
+    assert_eq!(cards.len(), 66, "unexpected number of cards");
 
     let mut union = BTreeSet::new();
     for &(id, _) in BUILTINS {

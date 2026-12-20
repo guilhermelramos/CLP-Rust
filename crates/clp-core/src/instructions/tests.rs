@@ -430,3 +430,232 @@ fn control_instructions_only_branch_with_continuity() -> Result<(), Error> {
     }
     Ok(())
 }
+
+fn calendar_memory() -> Memory {
+    Memory::new(&Layout {
+        inputs: 1,
+        outputs: 1,
+        markers: 1,
+        analog_inputs: 1,
+        analog_outputs: 1,
+        words: 1,
+        dwords: 8,
+        reals: 1,
+        times: 1,
+        timers: 1,
+        counters: 1,
+    })
+}
+
+fn clock_context(memory: &mut Memory, now_ms: u64) -> crate::Context<'_> {
+    crate::Context {
+        memory,
+        clock: crate::Clock { now_ms, scans: 7 },
+        period_ms: 10,
+        resolution_ms: 1,
+        flow: Flow::Next,
+    }
+}
+
+#[test]
+fn set_rtc_and_read_rtc_round_trip_calendar_fields() -> Result<(), Error> {
+    let target = crate::DateTime::from_fields(2026, 3, 29, 1, 59, 59, 0)
+        .map_err(|error| Error::Invalid(error.to_string()))?
+        .to_epoch_ms()
+        .map_err(|error| Error::Invalid(error.to_string()))?;
+    let mut image = calendar_memory();
+    let set_args = [
+        Literal(Int(2026)),
+        Literal(Int(3)),
+        Literal(Int(29)),
+        Literal(Int(1)),
+        Literal(Int(59)),
+        Literal(Int(59)),
+    ];
+    let mut set = Registry::standard().create("SET_RTC", &set_args)?;
+    {
+        let mut ctx = clock_context(&mut image, 5_000);
+        assert!(set.execute(&mut ctx, true)?);
+        assert_eq!(ctx.memory.rtc_base_ms(), target - 5_000);
+    }
+
+    let dwords: Vec<Operand> = (0..7)
+        .map(|index| Ref(Address::new(Area::DWord, index)))
+        .collect();
+    let time = Ref(Address::new(Area::Time, 0));
+    let mut read_args = dwords.clone();
+    read_args.push(time);
+    let mut read = Registry::standard().create("RTC", &read_args)?;
+    {
+        let mut ctx = clock_context(&mut image, 5_000);
+        assert!(read.execute(&mut ctx, true)?);
+    }
+    let values: Vec<i32> = (0..7)
+        .map(|index| match image.read(Address::new(Area::DWord, index)) {
+            Ok(crate::Value::DInt(value)) => Ok(value),
+            other => Err(Error::Invalid(format!("campo {index}: {other:?}"))),
+        })
+        .collect::<Result<_, Error>>()?;
+    assert_eq!(values, [2026, 3, 29, 1, 59, 59, 0]);
+    assert_eq!(image.read(Address::new(Area::Time, 0))?, Time(target));
+
+    // Without continuity nothing is written and SET_RTC does not move the clock.
+    let before = image.rtc_base();
+    let mut later = Registry::standard().create(
+        "SET_RTC",
+        &[
+            Literal(Int(2030)),
+            Literal(Int(1)),
+            Literal(Int(1)),
+            Literal(Int(0)),
+            Literal(Int(0)),
+            Literal(Int(0)),
+        ],
+    )?;
+    {
+        let mut ctx = clock_context(&mut image, 5_000);
+        assert!(!later.execute(&mut ctx, false)?);
+        assert!(!read.execute(&mut ctx, false)?);
+        assert_eq!(ctx.memory.rtc_base_ms(), before);
+    }
+    assert_eq!(
+        image.read(Address::new(Area::DWord, 0))?,
+        crate::Value::DInt(2026)
+    );
+    Ok(())
+}
+
+#[test]
+fn set_rtc_validates_dates_and_argument_types() -> Result<(), Error> {
+    let mut image = calendar_memory();
+    let before = image.rtc_base();
+    let mut invalid = Registry::standard().create(
+        "SET_RTC",
+        &[
+            Literal(Int(2023)),
+            Literal(Int(2)),
+            Literal(Int(29)),
+            Literal(Int(12)),
+            Literal(Int(0)),
+            Literal(Int(0)),
+        ],
+    )?;
+    let mut ctx = clock_context(&mut image, 0);
+    match invalid.execute(&mut ctx, true) {
+        Err(Error::Invalid(message)) => {
+            assert!(message.contains("SET_RTC"), "{message}");
+            assert!(message.contains("29"), "{message}");
+            assert!(message.contains("28"), "{message}");
+        }
+        other => return Err(Error::Invalid(format!("esperado erro de data: {other:?}"))),
+    }
+    assert_eq!(ctx.memory.rtc_base_ms(), before);
+
+    let registry = Registry::standard();
+    assert!(
+        registry
+            .create("SET_RTC", &[Literal(Int(2026)), Literal(Int(1))])
+            .is_err()
+    );
+    assert!(
+        registry
+            .create(
+                "SET_RTC",
+                &[
+                    Literal(Int(2026)),
+                    Literal(Int(1)),
+                    Literal(Int(1)),
+                    Literal(Int(0)),
+                    Literal(Int(0)),
+                    Literal(Bool(true)),
+                ]
+            )
+            .is_err()
+    );
+    assert!(
+        registry
+            .create(
+                "RTC",
+                &[
+                    Ref(MARK),
+                    Ref(MARK),
+                    Ref(MARK),
+                    Ref(MARK),
+                    Ref(MARK),
+                    Ref(MARK),
+                    Ref(MARK),
+                ]
+            )
+            .is_err()
+    );
+    let mut args = vec![Ref(Address::new(Area::DWord, 0)); 7];
+    args.push(Ref(FLOAT));
+    assert!(registry.create("RTC", &args).is_err());
+    Ok(())
+}
+
+#[test]
+fn rtc_accepts_int_destinations_and_rolls_over_at_midnight() -> Result<(), Error> {
+    let mut image = calendar_memory();
+    let mut set = Registry::standard().create(
+        "SET_RTC",
+        &[
+            Literal(Int(2026)),
+            Literal(Int(12)),
+            Literal(Int(31)),
+            Literal(Int(23)),
+            Literal(Int(59)),
+            Literal(Int(59)),
+        ],
+    )?;
+    {
+        let mut ctx = clock_context(&mut image, 0);
+        assert!(set.execute(&mut ctx, true)?);
+    }
+    let mut read = Registry::standard().create(
+        "RTC",
+        &[
+            Ref(Address::new(Area::Word, 0)),
+            Ref(Address::new(Area::DWord, 1)),
+            Ref(Address::new(Area::DWord, 2)),
+            Ref(Address::new(Area::DWord, 3)),
+            Ref(Address::new(Area::DWord, 4)),
+            Ref(Address::new(Area::DWord, 5)),
+            Ref(Address::new(Area::DWord, 6)),
+        ],
+    )?;
+    {
+        let mut ctx = clock_context(&mut image, 1_000);
+        assert!(read.execute(&mut ctx, true)?);
+        assert_eq!(ctx.memory.rtc_base_ms(), 1_798_761_599_000);
+    }
+    assert_eq!(image.read(Address::new(Area::Word, 0))?, Int(2027));
+    assert_eq!(
+        image.read(Address::new(Area::DWord, 1))?,
+        crate::Value::DInt(1)
+    );
+    assert_eq!(
+        image.read(Address::new(Area::DWord, 2))?,
+        crate::Value::DInt(1)
+    );
+    assert_eq!(
+        image.read(Address::new(Area::DWord, 3))?,
+        crate::Value::DInt(0)
+    );
+    assert_eq!(
+        image.read(Address::new(Area::DWord, 4))?,
+        crate::Value::DInt(0)
+    );
+    assert_eq!(
+        image.read(Address::new(Area::DWord, 5))?,
+        crate::Value::DInt(0)
+    );
+    let friday = crate::DateTime::from_fields(2027, 1, 1, 0, 0, 0, 0)
+        .map_err(|error| Error::Invalid(error.to_string()))?
+        .weekday();
+    assert_eq!(
+        image.read(Address::new(Area::DWord, 6))?,
+        crate::Value::DInt(i32::from(friday))
+    );
+    Ok(())
+}

@@ -1,7 +1,7 @@
 use crate::snapshot::{apply_program, capture_network, validate_program};
 use crate::{
-    Address, Area, Clock, Context, Error, Flow, Instruction, Layout, Memory, Mode, ProcessImage,
-    ScanMetrics, Snapshot, Value, WallClock,
+    Address, Area, Clock, Context, DateTime, DateTimeError, Error, Flow, Instruction, Layout,
+    Memory, Mode, ProcessImage, ScanMetrics, Snapshot, Value, WallClock,
 };
 use std::collections::BTreeSet;
 
@@ -311,6 +311,34 @@ impl Plc {
     /// Whether a wall clock is configured for real scan measurements.
     pub fn metrics_enabled(&self) -> bool {
         self.wall_clock.is_some()
+    }
+
+    /// Current instant of the deterministic calendar clock in milliseconds
+    /// since 1970-01-01T00:00:00 UTC. It advances with the virtual scan clock,
+    /// starting at that fixed epoch until [`Plc::set_rtc_ms`] or `SET_RTC`.
+    pub fn rtc_ms(&self) -> u64 {
+        self.memory.rtc_base().saturating_add(self.clock.now_ms)
+    }
+
+    /// Current UTC calendar time from the virtual real-time clock.
+    pub fn rtc_datetime(&self) -> DateTime {
+        DateTime::from_epoch_ms(self.rtc_ms())
+    }
+
+    /// Sets the calendar clock so its current instant is `epoch_ms` (UTC
+    /// milliseconds since 1970-01-01T00:00:00). It does not change the virtual
+    /// elapsed clock used by timers and scan history. Instants earlier than
+    /// the elapsed virtual time clamp to the fixed epoch plus elapsed time.
+    pub fn set_rtc_ms(&mut self, epoch_ms: u64) {
+        let base = epoch_ms.saturating_sub(self.clock.now_ms);
+        self.memory.set_rtc_base(base);
+    }
+
+    /// Sets the calendar clock from validated UTC fields.
+    pub fn set_rtc(&mut self, time: DateTime) -> Result<(), DateTimeError> {
+        let epoch_ms = time.to_epoch_ms()?;
+        self.set_rtc_ms(epoch_ms);
+        Ok(())
     }
 
     /// Replaces or disables the wall clock used only for [`ScanMetrics`].
@@ -773,6 +801,13 @@ impl ProcessImage for ProgramImage<'_> {
     }
     fn write(&mut self, a: Address, value: Value) -> Result<(), Error> {
         ProcessImage::write(self.0, a, value)
+    }
+    fn rtc_base_ms(&self) -> u64 {
+        self.0.rtc_base()
+    }
+    fn set_rtc_base_ms(&mut self, base_ms: u64) -> Result<(), Error> {
+        self.0.set_rtc_base(base_ms);
+        Ok(())
     }
 }
 
