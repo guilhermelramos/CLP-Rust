@@ -5,6 +5,30 @@
 use super::*;
 use clp_scenario::{Pou, PouBody, PouKind, PouSection};
 
+/// Editor destination of a POU tree entry's "Abrir no editor" button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum OpenTarget {
+    Ladder,
+    MainSt,
+    PouSt(String),
+}
+
+/// Program Main/Main_ST open the main Ladder/ST buffers; user POUs with a
+/// Structured Text body open their own ST buffer. Ladder POU bodies are
+/// read-only here and expose no editor button.
+fn editor_target(pou: &Pou) -> Option<OpenTarget> {
+    if pou.kind == PouKind::Program && (pou.name == "Main" || pou.name == "Main_ST") {
+        return Some(match pou.body {
+            PouBody::Ladder(_) => OpenTarget::Ladder,
+            PouBody::St(_) => OpenTarget::MainSt,
+        });
+    }
+    match pou.body {
+        PouBody::St(_) => Some(OpenTarget::PouSt(pou.name.clone())),
+        PouBody::Ladder(_) => None,
+    }
+}
+
 /// Texto amigável do tipo de POU para a etiqueta da árvore.
 fn kind_badge(kind: PouKind) -> &'static str {
     match kind {
@@ -97,7 +121,7 @@ impl Workbench {
             .iter()
             .filter(|pou| pou.kind == PouKind::Function)
             .count();
-        let mut jump = None;
+        let mut open: Option<OpenTarget> = None;
 
         ui.label(label(self.look.pane_title(Pane::Pous), 16.0, p.ink));
         ui.label(
@@ -113,7 +137,7 @@ impl Workbench {
             .id_salt("pou-tree")
             .show(ui, |ui| {
                 for (index, pou) in pous.iter().enumerate() {
-                    pou_entry(ui, &p, pou, index, &self.sim.instance_dbs, &mut jump);
+                    pou_entry(ui, &p, pou, index, &self.sim.instance_dbs, &mut open);
                     ui.add_space(2.0);
                 }
                 if self.editor.project.pous.is_empty() {
@@ -128,9 +152,18 @@ impl Workbench {
                 }
             });
 
-        if let Some(page) = jump {
-            self.page = page;
-            self.focus(Pane::Editor);
+        if let Some(target) = open {
+            let opened = match target {
+                OpenTarget::Ladder => self.page == Page::Ladder || self.switch_page(Page::Ladder),
+                OpenTarget::MainSt => {
+                    self.open_st_main();
+                    self.page == Page::St
+                }
+                OpenTarget::PouSt(name) => self.open_st_pou(&name),
+            };
+            if opened {
+                self.focus(Pane::Editor);
+            }
         }
     }
 }
@@ -141,7 +174,7 @@ fn pou_entry(
     pou: &Pou,
     index: usize,
     instances: &clp_scenario::InstanceDbs,
-    jump: &mut Option<Page>,
+    open: &mut Option<OpenTarget>,
 ) {
     let id = ui.make_persistent_id(("pou-tree-entry", index, &pou.name));
     let (language, detail) = body_label(&pou.body);
@@ -272,13 +305,22 @@ fn pou_entry(
                 }
             }
         }
-        if matches!(pou.kind, PouKind::Program) && (pou.name == "Main" || pou.name == "Main_ST") {
+        if let Some(target) = editor_target(pou) {
             ui.add_space(2.0);
-            if ui.small_button("Abrir no editor").clicked() {
-                *jump = Some(match pou.body {
-                    PouBody::Ladder(_) => Page::Ladder,
-                    PouBody::St(_) => Page::St,
-                });
+            let button = ui.small_button("Abrir no editor");
+            let button = match &target {
+                OpenTarget::Ladder => {
+                    button.on_hover_text("Abrir o programa principal no editor Ladder")
+                }
+                OpenTarget::MainSt => {
+                    button.on_hover_text("Abrir o Main ST na aba Texto Estruturado")
+                }
+                OpenTarget::PouSt(name) => button.on_hover_text(format!(
+                    "Abrir o corpo Texto Estruturado do POU {name} na aba Texto Estruturado"
+                )),
+            };
+            if button.clicked() {
+                *open = Some(target);
             }
         }
     });
