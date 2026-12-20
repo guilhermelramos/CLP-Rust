@@ -234,7 +234,7 @@ pub fn tune_step(
         }
         samples.push(((index * dt) as f64, pv));
     }
-    let tail_start = samples.len().saturating_sub(tail);
+    let tail_start = samples.len().saturating_sub(tail).max(1);
     let pv_final = samples[tail_start..].iter().map(|&(_, pv)| pv).sum::<f64>()
         / (samples.len() - tail_start).max(1) as f64;
     let delta = pv_final - pv_start;
@@ -569,6 +569,27 @@ mod tests {
         assert!(tuning.validity.pv_min <= 80.5 && tuning.validity.pv_max >= 99.5);
         assert_eq!(tuning.validity.output_min, 40.0);
         assert_eq!(tuning.validity.output_max, 50.0);
+        Ok(())
+    }
+
+    #[test]
+    fn short_observation_window_excludes_the_initial_sample() -> Result<(), TuneError> {
+        let mut plant = FirstOrder::new(0.0, 2.0, 0.02);
+        let config = StepConfig {
+            base_output: 40.0,
+            step: 10.0,
+            dt_ms: 50,
+            settle_ms: 1_000,
+            observe_ms: 400,
+            min_response: 0.5,
+        };
+        let tuning = tune_step(&mut plant, config)?;
+        let TunedModel::Step(model) = tuning.model else {
+            return Err(TuneError::InvalidConfig("esperado modelo FOPDT".into()));
+        };
+        // The whole observation tail is shorter than one second, so keeping
+        // the pre-step sample would bias the final PV and underestimate gain.
+        assert!(model.gain > 1.9 && model.gain < 2.05, "{model:?}");
         Ok(())
     }
 

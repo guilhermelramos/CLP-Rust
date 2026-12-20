@@ -13,7 +13,9 @@ pub use metrics::*;
 pub use pid_tune::*;
 pub use runtime::*;
 pub use snapshot::{Snapshot, SnapshotHistory};
+mod datetime;
 mod types;
+pub use datetime::{DateTime, DateTimeError};
 pub use types::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +42,20 @@ pub enum Flow {
 pub trait ProcessImage {
     fn read(&self, address: Address) -> Result<Value, Error>;
     fn write(&mut self, address: Address, value: Value) -> Result<(), Error>;
+    /// Base instant of the deterministic calendar clock in milliseconds since
+    /// 1970-01-01 UTC. The current calendar time is this base plus the virtual
+    /// `Clock::now_ms`. Process images without a calendar clock report the
+    /// epoch.
+    fn rtc_base_ms(&self) -> u64 {
+        0
+    }
+    /// Sets the base instant of the calendar clock, so that the current instant
+    /// becomes `base_ms + Clock::now_ms`. Custom process images may refuse.
+    fn set_rtc_base_ms(&mut self, _base_ms: u64) -> Result<(), Error> {
+        Err(Error::Invalid(
+            "Relógio de data/hora não disponível neste processo".into(),
+        ))
+    }
 }
 
 pub struct Context<'a> {

@@ -309,6 +309,7 @@ const SIEMENS_FOLDERS: &[(&str, &[&str])] = &[
     ("Logic operations", &["AND", "OR", "XOR", "NOT"]),
     ("Shift and rotate", &["SHL", "SHR", "ROL", "ROR"]),
     ("Analog", &["NORM_X", "SCALE_X", "PID"]),
+    ("Date and time", &["RTC", "SET_RTC"]),
     (
         "Control",
         &[
@@ -377,6 +378,7 @@ const SLC_FOLDERS: &[(&str, &[&str])] = &[
         ],
     ),
     ("Analog", &["NORM_X", "SCALE_X", "PID"]),
+    ("Date/Time", &["RTC", "SET_RTC"]),
     (
         "Program Control",
         &[
@@ -430,6 +432,7 @@ const MITSUBISHI_FOLDERS: &[(&str, &[&str])] = &[
         ],
     ),
     ("Analógico", &["NORM_X", "SCALE_X", "PID"]),
+    ("Data/hora", &["RTC", "SET_RTC"]),
     (
         "Programa",
         &[
@@ -487,6 +490,7 @@ const CLIC_FOLDERS: &[(&str, &[&str])] = &[
         "Conversão e analógico",
         &["CONV", "ROUND", "TRUNC", "NORM_X", "SCALE_X", "PID"],
     ),
+    ("Data/hora", &["RTC", "SET_RTC"]),
     (
         "Programa",
         &[
@@ -535,6 +539,7 @@ const IEC_FOLDERS: &[(&str, &[&str])] = &[
         ],
     ),
     ("Analog", &["NORM_X", "SCALE_X", "PID"]),
+    ("Date and time", &["RTC", "SET_RTC"]),
     (
         "Program control",
         &[

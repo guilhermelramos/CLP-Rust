@@ -592,3 +592,165 @@ form = "EXPT(R0, R1, R2)"
 available = false
 name = "—"
 form = "Não disponível no WEG Clic02"
+
+[[cards]]
+instruction = "RTC"
+name = "Ler relógio de calendário (RTC)"
+category = "functions"
+summary = "Copia data, hora, dia da semana e carimbo do relógio virtual em UTC."
+description = "RTC lê o relógio de calendário determinístico do CLP virtual, que segue o tempo simulado em UTC desde a época fixa de 1970. Ele grava ano, mês, dia, hora, minuto, segundo e dia da semana em sete destinos INT ou DINT, com dia da semana 0 para domingo até 6 para sábado. O oitavo operando opcional do tipo TIME recebe o carimbo em milissegundos desde a época. Sem continuidade na rung, nenhum destino é escrito e o bloco devolve 0."
+common_errors = [
+  "Esperar que RTC escreva com a rung sem continuidade; sem Enable nada é gravado.",
+  "Ler o carimbo sem declarar o oitavo operando TIME; o timestamp é opcional.",
+  "Confundir o dia da semana com a data; 0 é domingo e 6 é sábado.",
+]
+
+[[cards.inputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Quando a rung conduz, RTC grava os campos; sem continuidade nada é escrito."
+
+[[cards.outputs]]
+name = "Ano"
+kind = "INT ou DINT"
+description = "Recebe o ano UTC, entre 1970 e 9999 para datas válidas."
+
+[[cards.outputs]]
+name = "Mês"
+kind = "INT ou DINT"
+description = "Recebe o mês de 1 a 12."
+
+[[cards.outputs]]
+name = "Dia"
+kind = "INT ou DINT"
+description = "Recebe o dia do mês de 1 a 31."
+
+[[cards.outputs]]
+name = "Hora"
+kind = "INT ou DINT"
+description = "Recebe a hora de 0 a 23."
+
+[[cards.outputs]]
+name = "Minuto"
+kind = "INT ou DINT"
+description = "Recebe o minuto de 0 a 59."
+
+[[cards.outputs]]
+name = "Segundo"
+kind = "INT ou DINT"
+description = "Recebe o segundo de 0 a 59."
+
+[[cards.outputs]]
+name = "Dia da semana"
+kind = "INT ou DINT"
+description = "Recebe 0 para domingo até 6 para sábado."
+
+[[cards.outputs]]
+name = "Timestamp"
+kind = "TIME (opcional)"
+description = "Oitavo operando opcional com milissegundos desde 1970-01-01 00:00:00 UTC."
+
+[cards.example]
+program = "NO(Enable) RTC(Year, Month, Day, Hour, Minute, Second, Weekday, Stamp)"
+tags = { Enable = "%IX0.0", Year = "%MW0", Month = "%MW1", Day = "%MW2", Hour = "%MW3", Minute = "%MW4", Second = "%MW5", Weekday = "%MW6", Stamp = "%MT0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Enable = false }
+outputs = { Year = 0, Month = 0, Day = 0, Weekday = 0, Stamp = 0 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Enable = true }
+outputs = { Year = 1970, Month = 1, Day = 1, Hour = 0, Minute = 0, Second = 0, Weekday = 4, Stamp = 100 }
+
+[[cards.timing]]
+at_ms = 1100
+inputs = { Enable = true }
+outputs = { Second = 1, Weekday = 4, Stamp = 1100 }
+
+[cards.profiles.iec]
+name = "RTC"
+form = "RTC(%MW0, %MW1, %MW2, %MW3, %MW4, %MW5, %MW6, %MT0)"
+
+[cards.profiles.siemens]
+name = "RTC"
+form = "RTC(MW0, MW1, MW2, MW3, MW4, MW5, MW6, MT0)"
+
+[cards.profiles.slc]
+name = "RTC"
+form = "RTC(N7:0, N7:1, N7:2, N7:3, N7:4, N7:5, N7:6, ST10:0)"
+
+[cards.profiles.mitsubishi]
+name = "RTC"
+form = "RTC(D0, D1, D2, D3, D4, D5, D6, TM0)"
+
+[cards.profiles.clic]
+name = "RTC"
+form = "RTC(W1, W2, W3, W4, W5, W6, W7, TM1)"
+
+[[cards]]
+instruction = "SET_RTC"
+name = "Acertar relógio de calendário (SET_RTC)"
+category = "functions"
+summary = "Acerta a data e a hora UTC do relógio virtual com validação de calendário."
+description = "SET_RTC acerta o relógio de calendário determinístico do CLP virtual para a data e a hora UTC informadas no instante do scan em que a rung conduz. Os seis operandos são inteiros INT ou DINT, e o bloco valida mês, dia do mês, ano bissexto, hora, minuto e segundo antes de aplicar o acerto. Se a data for inválida, como 29 de fevereiro em ano não bissexto, o CLP para com uma falha SET_RTC e o relógio continua como estava. O tempo decorrido dos timers não muda, e o acerto vale só para a simulação em memória, sem ser gravado no projeto."
+common_errors = [
+  "Informar 29 de fevereiro em ano não bissexto e esperar que o bloco corrija a data; SET_RTC para o CLP.",
+  "Achar que SET_RTC muda o tempo decorrido dos timers; ele só acerta o calendário.",
+  "Usar REAL ou BOOL nos campos; os seis operandos precisam ser INT ou DINT.",
+]
+
+[[cards.inputs]]
+name = "Continuidade"
+kind = "BOOL"
+description = "Quando a rung conduz, SET_RTC acerta o relógio; sem continuidade ele não muda."
+
+[[cards.inputs]]
+name = "Data e hora"
+kind = "Seis valores INT ou DINT"
+description = "Ano, mês, dia, hora, minuto e segundo em UTC, na ordem em que aparecem no bloco."
+
+[[cards.outputs]]
+name = "Relógio de calendário"
+kind = "data/hora UTC"
+description = "Passa a ler a data e a hora informadas no scan do acerto e avança com o tempo virtual."
+
+[cards.example]
+program = "NO(Set) SET_RTC(2026, 12, 20, 8, 0, 0)\nNO($ON) RTC(Year, Month, Day, Hour, Minute, Second, Weekday, Stamp)"
+tags = { Set = "%IX0.0", Year = "%MW0", Month = "%MW1", Day = "%MW2", Hour = "%MW3", Minute = "%MW4", Second = "%MW5", Weekday = "%MW6", Stamp = "%MT0" }
+
+[[cards.timing]]
+at_ms = 0
+inputs = { Set = false }
+outputs = { Year = 1970, Month = 1, Day = 1, Weekday = 4, Stamp = 0 }
+
+[[cards.timing]]
+at_ms = 100
+inputs = { Set = true }
+outputs = { Year = 2026, Month = 12, Day = 20, Hour = 8, Minute = 0, Second = 0, Weekday = 0, Stamp = 1797753600000 }
+
+[[cards.timing]]
+at_ms = 200
+inputs = { Set = true }
+outputs = { Year = 2026, Month = 12, Day = 20, Hour = 8, Stamp = 1797753600000 }
+
+[cards.profiles.iec]
+name = "SET_RTC"
+form = "SET_RTC(2026, 12, 20, 8, 0, 0)"
+
+[cards.profiles.siemens]
+name = "SET_RTC"
+form = "SET_RTC(2026, 12, 20, 8, 0, 0)"
+
+[cards.profiles.slc]
+name = "SET_RTC"
+form = "SET_RTC(2026, 12, 20, 8, 0, 0)"
+
+[cards.profiles.mitsubishi]
+name = "SET_RTC"
+form = "SET_RTC(2026, 12, 20, 8, 0, 0)"
+
+[cards.profiles.clic]
+name = "SET_RTC"
+form = "SET_RTC(2026, 12, 20, 8, 0, 0)"

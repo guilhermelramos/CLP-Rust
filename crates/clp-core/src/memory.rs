@@ -39,6 +39,9 @@ pub struct Memory {
     now: Clock,
     /// Whether outputs are being published by a running scan (`false` in STOP/PROGRAM).
     running: bool,
+    /// UTC epoch milliseconds at virtual `Clock::now_ms == 0`; zero means
+    /// 1970-01-01T00:00:00 UTC until the program calls `SET_RTC`.
+    rtc_base_ms: u64,
 }
 
 impl Memory {
@@ -61,7 +64,19 @@ impl Memory {
             forces: ForceLayer::new(layout),
             now: Clock::default(),
             running: false,
+            rtc_base_ms: 0,
         }
+    }
+
+    /// UTC epoch milliseconds corresponding to virtual instant zero. Zero is
+    /// the fixed epoch 1970-01-01T00:00:00 UTC.
+    pub fn rtc_base(&self) -> u64 {
+        self.rtc_base_ms
+    }
+
+    /// Sets the UTC epoch milliseconds corresponding to virtual instant zero.
+    pub fn set_rtc_base(&mut self, base_ms: u64) {
+        self.rtc_base_ms = base_ms;
     }
 
     /// Virtual instant at which the effective value of `a` last changed, or
@@ -331,6 +346,7 @@ impl Memory {
             }
         }
         self.now = Clock::default();
+        self.rtc_base_ms = 0;
         self.publish(false);
     }
 }
@@ -347,6 +363,15 @@ impl ProcessImage for Memory {
             ));
         }
         self.cell_mut(a)?.image = value.require(a.area.kind())?;
+        Ok(())
+    }
+
+    fn rtc_base_ms(&self) -> u64 {
+        self.rtc_base_ms
+    }
+
+    fn set_rtc_base_ms(&mut self, base_ms: u64) -> Result<(), Error> {
+        self.rtc_base_ms = base_ms;
         Ok(())
     }
 }

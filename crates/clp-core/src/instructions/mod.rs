@@ -1,5 +1,6 @@
 mod analog;
 mod control;
+mod datetime;
 mod functions;
 mod numeric;
 mod sequential;
@@ -203,6 +204,7 @@ impl Registry {
         let mut reg = Self::default();
         sequential::register(&mut reg);
         analog::register(&mut reg);
+        datetime::register(&mut reg);
         numeric::register(&mut reg);
         control::register(&mut reg);
         functions::register(&mut reg);

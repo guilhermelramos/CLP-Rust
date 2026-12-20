@@ -95,5 +95,5 @@ O arquivo contém uma POU `Main` em LD com barramentos, posições, referências
 O cabeçalho usa uma data fixa (`1970-01-01T00:00:00Z`) em `creationDateTime`, sem ler o relógio do sistema: o mesmo projeto gera sempre o mesmo XML byte a byte.
 
 - Suporta NO, NC, P, N, COIL, NOT_COIL, SET, RESET, TON, TOF, TP sem reset adicional, CTU, CTD, comparações, MOVE, ADD, SUB, MUL, DIV, MOD, NEG e ABS.
-- `$ON` e `$OFF` viram constantes. Recursos específicos como PID, escala, `$FIRST`, blocos de usuário, saltos ou timers retentivos interrompem a exportação com diagnóstico. O projeto RON mantém a lógica inteira, as configurações e os cenários.
+- `$ON` e `$OFF` viram constantes. Recursos específicos como PID, escala, data/hora (`RTC` e `SET_RTC`), `$FIRST`, blocos de usuário, saltos ou timers retentivos interrompem a exportação com diagnóstico. O projeto RON mantém a lógica inteira, as configurações e os cenários.
 - Os XML de motor, diagnostic, star_delta, conveyor, traffic, tank, pneumatic e mixer foram validados com `xmllint` e o [XSD TC6 2.01](https://github.com/beremiz/beremiz/blob/master/plcopen/tc6_xml_v201.xsd), versão listada em [PLCopen Downloads](https://www.plcopen.org/downloads/). A validação verifica a estrutura do arquivo. A importação por ferramentas comerciais permanece sem teste.

@@ -178,6 +178,7 @@ As chaves criam o paralelo de partida e realimentação. Os contatos seguintes v
 - **Modbus TCP** expõe o CLP virtual para uma IHM ou SCADA, com porta padrão `5020` e escrita opcional.
 - **EtherNet/IP** expõe as tags do projeto por mensagens explícitas CIP em TCP/UDP `44818`, escuta local `127.0.0.1` por padrão, escrita opcional com `--write` e limites de conexões, sessões e taxa. O [mapa de tags e limites](docs/interoperabilidade.md) fica no guia de interoperabilidade.
 - **Sintonia assistida de PID** roda um teste de degrau ou relé nas plantas `oven` e `tank` e sugere `Kp`, `Ki`, `Kd` com a faixa de PV e saída em que valem, sem alterar o bloco `PID`.
+- **Data/hora determinística** lê o relógio virtual em UTC com `RTC` (campos INT/DINT e carimbo TIME) e acerta a data/hora com `SET_RTC`, que valida o calendário; o acerto fica na simulação em memória e não é salvo no projeto.
 - **PLCopen XML** exporta o subconjunto LD suportado. Instruções sem tradução portátil geram diagnóstico. Consulte o [escopo e o mapa de registradores](docs/interoperabilidade.md).
 
 <details>
