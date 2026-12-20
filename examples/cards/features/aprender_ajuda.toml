@@ -284,7 +284,7 @@ id = "tela_aulas"
 name = "Tela de aulas"
 category = "Aprender"
 summary = "Mostra a trilha, a teoria, os cenários de teste e o botão Validar Solução."
-description = "A Tela de aulas abre uma janela com o catálogo de aulas declarativas e uma lista de cenários de teste para cada uma. No detalhe aparecem o objetivo, o resumo teórico, os bornes, as dicas progressivas e os botões Validar Solução, Praticar do zero e Abrir solução. Validar Solução roda os cenários no motor virtual sem parar a simulação ao vivo e marca cada cenário como PASSOU ou FALHOU, mostrando a mensagem de falha e as estrelas conquistadas. As dicas e as estrelas ficam ligadas à aula e ao progresso salvo do aluno."
+description = "A Tela de aulas abre uma janela com o catálogo de aulas declarativas e uma lista de cenários de teste para cada uma. No detalhe aparecem o objetivo, o resumo teórico, os bornes, as dicas progressivas e os botões Validar Solução, Praticar do zero e Abrir solução. Validar Solução roda os cenários no motor virtual sem parar a simulação ao vivo e marca cada cenário como PASSOU ou FALHOU, mostrando a mensagem de falha, as verificações esperadas e observadas e as estrelas conquistadas. Praticar do zero carrega a planta e o painel da aula com o programa em branco, mesmo quando a aula traz código inicial. As dicas e as estrelas ficam ligadas à aula e ao progresso salvo do aluno."
 inputs = [
   { name = "Acionar", kind = "Ação", description = "Use Aprender > Tela de aulas, a paleta Ctrl+K ou o comando Tela de aulas: Validar Solução e trilha." },
   { name = "Validar", kind = "Ação", description = "Escolha uma aula, corrija o programa e clique em Validar Solução; use Pedir dica para revelar uma pista por vez." },

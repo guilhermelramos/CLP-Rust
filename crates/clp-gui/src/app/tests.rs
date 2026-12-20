@@ -8393,6 +8393,14 @@ fn lesson_screen_validates_blank_then_reference_solution_and_shows_hints() -> Te
         failed_texts.iter().any(|text| text.contains("Pedir dica")),
         "failed scenario should offer hints: {failed_texts:?}"
     );
+    assert!(
+        failed_texts.iter().any(|text| text.contains("esperado:")),
+        "failed scenario should show structured expected conditions: {failed_texts:?}"
+    );
+    assert!(
+        failed_texts.iter().any(|text| text.contains("observado:")),
+        "failed scenario should show structured observed values: {failed_texts:?}"
+    );
 
     click(&mut app, &ctx, "Pedir dica")?;
     for _ in 0..2 {
@@ -8491,6 +8499,61 @@ fn lesson_screen_validates_blank_then_reference_solution_and_shows_hints() -> Te
     assert_eq!(
         lesson_screen::identify_lesson(&app.editor.project),
         Some("partida_direta")
+    );
+    Ok(())
+}
+
+#[test]
+fn lesson_screen_practice_from_zero_clears_starter_program_and_keeps_setup() -> TestResult {
+    let entry = clp_scenario::lesson::find("01_partida_direta_selo")
+        .ok_or("missing track lesson 01_partida_direta_selo")?;
+    let spec = entry.spec()?;
+    let starter = spec.starter()?;
+    assert!(
+        !starter.program.rungs.is_empty(),
+        "the track lesson ships starter code, so the old button would not blank it"
+    );
+    let expected = spec.practice_starter_in(starter.profile.clone())?;
+    assert!(expected.program.rungs.is_empty());
+    assert_eq!(expected.tags, starter.tags);
+    assert_eq!(expected.wiring, starter.wiring);
+
+    let mut app = Workbench::new(starter)?;
+    let ctx = Context::default();
+    Workbench::configure(&ctx);
+    app.open_lesson_screen();
+    for _ in 0..4 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    click(&mut app, &ctx, "Praticar do zero")?;
+    for _ in 0..4 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert!(
+        app.exercise.is_some(),
+        "Praticar do zero enters exercise mode"
+    );
+    assert!(
+        app.editor.project.program.rungs.is_empty(),
+        "Praticar do zero must clear the lesson starter program"
+    );
+    assert!(
+        app.editor
+            .project
+            .st
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .is_empty(),
+        "Praticar do zero must also leave no Structured Text starter"
+    );
+    assert_eq!(
+        app.editor.project, expected,
+        "practice keeps plant, panel, wiring, tags and profile while blanking the program"
+    );
+    assert_eq!(
+        lesson_screen::identify_lesson(&app.editor.project),
+        Some("01_partida_direta_selo")
     );
     Ok(())
 }

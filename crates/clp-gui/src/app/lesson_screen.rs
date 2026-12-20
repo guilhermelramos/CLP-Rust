@@ -116,8 +116,8 @@ fn borne_summary(borne: &Borne) -> String {
 }
 
 /// Identifica a aula declarativa aberta pela combinação de título e planta do
-/// projeto (os projetos montados por `LessonSpec::starter`/`solution` usam os
-/// dois campos do `[meta]`).
+/// projeto (os projetos montados por `LessonSpec::starter`/`solution` e
+/// `practice_starter` usam os dois campos do `[meta]`).
 pub(super) fn identify_lesson(project: &Project) -> Option<&'static str> {
     let scenario = project.scenario().ok()?;
     catalog()
@@ -130,14 +130,12 @@ pub(super) fn identify_lesson(project: &Project) -> Option<&'static str> {
         .map(|entry| entry.id)
 }
 
-fn outcomes_from_report(report: &LessonReport, spec: &LessonSpec) -> Vec<ScenarioOutcome> {
+fn outcomes_from_report(report: &LessonReport) -> Vec<ScenarioOutcome> {
     report
         .scenarios
         .iter()
-        .enumerate()
-        .map(|(index, scenario)| {
-            let test = spec.cenarios_teste.get(index);
-            let hints = test.map(|test| test.dicas.clone()).unwrap_or_default();
+        .map(|scenario| {
+            let hints = scenario.dicas.clone();
             let mut details = Vec::new();
             if !scenario.passed {
                 if scenario.checks_total > 0 {
@@ -149,20 +147,36 @@ fn outcomes_from_report(report: &LessonReport, spec: &LessonSpec) -> Vec<Scenari
                 if let Some(at) = scenario.failed_at_ms {
                     details.push(format!("Primeira falha em {at} ms"));
                 }
-                for observed in &scenario.observed {
-                    if !observed.is_empty() {
-                        details.push(observed.clone());
+                if scenario.failures.is_empty() {
+                    // Erro de compilação/execução: o motor deixa `failures` vazio
+                    // e coloca o texto do erro em `observed`/`falha_msg`.
+                    for observed in &scenario.observed {
+                        if !observed.is_empty() {
+                            details.push(observed.clone());
+                        }
+                    }
+                } else {
+                    for failure in &scenario.failures {
+                        let mut line = format!("{} ms", failure.em_ms);
+                        let message = failure.mensagem.trim();
+                        if !message.is_empty() {
+                            line.push_str(&format!(" · {message}"));
+                        }
+                        line.push_str(&format!(" · esperado: {}", failure.esperado));
+                        if !failure.observado.is_empty() {
+                            line.push_str(&format!(
+                                " · observado: {}",
+                                failure.observado.join(", ")
+                            ));
+                        }
+                        details.push(line);
                     }
                 }
             }
             let message = if scenario.passed {
                 String::new()
             } else {
-                scenario
-                    .falha_msg
-                    .clone()
-                    .or_else(|| test.map(|test| test.falha_msg.clone()))
-                    .unwrap_or_default()
+                scenario.falha_msg.clone().unwrap_or_default()
             };
             ScenarioOutcome {
                 name: scenario.nome.clone(),
@@ -206,8 +220,10 @@ impl Workbench {
         }
     }
 
-    /// Carrega a solução de referência (`practice == false`) ou o projeto
-    /// inicial em branco (`practice == true`) no perfil atual.
+    /// Carrega a solução de referência (`practice == false`) ou o projeto para
+    /// praticar do zero (`practice == true`): mesma planta, painel, fiação, tags
+    /// e perfil, mas com o programa em branco mesmo quando a aula define código
+    /// inicial.
     pub(super) fn open_declarative_lesson(&mut self, id: &str, practice: bool) {
         let Some(entry) = catalog().iter().find(|entry| entry.id == id) else {
             self.lesson_screen.notice = Some(format!("Aula não encontrada: {id}"));
@@ -224,7 +240,8 @@ impl Workbench {
         };
         let profile = self.editor.project.profile.clone();
         let built = if practice {
-            spec.starter_in(profile).or_else(|_| spec.starter())
+            spec.practice_starter_in(profile)
+                .or_else(|_| spec.practice_starter())
         } else {
             spec.solution_in(profile).or_else(|_| spec.solution())
         };
@@ -297,7 +314,7 @@ impl Workbench {
         } else {
             self.progress.record_lesson_validation(&id, &report);
         }
-        let outcomes = outcomes_from_report(&report, spec);
+        let outcomes = outcomes_from_report(&report);
         let total = report.scenarios.len();
         let passed_count = report.completed();
         let all_passed = report.passed();
@@ -814,5 +831,100 @@ mod tests {
         let spec = lesson.spec()?;
         assert!(spec.cenarios_teste[0].falha_msg.len() > 4);
         Ok(())
+    }
+
+    #[test]
+    fn outcomes_from_report_use_structured_failures_and_scenario_hints() {
+        use clp_scenario::lesson::{ScenarioFailure, ScenarioResult};
+
+        let report = LessonReport {
+            lesson_id: "demo".into(),
+            scenarios: vec![
+                ScenarioResult {
+                    nome: "Selo".into(),
+                    passed: false,
+                    falha_msg: Some("KM desligou ao soltar START.".into()),
+                    nota: 75,
+                    checks_passed: 3,
+                    checks_total: 4,
+                    failed_at_ms: Some(250),
+                    observed: vec!["KM=false".into()],
+                    failures: vec![ScenarioFailure {
+                        mensagem: "KM deve estar selado".into(),
+                        esperado: "KM == TRUE".into(),
+                        observado: vec!["KM=false".into()],
+                        em_ms: 250,
+                    }],
+                    dicas: vec!["Veja o contato de selo.".into()],
+                },
+                ScenarioResult {
+                    nome: "Erro de execução".into(),
+                    passed: false,
+                    falha_msg: Some("Falha ao executar o cenário.".into()),
+                    nota: 0,
+                    checks_passed: 0,
+                    checks_total: 0,
+                    failed_at_ms: None,
+                    observed: vec!["Q0.0 não existe".into()],
+                    failures: Vec::new(),
+                    dicas: Vec::new(),
+                },
+                ScenarioResult {
+                    nome: "Passa".into(),
+                    passed: true,
+                    falha_msg: None,
+                    nota: 100,
+                    checks_passed: 2,
+                    checks_total: 2,
+                    failed_at_ms: None,
+                    observed: Vec::new(),
+                    failures: Vec::new(),
+                    dicas: vec!["Dica de cenário aprovado".into()],
+                },
+            ],
+            stars: 0,
+            hints_used: 0,
+            checks_passed: 3,
+            checks_total: 6,
+            error: None,
+            feedback: "Revise a lógica.".into(),
+        };
+
+        let outcomes = outcomes_from_report(&report);
+        assert_eq!(outcomes.len(), 3);
+        assert_eq!(outcomes[0].message, "KM desligou ao soltar START.");
+        assert_eq!(
+            outcomes[0].hints,
+            vec!["Veja o contato de selo.".to_owned()]
+        );
+        assert!(
+            outcomes[0]
+                .details
+                .iter()
+                .any(|detail| detail == "3/4 verificações passaram (75%)")
+        );
+        assert!(
+            outcomes[0].details.iter().any(|detail| {
+                detail.contains("250 ms")
+                    && detail.contains("KM deve estar selado")
+                    && detail.contains("esperado: KM == TRUE")
+                    && detail.contains("observado: KM=false")
+            }),
+            "{:?}",
+            outcomes[0].details
+        );
+        assert!(
+            !outcomes[0]
+                .details
+                .iter()
+                .any(|detail| detail == "KM=false"),
+            "structured failure observed values must not repeat as flat observed"
+        );
+        assert_eq!(
+            outcomes[1].details.last().map(String::as_str),
+            Some("Q0.0 não existe")
+        );
+        assert!(outcomes[2].details.is_empty());
+        assert!(outcomes[2].message.is_empty());
     }
 }
