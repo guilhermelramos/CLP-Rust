@@ -8,7 +8,7 @@ use super::{
         STATUS_BAD_BROWSE_DIRECTION_INVALID, STATUS_BAD_CONTINUATION_POINT_INVALID,
         STATUS_BAD_DATA_ENCODING_UNSUPPORTED, STATUS_BAD_DEADBAND_FILTER_INVALID,
         STATUS_BAD_DECODING_ERROR, STATUS_BAD_IDENTITY_TOKEN_INVALID,
-        STATUS_BAD_INDEX_RANGE_INVALID, STATUS_BAD_INVALID_STATE,
+        STATUS_BAD_INDEX_RANGE_INVALID, STATUS_BAD_INVALID_STATE, STATUS_BAD_MESSAGE_NOT_AVAILABLE,
         STATUS_BAD_MONITORED_ITEM_FILTER_INVALID, STATUS_BAD_MONITORED_ITEM_FILTER_UNSUPPORTED,
         STATUS_BAD_MONITORED_ITEM_ID_INVALID, STATUS_BAD_MONITORING_MODE_INVALID,
         STATUS_BAD_NO_CONTINUATION_POINTS, STATUS_BAD_NO_SUBSCRIPTION, STATUS_BAD_NODE_ID_UNKNOWN,
@@ -3202,12 +3202,7 @@ impl MonitoredRequest {
     }
 }
 
-fn write_monitored_request(writer: &mut Writer, request: &MonitoredRequest) {
-    writer.node_id(&request.node);
-    writer.u32(request.attribute);
-    writer.string(&request.index_range);
-    writer.qualified_name(0, &request.encoding);
-    writer.u32(request.mode);
+fn write_monitoring_parameters(writer: &mut Writer, request: &MonitoredRequest) {
     writer.u32(request.client_handle);
     writer.f64(request.sampling_interval);
     match &request.filter {
@@ -3220,6 +3215,15 @@ fn write_monitored_request(writer: &mut Writer, request: &MonitoredRequest) {
     }
     writer.u32(request.queue_size);
     writer.bool(request.discard_oldest);
+}
+
+fn write_monitored_request(writer: &mut Writer, request: &MonitoredRequest) {
+    writer.node_id(&request.node);
+    writer.u32(request.attribute);
+    writer.string(&request.index_range);
+    writer.qualified_name(0, &request.encoding);
+    writer.u32(request.mode);
+    write_monitoring_parameters(writer, request);
 }
 
 #[derive(Debug)]
@@ -3302,6 +3306,40 @@ struct PublishReplyView {
     results: Vec<u32>,
 }
 
+type NotificationParts = (u32, i64, Vec<(u32, DataValueView)>);
+
+fn read_notification_message(reader: &mut Reader<'_>) -> Result<NotificationParts> {
+    let sequence_number = reader.u32()?;
+    let publish_time = reader.i64()?;
+    let notification_data = reader.count()?;
+    let mut notifications = Vec::new();
+    for _ in 0..notification_data {
+        let type_id = reader.node_id()?;
+        let encoding = reader.u8()?;
+        if type_id != NodeId::numeric(0, protocol::DATA_CHANGE_NOTIFICATION_ENCODING_BINARY)
+            || encoding != 1
+        {
+            bail!("notificationData inesperado: {type_id:?}/{encoding}");
+        }
+        let body = reader
+            .byte_string_opt()?
+            .ok_or_else(|| anyhow!("corpo ausente na notificação"))?;
+        let mut body = Reader::new(body);
+        let count = body.count()?;
+        for _ in 0..count {
+            let client_handle = body.u32()?;
+            let value = read_data_value(&mut body)?;
+            notifications.push((client_handle, value));
+        }
+        let diagnostics = body.count()?;
+        if diagnostics != 0 {
+            bail!("diagnósticos inesperados na notificação");
+        }
+        body.finish()?;
+    }
+    Ok((sequence_number, publish_time, notifications))
+}
+
 fn parse_publish_reply(chunk: &Chunk) -> Result<PublishReplyView> {
     let mut decoded = decode_msg(chunk)?;
     if decoded.status != STATUS_GOOD {
@@ -3318,35 +3356,8 @@ fn parse_publish_reply(chunk: &Chunk) -> Result<PublishReplyView> {
         available_sequences.push(decoded.reader.u32()?);
     }
     let more_notifications = decoded.reader.bool()?;
-    let sequence_number = decoded.reader.u32()?;
-    let publish_time = decoded.reader.i64()?;
-    let notification_data = decoded.reader.count()?;
-    let mut notifications = Vec::new();
-    for _ in 0..notification_data {
-        let type_id = decoded.reader.node_id()?;
-        let encoding = decoded.reader.u8()?;
-        if type_id != NodeId::numeric(0, protocol::DATA_CHANGE_NOTIFICATION_ENCODING_BINARY)
-            || encoding != 1
-        {
-            bail!("notificationData inesperado: {type_id:?}/{encoding}");
-        }
-        let body = decoded
-            .reader
-            .byte_string_opt()?
-            .ok_or_else(|| anyhow!("corpo ausente na notificação"))?;
-        let mut body = Reader::new(body);
-        let count = body.count()?;
-        for _ in 0..count {
-            let client_handle = body.u32()?;
-            let value = read_data_value(&mut body)?;
-            notifications.push((client_handle, value));
-        }
-        let diagnostics = body.count()?;
-        if diagnostics != 0 {
-            bail!("diagnósticos inesperados na notificação");
-        }
-        body.finish()?;
-    }
+    let (sequence_number, publish_time, notifications) =
+        read_notification_message(&mut decoded.reader)?;
     let result_count = decoded.reader.count()?;
     let mut results = Vec::with_capacity(result_count);
     for _ in 0..result_count {
@@ -3366,6 +3377,33 @@ fn parse_publish_reply(chunk: &Chunk) -> Result<PublishReplyView> {
         publish_time,
         notifications,
         results,
+    })
+}
+
+struct RepublishReplyView {
+    request_handle: u32,
+    sequence_number: u32,
+    publish_time: i64,
+    notifications: Vec<(u32, DataValueView)>,
+}
+
+fn parse_republish_reply(chunk: &Chunk) -> Result<RepublishReplyView> {
+    let mut decoded = decode_msg(chunk)?;
+    if decoded.status != STATUS_GOOD {
+        bail!("Republish falhou: 0x{:08x}", decoded.status);
+    }
+    if decoded.service_id != protocol::SERVICE_REPUBLISH_RESPONSE {
+        bail!("resposta inesperada de Republish");
+    }
+    let request_handle = decoded.request_handle;
+    let (sequence_number, publish_time, notifications) =
+        read_notification_message(&mut decoded.reader)?;
+    decoded.reader.finish()?;
+    Ok(RepublishReplyView {
+        request_handle,
+        sequence_number,
+        publish_time,
+        notifications,
     })
 }
 
@@ -3432,7 +3470,7 @@ async fn subscriptions_report_data_changes_and_keep_alives() -> Result<()> {
     assert_eq!(reply.sequence_number, 1);
     assert_eq!(reply.publish_time, datetime_from_ms(50));
     assert!(!reply.more_notifications);
-    assert!(reply.available_sequences.is_empty());
+    assert_eq!(reply.available_sequences, vec![1]);
     assert_eq!(reply.results, vec![STATUS_GOOD]);
     assert_eq!(reply.notifications.len(), 2);
     let flag = reply
@@ -3463,6 +3501,7 @@ async fn subscriptions_report_data_changes_and_keep_alives() -> Result<()> {
     assert_eq!(reply.request_handle, 101);
     assert_eq!(reply.sequence_number, 2);
     assert_eq!(reply.publish_time, datetime_from_ms(100));
+    assert_eq!(reply.available_sequences, vec![1, 2]);
     assert_eq!(reply.results, vec![STATUS_GOOD]);
     assert_eq!(reply.notifications.len(), 2);
     let flag = reply
@@ -3494,7 +3533,7 @@ async fn subscriptions_report_data_changes_and_keep_alives() -> Result<()> {
     assert_eq!(reply.publish_time, datetime_from_ms(200));
     assert!(reply.notifications.is_empty());
     assert!(reply.results.is_empty());
-    assert!(reply.available_sequences.is_empty());
+    assert_eq!(reply.available_sequences, vec![1, 2]);
     Ok(())
 }
 
@@ -4123,5 +4162,359 @@ async fn set_publishing_mode_disable_keeps_unsent_initial_change_and_sequence() 
     assert_eq!(reply.notifications.len(), 1);
     assert_eq!(reply.notifications[0].0, 11);
     assert_eq!(reply.notifications[0].1.value, Some(TestValue::Bool(false)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn republish_and_acknowledgements_manage_retransmission() -> Result<()> {
+    let project = test_project()?;
+    let (address, device) = start_server(&project, false, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+    let subscription = create_subscription(&mut client, &token, 50.0, 0, 10, 0, true).await?;
+    let created = create_monitored_items(
+        &mut client,
+        &token,
+        subscription.id,
+        0,
+        &[MonitoredRequest::tag("FLAG", 11)],
+    )
+    .await?;
+    assert_eq!(created[0].status, STATUS_GOOD);
+
+    send_publish_pending(&mut client, &token, 600).await?;
+    tick_until(&device, 50)?;
+    let first = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(first.sequence_number, 1);
+    assert_eq!(first.available_sequences, vec![1]);
+
+    let chunk = client
+        .send_message(protocol::SERVICE_REPUBLISH_REQUEST, |writer| {
+            request_header(writer, &token, 601);
+            writer.u32(subscription.id);
+            writer.u32(1);
+        })
+        .await?;
+    let republished = parse_republish_reply(&chunk)?;
+    assert_eq!(republished.request_handle, 601);
+    assert_eq!(republished.sequence_number, 1);
+    assert_eq!(republished.publish_time, datetime_from_ms(50));
+    assert_eq!(republished.notifications.len(), 1);
+    assert_eq!(republished.notifications[0].0, 11);
+    assert_eq!(
+        republished.notifications[0].1.value,
+        Some(TestValue::Bool(false))
+    );
+
+    // Acknowledge sequence 1 and change FLAG: the next Publish response drops
+    // the acknowledged sequence and carries the new one.
+    set_memory(&device, "FLAG", Value::Bool(true))?;
+    client
+        .send_only(protocol::SERVICE_PUBLISH_REQUEST, |writer| {
+            request_header(writer, &token, 602);
+            writer.i32(1);
+            writer.u32(subscription.id);
+            writer.u32(1);
+        })
+        .await?;
+    tick_until(&device, 100)?;
+    let second = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(second.request_handle, 602);
+    assert_eq!(second.sequence_number, 2);
+    assert_eq!(second.available_sequences, vec![2]);
+    assert_eq!(second.notifications.len(), 1);
+    assert_eq!(second.notifications[0].1.value, Some(TestValue::Bool(true)));
+
+    let chunk = client
+        .send_message(protocol::SERVICE_REPUBLISH_REQUEST, |writer| {
+            request_header(writer, &token, 603);
+            writer.u32(subscription.id);
+            writer.u32(1);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_MESSAGE_NOT_AVAILABLE);
+    assert_eq!(decoded.request_handle, 603);
+
+    let chunk = client
+        .send_message(protocol::SERVICE_REPUBLISH_REQUEST, |writer| {
+            request_header(writer, &token, 604);
+            writer.u32(subscription.id);
+            writer.u32(2);
+        })
+        .await?;
+    let republished = parse_republish_reply(&chunk)?;
+    assert_eq!(republished.sequence_number, 2);
+    assert_eq!(republished.notifications.len(), 1);
+
+    let chunk = client
+        .send_message(protocol::SERVICE_REPUBLISH_REQUEST, |writer| {
+            request_header(writer, &token, 605);
+            writer.u32(999);
+            writer.u32(1);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SUBSCRIPTION_ID_INVALID);
+    Ok(())
+}
+
+#[tokio::test]
+async fn modify_subscription_and_monitored_items_and_monitoring_mode() -> Result<()> {
+    let project = test_project()?;
+    let (address, device) = start_server(&project, false, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+    let subscription = create_subscription(&mut client, &token, 50.0, 0, 2, 0, true).await?;
+
+    // ModifySubscription revises the same limits as CreateSubscription.
+    let chunk = client
+        .send_message(protocol::SERVICE_MODIFY_SUBSCRIPTION_REQUEST, |writer| {
+            request_header(writer, &token, 700);
+            writer.u32(subscription.id);
+            writer.f64(999_999.0);
+            writer.u32(0);
+            writer.u32(101);
+            writer.u32(5);
+            writer.u8(0);
+        })
+        .await?;
+    let mut decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.status, STATUS_GOOD);
+    assert_eq!(
+        decoded.service_id,
+        protocol::SERVICE_MODIFY_SUBSCRIPTION_RESPONSE
+    );
+    assert_eq!(decoded.reader.f64()?, 60_000.0);
+    assert_eq!(decoded.reader.u32()?, 300);
+    assert_eq!(decoded.reader.u32()?, 100);
+    decoded.reader.finish()?;
+
+    let chunk = client
+        .send_message(protocol::SERVICE_MODIFY_SUBSCRIPTION_REQUEST, |writer| {
+            request_header(writer, &token, 701);
+            writer.u32(subscription.id);
+            writer.f64(50.0);
+            writer.u32(10);
+            writer.u32(2);
+            writer.u32(0);
+            writer.u8(0);
+        })
+        .await?;
+    let mut decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.status, STATUS_GOOD);
+    assert_eq!(decoded.reader.f64()?, 50.0);
+    assert_eq!(decoded.reader.u32()?, 10);
+    assert_eq!(decoded.reader.u32()?, 2);
+    decoded.reader.finish()?;
+
+    let chunk = client
+        .send_message(protocol::SERVICE_MODIFY_SUBSCRIPTION_REQUEST, |writer| {
+            request_header(writer, &token, 702);
+            writer.u32(999);
+            writer.f64(50.0);
+            writer.u32(10);
+            writer.u32(2);
+            writer.u32(0);
+            writer.u8(0);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SUBSCRIPTION_ID_INVALID);
+
+    let created = create_monitored_items(
+        &mut client,
+        &token,
+        subscription.id,
+        0,
+        &[MonitoredRequest::tag("FLAG", 7)],
+    )
+    .await?;
+    assert_eq!(created[0].status, STATUS_GOOD);
+    assert_eq!(created[0].id, 1);
+
+    // ModifyMonitoredItems updates clientHandle, sampling interval, filter and
+    // timestampsToReturn; unknown ids fail per item.
+    let modified = MonitoredRequest {
+        client_handle: 77,
+        sampling_interval: 2.0,
+        queue_size: 5,
+        discard_oldest: false,
+        ..MonitoredRequest::tag("FLAG", 77)
+    };
+    let bad_filter = MonitoredRequest::tag("FLAG", 88).trigger(9);
+    let chunk = client
+        .send_message(protocol::SERVICE_MODIFY_MONITORED_ITEMS_REQUEST, |writer| {
+            request_header(writer, &token, 703);
+            writer.u32(subscription.id);
+            writer.u32(1);
+            writer.i32(3);
+            writer.u32(1);
+            write_monitoring_parameters(writer, &modified);
+            writer.u32(999);
+            write_monitoring_parameters(writer, &modified);
+            writer.u32(1);
+            write_monitoring_parameters(writer, &bad_filter);
+        })
+        .await?;
+    let mut decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.status, STATUS_GOOD);
+    assert_eq!(
+        decoded.service_id,
+        protocol::SERVICE_MODIFY_MONITORED_ITEMS_RESPONSE
+    );
+    let count = decoded.reader.count()?;
+    assert_eq!(count, 3);
+    assert_eq!(decoded.reader.u32()?, STATUS_GOOD);
+    assert_eq!(decoded.reader.f64()?, 50.0);
+    assert_eq!(decoded.reader.u32()?, 1);
+    let (filter_type, filter_body) = decoded.reader.extension_object()?;
+    assert!(filter_type.is_null() && filter_body.is_none());
+    assert_eq!(decoded.reader.u32()?, STATUS_BAD_MONITORED_ITEM_ID_INVALID);
+    assert_eq!(decoded.reader.f64()?, 0.0);
+    assert_eq!(decoded.reader.u32()?, 0);
+    let _ = decoded.reader.extension_object()?;
+    assert_eq!(
+        decoded.reader.u32()?,
+        STATUS_BAD_MONITORED_ITEM_FILTER_INVALID
+    );
+    assert_eq!(decoded.reader.f64()?, 0.0);
+    assert_eq!(decoded.reader.u32()?, 0);
+    let _ = decoded.reader.extension_object()?;
+    assert_eq!(decoded.reader.count()?, 0);
+    decoded.reader.finish()?;
+
+    let chunk = client
+        .send_message(protocol::SERVICE_MODIFY_MONITORED_ITEMS_REQUEST, |writer| {
+            request_header(writer, &token, 704);
+            writer.u32(999);
+            writer.u32(1);
+            writer.i32(1);
+            writer.u32(1);
+            write_monitoring_parameters(writer, &modified);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_SUBSCRIPTION_ID_INVALID);
+
+    // The modified item reports with the new clientHandle and server timestamp.
+    send_publish_pending(&mut client, &token, 705).await?;
+    tick_until(&device, 50)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 705);
+    assert_eq!(reply.sequence_number, 1);
+    assert_eq!(reply.notifications.len(), 1);
+    assert_eq!(reply.notifications[0].0, 77);
+    assert_eq!(reply.notifications[0].1.value, Some(TestValue::Bool(false)));
+    assert!(reply.notifications[0].1.source_timestamp.is_none());
+    assert!(reply.notifications[0].1.server_timestamp.is_some());
+
+    // SetMonitoringMode: invalid mode/id/subscription and mode transitions.
+    let chunk = client
+        .send_message(protocol::SERVICE_SET_MONITORING_MODE_REQUEST, |writer| {
+            request_header(writer, &token, 706);
+            writer.u32(subscription.id);
+            writer.u32(3);
+            writer.i32(1);
+            writer.u32(1);
+        })
+        .await?;
+    let decoded = decode_msg(&chunk)?;
+    assert_eq!(decoded.service_id, protocol::SERVICE_FAULT);
+    assert_eq!(decoded.status, STATUS_BAD_MONITORING_MODE_INVALID);
+
+    let chunk = client
+        .send_message(protocol::SERVICE_SET_MONITORING_MODE_REQUEST, |writer| {
+            request_header(writer, &token, 707);
+            writer.u32(subscription.id);
+            writer.u32(1);
+            writer.i32(2);
+            writer.u32(1);
+            writer.u32(999);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_SET_MONITORING_MODE_RESPONSE)?,
+        vec![STATUS_GOOD, STATUS_BAD_MONITORED_ITEM_ID_INVALID]
+    );
+
+    // Sampling mode suppresses the change; the next two cycles keep-alive.
+    set_memory(&device, "FLAG", Value::Bool(true))?;
+    send_publish_pending(&mut client, &token, 708).await?;
+    tick_until(&device, 150)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 708);
+    assert_eq!(reply.sequence_number, 2);
+    assert!(reply.notifications.is_empty());
+    assert!(reply.results.is_empty());
+
+    let chunk = client
+        .send_message(protocol::SERVICE_SET_MONITORING_MODE_REQUEST, |writer| {
+            request_header(writer, &token, 709);
+            writer.u32(subscription.id);
+            writer.u32(2);
+            writer.i32(1);
+            writer.u32(1);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_SET_MONITORING_MODE_RESPONSE)?,
+        vec![STATUS_GOOD]
+    );
+    send_publish_pending(&mut client, &token, 710).await?;
+    tick_until(&device, 200)?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 710);
+    assert_eq!(reply.sequence_number, 2);
+    assert_eq!(reply.notifications.len(), 1);
+    assert_eq!(reply.notifications[0].0, 77);
+    assert_eq!(reply.notifications[0].1.value, Some(TestValue::Bool(true)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_monitored_item_drops_unsent_notifications() -> Result<()> {
+    let project = test_project()?;
+    let (address, device) = start_server(&project, false, Limits::default()).await?;
+    let (mut client, token) = open_session(address).await?;
+    let subscription = create_subscription(&mut client, &token, 50.0, 0, 5, 0, true).await?;
+    let created = create_monitored_items(
+        &mut client,
+        &token,
+        subscription.id,
+        0,
+        &[
+            MonitoredRequest::tag("FLAG", 11),
+            MonitoredRequest::tag("COUNT", 12),
+        ],
+    )
+    .await?;
+    assert!(created.iter().all(|r| r.status == STATUS_GOOD));
+
+    // Build the initial DataChange without a pending Publish, then delete FLAG
+    // before the queued message is sent.
+    tick_until(&device, 50)?;
+    let _ = read_attributes(&mut client, &token, 3, &[(tag_node("FLAG"), 13)]).await?;
+    let chunk = client
+        .send_message(protocol::SERVICE_DELETE_MONITORED_ITEMS_REQUEST, |writer| {
+            request_header(writer, &token, 950);
+            writer.u32(subscription.id);
+            writer.i32(1);
+            writer.u32(created[0].id);
+        })
+        .await?;
+    assert_eq!(
+        parse_status_array(&chunk, protocol::SERVICE_DELETE_MONITORED_ITEMS_RESPONSE)?,
+        vec![STATUS_GOOD]
+    );
+
+    send_publish_pending(&mut client, &token, 951).await?;
+    let reply = parse_publish_reply(&read_chunk(&mut client.stream).await?)?;
+    assert_eq!(reply.request_handle, 951);
+    assert_eq!(reply.sequence_number, 1);
+    assert_eq!(reply.notifications.len(), 1);
+    assert_eq!(reply.notifications[0].0, 12);
     Ok(())
 }
