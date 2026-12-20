@@ -14,6 +14,7 @@ mod online;
 mod panel;
 mod pou_diag;
 pub mod progress;
+mod recipes;
 mod ron_error;
 mod runner;
 #[cfg(not(target_arch = "wasm32"))]
@@ -42,6 +43,7 @@ pub use diagnostics::{
 };
 pub use force_table::ForceEntry;
 pub use online::{DiffKind, ProjectDiff, ProjectDiffEntry, ProjectSection, compare_projects};
+pub use recipes::{Recipe, RecipeChange};
 pub use runner::*;
 pub use schematic::{
     Device as ElectricalDevice, Electrical, Motor, Symbol as DeviceSymbol, control_rests_closed,
@@ -91,10 +93,13 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Version written in `.clpsim` project files and accepted by [`Project::parse_clpsim`].
 /// Version 1 stored normally closed control events as electrical levels; version 2 stores the
-/// device position (`true` = operated), so version 1 files are migrated on load.
-pub const CLPSIM_FORMAT_VERSION: u32 = 2;
+/// device position (`true` = operated), and version 3 adds plant parameter recipes. Older
+/// versions are migrated on load.
+pub const CLPSIM_FORMAT_VERSION: u32 = 3;
 /// Legacy `.clpsim` format version accepted for automatic migration.
 pub const CLPSIM_FORMAT_VERSION_V1: u32 = 1;
+/// Version 2 (user POUs/ST) is accepted without migration and upgraded to version 3 on save.
+pub const CLPSIM_FORMAT_VERSION_V2: u32 = 2;
 const CLPSIM_LEGACY_VERSION: u32 = 1;
 
 /// Flips boolean `set` events that target normally closed field contacts. Legacy project files
@@ -513,6 +518,9 @@ pub struct Project {
     /// renaming the scenario does not unlink the challenge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub challenge: Option<String>,
+    /// Named plant parameter recipes saved with the project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recipes: Vec<Recipe>,
 }
 
 impl Project {
@@ -530,6 +538,7 @@ impl Project {
             active: 0,
             panel: None,
             challenge: None,
+            recipes: Vec::new(),
         }
     }
 
@@ -682,7 +691,10 @@ impl Project {
                 "format_version {version} é mais novo que o suportado (versão atual {CLPSIM_FORMAT_VERSION}); atualize o clpsim para abrir este projeto"
             )));
         }
-        if version != CLPSIM_FORMAT_VERSION && version != CLPSIM_FORMAT_VERSION_V1 {
+        if version != CLPSIM_FORMAT_VERSION
+            && version != CLPSIM_FORMAT_VERSION_V2
+            && version != CLPSIM_FORMAT_VERSION_V1
+        {
             return Err(Error::Clpsim(format!(
                 "format_version {version} não é suportado (versão atual {CLPSIM_FORMAT_VERSION})"
             )));
@@ -708,6 +720,7 @@ impl Project {
         self.profile.validate()?;
         clp_ladder::validate_udts(&self.profile, &self.udts)?;
         validate_pous(&self.pous, &self.profile)?;
+        self.validate_recipes()?;
         let plant = self.scenario()?.plant.clone();
         match (&self.panel, plant == FREE) {
             (Some(_), false) => {

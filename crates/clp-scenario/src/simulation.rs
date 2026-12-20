@@ -1,4 +1,4 @@
-use super::{Action, Error, Event, Project, Result, parse_initial_value};
+use super::{Action, Error, Event, Project, RecipeChange, Result, parse_initial_value};
 use crate::diagnostics::{DiagnosticBuffer, DiagnosticCode, DiagnosticOrigin, DiagnosticSnapshot};
 use crate::force_table::{ForceEntry, ForceTable};
 use clp_core::{Address, Area, Layout, Mode, Outcome, Plc, ProcessImage, Value};
@@ -563,6 +563,50 @@ impl Simulation {
         Ok(())
     }
 
+    /// Loads a saved recipe directly into the running PLC: every parameter is
+    /// written to its tag address, kept in the project's initial values and
+    /// reflected in the machine project used by upload and comparison.
+    pub fn apply_recipe(&mut self, name: &str) -> Result<Vec<RecipeChange>> {
+        let recipe = self.machine_project.recipe(name)?.clone();
+        if recipe.plant != self.blueprint.plant {
+            return Err(Error::Invalid(format!(
+                "Receita '{}' é da planta '{}', mas o CLP executa '{}'",
+                recipe.name, recipe.plant, self.blueprint.plant
+            )));
+        }
+        let resolved = self.machine_project.resolve_recipe(&recipe)?;
+        let mut changes = Vec::with_capacity(resolved.len());
+        for parameter in resolved {
+            self.plc.memory.write(parameter.address, parameter.value)?;
+            if let Some(existing) = self
+                .initials
+                .iter_mut()
+                .find(|(address, _)| *address == parameter.address)
+            {
+                existing.1 = parameter.value;
+            } else {
+                self.initials.push((parameter.address, parameter.value));
+            }
+            let previous = self
+                .machine_project
+                .tag_meta
+                .get(&parameter.tag)
+                .and_then(|meta| meta.initial.clone());
+            self.machine_project
+                .tag_meta
+                .entry(parameter.tag.clone())
+                .or_default()
+                .initial = Some(parameter.raw.clone());
+            changes.push(RecipeChange {
+                tag: parameter.tag,
+                previous,
+                value: parameter.raw,
+            });
+        }
+        self.write_outputs()?;
+        Ok(changes)
+    }
+
     /// Records an online-edit refusal detected before `hot_swap` (for example
     /// a draft that does not compile while the PLC keeps the last valid program).
     pub fn record_hot_swap_refused(&mut self, reason: &str) {
@@ -805,6 +849,7 @@ impl Simulation {
         self.machine_project.tags = project.tags.clone();
         self.machine_project.tag_meta = project.tag_meta.clone();
         self.machine_project.udts = project.udts.clone();
+        self.machine_project.recipes = project.recipes.clone();
         let mut used = compiled.addresses;
         used.extend(self.links.values().copied());
         used.extend(self.retained.iter().copied());
@@ -1232,7 +1277,7 @@ impl Simulation {
         self.write_outputs()
     }
 
-    fn write_outputs(&mut self) -> Result<()> {
+    pub(crate) fn write_outputs(&mut self) -> Result<()> {
         for (name, value) in &mut self.commands {
             *value = self.plc.memory.field(self.links[name])?;
         }

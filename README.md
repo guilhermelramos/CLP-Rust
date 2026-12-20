@@ -191,6 +191,8 @@ cargo run -p clp-cli -- challenge
 cargo run -p clp-cli -- challenge partida_direta --profile slc --start desafio.ron
 cargo run -p clp-cli -- challenge partida_direta --profile slc --program solucao.ld --hint 1
 cargo run -p clp-cli -- grade entregas --scenario motor -o notas.csv
+cargo run -p clp-cli -- recipe examples/projects/misturador_receitas.clpsim
+cargo run -p clp-cli -- recipe examples/projects/misturador_receitas.clpsim --apply "Lote longo" -o saida.clpsim
 cargo run -p clp-cli --features mqtt -- telemetry examples/scenarios/tank.toml --play
 cargo run -p clp-cli -- serve examples/scenarios/motor.toml --port 5020 --play
 ```

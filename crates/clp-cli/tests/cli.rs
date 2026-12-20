@@ -1,4 +1,4 @@
-use clp_scenario::{LESSONS, Project};
+use clp_scenario::{LESSONS, Project, Recipe};
 use std::{error::Error, fs, path::Path, process::Command};
 
 type Result = std::result::Result<(), Box<dyn Error>>;
@@ -345,6 +345,61 @@ fn challenge_lists_creates_the_starter_and_grades_a_program() -> Result {
     assert!(!failed.status.success());
     let text = String::from_utf8(failed.stdout)?;
     assert!(text.contains("FALHA") && text.contains("Dica 1"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn recipe_lists_and_applies_values_in_clpsim() -> Result {
+    let tmp = tempfile::tempdir()?;
+    let mut project = Project::free("Receitas", "siemens")?;
+    project.tags.insert("SETPOINT".into(), "MW0".into());
+    project.upsert_recipe(
+        Recipe::new("Lote A", "free")
+            .with_description("Padrão")
+            .with_parameter("SETPOINT", "40"),
+    )?;
+    project.upsert_recipe(Recipe::new("Outro", "tank").with_parameter("SETPOINT", "10"))?;
+    let path = tmp.path().join("receitas.clpsim");
+    project.save(&path)?;
+
+    let listing = cli().arg("recipe").arg(&path).output()?;
+    assert!(listing.status.success(), "{listing:?}");
+    let stdout = String::from_utf8(listing.stdout)?;
+    assert!(stdout.contains("Lote A [free] · Padrão"), "{stdout}");
+    assert!(stdout.contains("  SETPOINT = 40"), "{stdout}");
+    assert!(!stdout.contains("Outro"), "{stdout}");
+
+    let all = cli().args(["recipe"]).arg(&path).arg("--all").output()?;
+    assert!(all.status.success());
+    let stdout = String::from_utf8(all.stdout)?;
+    assert!(stdout.contains("Outro [tank]"), "{stdout}");
+    assert!(stdout.contains("2 receita(s)"), "{stdout}");
+
+    let applied = cli()
+        .arg("recipe")
+        .arg(&path)
+        .args(["--apply", "Lote A"])
+        .output()?;
+    assert!(applied.status.success(), "{applied:?}");
+    let stdout = String::from_utf8(applied.stdout)?;
+    assert!(stdout.contains("Receita 'Lote A' aplicada"), "{stdout}");
+    assert!(stdout.contains("SETPOINT: — → 40"), "{stdout}");
+    let saved = Project::load(&path)?;
+    assert_eq!(saved.recipes, project.recipes);
+    assert_eq!(saved.tag_meta["SETPOINT"].initial.as_deref(), Some("40"));
+
+    let refused = cli()
+        .arg("recipe")
+        .arg(&path)
+        .args(["--apply", "Outro"])
+        .output()?;
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8(refused.stderr)?;
+    assert!(
+        stderr.contains("tank") && stderr.contains("free"),
+        "{stderr}"
+    );
+    assert_eq!(Project::load(&path)?, saved);
     Ok(())
 }
 

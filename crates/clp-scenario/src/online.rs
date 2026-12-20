@@ -5,7 +5,7 @@
 //! module renders a deterministic, field-by-field diff between those two
 //! views so the GUI and tooling can show what a download would change,
 //! without serializing the whole project or depending on wall time.
-use super::{Project, Scenario};
+use super::{Project, Recipe, Scenario};
 use clp_ladder::pou::Pou;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -23,12 +23,13 @@ pub enum ProjectSection {
     Tags,
     TagMeta,
     Udts,
+    Recipes,
     Scenarios,
     Challenge,
 }
 
 impl ProjectSection {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Profile,
         Self::Plant,
         Self::Wiring,
@@ -39,6 +40,7 @@ impl ProjectSection {
         Self::Tags,
         Self::TagMeta,
         Self::Udts,
+        Self::Recipes,
         Self::Scenarios,
         Self::Challenge,
     ];
@@ -55,6 +57,7 @@ impl ProjectSection {
             Self::Tags => "Tags",
             Self::TagMeta => "Metadados",
             Self::Udts => "UDTs",
+            Self::Recipes => "Receitas",
             Self::Scenarios => "Cenários",
             Self::Challenge => "Desafio",
         }
@@ -159,6 +162,7 @@ pub fn compare_projects(offline: &Project, machine: &Project) -> ProjectDiff {
     compare_tags(offline, machine, &mut entries);
     compare_tag_meta(offline, machine, &mut entries);
     compare_udts(offline, machine, &mut entries);
+    compare_recipes(offline, machine, &mut entries);
     compare_scenarios(offline, machine, &mut entries);
     compare_challenge(offline, machine, &mut entries);
     ProjectDiff { entries }
@@ -443,6 +447,47 @@ fn compare_udts(offline: &Project, machine: &Project, entries: &mut Vec<ProjectD
                 DiffKind::Changed,
                 name.clone(),
                 format!("UDT '{name}' alterado"),
+            ),
+            _ => {}
+        }
+    }
+}
+
+fn recipe_map(recipes: &[Recipe]) -> BTreeMap<&str, &Recipe> {
+    recipes
+        .iter()
+        .map(|recipe| (recipe.name.as_str(), recipe))
+        .collect()
+}
+
+fn compare_recipes(offline: &Project, machine: &Project, entries: &mut Vec<ProjectDiffEntry>) {
+    let old = recipe_map(&machine.recipes);
+    let new = recipe_map(&offline.recipes);
+    let mut names: Vec<&str> = old.keys().chain(new.keys()).copied().collect();
+    names.sort();
+    names.dedup();
+    for name in names {
+        match (old.get(name), new.get(name)) {
+            (None, Some(_)) => push(
+                entries,
+                ProjectSection::Recipes,
+                DiffKind::Added,
+                name.to_owned(),
+                format!("Receita '{name}' adicionada"),
+            ),
+            (Some(_), None) => push(
+                entries,
+                ProjectSection::Recipes,
+                DiffKind::Removed,
+                name.to_owned(),
+                format!("Receita '{name}' removida"),
+            ),
+            (Some(a), Some(b)) if a != b => push(
+                entries,
+                ProjectSection::Recipes,
+                DiffKind::Changed,
+                name.to_owned(),
+                format!("Receita '{name}' alterada"),
             ),
             _ => {}
         }

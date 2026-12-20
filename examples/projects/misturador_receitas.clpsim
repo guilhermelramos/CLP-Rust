@@ -1,0 +1,458 @@
+(
+    format_version: 3,
+    project: (
+        profile: (
+            name: "Mitsubishi FX (didático)",
+            syntax: mitsubishi,
+            timer_resolution_ms: 10,
+            watchdog_us: 50000,
+            instructions: [
+                "ABS",
+                "ADD",
+                "AND",
+                "CALL",
+                "COIL",
+                "CONV",
+                "CTD",
+                "CTU",
+                "CTUD",
+                "DIV",
+                "END",
+                "EQ",
+                "EXPT",
+                "FB",
+                "GE",
+                "GT",
+                "JMP",
+                "LABEL",
+                "LE",
+                "LIMIT",
+                "LT",
+                "MAX",
+                "MIN",
+                "MOD",
+                "MOVE",
+                "MUL",
+                "N",
+                "NC",
+                "NE",
+                "NEG",
+                "NO",
+                "NORM_X",
+                "NOT",
+                "NOT_COIL",
+                "OR",
+                "OUT_BIT",
+                "P",
+                "PID",
+                "RESET",
+                "RESET_BIT",
+                "RET",
+                "ROL",
+                "ROR",
+                "ROUND",
+                "RS",
+                "RTO",
+                "SCALE_X",
+                "SEL",
+                "SET",
+                "SET_BIT",
+                "SHL",
+                "SHR",
+                "SQRT",
+                "SR",
+                "SUB",
+                "SUBROUTINE",
+                "TEST_BIT",
+                "TOF",
+                "TON",
+                "TONR",
+                "TP",
+                "TRUNC",
+                "USE",
+                "XOR",
+            ],
+            memory: (
+                inputs: 32,
+                outputs: 32,
+                analog_inputs: 8,
+                analog_outputs: 8,
+                markers: 256,
+                words: 128,
+                dwords: 64,
+                reals: 64,
+                times: 32,
+                timers: 64,
+                counters: 64,
+            ),
+        ),
+        program: (
+            rungs: [
+                (
+                    elements: [
+                        Block(
+                            op: "EQ",
+                            args: [
+                                "PHASE",
+                                "0",
+                            ],
+                        ),
+                        Block(
+                            op: "P",
+                            args: [
+                                "START",
+                            ],
+                        ),
+                        Block(
+                            op: "NO",
+                            args: [
+                                "EMPTY",
+                            ],
+                        ),
+                        Block(
+                            op: "MOVE",
+                            args: [
+                                "1",
+                                "PHASE",
+                            ],
+                        ),
+                    ],
+                    comment: "Inicia um lote",
+                ),
+                (
+                    elements: [
+                        Block(
+                            op: "EQ",
+                            args: [
+                                "PHASE",
+                                "1",
+                            ],
+                        ),
+                        Block(
+                            op: "NO",
+                            args: [
+                                "DOSE_DONE",
+                            ],
+                        ),
+                        Block(
+                            op: "MOVE",
+                            args: [
+                                "2",
+                                "PHASE",
+                            ],
+                        ),
+                    ],
+                    comment: "",
+                ),
+                (
+                    elements: [
+                        Block(
+                            op: "EQ",
+                            args: [
+                                "PHASE",
+                                "2",
+                            ],
+                        ),
+                        Block(
+                            op: "NO",
+                            args: [
+                                "FULL",
+                            ],
+                        ),
+                        Block(
+                            op: "MOVE",
+                            args: [
+                                "3",
+                                "PHASE",
+                            ],
+                        ),
+                    ],
+                    comment: "",
+                ),
+                (
+                    elements: [
+                        Block(
+                            op: "EQ",
+                            args: [
+                                "PHASE",
+                                "3",
+                            ],
+                        ),
+                        Block(
+                            op: "TON",
+                            args: [
+                                "T0",
+                                "MIX_TIME",
+                            ],
+                        ),
+                        Block(
+                            op: "MOVE",
+                            args: [
+                                "4",
+                                "PHASE",
+                            ],
+                        ),
+                    ],
+                    comment: "Tempo de homogeneização",
+                ),
+                (
+                    elements: [
+                        Block(
+                            op: "EQ",
+                            args: [
+                                "PHASE",
+                                "4",
+                            ],
+                        ),
+                        Block(
+                            op: "NO",
+                            args: [
+                                "EMPTY",
+                            ],
+                        ),
+                        Block(
+                            op: "MOVE",
+                            args: [
+                                "0",
+                                "PHASE",
+                            ],
+                        ),
+                    ],
+                    comment: "",
+                ),
+                (
+                    elements: [
+                        Block(
+                            op: "EQ",
+                            args: [
+                                "PHASE",
+                                "1",
+                            ],
+                        ),
+                        Block(
+                            op: "LT",
+                            args: [
+                                "LEVEL",
+                                "98.0",
+                            ],
+                        ),
+                        Block(
+                            op: "COIL",
+                            args: [
+                                "DOSE_A",
+                            ],
+                        ),
+                    ],
+                    comment: "Não dosa se o nível analógico já estiver quase no topo",
+                ),
+                (
+                    elements: [
+                        Block(
+                            op: "EQ",
+                            args: [
+                                "PHASE",
+                                "2",
+                            ],
+                        ),
+                        Block(
+                            op: "LT",
+                            args: [
+                                "LEVEL",
+                                "98.0",
+                            ],
+                        ),
+                        Block(
+                            op: "COIL",
+                            args: [
+                                "DOSE_B",
+                            ],
+                        ),
+                    ],
+                    comment: "",
+                ),
+                (
+                    elements: [
+                        Block(
+                            op: "EQ",
+                            args: [
+                                "PHASE",
+                                "3",
+                            ],
+                        ),
+                        Block(
+                            op: "COIL",
+                            args: [
+                                "MIX",
+                            ],
+                        ),
+                    ],
+                    comment: "",
+                ),
+                (
+                    elements: [
+                        Block(
+                            op: "EQ",
+                            args: [
+                                "PHASE",
+                                "4",
+                            ],
+                        ),
+                        Block(
+                            op: "COIL",
+                            args: [
+                                "DRAIN",
+                            ],
+                        ),
+                    ],
+                    comment: "",
+                ),
+            ],
+        ),
+        tags: {
+            "DOSE_A": "Y0",
+            "DOSE_B": "Y1",
+            "DOSE_DONE": "X2",
+            "DRAIN": "Y3",
+            "EMPTY": "X1",
+            "FULL": "X3",
+            "LEVEL": "AI0",
+            "MIX": "Y2",
+            "MIX_TIME": "TM0",
+            "PHASE": "D0",
+            "START": "X0",
+        },
+        tag_meta: {
+            "MIX_TIME": (
+                initial: Some("T#2s"),
+                comment: "Tempo de homogeneização escolhido pela receita",
+            ),
+        },
+        wiring: {
+            "dose_a": "Y0",
+            "dose_b": "Y1",
+            "dose_done": "X2",
+            "drain": "Y3",
+            "empty": "X1",
+            "full": "X3",
+            "level": "AI0",
+            "mix": "Y2",
+            "start": "X0",
+        },
+        scenarios: [
+            (
+                name: "Misturador por batelada",
+                description: "Dose A até 30%, complete com B até 80%, misture por 2 s e descarregue até o sensor de vazio.",
+                profile: "mitsubishi",
+                plant: "mixer",
+                seed: 42,
+                program: "../programs/mixer.ld",
+                wiring: {
+                    "dose_a": "Y0",
+                    "dose_b": "Y1",
+                    "dose_done": "X2",
+                    "drain": "Y3",
+                    "empty": "X1",
+                    "full": "X3",
+                    "level": "AI0",
+                    "mix": "Y2",
+                    "start": "X0",
+                },
+                duration_ms: 9000,
+                scan_ms: 10,
+                step_ms: 5,
+                tags: {
+                    "DOSE_A": "Y0",
+                    "DOSE_B": "Y1",
+                    "DOSE_DONE": "X2",
+                    "DRAIN": "Y3",
+                    "EMPTY": "X1",
+                    "FULL": "X3",
+                    "LEVEL": "AI0",
+                    "MIX": "Y2",
+                    "MIX_TIME": "TM0",
+                    "PHASE": "D0",
+                    "START": "X0",
+                },
+                retain: [],
+                variation: (
+                    spread: 0.04,
+                    noise: 0.0,
+                    drift_per_s: 0.0,
+                ),
+                events: [
+                    (
+                        at_ms: 100,
+                        action: set,
+                        target: "start",
+                        value: Some(true),
+                        fault: None,
+                    ),
+                    (
+                        at_ms: 350,
+                        action: set,
+                        target: "start",
+                        value: Some(false),
+                        fault: None,
+                    ),
+                ],
+                assertions: [
+                    (
+                        kind: at,
+                        at_ms: Some(500),
+                        expr: "DOSE_A && !DOSE_B",
+                        message: "Inicie com a dosagem A.",
+                    ),
+                    (
+                        kind: at,
+                        at_ms: Some(2000),
+                        expr: "DOSE_B && !DOSE_A",
+                        message: "Passe para a dosagem B.",
+                    ),
+                    (
+                        kind: at,
+                        at_ms: Some(4400),
+                        expr: "FULL && MIX",
+                        message: "Mantenha a mistura por 2 s.",
+                    ),
+                    (
+                        kind: at,
+                        at_ms: Some(6200),
+                        expr: "DRAIN && !MIX",
+                        message: "Descarregue após a mistura.",
+                    ),
+                    (
+                        kind: always,
+                        at_ms: None,
+                        expr: "!(DOSE_A && DOSE_B) && !(DRAIN && (DOSE_A || DOSE_B || MIX))",
+                        message: "Não sobreponha etapas.",
+                    ),
+                    (
+                        kind: at,
+                        at_ms: Some(8800),
+                        expr: "state.cycles == 1 && EMPTY",
+                        message: "Conclua o lote com o misturador vazio.",
+                    ),
+                ],
+            ),
+        ],
+        active: 0,
+        recipes: [
+            (
+                name: "Lote padrão",
+                description: "Mistura por 2 s, como na aula",
+                plant: "mixer",
+                parameters: {
+                    "MIX_TIME": "T#2s",
+                },
+            ),
+            (
+                name: "Lote longo",
+                description: "Mistura estendida para 4 s",
+                plant: "mixer",
+                parameters: {
+                    "MIX_TIME": "T#4s",
+                },
+            ),
+        ],
+    ),
+)

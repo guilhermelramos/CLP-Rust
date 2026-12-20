@@ -560,6 +560,13 @@ impl Workbench {
         self.command(
             ui,
             true,
+            "Receitas de parâmetros…",
+            "",
+            CommandAction::OpenRecipes,
+        );
+        self.command(
+            ui,
+            true,
             "Gerenciar tags e UDTs",
             "Ctrl+3",
             CommandAction::Panel(Pane::Tags),

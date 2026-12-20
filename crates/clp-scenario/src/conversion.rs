@@ -226,6 +226,18 @@ impl Project {
                 )
             })
             .collect();
+        for recipe in &mut next.recipes {
+            recipe.parameters = recipe
+                .parameters
+                .iter()
+                .map(|(key, value)| {
+                    (
+                        renamed_key(key, old, new).unwrap_or_else(|| key.clone()),
+                        value.clone(),
+                    )
+                })
+                .collect();
+        }
         let profile = &self.profile;
         let ports: BTreeSet<String> = self.wiring.keys().cloned().collect();
         let operand = |token: &str| clp_ladder::rename_operand(token.trim(), old, new, profile);
