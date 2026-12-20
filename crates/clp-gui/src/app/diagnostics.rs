@@ -269,9 +269,19 @@ impl Workbench {
         true
     }
 
-    /// Opens the Structured Text tab and asks its editor to reveal a 1-based line.
+    /// Opens the Structured Text tab on the Main ST source and asks its editor
+    /// to reveal a 1-based line. If a user POU body is open in the ST tab, the
+    /// tab returns to Main first so main-origin diagnostics never land in the
+    /// POU buffer.
     pub(super) fn jump_to_st_line(&mut self, line: usize) -> bool {
-        if self.page != Page::St && !self.switch_page(Page::St) {
+        if self.page != Page::St {
+            if !self.switch_page(Page::St) {
+                return false;
+            }
+        } else if self.st_target != super::st::StTarget::Main {
+            self.open_st_main();
+        }
+        if self.page != Page::St || self.st_target != super::st::StTarget::Main {
             return false;
         }
         self.reveal(Pane::Editor);
